@@ -33,7 +33,19 @@
   opacity: 1;
 }
 
+#btn-cancel-connection[hidden] {
+  display: none;
+}
+
+#btn-cancel-connection {
+  background: var(--color-surface, #151515);
+}
+
 #connect-settings .serial-options {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: var(--space-4, 16px);

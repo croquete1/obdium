@@ -300,7 +300,6 @@ mod tests {
                             .unwrap()
                             .page_loaded(
                                 &json!(format!("{:032x}", 2)).to_string(),
-                                false,
                                 std::time::Instant::now(),
                             )
                             .unwrap();

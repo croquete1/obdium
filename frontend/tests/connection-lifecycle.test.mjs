@@ -1,3 +1,4 @@
+import { attemptFixture } from "./attempt-fixture.mjs";
 import { createNotificationCenter } from "../scripts/notifications.mjs";
 import { createCustomPids } from "../scripts/custom-pid.mjs";
 import { createSessionModes } from "../scripts/session-modes.mjs";
@@ -241,7 +242,7 @@ function vehicleFixture(overrides = {}) {
     querySelector: () => ({ textContent: "CAN" }),
   };
   runInNewContext(source.slice(start, end) + "\n" + source.slice(helpers, statusEnd), {
-    window, dtcSession, customPids, terminal: { reset() {} }, serialControls: { observe() {} }, listen: (name, fn) => handlers.set(name, fn),
+    window, dtcSession, connectionAttempts: attemptFixture({ window }).controller, customPids, terminal: { reset() {} }, serialControls: { observe() {} }, listen: (name, fn) => handlers.set(name, fn),
     document: {
       querySelector: selector => selector === ".grid" ? dashboard : selector === ".vin" ? vin : make,
       querySelectorAll: () => dashboard.childNodes,
@@ -259,7 +260,7 @@ function vehicleFixture(overrides = {}) {
     ...overrides,
   });
   const status = (sessionId, connected) => handlers.get("connection-status")({
-    payload: { sessionId, connected, serialPort: "FAKE", baudRate: 38400, protocol: 6 },
+    payload: { sessionId, connected, requestMode: "live", sourceGeneration: 0, serialPort: "FAKE", baudRate: 38400, protocol: 6 },
   });
   const details = (sessionId, overrides = {}) => handlers.get("vehicle-details")({
     payload: { sessionId, vin: "A".repeat(17), make: "Make", model: "Model", ...overrides },
@@ -269,6 +270,43 @@ function vehicleFixture(overrides = {}) {
   });
   return { status, details, vin, make, window, handlers, dashboard, graphs, card, dtcSession, customPids, requests };
 }
+
+test("a retirement overtaking confirmation cannot resurrect its session or block a new one", async () => {
+  const starts = [];
+  const saved = [];
+  const attempts = attemptFixture();
+  const app = vehicleFixture({
+    connectionAttempts: attempts.controller,
+    runConnectionQueries({ sessionId }) { starts.push(sessionId); },
+    saveConnectionConfig() { saved.push(structuredClone(app.window.connectionConfig)); },
+  });
+  const reply = (sessionId, requestId, port = "SIMULATED") => app.handlers.get("connection-status")({
+    payload: {
+      ticket: { pageGeneration: 3, requestId }, sessionId, connected: true,
+      sourceGeneration: 0, requestMode: "live", serialPort: port, baudRate: 38400, protocol: 6,
+    },
+  });
+  assert.equal(attempts.controller.activate(3), true);
+  await attempts.controller.start(38400, "SIMULATED", 6);
+  await app.status("10", false);
+  assert.equal(attempts.controller.isPending(), true);
+  await reply("10", 1);
+  assert.equal(attempts.controller.isPending(), false);
+  assert.equal(app.window.connected, false);
+  assert.match(attempts.details.textContent, /ended before confirmation/);
+  assert.deepEqual(starts, []);
+  assert.deepEqual(saved, []);
+  await attempts.controller.start(38400, "SIMULATED", 6);
+  await reply("11", 1);
+  await reply("11", 2, "OTHER");
+  assert.equal(attempts.controller.isPending(), true);
+  assert.deepEqual(saved, []);
+  await reply("11", 2);
+  assert.equal(app.dtcSession.activeSessionId(), "11");
+  assert.deepEqual(starts, ["11"]);
+  assert.deepEqual(saved, [{ serialPort: "SIMULATED", baudRate: 38400, protocol: 6 }]);
+  assert.equal(attempts.timers.size, 0);
+});
 
 test("custom measurements cannot replace factory cards, leak into charts or survive a failed poll", async () => {
   const app = vehicleFixture();
@@ -671,7 +709,7 @@ test("vehicle details respect privacy changes and never restore a retired VIN", 
   assert.equal(app.vin.textContent, "VIN: ?????????????????");
 });
 
-test("actual status handler re-enables connection controls after failed connection", async () => {
+test("actual status handler rejects unscoped failure and re-enables controls on confirmed retirement", async () => {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
   const start = source.indexOf("let connectionGeneration = 0;");
   const end = source.indexOf('listen("update-pids",', start);
@@ -708,6 +746,7 @@ test("actual status handler re-enables connection controls after failed connecti
     });
     runInNewContext(source.slice(start, end), {
       window, dtcSession, sessionModes, connectButton, disconnectButton, connectionLabel, connectionIcon,
+      connectionAttempts: attemptFixture({ window }).controller,
       syncUnitPreferences() {},
       document: {
         querySelector: () => ({ textContent: "" }),
@@ -730,12 +769,17 @@ test("actual status handler re-enables connection controls after failed connecti
     assert.equal(typeof handler, "function");
     if (fixture) {
       await handler({ payload: { connected: false, sessionId: "1", message: "Old session" } });
-      await handler({ payload: { connected: true, sessionId: "2", message: "Duplicate" } });
+      await handler({ payload: { connected: true, sessionId: "2", message: "Duplicate", requestMode: "live", sourceGeneration: 0, serialPort: "COM1", baudRate: 38400, protocol: 6 } });
       assert.equal(cancelled, 0);
       assert.equal(fixture.timers.size, 1);
       assert.equal(window.connected, true);
     }
-    await handler({ payload: { connected: false, sessionId: connected ? "2" : null, message: "Connection ended" } });
+    await handler({ payload: { connected: false, sessionId: null, message: "Unscoped failure" } });
+    assert.equal(cancelled, 0);
+    assert.equal(stopped, 0);
+    assert.equal(connectButton.disabled, true);
+    assert.deepEqual(notices, []);
+    await handler({ payload: { connected: false, sessionId: "2", message: "Connection ended" } });
     assert.equal(cancelled, 1);
     if (fixture) assert.equal(fixture.timers.size, 0);
     assert.equal(window.connected, false);
@@ -760,13 +804,15 @@ function connectFixture(emit) {
   const window = { connected: false };
   const connectButton = { disabled: false };
   const notices = [];
+  const attempts = attemptFixture({ window, connectButton, notices, emit });
+  attempts.controller.activate(1);
   const context = {
-    window, connectButton, emit,
+    connectionAttempts: attempts.controller, window, connectButton, emit,
     addNotification: (...args) => notices.push(args),
     console: { error() {} },
   };
   runInNewContext(source.slice(start, end).replace("export async function", "async function") + "\nthis.connectElm = connectElm;", context);
-  return { connect: context.connectElm, window, connectButton, notices };
+  return { ...attempts, connect: context.connectElm };
 }
 
 test("only automatic connection attempts carry the current page grant", async () => {
@@ -775,10 +821,13 @@ test("only automatic connection attempts carry the current page grant", async ()
   const fixture = connectFixture((name, data) => sent.push([name, structuredClone(data)]));
   await fixture.connect("38400", "SIMULATED", 0, page);
   await fixture.connect("38400", "SIMULATED", 0);
+  assert.equal(sent.length, 1, "manual attempt cannot overtake automatic startup");
+  fixture.controller.decline({ ticket: sent[0][1].ticket, reason: "missing" });
+  await fixture.connect("38400", "SIMULATED", 0);
   const target = { baudRate: 38400, serialPort: "SIMULATED", protocol: 0 };
   assert.deepEqual(sent, [
-    ["connect-elm", { ...target, automaticPage: page }],
-    ["connect-elm", target],
+    ["connect-elm", { ...target, automaticPage: page, ticket: { pageGeneration: 1, requestId: 1 } }],
+    ["connect-elm", { ...target, ticket: { pageGeneration: 1, requestId: 2 } }],
   ]);
 });
 
@@ -806,7 +855,11 @@ test("late rejection cannot unlock a newer pending connection attempt", async ()
     return Promise.resolve();
   });
   const first = fixture.connect("38400", "COM1", "0");
+  fixture.advance(40_000);
+  assert.equal(fixture.notices.length, 1);
+  assert.match(fixture.notices.pop()[0], /UNCERTAIN/);
   await fixture.connect("38400", "COM2", "0");
+  assert.equal(fixture.calls.filter(([name]) => name === "connect-elm").length, 2);
   rejectFirst(new Error("old request rejected"));
   await first;
   assert.equal(fixture.connectButton.disabled, true);
@@ -837,8 +890,10 @@ function disconnectFixture(emit) {
   dtcSession.observe({ connected: true, sessionId: "1" });
   const timers = new Map();
   let nextTimer = 0;
+  const attempts = attemptFixture({ window, connectButton, notices, emit });
+  attempts.controller.activate(1);
   const context = {
-    window, connectButton, disconnectButton, emit, dtcSession,
+    connectionAttempts: attempts.controller, window, connectButton, disconnectButton, emit, dtcSession,
     setTimeout: (callback, delay) => {
       const id = ++nextTimer;
       timers.set(id, { callback, delay });

@@ -42,6 +42,8 @@ Mantém o veículo imobilizado e segue as instruções do fabricante sobre diagn
 3. Escolhe a porta exata em **Serial port** e a velocidade configurada no adaptador em **Baud rate**. Confirma a velocidade e o **Protocol** na documentação do equipamento.
 4. Escolhe **Connect**. A aplicação volta a verificar a disponibilidade da porta. Aguarda a confirmação e verifica se as ECUs responderam antes de interpretares os resultados.
 
+Enquanto a ligação estiver pendente, escolhe **Cancel** para pedir a interrupção e aguarda a confirmação. Se a ligação já tiver sido estabelecida, usa **Disconnect**. Se ao fim de 40 segundos o resultado continuar incerto, a aplicação consulta o estado uma vez. Confirma o estado apresentado e verifica o adaptador antes de tentares de novo. O controlador do sistema pode continuar ocupado. O cancelamento não desfaz comandos de configuração já enviados.
+
 Se ativares **Auto. connect on startup**, confirma que a porta continua associada ao mesmo equipamento. A aplicação verifica o nome, a velocidade e o protocolo guardados. Uma porta pode mudar de dispositivo sem mudar de nome. As configurações antigas sem protocolo mantêm a seleção automática. Se a porta desaparecer, atualiza a lista e escolhe de novo.
 
 ## Consultar os painéis

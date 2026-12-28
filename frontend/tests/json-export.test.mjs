@@ -1,3 +1,4 @@
+import { attemptFixture } from "./attempt-fixture.mjs";
 import { createSessionModes } from "../scripts/session-modes.mjs";
 import { createDtcSessionGuard, requestDtcScan } from "../scripts/dtc-session.mjs";
 import assert from "node:assert/strict";
@@ -506,7 +507,7 @@ test("connection listeners revoke pending exports and share one manual and autom
   let sequence = 0;
   const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
   const context = {
-    dtcSession, customPids: { sync() {} }, terminal: { reset() {} }, serialControls: { observe() {} }, cancelDisconnectConfirmation() {},
+    dtcSession, connectionAttempts: attemptFixture().controller, customPids: { sync() {} }, terminal: { reset() {} }, serialControls: { observe() {} }, cancelDisconnectConfirmation() {},
     requestDtcScan: (emit) => requestDtcScan(emit, dtcSession),
     dtcList,
     window: { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
@@ -535,7 +536,8 @@ test("connection listeners revoke pending exports and share one manual and autom
   const status = handlers.get("connection-status");
   assert.equal(typeof status, "function");
   const connect = () => status({ payload: {
-    connected: true, sessionId: String(++session), serialPort: "DEMO MODE", baudRate: 0, protocol: 6, message: "fixture",
+    connected: true, sessionId: String(++session), serialPort: "DEMO MODE", baudRate: 0, protocol: 0,
+    sourceGeneration: 0, requestMode: "replay", message: "fixture",
   } });
   addCatalogRow();
   await connect();

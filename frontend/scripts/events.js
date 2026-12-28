@@ -3,7 +3,7 @@ import { createStartup } from "./startup.mjs";
 import { createPortControls } from "./serial-ports.mjs";
 import {
   exportDtcs,
-  connectElm,
+  connectElm, connectionAttempts,
   addGraphDropdownOption,
   addNotification,
   listenExpandPID,
@@ -17,7 +17,7 @@ import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs
 import { readPidCatalog } from "./pid-catalog.mjs";
 import { validateDtcScan, describeDtcScan } from "./dtc-scan.mjs";
 import { dtcSession, requestDtcScan } from "./dtc-session.mjs";
-import { nextVinRequestId } from "./request-sequence.mjs";
+import { manualPageId, nextVinRequestId } from "./request-sequence.mjs";
 import { createTerminal } from "./terminal.mjs";
 import {
   saveConnectionConfig,
@@ -33,16 +33,18 @@ const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
 
 const startupStatus = document.getElementById("connection-details");
-const serialControls = createPortControls({ document, emit, pageId: customPids.pageId, connect: connectElm });
+const startupPageId = customPids.pageId ?? manualPageId();
+const serialControls = createPortControls({ document, emit, pageId: startupPageId, connect: connectElm });
 const startup = createStartup({
   requestPorts: serialControls.refresh,
-  pageId: customPids.pageId, subscribe, emit,
-  onReady({ occupied, pageId, ports }) {
+  pageId: startupPageId, subscribe, emit,
+  onReady({ occupied, pageGeneration, ports }) {
+    if (!connectionAttempts.activate(pageGeneration)) return;
     if (window.connected !== undefined) return;
     connectButton.disabled = false;
     startupStatus.textContent = occupied
-      ? "Checking the existing connection…" : "NO CONNECTION ESTABLISHED";
-    restoreConnection({ pageId, occupied, ports });
+      ? "Startup found an active or pending connection. Automatic connection was skipped." : "NO CONNECTION ESTABLISHED";
+    restoreConnection({ pageId: customPids.pageId, occupied, ports });
   },
   onFailure() {
     serialControls.unavailable();
@@ -55,18 +57,12 @@ const { listen } = startup;
 window.addEventListener("DOMContentLoaded", startup.start, { once: true });
 window.addEventListener("pagehide", event => {
   if (!event.persisted) {
+    connectionAttempts.dispose();
     startup.dispose();
     serialControls.dispose();
   }
 });
-listen("connection-unavailable", event => {
-  const refusal = event?.payload;
-  if (window.connected || !refusal || (refusal.pageId !== null && refusal.pageId !== customPids.pageId)) return;
-  connectButton.disabled = false;
-  startupStatus.textContent = refusal.reason === "missing"
-    ? "The selected port is no longer available. Refresh and select your adapter."
-    : "Connection was not started. Check the adapter and try manually.";
-});
+listen("connection-unavailable", event => connectionAttempts.decline(event?.payload));
 
 const terminal = createTerminal({
   document, emit, session: dtcSession, mode: sessionModes.currentMode,
@@ -270,9 +266,13 @@ async function scanCurrentTroubleCodes() {
 }
 
 listen("connection-status", async (event) => {
-  const transition = dtcSession.observe(event?.payload);
+  if (!connectionAttempts.accepts(event?.payload)) return;
+  const transition = dtcSession.observe(event.payload);
+  if (transition === "ignore" && event.payload.connected) connectionAttempts.retired(event.payload.ticket);
   if (transition === "ignore" || transition === "duplicate") return;
   cancelDisconnectConfirmation();
+  if (transition === "disconnected" && connectionAttempts.isPending()) return;
+  connectionAttempts.finish();
   customPids.sync();
   sessionModes.observe(event.payload);
   terminal.reset();
@@ -307,7 +307,7 @@ listen("connection-status", async (event) => {
     window.connectionConfig = {
       serialPort: serialPort,
       baudRate: baudRate,
-      protocol: parseInt(protocol),
+      protocol,
     };
 
     if (demo) addNotification("DEMO MODE", "Using simulated readings.", "connection");

@@ -7,9 +7,9 @@ import { createGraphSampler } from "./graph-samples.mjs";
 import { createTrackerRegistry } from "./connection-lifecycle.mjs";
 import { dtcSession } from "./dtc-session.mjs";
 import { createCustomPids } from "./custom-pid.mjs";
+import { createConnectionAttempts } from "./connection-attempt.mjs";
 import { createNotificationCenter } from "./notifications.mjs";
 
-const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
 const dtcList = document.getElementById("dtc-list");
 const obdGrid = document.getElementById("dashboard-cards");
@@ -21,6 +21,10 @@ export const customPids = createCustomPids({
       if (card.dataset.customPid === rowId) card.remove();
     }
   },
+});
+
+export const connectionAttempts = createConnectionAttempts({
+  document, emit, connected: () => !!window.connected, notify: addNotification,
 });
 
 export async function exportDtcs(autoSave) {
@@ -68,28 +72,9 @@ const DISCONNECT_CONFIRMATION_TIMEOUT_MS = 30_000;
 let pendingDisconnect = null;
 
 export async function connectElm(baudRate, serialPort, protocol, automaticPage) {
-  if (window.connected) {
-    return;
-  }
-
-  const attempt = ++connectionAttempt;
-  connectButton.disabled = true;
-  try {
-    await emit("connect-elm", {
-      serialPort: serialPort,
-      baudRate: parseInt(baudRate),
-      protocol: parseInt(protocol),
-      ...(automaticPage === undefined ? {} : { automaticPage }),
-    });
-  } catch (error) {
-    // Dispatch failure is not a backend connection result. Never let an old
-    // rejection overwrite a newer attempt or an established connection.
-    if (attempt === connectionAttempt && !window.connected) {
-      connectButton.disabled = false;
-      addNotification("CONNECTION REQUEST FAILED", "Could not send the connection request.", "connection");
-    }
-    console.error("Connection request dispatch failed", error);
-  }
+  if (window.connected) return;
+  connectionAttempt++;
+  await connectionAttempts.start(baudRate, serialPort, protocol, automaticPage);
 }
 
 export async function disconnectElm() {
