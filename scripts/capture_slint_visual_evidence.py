@@ -12,7 +12,7 @@ import zlib
 
 
 PAGES = ("live", "diagnostics", "vehicle", "demo", "recordings", "settings", "console")
-SIZES = ((960, 540), (1440, 880))
+SIZES = ((960, 540), (1024, 768), (1440, 880))
 
 
 def cases():

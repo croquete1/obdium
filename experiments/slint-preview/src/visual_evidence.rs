@@ -747,7 +747,7 @@ pub(super) fn run(
     let fixture = argument(&mut args)?;
     if !(1..=7).contains(&page)
         || !(0..=2).contains(&appearance)
-        || !matches!((width, height), (960, 540) | (1440, 880))
+        || !matches!((width, height), (960, 540) | (1024, 768) | (1440, 880))
         || !matches!(panels.as_str(), "open" | "closed")
         || !matches!(
             fixture.as_str(),
