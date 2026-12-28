@@ -79,6 +79,19 @@ def comparison_cases():
         yield page, appearance, language, *size, panels, 1.0, fixture
 
 
+MONITOR_KEYS = ("monitor-compare", "monitor-cursor", "monitor-session-compare", "monitor-session-cursor")
+
+
+def monitor_key_cases():
+    # Closing the panels should leave a full-width plot and a legible
+    # key. Also check six running sources with the readings pane open.
+    for appearance, language in itertools.product((1, 2), ("en", "pt_PT")):
+        for fixture in MONITOR_KEYS:
+            yield 1, appearance, language, 960, 540, "closed", 1.0, fixture
+        for size in SIZES:
+            yield 1, appearance, language, *size, "open", 1.0, "monitor-session-compare"
+
+
 TIMELINE_SESSION_FIXTURES = (
     "playback-session", "playback-session-compare", "playback-session-cursor", "playback-session-pending",
 )
@@ -179,10 +192,68 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
                 raise ValueError(f"clipped cursor caption: {width}x{height}, row {bottom}")
 
 
+def comparison_ink_rows(strip, appearance, left, right, start, stop):
+    """Count text rows, including anti-aliased glyphs with no solid foreground pixels."""
+    rows = 0
+    for y in range(start, stop):
+        red = strip(y, left, right)[::3]
+        if (min(red) < 105 if appearance == 1 else max(red) > 150):
+            rows += 1
+    return rows
+
+
+def validate_monitor_key(pixels, width, height, appearance, fixture):
+    """Require the last key and its value below a full-width plot, not on it."""
+    if (width, height) != (960, 540) or len(pixels) != width * height * 3:
+        raise ValueError("invalid compact monitor size")
+    plot, accent, fifth, sixth, warning = map(bytes.fromhex, {
+        1: ("ffffff", "166675", "5145ac", "92237f", "87551d"),
+        2: ("161d21", "79cad2", "b7adff", "f1a2e8", "f2bf75"),
+    }[appearance])
+
+    def strip(y, left, right):
+        return pixels[(width * y + left) * 3:(width * y + right) * 3]
+
+    rows = [y for y in range(165, height) if strip(y, 15, 931).count(plot) > 660]
+    if len(rows) < 70:
+        raise ValueError(f"missing full width plot: {fixture}")
+    bottom = rows[-1]
+    # Require both end ticks between the plot and the first row of keys.
+    for left, right in ((15, 95), (825, 930)):
+        if comparison_ink_rows(strip, appearance, left, right, bottom + 6, min(height, bottom + 30)) < 6:
+            raise ValueError(f"missing live comparison scale: {fixture}")
+
+    six = fixture.startswith("monitor-session-")
+    left = 617 if six else 305
+    key = sixth if six else fifth
+    badge = [y for y in range(bottom + 30, height) if key in strip(y, left, left + 75)]
+    if len(badge) < 10:
+        raise ValueError(f"missing last live comparison key: {fixture}")
+    # The second speed source has no value at 12 s. Keep both that
+    # warning in the first row and a real value for the last trace.
+    if sum(accent in strip(y, left + 155, left + 305)
+           for y in range(badge[0], min(height, badge[-1] + 30))) < 7:
+        raise ValueError(f"missing last live comparison value: {fixture}")
+    # The per-source limits occupy the line after the value. Do not
+    # accept the top of a truncated line as a complete range.
+    limits = comparison_ink_rows(
+        strip, appearance, left + 47, left + 285, badge[-1] + 17, min(height, badge[-1] + 45)
+    )
+    if limits < 8:
+        raise ValueError(f"clipped live comparison limits: {fixture}")
+    if fixture == "monitor-cursor" and sum(
+        warning in strip(y, 780, 931) for y in range(bottom + 30, badge[0])
+    ) < 7:
+        raise ValueError("missing no-sample label at 12 seconds")
+
+
 def validate_comparison_viewport(pixels, width, height, appearance, fixture, menu_open=True):
     """Require the final value and scale, with and without the compact menu."""
     if (width, height) != (960, 540) or len(pixels) != width * height * 3:
         raise ValueError("invalid compact comparison size")
+    if not menu_open and fixture in MONITOR_KEYS:
+        validate_monitor_key(pixels, width, height, appearance, fixture)
+        return
     # Keep both the 196 and 220 px navigation variants outside the plot.
     # The last numbered outline identifies the reading independently of
     # row height or wrapping. The isolated third series keeps its own key.
@@ -191,7 +262,9 @@ def validate_comparison_viewport(pixels, width, height, appearance, fixture, men
         2: ("161d21", "79cad2", "b7adff", "f1a2e8", "8dd4ab"),
     }[appearance]
     key = bytes.fromhex({
+        "monitor-compare": fifth,
         "monitor-cursor": fifth,
+        "monitor-session-compare": sixth,
         "monitor-session-cursor": sixth,
         "playback-cursor": sixth,
         "playback-compare": sixth,
@@ -216,15 +289,9 @@ def validate_comparison_viewport(pixels, width, height, appearance, fixture, men
                    if strip(y, 510, 930).count(plot) > width // 4), None)
     if bottom is None or height - 1 - bottom < 25:
         raise ValueError(f"missing comparison plot or scale: {fixture}, plot bottom {bottom}")
-    # Anti-aliased tick text can lack a single solid foreground pixel.
     # Require ink underneath both halves of the chart, beyond its border.
     for left, right in ((510 if menu_open else 305, 696), (756, 930)):
-        ink = 0
-        for y in range(bottom + 6, min(height, bottom + 30)):
-            red = strip(y, left, right)[::3]
-            if (min(red) < 105 if appearance == 1 else max(red) > 150):
-                ink += 1
-        if ink < 6:
+        if comparison_ink_rows(strip, appearance, left, right, bottom + 6, min(height, bottom + 30)) < 6:
             raise ValueError(f"clipped comparison time scale: {fixture}, column {left}")
 
 
@@ -286,7 +353,7 @@ def capture_matrix(binary, directory):
     manifest = []
     for page, appearance, language, width, height, panels, scale, fixture in itertools.chain(
         cases(), monitor_cases(), session_monitor_cases(), playback_cases(), comparison_cases(),
-        timeline_session_cases(), compact_timeline_cases(),
+        timeline_session_cases(), compact_timeline_cases(), monitor_key_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -313,7 +380,7 @@ def capture_matrix(binary, directory):
             or fixture.startswith("monitor-session-"),
             menu_open=panels == "open",
             comparison=(appearance, fixture, panels == "open") if (width, height, scale) == (960, 540, 1.0)
-            and fixture in (*COMPARISON_FIXTURES, "playback-compare", "playback-session-compare",
+            and fixture in (*COMPARISON_FIXTURES, *MONITOR_KEYS, "playback-compare", "playback-session-compare",
                             "playback-session-cursor")
             else None,
         )

@@ -129,6 +129,8 @@ enabled session recording, its normal consent and storage limits apply.
   a point or step with − and + to compare readings at the same instant.
   **No sample** means that the trace has no reading at that instant.
   **Ranges** shows limits and gaps beside the chart on compact screens.
+  Hiding the live readings pane keeps the key below the time axis.
+  Without the cursor, each value shows its status and age in seconds.
   Closing the cursor leaves monitoring or playback paused. The filter
   affects the display and exports limited to the current chart.
   See the [comparison guide](../../docs/progress/2026-12-28-slint-comparison.en.md)

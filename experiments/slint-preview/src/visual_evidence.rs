@@ -764,6 +764,7 @@ pub(super) fn run(
                 | "monitor-selection"
                 | "monitor-panels"
                 | "monitor-compare"
+                | "monitor-session-compare"
                 | "monitor-cursor"
                 | "monitor-session-cursor"
                 | "monitor-histogram"

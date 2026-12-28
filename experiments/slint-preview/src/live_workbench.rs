@@ -602,8 +602,9 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     let session = fixture.starts_with("monitor-session-");
     let selection = matches!(fixture, "monitor-selection" | "monitor-session-selection");
     let pending = fixture == "monitor-session-pending";
-    let compare = matches!(fixture, "monitor-cursor" | "monitor-session-cursor");
-    let export = compare || matches!(fixture, "monitor-export" | "monitor-session-export");
+    let inspecting = matches!(fixture, "monitor-cursor" | "monitor-session-cursor");
+    let compare = inspecting || matches!(fixture, "monitor-compare" | "monitor-session-compare");
+    let export = inspecting || matches!(fixture, "monitor-export" | "monitor-session-export");
     ui.set_demo_active(!session);
     ui.set_monitor_open(true);
     if session {
@@ -656,14 +657,14 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     }
     board.install(Run::Demo(demo));
     board.view.mode = match fixture {
-        "monitor-compare" | "monitor-cursor" | "monitor-session-cursor" => 1,
+        _ if compare => 1,
         "monitor-histogram" => 2,
         _ => 0,
     };
     board.view.cursor = if board.view.mode == 1 { 0 } else { 3 };
     board.present(ui, Default::default(), now);
     let panel = ui.global::<WatchPanel>();
-    if compare {
+    if inspecting {
         board
             .view
             .navigate(WatchAction::Cursor, 1, board.sources.len());
@@ -685,6 +686,18 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         {
             return Err(std::io::Error::other("Incorrect cursor in comparison"));
         }
+    }
+    if compare
+        && !inspecting
+        && (panel.get_state() != WatchState::Running
+            || !panel.get_cursor_time().is_empty()
+            || panel.get_traces().iter().any(|r| {
+                r.status != crate::ReadingState::Observed || r.value.is_empty() || r.age != "1"
+            }))
+    {
+        return Err(std::io::Error::other(
+            "Missing latest live comparison readings",
+        ));
     }
     // The demo has no worker. Represent the last outstanding request
     // separately so that the paused layout also exercises cancellation.

@@ -109,6 +109,69 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         self.assertTrue(set(cases).isdisjoint(CAPTURE.comparison_cases()))
         self.assertTrue(set(cases).isdisjoint(CAPTURE.timeline_session_cases()))
 
+    def test_live_comparison_keeps_both_sidebar_choices_when_the_key_is_needed(self):
+        actual = list(CAPTURE.monitor_key_cases())
+        self.assertEqual(len(actual), 16 + 4 * len(CAPTURE.SIZES))
+        self.assertEqual(set(actual), {
+            (1, theme, language, 960, 540, "closed", 1.0, fixture)
+            for theme in (1, 2)
+            for language in ("en", "pt_PT")
+            for fixture in ("monitor-compare", "monitor-cursor", "monitor-session-compare", "monitor-session-cursor")
+        } | {
+            (1, theme, language, width, height, "open", 1.0, "monitor-session-compare")
+            for theme in (1, 2)
+            for language in ("en", "pt_PT")
+            for width, height in CAPTURE.SIZES
+        })
+        for group in (CAPTURE.monitor_cases, CAPTURE.session_monitor_cases, CAPTURE.comparison_cases):
+            self.assertTrue(set(actual).isdisjoint(group()))
+
+    def test_full_width_monitor_checks_the_key_outside_the_plot_and_the_missing_reading(self):
+        width, height = 960, 540
+        pixels = bytearray(bytes.fromhex("1b2227") * width * height)
+
+        def fill(x, y, length, rows, color):
+            for line in range(y, y + rows):
+                start = (width * line + x) * 3
+                pixels[start:start + length * 3] = bytes.fromhex(color) * length
+
+        def check(fixture):
+            CAPTURE.validate_comparison_viewport(pixels, width, height, 2, fixture, False)
+
+        with self.assertRaisesRegex(ValueError, "full width plot"):
+            check("monitor-cursor")
+        fill(15, 260, 915, 105, "161d21")
+        # A marker inside the chart must never count as a legend entry.
+        fill(322, 310, 6, 14, "b7adff")
+        fill(525, 311, 54, 11, "79cad2")
+        for edge in (31, 881):
+            with self.assertRaisesRegex(ValueError, "comparison scale"):
+                check("monitor-cursor")
+            fill(edge, 377, 19, 9, "e5edf0")
+        with self.assertRaisesRegex(ValueError, "last live comparison key"):
+            check("monitor-cursor")
+        fill(324, 463, 6, 14, "b7adff")
+        fill(532, 477, 25, 6, "79cad2")
+        with self.assertRaisesRegex(ValueError, "last live comparison value"):
+            check("monitor-cursor")
+        fill(532, 483, 25, 3, "79cad2")
+        fill(356, 498, 138, 6, "e5edf0")
+        with self.assertRaisesRegex(ValueError, "comparison limits"):
+            check("monitor-compare")
+        fill(356, 504, 138, 4, "e5edf0")
+        check("monitor-compare")
+        with self.assertRaisesRegex(ValueError, "no-sample label"):
+            check("monitor-cursor")
+        fill(821, 421, 57, 8, "f2bf75")
+        check("monitor-cursor")
+        with self.assertRaisesRegex(ValueError, "last live comparison key"):
+            check("monitor-session-cursor")
+        fill(649, 461, 6, 15, "f1a2e8")
+        fill(838, 475, 27, 9, "79cad2")
+        fill(680, 498, 124, 9, "e5edf0")
+        check("monitor-session-cursor")
+        check("monitor-session-compare")
+
     def test_recording_legend_moves_left_when_the_menu_is_closed(self):
         width, height = 960, 540
         pixels = bytearray(bytes.fromhex("1b2227") * width * height)

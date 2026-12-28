@@ -148,9 +148,11 @@ export global WatchPanel {
         if timed && trace.file-time != "" { return WorkbenchTheme.foreground; }
         return trace.status == ReadingState.observed ? WorkbenchTheme.observed : WorkbenchTheme.warning;
     }
-    public pure function latest(trace: WatchTrace) -> string {
-        return trace.value == "" ? WatchPanel.file-label(trace)
-            : WatchPanel.number(trace.value) + " " + trace.unit;
+    public pure function latest(trace: WatchTrace, timed: bool) -> string {
+        if trace.value == "" {
+            return timed ? WatchPanel.file-label(trace) : WatchPanel.status-label(trace.status);
+        }
+        return WatchPanel.number(trace.value) + " " + trace.unit;
     }
     public pure function inspected(trace: WatchTrace) -> string {
         if trace.status == ReadingState.invalid { return WatchPanel.status-label(trace.status); }
@@ -234,7 +236,8 @@ export component MonitorSummary inherits ScrollView {
         ? [root.traces[root.isolated - 1]] : root.traces;
     in property <bool> timed;
     private property <bool> inspecting: root.cursor-time != "";
-    private property <bool> keyed: root.inspecting || (root.timed && root.mode == 1);
+    private property <bool> keyed: root.mode == 1;
+    private property <bool> latest-live: root.keyed && !root.timed && !root.inspecting;
     // Keep details in the visible pane. Expanding a legend below a full
     // chart would change a part of the window the user cannot see.
     private property <bool> fits-both: root.height >= 514px || root.visible-traces.length <= 4;
@@ -272,7 +275,7 @@ export component MonitorSummary inherits ScrollView {
         for trace[i] in root.visible-traces : VerticalLayout {
             spacing: root.keyed && !root.fits-both ? 0px : 2px;
             if !root.keyed : MetricLabel {
-                text: (root.mode == 1 ? (root.isolated > 0 ? root.isolated : i + 1) + " · " : "") + trace.title;
+                text: trace.title;
                 font-weight: 600;
             }
             if root.keyed : HorizontalLayout {
@@ -286,15 +289,20 @@ export component MonitorSummary inherits ScrollView {
                     font-weight: 600;
                     horizontal-stretch: 1;
                 }
-                if !root.inspecting && !root.ranges-only && trace.file-time != "" : MetricLabel {
-                    text: @tr("At {} s", WatchPanel.number(trace.file-time));
+                if !root.inspecting && !root.ranges-only && (root.latest-live || trace.file-time != "") : MetricLabel {
+                    text: root.latest-live ? trace.source : @tr("At {} s", WatchPanel.number(trace.file-time));
                 }
             }
             if root.keyed && !root.ranges-only : HorizontalLayout {
                 spacing: 6px;
-                MetricLabel { text: trace.source + " · " + trace.code; horizontal-stretch: 1; }
                 MetricLabel {
-                    text: root.inspecting ? WatchPanel.inspected(trace) : WatchPanel.latest(trace);
+                    text: root.latest-live ? trace.code + (trace.value == "" ? "" : " · " + WatchPanel.reading-caption(trace, false))
+                        : trace.source + " · " + trace.code;
+                    color: root.latest-live && trace.value != "" ? WatchPanel.reading-ink(trace, false) : WorkbenchTheme.foreground;
+                    horizontal-stretch: 1;
+                }
+                MetricLabel {
+                    text: root.inspecting ? WatchPanel.inspected(trace) : WatchPanel.latest(trace, root.timed);
                     color: (root.inspecting ? trace.cursor : trace.value) == "" ? WorkbenchTheme.warning : WorkbenchTheme.accent;
                     font-size: 15px;
                     font-weight: 700;
@@ -491,19 +499,45 @@ component ComparisonRow inherits HorizontalLayout {
     in property <bool> narrow;
     in property <bool> inspecting;
     in property <bool> selected;
-    in property <bool> show-value;
+    in property <bool> timed;
+    in property <bool> grid;
     in property <bool> print-mode;
+    private property <bool> latest-live: !root.print-mode && !root.timed && !root.inspecting;
+    private property <bool> show-value: !root.print-mode || root.inspecting;
     private property <string> title: root.trace.title + (root.print-mode ? " · " + root.trace.code : "") + " · " + root.trace.source
         + (root.selected ? " · " + @tr("Selected") : "");
+    private property <string> age: root.latest-live && root.trace.value != ""
+        ? " · " + WatchPanel.reading-caption(root.trace, false) : "";
     private property <string> reading: root.inspecting ? WatchPanel.inspected(root.trace)
-        : WatchPanel.latest(root.trace) + (root.trace.file-time != "" ? " · " + @tr("At {} s", WatchPanel.number(root.trace.file-time)) : "");
-    private property <brush> reading-ink: !root.inspecting ? WorkbenchTheme.foreground
+        : WatchPanel.latest(root.trace, root.timed) + (root.grid ? "" : root.age)
+            + (root.trace.file-time != "" ? " · " + @tr("At {} s", WatchPanel.number(root.trace.file-time)) : "");
+    private property <brush> reading-ink: root.latest-live
+        ? (root.trace.status == ReadingState.observed ? WorkbenchTheme.accent : WorkbenchTheme.warning)
+        : !root.inspecting ? WorkbenchTheme.foreground
         : root.trace.cursor == "" ? WorkbenchTheme.warning : WorkbenchTheme.accent;
     private property <string> range: WatchPanel.range-label(root.trace);
-    spacing: 10px;
-    alignment: start;
+    spacing: root.grid ? 6px : 10px;
+    alignment: root.grid ? stretch : start;
     TraceKey { number: root.number; ink: root.ink; }
-    if root.narrow : VerticalLayout {
+    if root.grid : VerticalLayout {
+        horizontal-stretch: 1;
+        MetricLabel { text: root.trace.title; font-weight: 600; }
+        HorizontalLayout {
+            spacing: 5px;
+            MetricLabel {
+                text: root.trace.source + (root.inspecting ? " · " + root.trace.code : root.age);
+                horizontal-stretch: 1;
+            }
+            MetricLabel {
+                text: root.reading;
+                color: root.reading-ink;
+                font-weight: 700;
+                horizontal-alignment: right;
+            }
+        }
+        MetricLabel { text: root.range; }
+    }
+    if root.narrow && !root.grid : VerticalLayout {
         spacing: 2px;
         horizontal-stretch: 1;
         HorizontalLayout {
@@ -517,20 +551,21 @@ component ComparisonRow inherits HorizontalLayout {
         }
         MetricLabel { text: root.range; }
     }
-    if !root.narrow : MetricLabel {
+    if !root.narrow && !root.grid : MetricLabel {
         text: root.title;
         preferred-width: 366px;
         min-width: 110px;
         font-weight: 600;
     }
-    if !root.narrow && root.show-value : MetricLabel {
+    if !root.narrow && !root.grid && root.show-value : MetricLabel {
         text: root.reading;
         color: root.reading-ink;
-        preferred-width: root.trace.file-time != "" && !root.inspecting ? 184px : 132px;
+        preferred-width: root.latest-live ? 248px
+            : root.trace.file-time != "" && !root.inspecting ? 184px : 132px;
         min-width: 68px;
         font-weight: 700;
     }
-    if !root.narrow : MetricLabel { text: root.range; }
+    if !root.narrow && !root.grid : MetricLabel { text: root.range; }
 }
 
 component Overlay inherits VerticalLayout {
@@ -542,8 +577,15 @@ component Overlay inherits VerticalLayout {
     in property <bool> narrow;
     in property <bool> has-summary;
     in property <length> viewport-height;
-    private property <bool> side-legend: root.has-summary && (root.inspecting || root.timed);
-    private property <[WatchTrace]> legend-rows: root.side-legend ? []
+    // When the user hides the readings pane the plot still needs a key.
+    // Keep the full chart width and use two rows for up to six sources.
+    in property <bool> grid;
+    private property <int> key-columns: root.grid ? 3 : 1;
+    private property <length> page-controls: root.narrow && root.data.pages > 1 ? 42px : 0px;
+    // Each grid row needs a title, source with reading, and range.
+    // Free up the second row on short pages and when isolating a trace.
+    private property <length> grid-height: Math.ceil(root.legend-rows.length / root.key-columns) * 60px;
+    private property <[WatchTrace]> legend-rows: root.has-summary ? []
         : root.isolated > 0 && root.isolated <= root.data.traces.length
             ? [root.data.traces[root.isolated - 1]] : root.data.traces;
     in property <ChartData> data;
@@ -560,17 +602,17 @@ component Overlay inherits VerticalLayout {
             + @tr("Time from the first visible reading · Each trace has its own scale.");
         font-weight: 600;
     }
-    if !root.print-mode && (!root.inspecting || !root.narrow) : MetricLabel {
+    if !root.print-mode && !root.grid && (!root.inspecting || !root.narrow) : MetricLabel {
         text: root.inspecting
             ? (root.timed ? @tr("Time from start of file · Independent scales · Select a point to see readings at that instant.")
                 : @tr("Time from first visible reading · Independent scales · Select a point to see readings at that instant."))
-            : root.timed && root.side-legend ? @tr("Time in file · Independent scales")
+            : root.timed && root.has-summary ? @tr("Time in file · Independent scales")
             : root.timed ? @tr("Time from start of file · Each trace has its own scale. Select a trace to inspect overlaps.")
             : @tr("Elapsed time · Each trace has its own scale. Select a trace to inspect overlaps.");
     }
     if !root.print-mode : HorizontalLayout {
         spacing: 8px;
-        if !root.narrow : MetricLabel { text: @tr("Displayed series"); }
+        if !root.narrow && !root.grid : MetricLabel { text: @tr("Displayed series"); }
         ComboBox {
             preferred-height: WorkbenchTheme.control-height;
             model: root.data.legend;
@@ -585,12 +627,16 @@ component Overlay inherits VerticalLayout {
             enabled: root.data.max-cursor > 0;
             clicked => { root.control(WatchAction.cursor, root.inspecting ? 0 : 1); }
         }
-        if root.inspecting && !root.narrow : InstantStepper {
+        if root.inspecting && (!root.narrow || root.grid) : InstantStepper {
             data: root.data;
             control(kind, value) => { root.control(kind, value); }
         }
+        if root.grid : MetricLabel {
+            text: @tr("From first reading · Independent scales");
+            vertical-alignment: center;
+        }
     }
-    if root.inspecting && root.narrow && !root.print-mode : HorizontalLayout {
+    if root.inspecting && root.narrow && !root.grid && !root.print-mode : HorizontalLayout {
         spacing: 8px;
         InstantStepper {
             data: root.data;
@@ -607,8 +653,10 @@ component Overlay inherits VerticalLayout {
         // Leave three control rows and ticks, plus the monitor's export bar
         // and a pager when it cannot share the first row.
         height: root.print-mode ? 322px
-            : root.side-legend ? clamp(root.viewport-height - (root.timed ? 152px : 232px)
-                - (root.narrow && root.data.pages > 1 ? 42px : 0px), 102px, 510px)
+            : root.grid ? clamp(root.viewport-height - root.page-controls - root.grid-height
+                - (root.moving ? 124px : 162px), 94px, 412px)
+            : root.has-summary ? clamp(root.viewport-height - root.page-controls
+                - (root.timed ? 152px : root.moving ? 171px : 232px), 102px, 510px)
             : root.short-window && root.inspecting ? 142px
             : 214px + min(128px, root.narrow ? root.extra-plot-height * 0.6 : 2 * root.extra-plot-height);
         private property <length> cursor-left: 8px + (self.width - 16px) * root.data.cursor-x / 100;
@@ -715,15 +763,27 @@ component Overlay inherits VerticalLayout {
             text: WatchPanel.number(tick) + " s";
         }
     }
-    for item[i] in root.legend-rows : ComparisonRow {
-        trace: item;
-        number: root.isolated > 0 ? root.isolated : root.first-line + i;
-        ink: root.ink(root.isolated > 0 ? root.isolated - 1 : i);
-        selected: root.isolated > 0;
-        show-value: root.timed || root.inspecting;
-        narrow: root.narrow;
-        print-mode: root.print-mode;
-        inspecting: root.inspecting;
+    for row in Math.ceil(root.legend-rows.length / root.key-columns) : HorizontalLayout {
+        spacing: 12px;
+        for column in min(root.key-columns, root.legend-rows.length - row * root.key-columns) : ComparisonRow {
+            private property <int> index: row * root.key-columns + column;
+            trace: root.legend-rows[self.index];
+            number: root.isolated > 0 ? root.isolated : root.first-line + self.index;
+            ink: root.ink(root.isolated > 0 ? root.isolated - 1 : self.index);
+            selected: root.isolated > 0;
+            timed: root.timed;
+            narrow: root.narrow;
+            grid: root.grid;
+            print-mode: root.print-mode;
+            inspecting: root.inspecting;
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
+        }
+        // Keep the last row aligned even when only one or two keys remain.
+        for empty in max(0, (row + 1) * root.key-columns - root.legend-rows.length) : Rectangle {
+            horizontal-stretch: 1;
+        }
     }
 }
 
@@ -857,6 +917,7 @@ export component TracePage inherits VerticalLayout {
     in-out property <int> window-index;
     in-out property <int> isolated;
     in property <bool> wide-tools;
+    in property <bool> grid-key;
     in property <bool> has-summary;
     in property <length> viewport-height;
     in property <bool> two-column;
@@ -906,6 +967,7 @@ export component TracePage inherits VerticalLayout {
         timed: root.timed;
         short-window: root.short-window;
         narrow: !root.wide-tools;
+        grid: root.grid-key;
         has-summary: root.has-summary;
         viewport-height: root.viewport-height;
         moving: root.moving;
@@ -1120,7 +1182,7 @@ export component LiveWorkbench inherits VerticalLayout {
     callback back();
     callback toggle-demo();
     callback probe();
-    padding: root.width < 804px ? 9px : 14px;
+    padding: root.width < 804px || (root.height < 500px && WatchPanel.mode == 1) ? 9px : 14px;
     spacing: 6px;
     forward-focus: back-button;
     init => { back-button.focus(); }
@@ -1209,7 +1271,10 @@ export component LiveWorkbench inherits VerticalLayout {
                 window-index <=> WatchPanel.window-index;
                 isolated <=> WatchPanel.isolated;
                 control(kind, value) => { WatchPanel.control(kind, value, 0); }
-                wide-tools: root.width >= 1024px;
+                wide-tools: root.width >= 1024px || (WatchPanel.mode == 1 && root.width >= 884px);
+                // Choose from the available viewport. The chart content's
+                // minimum width itself depends on the legend layout.
+                grid-key: !root.has-summary && root.width >= 706px && (root.width < 1024px || root.height < 740px);
                 two-column: root.width >= (root.session-header ? 888px : 916px);
                 // Grow only the data area. Leave room for both rows of
                 // captions on a wide screen or one full card on a laptop.

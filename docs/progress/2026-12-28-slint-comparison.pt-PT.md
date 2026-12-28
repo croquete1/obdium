@@ -27,6 +27,23 @@ recuo a séries com ritmos diferentes iria comparar instantes diferentes.
    na coluna lateral. Fechar o cursor mantém a pausa. Retome a
    reprodução ou a monitorização explicitamente.
 
+## Comparar com os painéis fechados
+
+No monitor em tempo real, escolha **Comparar** e feche o menu e a
+coluna de leituras. A 960 × 540, o gráfico ocupa a largura disponível
+e a legenda apresenta até seis séries em duas filas. Cada número
+identifica a mesma curva, o parâmetro e a ECU. A última leitura vem
+acompanhada do estado e da idade em segundos. Os limites e as lacunas
+continuam visíveis. Com a coluna aberta, use **Intervalos** quando
+os detalhes não couberem junto das leituras.
+
+Com o cursor aberto, confirme o valor no instante indicado ou
+**Sem amostra**. Sem o cursor, **A aguardar** indica que o monitor
+ainda espera por uma observação. **Sem resposta** assinala a falta
+de uma resposta dessa origem. Um valor de 0 km/h continua a ser
+uma medição. Na simulação, isolar a sexta série mantém o número 6.
+Avançar de página retira a série anterior da legenda.
+
 ## O que o cursor mede
 
 O cursor escolhe um instante de observação entre os pontos válidos

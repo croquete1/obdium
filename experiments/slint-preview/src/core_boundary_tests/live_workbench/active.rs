@@ -73,6 +73,44 @@ impl Fixture {
 }
 
 #[test]
+fn live_comparison_distinguishes_waiting_zero_missing_and_stale_from_a_file_gap() {
+    let f = Fixture::connected();
+    f.start_speed();
+    let panel = f.ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 1, 0);
+    assert_eq!(panel.get_mode(), 1);
+    let trace = |i| panel.get_traces().row_data(i).unwrap();
+    assert_eq!(panel.invoke_latest(trace(0), false), "A aguardar");
+    assert_eq!(panel.invoke_latest(trace(0), true), "Sem amostra");
+    f.complete(DiagnosticResult::Live(Ok(
+        diagnostic_view::synthetic_diagnostic_preview(),
+    )));
+    assert_eq!(panel.invoke_latest(trace(0), false), "0 km/h");
+    assert_eq!(
+        panel.invoke_reading_caption(trace(0), false),
+        "Observado · 0 s"
+    );
+    assert_eq!(panel.invoke_latest(trace(1), false), "Sem resposta");
+
+    // A scheduled probe does not refresh the original observation.
+    f.clock.set(f.clock.get() + Duration::from_secs(5));
+    f.render();
+    assert!(panel.get_pending());
+    assert_eq!(panel.invoke_latest(trace(0), false), "0 km/h");
+    assert_eq!(
+        panel.invoke_reading_caption(trace(0), false),
+        "Desatualizado · 5 s"
+    );
+    assert_eq!(panel.invoke_latest(trace(1), false), "Sem resposta");
+    panel.invoke_control(WatchAction::Pause, 0, 0);
+    assert_eq!(
+        panel.invoke_reading_caption(trace(0), false),
+        "Última leitura · 5 s"
+    );
+    assert_eq!(f.worker.borrow().submitted_requests, 4);
+}
+
+#[test]
 fn active_monitor_prioritizes_readings_and_preserves_pending_session_actions() {
     let f = Fixture::connected();
     let ui = &f.ui;
