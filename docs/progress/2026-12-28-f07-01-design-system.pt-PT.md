@@ -26,7 +26,13 @@ O problema de descoberta é direto: o significado dos destinos dependia de recon
 
 ## Consulta tipográfica
 
-Recomendo avaliar **Inter Variable** para empacotamento offline numa revisão seguinte. O [projeto de origem](https://github.com/rsms/inter) descreve uma altura-x elevada, números tabulares e zero cortado, úteis para leitura de valores e códigos OBD. A licença publicada é [SIL Open Font License 1.1](https://github.com/rsms/inter/blob/master/LICENSE.txt), que permite empacotamento com software, mantendo a fonte e derivados sob OFL. Antes de decidir, medir o tamanho comprimido, confirmar cobertura PT-PT, validar renderização em Windows/Linux e comparar o fallback atual. Preservar uma família monoespaçada para comandos e valores crus.
+Proponho avaliar **Inter Variable 4.1**, no ficheiro upright `InterVariable.ttf`, para empacotamento offline. O [site oficial](https://rsms.me/inter/) descreve mais de 2000 glifos para 147 idiomas, pesos 100–900, eixo óptico 14–32, números tabulares e zero cortado. Estes traços podem ajudar a separar caracteres e alinhar leituras OBD; a cobertura concreta das strings PT-PT ainda precisa de validação.
+
+A [licença OFL-1.1 da versão 4.1](https://github.com/rsms/inter/blob/v4.1/LICENSE.txt) permite incorporar a fonte em software, desde que a fonte e eventuais derivados permaneçam sob OFL e as restrições de nome reservado sejam respeitadas. A proposta usa a fonte original sem alterações e conserva o ficheiro de licença e os avisos de copyright.
+
+Manteria os tamanhos atuais: corpo 13 px/400, controlos e rótulos 13 px/500, títulos 18–20 px/600 e eixos do gráfico 12 px. Como o eixo óptico da versão variável começa em 14, a legibilidade dos rótulos de 12 px requer comparação visual. Preservar a família monoespaçada para comandos e valores crus; não incluir itálico enquanto a interface não o usar.
+
+O impacto previsto é um único TTF variável upright mais o texto da licença, sem serviço de rede nem nova dependência Rust. O tamanho em bytes e a diferença nos pacotes Windows/Linux devem ser medidos a partir do artefacto oficial antes de o adicionar. Esta revisão não inclui o ZIP completo nem o binário de fonte.
 
 Esta revisão não troca a fonte: o CSS atual referencia Montserrat sem incluir um ficheiro local e uma troca altera a identidade visual. A decisão final deve acompanhar capturas comparativas no alvo 1024×768 e revisão do proprietário.
 
@@ -57,3 +63,14 @@ Esta revisão não troca a fonte: o CSS atual referencia Montserrat sem incluir 
 1. Verificar no Windows e Linux os assets SVG, a compilação Slint, navegação por teclado e layout a 1024×768.
 2. Anexar capturas da UI própria ao PR, sem adicionar imagens temporárias ao repositório.
 3. Rever licença, cobertura de glifos, tamanho e renderização antes de aprovar a proposta Inter Variable.
+
+## Atualização de 2026-12-28 — validação Linux e tokens de apresentação
+
+- No HEAD `032444a3973bf6442b2940e9c5379770695742de`, os testes Python Slint passaram no Windows (142 testes) e Linux. As regressões encontradas eram asserções que ainda esperavam espessuras e espaçamentos literais após a adoção dos tokens; os critérios de contraste e altura mantiveram-se.
+- No mesmo SHA, com Rust 1.100.0 num contentor Ubuntu isolado, passaram `cargo fmt --all -- --check`, `cargo metadata --locked`, `test-core-source.sh`, inventário de licenças, fronteira de dependências nativas, Clippy, `cargo test --locked --features test-support` e build release.
+- No mesmo contentor passaram a suite `test_slint_*.py`, `test_slint_package.py`, `scripts/ci/slint_package.py`, smoke AT-SPI, janela X11, Wayland e a matriz visual Linux (197/197). O checkout veio do branch GitHub no SHA exato; o contentor e os renders temporários foram removidos sem adicionar capturas ao repositório.
+- No SHA anterior `47379a161e37bd3c0315ff57a7e2da4c4b586b69`, a matriz nativa Windows já tinha passado 197/197. O commit `032444a` só atualiza asserções dos testes Python, sem mudar os assets ou layouts renderizados.
+- A consulta de Actions não encontrou runs `pull_request`. Os contextos `ci-local/linux` e `ci-local/windows` estão PENDING no HEAD atual, sem URL de logs; isto não é evidência de CI hospedada.
+- MSI/NSIS e UI Automation/leitor de ecrã completos continuam por executar. `makensis` e `wix` não estão instalados; o smoke AT-SPI cobre apenas a árvore acessível Linux.
+- C: tinha 33,97 GB livres antes da sequência de validação Linux e 29,81 GB no fecho. Os contentores próprios foram removidos; a operação não recuperou espaço visível no volume. Não foram removidos os volumes nem a cache Docker partilhados.
+- F07.01/F22.06 continuam IN_PROGRESS e o PR #500 continua draft. Tauri continua em utilização; estes resultados não aprovam F22.09 nem a troca da interface de produção.
