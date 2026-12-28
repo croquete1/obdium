@@ -23,7 +23,7 @@ use crate::bridge::{
 };
 use crate::{connect_obd, stats::start_live_polling, OBD};
 use obdium::adapter_discovery::SerialPortInventory;
-use obdium::vin::VIN;
+use obdium::vin::{prepare_vpic_database, VIN};
 use obdium::{Command, RuntimePaths, PAUSE_OBD_COUNT};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -133,12 +133,53 @@ impl VinLookup {
         Some(request)
     }
 
-    fn decode(self, database: &Path) -> VinLookupResult {
+    fn decode(self, paths: &RuntimePaths, prepared: &Mutex<bool>) -> VinLookupResult {
+        let database = paths.vpic_database();
+        self.decode_with(&database, || {
+            prepare_vpic_once(prepared, || {
+                prepare_vpic_database(&paths.vpic_archive(), &database).map(|_| ())
+            })
+        })
+    }
+
+    fn decode_with(
+        self,
+        database: &Path,
+        prepare: impl FnOnce() -> std::io::Result<()>,
+    ) -> VinLookupResult {
+        let data = if VIN::new_offline(self.vin.clone()).is_err() {
+            unavailable_vin("Enter a valid VIN.")
+        } else {
+            match prepare() {
+                Ok(()) => vehicle_info(self.vin, database),
+                Err(error) => {
+                    eprintln!("[VIN_DATABASE] failed to prepare local catalogue: {error}");
+                    unavailable_vin(
+                        "Local VIN database is unavailable. Check available storage and try again.",
+                    )
+                }
+            }
+        };
         VinLookupResult {
             request_id: self.request_id,
-            data: vehicle_info(self.vin, database),
+            data,
         }
     }
+}
+
+fn prepare_vpic_once(
+    prepared: &Mutex<bool>,
+    prepare: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let mut is_prepared = prepared
+        .lock()
+        .map_err(|_| std::io::Error::other("VPIC preparation state is unavailable"))?;
+    if *is_prepared {
+        return Ok(());
+    }
+    prepare()?;
+    *is_prepared = true;
+    Ok(())
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -151,23 +192,30 @@ struct VinLookupResult {
 pub fn listen_decode_vin(window: &Arc<WebviewWindow>, runtime_paths: RuntimePaths) {
     let target = Arc::clone(window);
     let latest = Mutex::new(0);
+    let prepared = Arc::new(Mutex::new(false));
+    let handler_prepared = Arc::clone(&prepared);
+    let handler_paths = runtime_paths.clone();
     listen_coalesced_context(
         window,
         "decode-vin",
         move |payload| VinLookup::accept(payload, &latest),
         move |request| {
-            let result = request.decode(&runtime_paths.vpic_database());
+            let result = request.decode(&handler_paths, &handler_prepared);
             let _ = target.emit("decode-vin-result", result);
         },
     );
 }
 
+fn unavailable_vin(message: &str) -> VehicleInfoExtended {
+    VehicleInfoExtended {
+        error_msg: message.into(),
+        ..Default::default()
+    }
+}
+
 fn vehicle_info(typed: String, database: &Path) -> VehicleInfoExtended {
     let Ok(vin) = VIN::new_with_database_path(typed, database) else {
-        return VehicleInfoExtended {
-            error_msg: "VIN information unavailable.".into(),
-            ..Default::default()
-        };
+        return unavailable_vin("VIN information unavailable.");
     };
 
     let error_message = if vin.checksum().is_ok() {
@@ -892,6 +940,8 @@ mod readiness_result_tests {
 #[cfg(test)]
 mod vin_lookup_tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Barrier;
 
     fn payload(id: u128, vin: &str) -> String {
         serde_json::json!({"requestId": format!("{id:032x}"), "vin": vin}).to_string()
@@ -930,17 +980,100 @@ mod vin_lookup_tests {
             (3, format!("{}\\", "A".repeat(16)), false),
         ] {
             let request = VinLookup::accept(&payload(id, &input), &latest).unwrap();
-            let result = serde_json::to_value(request.decode(Path::new(""))).unwrap();
+            let result =
+                serde_json::to_value(request.decode_with(Path::new(""), || Ok(()))).unwrap();
             assert_eq!(result["requestId"], format!("{id:032x}"));
             assert!(result["data"].get("requestId").is_none());
             if accepted {
                 assert_eq!(result["data"]["vin"], input);
             } else {
                 assert_eq!(result["data"]["vin"], "");
-                assert_eq!(result["data"]["error_msg"], "VIN information unavailable.");
+                assert_eq!(result["data"]["error_msg"], "Enter a valid VIN.");
                 assert!(!result.to_string().contains(&input));
             }
         }
+    }
+
+    #[test]
+    fn invalid_vin_is_rejected_before_catalogue_preparation() {
+        let latest = Mutex::new(0);
+        let request = VinLookup::accept(&payload(1, &format!("{}I", "A".repeat(16))), &latest)
+            .expect("bounded input is accepted for typed validation");
+        let result = request.decode_with(Path::new("unused"), || {
+            panic!("invalid VIN must not trigger catalogue preparation")
+        });
+        assert_eq!(result.data.error_msg, "Enter a valid VIN.");
+        assert!(result.data.vin.is_empty());
+    }
+
+    #[test]
+    fn preparation_errors_return_actionable_text_without_exposing_details() {
+        let latest = Mutex::new(0);
+        let request = VinLookup::accept(&payload(1, &"A".repeat(17)), &latest)
+            .expect("valid-shaped input should be accepted");
+        let result = request.decode_with(Path::new("unused"), || {
+            Err(std::io::Error::other("private archive path"))
+        });
+        let payload = serde_json::to_value(result).unwrap();
+        assert_eq!(
+            payload["data"]["error_msg"],
+            "Local VIN database is unavailable. Check available storage and try again."
+        );
+        assert_eq!(payload["data"]["vin"], "");
+        assert!(!payload.to_string().contains("private archive path"));
+    }
+
+    #[test]
+    fn preparation_failure_is_retryable_and_does_not_expose_internal_errors() {
+        let prepared = Mutex::new(false);
+        let calls = AtomicUsize::new(0);
+        let failure = prepare_vpic_once(&prepared, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "private filesystem detail",
+            ))
+        });
+        assert_eq!(failure.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        assert!(!*prepared.lock().unwrap());
+
+        assert!(prepare_vpic_once(&prepared, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .is_ok());
+        assert!(prepare_vpic_once(&prepared, || {
+            panic!("a verified catalogue must not be revalidated for every VIN")
+        })
+        .is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn concurrent_lookups_prepare_the_catalogue_once() {
+        let prepared = Arc::new(Mutex::new(false));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let start = Arc::new(Barrier::new(5));
+        let workers = (0..4)
+            .map(|_| {
+                let prepared = Arc::clone(&prepared);
+                let calls = Arc::clone(&calls);
+                let start = Arc::clone(&start);
+                std::thread::spawn(move || {
+                    start.wait();
+                    prepare_vpic_once(&prepared, || {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    })
+                    .expect("catalogue preparation should succeed");
+                })
+            })
+            .collect::<Vec<_>>();
+        start.wait();
+        for worker in workers {
+            worker.join().expect("lookup worker should finish");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }
 

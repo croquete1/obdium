@@ -9,63 +9,25 @@ mod stats;
 use bridge::events::{
     do_send_connection_status, listen_connect_elm, listen_decode_vin, listen_send_ports,
 };
-use obdium::{
-    vin::{prepare_vpic_database, VpicPreparation, APP_DATA_DIR},
-    RuntimePaths, OBD,
-};
+use obdium::{vin::APP_DATA_DIR, RuntimePaths, OBD};
 
 use std::{
     io::Error,
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
-    time::Duration,
+    sync::{Arc, Mutex},
 };
-use tauri::{
-    async_runtime::{spawn, RuntimeHandle},
-    Emitter, Listener, Manager, WebviewWindow,
-};
-use tokio::time::sleep;
+#[cfg(test)]
+use tauri::async_runtime::RuntimeHandle;
+use tauri::{Emitter, Listener, Manager, WebviewWindow};
 
-use crate::bridge::{events::listen_track_custom_pid, FrontendNotification};
+use crate::bridge::events::listen_track_custom_pid;
 
+#[cfg(test)]
 async fn run_on_blocking_executor<T, F>(runtime: RuntimeHandle, work: F) -> tauri::Result<T>
 where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
     runtime.spawn_blocking(work).await
-}
-
-/// Loads the `vpic.sqlite` file by decoding the
-/// `vpic.sqlite.xz` file.
-///
-/// This alternative was created to avoid having to break the bank
-/// paying for Git LFS to store a single, static 1.3GB file.
-///
-/// The VPIC sqlite database is critical for receiving information from a VIN
-/// in the VIN decoder.
-fn try_load_vpic_database(
-    window: &Arc<WebviewWindow>,
-    db_path: PathBuf,
-    xz_path: PathBuf,
-) -> Result<(), Error> {
-    let result = prepare_vpic_database(&xz_path, &db_path);
-    let description = match &result {
-        Ok(VpicPreparation::AlreadyPresent) => return Ok(()),
-        Ok(VpicPreparation::Installed) => "Local VIN database prepared successfully.",
-        Err(_) => "Local VIN database preparation failed. Any invalid files were kept with an .invalid suffix; restart the app to retry.",
-    };
-    let _ = window.emit(
-        "display-notification",
-        FrontendNotification {
-            title: "VIN Decoder Database",
-            description,
-        },
-    );
-    result.map(|_| ())
 }
 
 fn connect_obd(
@@ -116,8 +78,6 @@ fn main() {
             let runtime_paths = RuntimePaths::new(resource_data_dir, app_data_dir.clone())?;
             runtime_paths.ensure_app_data_dir()?;
             APP_DATA_DIR.get_or_init(|| app_data_dir.clone());
-            let db_path = runtime_paths.vpic_database();
-            let xz_path = resource_archive;
 
             // Make every request handler available before acknowledging a page.
             // A reload only changes the page identity, never the number of listeners.
@@ -128,7 +88,6 @@ fn main() {
             listen_connect_elm(&window, runtime_paths, Arc::clone(&connecting));
 
             let target = Arc::clone(&window);
-            let preparation_started = AtomicBool::new(false);
             window.listen("frontend-loaded", move |event| {
                 let attempt = connecting.try_lock();
                 let Some(ready) =
@@ -147,28 +106,6 @@ fn main() {
                 };
                 drop(attempt);
                 let _ = target.emit("frontend-ready", ready);
-                if preparation_started.swap(true, Ordering::AcqRel) {
-                    return;
-                }
-                let window_arc = Arc::clone(&target);
-                let db_path = db_path.clone();
-                let xz_path = xz_path.clone();
-                spawn(async move {
-                    sleep(Duration::from_secs(1)).await;
-
-                    // load vpic database
-                    match run_on_blocking_executor(tauri::async_runtime::handle(), move || {
-                        try_load_vpic_database(&window_arc, db_path, xz_path)
-                    })
-                    .await
-                    {
-                        Ok(Ok(())) => {}
-                        Ok(Err(error)) => eprintln!("[LOAD_VPIC_DATABASE] {error}"),
-                        Err(error) => {
-                            eprintln!("[LOAD_VPIC_DATABASE] blocking worker failed: {error}")
-                        }
-                    }
-                });
             });
 
             Ok(())
