@@ -757,6 +757,7 @@ pub(super) fn run(
                 | "monitor-panels"
                 | "monitor-compare"
                 | "monitor-histogram"
+                | "monitor-export"
                 | "recorded-chart"
                 | "frame"
                 | "capture-consent"

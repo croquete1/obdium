@@ -44,14 +44,14 @@ class SlintVisualEvidenceTests(unittest.TestCase):
 
     def test_offline_monitor_covers_both_languages_themes_and_each_native_layout(self):
         actual = list(CAPTURE.monitor_cases())
-        self.assertEqual(len(actual), 16 * len(CAPTURE.SIZES))
+        self.assertEqual(len(actual), 20 * len(CAPTURE.SIZES))
         self.assertTrue(set(actual).isdisjoint(CAPTURE.cases()))
         self.assertEqual(set(actual), {
             (1, theme, language, width, height, "open" if width <= 1024 else "closed", 1.0, fixture)
             for theme in (1, 2)
             for language in ("en", "pt_PT")
             for width, height in CAPTURE.SIZES
-            for fixture in ("monitor-selection", "monitor-panels", "monitor-compare", "monitor-histogram")
+            for fixture in ("monitor-selection", "monitor-panels", "monitor-compare", "monitor-histogram", "monitor-export")
         })
 
     def test_session_recording_consent_indicator_and_unsaved_warning(self):

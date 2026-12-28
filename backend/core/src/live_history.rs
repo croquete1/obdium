@@ -20,7 +20,7 @@ pub struct LiveHistorySample {
     pub unit: Unit,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LiveHistorySeries {
     pub pid: LivePid,
     pub source: EcuSource,
@@ -28,7 +28,7 @@ pub struct LiveHistorySeries {
     last_request: Instant,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct HistoryPoint {
     sample: LiveHistorySample,
     gap_after: bool,
@@ -77,7 +77,7 @@ impl LiveHistorySeries {
     }
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LiveHistory {
     protocol: Option<ObdProtocol>,
     sources: Vec<EcuSource>,

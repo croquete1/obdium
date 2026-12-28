@@ -1,9 +1,10 @@
-import { Button, CheckBox, ScrollView } from "std-widgets.slint";
+import { Button, CheckBox, ScrollView, Palette } from "std-widgets.slint";
 import { ComboBox } from "choice.slint";
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
 export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate }
+export enum WatchFormat { csv, json, txt, png }
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 
 export struct WatchChoice {
@@ -71,6 +72,9 @@ export global WatchPanel {
     in-out property <string> span;
     out property <bool> active: WatchPanel.state == WatchState.running || WatchPanel.state == WatchState.paused;
     callback control(WatchAction, int, int);
+    in-out property <bool> export-available;
+    in-out property <bool> chart-available;
+    callback save(WatchFormat, bool);
     pure callback number(string) -> string;
     out property <string> notice:
         WatchPanel.state == WatchState.no-data ? @tr("The adapter reported NO DATA. Monitoring stopped.")
@@ -103,6 +107,7 @@ component MetricsPlot inherits Rectangle {
     in property <int> mode;
     in property <int> cursor;
     in property <bool> compact;
+    in property <bool> print-mode;
     private property <string> current-value: root.trace.value == "" ? "—"
         : WatchPanel.number(root.trace.value) + " " + root.trace.unit;
     background: WorkbenchTheme.panel;
@@ -146,7 +151,7 @@ component MetricsPlot inherits Rectangle {
         }
         if root.trace.count > 0 && root.mode == 0 : WorkbenchChart {
             compact: true;
-            height: root.compact ? 90px : 148px;
+            height: root.print-mode ? 126px : root.compact ? 90px : 148px;
             positions: root.trace.count + root.trace.gaps;
             cursor: root.cursor;
             commands: root.trace.commands;
@@ -155,7 +160,7 @@ component MetricsPlot inherits Rectangle {
             tick-bottom: WatchPanel.number(root.trace.ticks[2]);
         }
         if root.trace.count > 0 && root.mode == 2 : Rectangle {
-            height: root.compact ? 90px : 144px;
+            height: root.print-mode ? 126px : root.compact ? 90px : 144px;
             background: WorkbenchTheme.plot;
             border-radius: 4px;
             HorizontalLayout {
@@ -220,6 +225,7 @@ component MetricsPlot inherits Rectangle {
 // Independent scales, shared elapsed time. Each trace also has its own
 // labelled legend and a line key so the chart is not the sole evidence.
 component Overlay inherits VerticalLayout {
+    in property <bool> print-mode;
     spacing: 8px;
     pure function ink(i: int) -> brush {
         if i == 0 { return WorkbenchTheme.accent; }
@@ -231,7 +237,7 @@ component Overlay inherits VerticalLayout {
     MetricLabel {
         text: @tr("Shared time, separate scales. Each line uses its own minimum and maximum.");
     }
-    ComboBox {
+    if !root.print-mode : ComboBox {
         preferred-height: WorkbenchTheme.control-height;
         model: WatchPanel.legend;
         current-index <=> WatchPanel.isolated;
@@ -239,7 +245,7 @@ component Overlay inherits VerticalLayout {
         selected(value) => { WatchPanel.control(WatchAction.isolate, self.current-index, 0); }
     }
     Rectangle {
-        height: 214px;
+        height: root.print-mode ? 322px : 214px;
         background: WorkbenchTheme.plot;
         border-color: WorkbenchTheme.chart-grid;
         border-width: 1px;
@@ -283,7 +289,7 @@ component Overlay inherits VerticalLayout {
         spacing: 8px;
         Rectangle { width: 4px; background: root.ink(i); }
         MetricLabel {
-            text: (i + 1) + " · " + trace.title + " · " + trace.source
+            text: (i + 1) + " · " + trace.title + (root.print-mode ? " · " + trace.code : "") + " · " + trace.source
                 + (WatchPanel.isolated == i + 1 ? " · " + @tr("Selected") : "");
             horizontal-stretch: 1;
             font-weight: 600;
@@ -440,7 +446,124 @@ component TracePage inherits VerticalLayout {
     }
 }
 
+// This separately instantiated component receives only the frozen plot models.
+// The worker has no handle to the application window or the user's desktop.
+export component MonitorSheet inherits Window {
+    in property <string> requested;
+    init => { Palette.color-scheme = ColorScheme.light; }
+    background: WorkbenchTheme.surface;
+    VerticalLayout {
+        alignment: start;
+        spacing: 14px;
+        padding: 24px;
+        Rectangle {
+            background: WorkbenchTheme.header;
+            height: 62px;
+            border-radius: 6px;
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 24px;
+                MetricLabel {
+                    text: "OBDium   /   " + @tr("Live monitor");
+                    font-size: 21px;
+                    font-weight: 700;
+                    color: WorkbenchTheme.header-text;
+                    horizontal-stretch: 1;
+                }
+                MetricLabel {
+                    text: WatchPanel.synthetic ? @tr("SIMULATED · Offline samples only") : @tr("Read-only measurements");
+                    color: WorkbenchTheme.header-text;
+                    font-size: 17px;
+                    font-weight: 700;
+                }
+            }
+        }
+        HorizontalLayout {
+            MetricLabel {
+                text: WatchPanel.mode == 1 ? @tr("Compare") : WatchPanel.mode == 2 ? @tr("Histograms") : @tr("Panels");
+                font-size: 19px;
+                font-weight: 600;
+                horizontal-stretch: 1;
+            }
+            MetricLabel { text: @tr("Selection time · {} UTC", root.requested); }
+        }
+        if WatchPanel.mode == 1 : Overlay { print-mode: true; }
+        if WatchPanel.mode != 1 : Rectangle {
+            height: WatchPanel.traces.length > 2 ? 506px : 246px;
+            for row[i] in WatchPanel.traces : MetricsPlot {
+                trace: row;
+                compact: true;
+                print-mode: true;
+                mode: WatchPanel.mode;
+                cursor: WatchPanel.cursor;
+                width: WatchPanel.traces.length == 1 ? parent.width : (parent.width - 14px) / 2;
+                height: 246px;
+                x: i == 1 || i == 3 ? self.width + 14px : 0px;
+                y: i > 1 ? 260px : 0px;
+            }
+        }
+        MetricLabel {
+            text: (WatchPanel.mode == 0 ? @tr("Read order · Latest valid samples per ECU. Missing replies break the line.")
+                : WatchPanel.mode == 2 ? @tr("Counts in six equal intervals from minimum to maximum. Equal values use one bin.")
+                : @tr("Oldest to newest · Time in seconds"))
+                + "   ·   " + @tr("Up to {} samples per trace", WatchPanel.window-index == 0 ? 15 : WatchPanel.window-index == 1 ? 30 : 60);
+        }
+    }
+}
+
+component ExportBar inherits VerticalLayout {
+    in property <string> feedback;
+    private property <WatchFormat> format: formats.current-index == 1 ? WatchFormat.json
+        : formats.current-index == 2 ? WatchFormat.txt : formats.current-index == 3 ? WatchFormat.png : WatchFormat.csv;
+    private property <bool> chart: root.format == WatchFormat.png;
+    in property <bool> compact;
+    private property <string> scope: WatchPanel.pending ? @tr("Waiting for the current request")
+        : !WatchPanel.export-available ? @tr("No readings available for export")
+        : (root.chart || visible-only.checked) && !WatchPanel.chart-available ? @tr("No readings on this chart")
+        : root.chart ? @tr("PNG · Current page and display units")
+        : visible-only.checked ? @tr("Displayed traces and range · Canonical units")
+        : @tr("All retained series · Canonical units");
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 8px;
+        formats := ComboBox {
+            preferred-height: WorkbenchTheme.control-height;
+            width: 110px;
+            current-index: 0;
+            model: ["CSV", "JSON", "TXT", "PNG"];
+            accessible-label: @tr("Monitor export format");
+            enabled: !WatchPanel.busy;
+        }
+        visible-only := CheckBox {
+            text: @tr("Current chart only");
+            accessible-label: self.text;
+            enabled: !root.chart && !WatchPanel.busy;
+            visible: !root.chart;
+            width: root.chart ? 0px : self.preferred-width;
+        }
+        MetricLabel {
+            horizontal-stretch: 1;
+            text: root.compact ? "" : root.scope;
+        }
+        Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: root.chart ? @tr("Save chart") : @tr("Save readings");
+            accessible-label: self.text;
+            enabled: WatchPanel.export-available && !WatchPanel.busy
+                && (!(root.chart || visible-only.checked) || WatchPanel.chart-available);
+            clicked => { WatchPanel.save(root.format, root.chart || visible-only.checked); }
+        }
+    }
+    if root.compact : MetricLabel { text: root.scope; }
+    if root.feedback != "" : MetricLabel {
+        text: root.feedback;
+        font-weight: 600;
+        accessible-live-region: polite;
+    }
+}
+
 export component LiveWorkbench inherits VerticalLayout {
+    in property <string> export-feedback;
     in property <bool> synthetic;
     in property <bool> demo-available;
     in property <bool> native-active;
@@ -489,7 +612,7 @@ export component LiveWorkbench inherits VerticalLayout {
                 : WatchPanel.has-run ? @tr("New selection")
                 : root.synthetic ? @tr("Start simulated monitoring") : @tr("Start read-only monitoring");
             enabled: WatchPanel.has-run
-                ? (WatchPanel.state != WatchState.paused || !WatchPanel.busy)
+                ? (WatchPanel.state == WatchState.running || !WatchPanel.busy)
                 : WatchPanel.start-available;
             primary: WatchPanel.active || !WatchPanel.has-run;
             accessible-label: self.text;
@@ -516,6 +639,10 @@ export component LiveWorkbench inherits VerticalLayout {
             padding: 0px;
             padding-right: 14px;
             spacing: 8px;
+            if WatchPanel.state == WatchState.paused || WatchPanel.state == WatchState.stopped : ExportBar {
+                feedback: root.export-feedback;
+                compact: root.width < 804px;
+            }
             if !WatchPanel.has-run && !root.native-active && !root.synthetic : MetricLabel {
                 text: @tr("Connect an adapter and probe for supported parameters, or explore the monitor offline.");
             }

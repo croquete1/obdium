@@ -1006,6 +1006,63 @@ msgstr "Última leitura"
 msgid "Latest"
 msgstr "Mais recente"
 
+msgid "Read-only measurements"
+msgstr "Medições em modo de leitura"
+
+msgid "Selection time · {} UTC"
+msgstr "Hora da seleção · {} UTC"
+
+msgid "Oldest to newest · Time in seconds"
+msgstr "Do mais antigo ao mais recente · Tempo em segundos"
+
+msgid "Up to {} samples per trace"
+msgstr "Até {} amostras por série"
+
+msgid "Monitor export format"
+msgstr "Formato de exportação do monitor"
+
+msgid "Current chart only"
+msgstr "Apenas o gráfico atual"
+
+msgid "PNG · Current page and display units"
+msgstr "PNG · Página atual e unidades apresentadas"
+
+msgid "Displayed traces and range · Canonical units"
+msgstr "Séries e intervalo visíveis · Unidades de origem"
+
+msgid "All retained series · Canonical units"
+msgstr "Todas as séries em memória · Unidades de origem"
+
+msgid "Save chart"
+msgstr "Guardar gráfico"
+
+msgid "Save readings"
+msgstr "Guardar leituras"
+
+msgid "Choose a new file within five minutes. Existing files are preserved."
+msgstr "Escolha um novo ficheiro no prazo de cinco minutos. Os ficheiros existentes são preservados."
+
+msgid "Monitor export saved and verified."
+msgstr "Exportação do monitor guardada e verificada."
+
+msgid "The monitor selection expired or changed. No file was saved."
+msgstr "A seleção do monitor expirou ou mudou. Não foi guardado nenhum ficheiro."
+
+msgid "Choose a local file with the selected extension."
+msgstr "Escolha um ficheiro local com a extensão selecionada."
+
+msgid "Cannot create the export. Check the readings and choose a writable folder that supports hard links."
+msgstr "Não foi possível exportar. Verifique as leituras e escolha uma pasta com permissões de escrita que permita ligações físicas."
+
+msgid "Waiting for the current request"
+msgstr "A aguardar o pedido em curso"
+
+msgid "No readings available for export"
+msgstr "Sem leituras para exportar"
+
+msgid "No readings on this chart"
+msgstr "Sem leituras neste gráfico"
+
 msgid "Live monitor"
 msgstr "Monitor em tempo real"
 

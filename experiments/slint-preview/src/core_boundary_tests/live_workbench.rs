@@ -1,4 +1,6 @@
 //! Exercise the real Slint callbacks, session and models with a fake worker.
+mod exports;
+
 use super::*;
 use crate::live_workbench::{Controller, Inputs};
 use slint::Model;

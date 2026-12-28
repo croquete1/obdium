@@ -1,0 +1,95 @@
+//! Render only the selected typed traces. This platform lives on one export
+//! thread, creates no native window and installs no event-loop proxy.
+use super::{ChartOptions, Snapshot};
+use crate::live_workbench::plot;
+use crate::{localize_measurement, MonitorSheet, ReadingState, WatchPanel};
+use slint::platform::{software_renderer::MinimalSoftwareWindow, Platform, WindowAdapter};
+use slint::{ComponentHandle, ModelRc, PhysicalSize, VecModel};
+use std::rc::Rc;
+
+struct ChartSurface;
+
+impl Platform for ChartSurface {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        Ok(MinimalSoftwareWindow::new(Default::default()))
+    }
+}
+
+const WIDTH: u32 = 1560;
+
+pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>> {
+    let count = input.lanes.len();
+    if !input.visible_only
+        || count == 0
+        || count > input.view.per_page()
+        || count != options.labels.len()
+    {
+        return None;
+    }
+    slint::platform::set_platform(Box::new(ChartSurface)).ok()?;
+    let sheet = MonitorSheet::new().ok()?;
+    slint::select_bundled_translation(options.language.locale()).ok()?;
+    let (mut rows, span) = plot::project(
+        &input.lanes,
+        &input.history,
+        options.units,
+        &input.view,
+        input.now,
+        false,
+    );
+    if rows.iter().any(|r| r.status == ReadingState::Invalid) || !rows.iter().any(|r| r.count > 0) {
+        return None;
+    }
+    for (row, (title, source)) in rows.iter_mut().zip(options.labels) {
+        row.title = title.into();
+        row.source = source.into();
+    }
+    let panel = sheet.global::<WatchPanel>();
+    let index = options.language.index();
+    panel.on_number(move |text| localize_measurement(text, index));
+    panel.set_synthetic(input.simulated);
+    panel.set_traces(ModelRc::new(VecModel::from(rows)));
+    panel.set_mode(input.view.mode);
+    panel.set_span(span.into());
+    panel.set_window_index(input.view.window as i32);
+    panel.set_cursor(input.view.cursor as i32);
+    sheet.set_requested(
+        input
+            .selected_utc
+            .trim_end_matches('Z')
+            .replace('T', " ")
+            .into(),
+    );
+    let height = if input.view.mode == 1 {
+        570 + count as u32 * 28
+    } else if count > 2 {
+        714
+    } else {
+        454
+    };
+    sheet.window().set_size(PhysicalSize::new(WIDTH, height));
+    sheet.show().ok()?;
+    let pixels = sheet.window().take_snapshot();
+    sheet.hide().ok()?;
+    let pixels = pixels.ok()?;
+    if pixels.width() != WIDTH || pixels.height() != height {
+        return None;
+    }
+    let mut output = Vec::new();
+    let mut encoder = png::Encoder::new(&mut output, WIDTH, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .add_text_chunk("Software".into(), "OBDium Slint".into())
+        .ok()?;
+    encoder
+        .add_text_chunk("Origin".into(), input.origin().into())
+        .ok()?;
+    encoder
+        .add_text_chunk("SelectedUTC".into(), input.selected_utc.clone())
+        .ok()?;
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(pixels.as_bytes()).ok()?;
+    writer.finish().ok()?;
+    Some(output)
+}

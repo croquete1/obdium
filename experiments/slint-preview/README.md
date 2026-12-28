@@ -135,6 +135,21 @@ This is a temporary monitor, limited to 128 ECU/parameter series and 60
 observations per series. It is separate from the custom PID monitor.
 A scan, export or active custom monitor blocks starting another monitor.
 
+### Save readings or a chart
+
+Pause or stop the monitor. Let the current request finish. Choose **CSV**,
+**JSON** or **TXT** for the retained readings in canonical units. To narrow
+the file to the displayed ECU, page, time window and isolated trace, check
+**Current chart only**. **PNG** always saves that scope in display units.
+Use **Save readings** or **Save chart** and choose a new local file within
+five minutes. Saving does not overwrite existing files or start recording.
+
+The selection time is UTC. Sample ages count backwards from selection in
+nanoseconds. Missing replies and breaks stay distinct from numeric zero.
+Review timestamps and driving patterns before sharing. See the
+[export guide](../../docs/progress/2026-12-28-slint-monitor-export.en.md)
+or the [guia em PT-PT](../../docs/progress/2026-12-28-slint-monitor-export.pt-PT.md).
+
 ## Individual Mode 01 readings on all nine protocol selections
 
 After one explicit PID 00 probe, the live selector and the read-only console

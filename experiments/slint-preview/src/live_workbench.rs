@@ -1,6 +1,7 @@
 //! Native Slint controller for a bounded, user-started, standard PID monitor.
 //! Only the diagnostic session can authorize a live transaction.
 mod demo;
+mod export;
 mod plot;
 mod presentation;
 
@@ -56,7 +57,7 @@ fn available(session: &DiagnosticSession) -> Vec<Choice> {
         .collect()
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Lane {
     pid: LivePid,
     source: EcuSource,
@@ -65,6 +66,7 @@ struct Lane {
     latency: Option<Duration>,
 }
 
+#[derive(Clone, Copy)]
 struct View {
     filter: usize,
     page: usize,
@@ -100,6 +102,21 @@ impl View {
         } else {
             4
         }
+    }
+
+    fn page_of<'a>(
+        &mut self,
+        lanes: &'a mut Vec<Lane>,
+        sources: &[EcuSource],
+    ) -> (&'a [Lane], usize) {
+        if let Some(id) = self.filter.checked_sub(1).and_then(|i| sources.get(i)) {
+            lanes.retain(|l| l.source == *id);
+        }
+        let count = self.per_page();
+        let pages = lanes.len().div_ceil(count).max(1);
+        self.page = self.page.min(pages - 1);
+        let start = self.page * count;
+        (&lanes[start..(start + count).min(lanes.len())], pages)
     }
 
     fn navigate(&mut self, action: WatchAction, value: i32, sources: usize) {
@@ -207,6 +224,7 @@ impl Run {
 struct Access {
     demo: Option<u64>,
     native: bool,
+    connected_idle: bool,
     busy: bool,
 }
 
@@ -339,7 +357,7 @@ impl Board {
         match action {
             Toggle | Period | All => self.edit(action, key, value),
             Start => self.start(session, now),
-            Reset if self.run.as_ref().is_some_and(|run| !run.active()) => {
+            Reset if !self.access.busy && self.run.as_ref().is_some_and(|run| !run.active()) => {
                 self.run = None;
                 self.notice = WatchState::Idle;
                 self.sources.clear();
@@ -406,6 +424,7 @@ impl Inputs {
         Access {
             demo: demo.filter(|_| session.can_connect()),
             native: demo.is_none() && !self.smoke && !session.is_closing(),
+            connected_idle: session.can_probe() && session.failure().is_none(),
             busy: self.export.borrow().busy()
                 || self.scan.borrow().state() == ScanState::Running
                 || custom.is_running()
@@ -436,6 +455,9 @@ impl Controller {
         let callback = Rc::clone(&controller);
         let weak = ui.as_weak();
         presentation::configure_numbers(ui);
+        let clock = Rc::new(clock);
+        let save_clock = Rc::clone(&clock);
+        export::attach(ui, &controller, move || save_clock(), export::picker);
         ui.global::<WatchPanel>()
             .on_control(move |action, key, value| {
                 let Some(ui) = weak.upgrade() else {
@@ -454,10 +476,30 @@ impl Controller {
                 board.sync_selection(&session, access);
                 if same_mode {
                     board.control(&session, action, key, value, now);
+                    if !access.busy
+                        && matches!(
+                            action,
+                            WatchAction::Start | WatchAction::Resume | WatchAction::Reset
+                        )
+                    {
+                        ui.set_monitor_export_status(crate::ReportStatus::Idle);
+                    }
                 }
                 board.present(&ui, callback.inputs.units.get(), now);
             });
         controller
+    }
+
+    #[cfg(all(test, feature = "test-support"))]
+    pub(super) fn use_test_picker<P>(
+        self: &Rc<Self>,
+        ui: &PreviewWindow,
+        clock: impl Fn() -> Instant + 'static,
+        make_picker: impl Fn(&PreviewWindow, crate::WatchFormat, bool) -> P + 'static,
+    ) where
+        P: FnOnce() -> Option<std::path::PathBuf> + Send + 'static,
+    {
+        export::attach(ui, self, clock, make_picker);
     }
 
     pub(super) fn active(&self) -> bool {
@@ -525,6 +567,9 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         }
         now += Duration::from_secs(2);
     }
+    if fixture == "monitor-export" {
+        demo.state = MonitorState::Paused;
+    }
     board.install(Run::Demo(demo));
     board.view.mode = match fixture {
         "monitor-compare" => 1,
@@ -538,6 +583,7 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     if !ui.get_monitor_visible()
         || !ui.get_demo_active()
         || panel.get_completed() != "116"
+        || (fixture == "monitor-export") != panel.get_export_available()
         || rows.row_count() != if board.view.mode == 1 { 5 } else { 4 }
         || rows
             .row_data(2)

@@ -233,6 +233,15 @@ function Assert-OfflineMonitor {
     (Get-ChoiceValue 'Maximum samples per trace').SetValue('15 samples')
     Assert-Selection 'Maximum samples per trace' '15 samples'
     Invoke-MonitorButton 'Pause monitoring'
+    Assert-Selection 'Monitor export format' 'CSV'
+    $null = Get-TestControl 'Current chart only' ([Windows.Automation.ControlType]::CheckBox)
+    foreach ($format in @('JSON', 'TXT', 'PNG', 'CSV')) {
+        (Get-ChoiceValue 'Monitor export format').SetValue($format)
+        Assert-Selection 'Monitor export format' $format
+        $label = if ($format -eq 'PNG') { 'Save chart' } else { 'Save readings' }
+        $button = Get-TestControl $label ([Windows.Automation.ControlType]::Button)
+        if (!$button.Current.IsEnabled) { throw "Unavailable monitor export action for $format" }
+    }
     Invoke-MonitorButton 'Resume monitoring'
     Invoke-MonitorButton 'Single read'
     Invoke-MonitorButton 'Live monitor'
@@ -293,4 +302,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC and the offline monitor.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls.'

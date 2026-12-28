@@ -127,8 +127,37 @@ struct Pending {
     discard: bool,
 }
 
+/// Short-lived access to a frozen monitor selection. A file picker can outlive
+/// its session. Workers receive only weak references and cannot extend access.
+pub struct MonitorSelection {
+    owner: Weak<()>,
+    run: Option<Weak<()>>,
+    requested: Instant,
+}
+
+impl MonitorSelection {
+    pub(crate) fn issue(owner: &mut Option<Arc<()>>) -> Self {
+        let handle = owner.insert(Arc::new(()));
+        Self {
+            owner: Arc::downgrade(handle),
+            run: None,
+            requested: Instant::now(),
+        }
+    }
+
+    pub fn current(&self) -> bool {
+        self.current_at(Instant::now())
+    }
+
+    pub(crate) fn current_at(&self, now: Instant) -> bool {
+        super::report::selection_current(&self.owner, self.requested, now)
+            && self.run.as_ref().is_none_or(|run| run.strong_count() == 1)
+    }
+}
+
 #[derive(Debug)]
 pub struct LiveMonitor {
+    selection: Option<Arc<()>>,
     owner: Weak<()>,
     generation: u64,
     sequence: Option<u64>,
@@ -184,6 +213,7 @@ impl LiveMonitor {
             });
         }
         Ok(Self {
+            selection: None,
             owner: Arc::downgrade(&session.identity),
             generation: session.generation,
             sequence: session.last_sequence,
@@ -197,6 +227,35 @@ impl LiveMonitor {
             history: LiveHistory::default(),
             completed: 0,
         })
+    }
+
+    /// Check the worker directly, including the interval before the next UI tick.
+    pub fn can_export(&self, session: &DiagnosticSession) -> bool {
+        matches!(self.state, MonitorState::Paused | MonitorState::Stopped)
+            && self.completed != 0
+            && self.pending.is_none()
+            && self.owner.ptr_eq(&Arc::downgrade(&session.identity))
+            && self.generation == session.generation
+            && session.last_sequence == self.sequence
+            && session.can_probe()
+            && session.failure().is_none()
+            && self.matches_current_network(session)
+    }
+
+    fn matches_current_network(&self, session: &DiagnosticSession) -> bool {
+        session
+            .live_history()
+            .same_network(self.protocol, &self.ecus)
+            && session.capabilities().is_none_or(|s| self.same_network(s))
+    }
+
+    pub fn select_history(&mut self, session: &mut DiagnosticSession) -> Option<MonitorSelection> {
+        if !self.can_export(session) {
+            return None;
+        }
+        let mut selection = MonitorSelection::issue(&mut session.monitor_export_owner);
+        selection.run = Some(Arc::downgrade(self.selection.insert(Arc::new(()))));
+        Some(selection)
     }
 
     pub fn state(&self) -> MonitorState {
@@ -233,6 +292,7 @@ impl LiveMonitor {
         if self.state != MonitorState::Paused {
             return;
         }
+        self.selection = None;
         self.history.break_trends();
         self.state = MonitorState::Running;
     }
@@ -241,13 +301,17 @@ impl LiveMonitor {
     /// no remaining completion is collected by this monitor.
     pub fn stop(&mut self) {
         if self.active() {
-            self.pending = None;
+            self.selection = None;
+            // A late probe can invalidate the displayed network. Keep its
+            // identity just for that check. Never collect a stopped read.
+            self.pending = self.pending.filter(|p| matches!(p.step, Step::Probe));
             self.state = MonitorState::Stopped;
         }
     }
 
     fn invalidate(&mut self, reason: MonitorState) -> bool {
         let changed = self.state != reason;
+        self.selection = None;
         self.state = reason;
         self.pending = None;
         self.channels.clear();
@@ -319,19 +383,20 @@ impl LiveMonitor {
         ) {
             return self.invalidate(MonitorState::Disconnected);
         }
-        // A foreground probe belongs to the operator. Retire our old
-        // evidence on a different network without consuming that checkpoint.
-        if self.sequence != session.last_sequence
-            && session.can_probe()
-            && !self.channels.is_empty()
-        {
-            if !session
-                .live_history()
-                .same_network(self.protocol, &self.ecus)
-                || session
-                    .capabilities()
-                    .is_some_and(|s| !self.same_network(s))
+        // A foreground probe belongs to the operator. A probe that we
+        // submitted before Stop is still ours, even after the timer stops.
+        let stopped_probe = self.state == MonitorState::Stopped && self.pending.is_some();
+        let foreground = self.sequence != session.last_sequence;
+        if (stopped_probe || foreground) && session.can_probe() && !self.channels.is_empty() {
+            if stopped_probe {
+                self.pending = None;
+            }
+            if !self.matches_current_network(session)
+                || (stopped_probe && !foreground && !session.has_current_probe())
             {
+                if !foreground {
+                    session.capability_checkpoint_available = false;
+                }
                 return self.invalidate(MonitorState::SourcesChanged);
             }
             if !self.active() {

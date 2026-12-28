@@ -320,16 +320,18 @@ fn configure_measurements(ui: &PreviewWindow) {
         }
         source
     });
-    ui.on_measurement_text(|text, index| {
-        if UiLanguage::from_index(index) == Some(UiLanguage::PortuguesePortugal) {
-            // OEM units can contain punctuation. Only localize the numeric prefix.
-            let number = text.split(' ').next().unwrap_or_default();
-            if number.contains('.') && number.parse::<f64>().is_ok() {
-                return text.replacen('.', ",", 1).into();
-            }
+    ui.on_measurement_text(localize_measurement);
+}
+
+fn localize_measurement(text: SharedString, index: i32) -> SharedString {
+    if UiLanguage::from_index(index) == Some(UiLanguage::PortuguesePortugal) {
+        // OEM units can contain punctuation. Only localize the numeric prefix.
+        let number = text.split(' ').next().unwrap_or_default();
+        if number.contains('.') && number.parse::<f64>().is_ok() {
+            return text.replacen('.', ",", 1).into();
         }
-        text
-    });
+    }
+    text
 }
 
 fn verify_manual_selection(ui: &PreviewWindow) -> io::Result<()> {

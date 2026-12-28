@@ -3,8 +3,8 @@ import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
-import { LiveWorkbench, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState } from "live-workbench.slint";
-export { WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState }
+import { LiveWorkbench, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState } from "live-workbench.slint";
+export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState }
 
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
@@ -2548,7 +2548,8 @@ export component PreviewWindow inherits Window {
         || root.capture-save-status != ReportStatus.idle
         || root.capture-denied;
     private property <bool> exporting: root.report-status == ReportStatus.choosing
-        || root.capture-save-status == ReportStatus.choosing;
+        || root.capture-save-status == ReportStatus.choosing
+        || root.monitor-export-status == ReportStatus.choosing;
     out property <string> capture-picker-title: @tr("Save a request recording");
     out property <string> capture-heading: root.capture-phase == CapturePhase.recording
         ? @tr("Recording · {} · Ctrl+6", root.capture-count)
@@ -2579,6 +2580,17 @@ export component PreviewWindow inherits Window {
     callback export-report(bool);
     in property <bool> dtc-export-available;
     in property <bool> readiness-export-available;
+    in property <ReportStatus> monitor-export-status: ReportStatus.idle;
+    out property <string> monitor-export-message: monitor-export-text(root.monitor-export-status);
+    pure function monitor-export-text(status: ReportStatus) -> string {
+        if status == ReportStatus.choosing { return @tr("Choose a new file within five minutes. Existing files are preserved."); }
+        if status == ReportStatus.saved { return @tr("Monitor export saved and verified."); }
+        if status == ReportStatus.expired { return @tr("The monitor selection expired or changed. No file was saved."); }
+        if status == ReportStatus.invalid { return @tr("Choose a local file with the selected extension."); }
+        if status == ReportStatus.failed { return @tr("Cannot create the export. Check the readings and choose a writable folder that supports hard links."); }
+        return root.report-status-text(status);
+    }
+
     in property <ReportStatus> report-status: ReportStatus.idle;
     out property <string> report-message: report-status-text(root.report-status);
     in property <bool> reporting-readiness;
@@ -3067,6 +3079,7 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     if root.monitor-visible : LiveWorkbench {
+                        export-feedback: root.monitor-export-message;
                         x: 0px;
                         y: 0px;
                         width: parent.width;

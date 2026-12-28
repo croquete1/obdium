@@ -1,7 +1,8 @@
-//! Exclusive JSON and JSON Lines exports. Only the UI thread obtains the parent handle.
+//! Exclusive publication of diagnostic files. Only the UI thread obtains the parent handle.
 use crate::{staged_file::TemporaryFile, PreviewWindow, ReportStatus};
 use obdium::diagnostic_session::{
-    recording::RecordingExport, report::ReportKind, DiagnosticSession,
+    live_monitor::MonitorSelection, recording::RecordingExport, report::ReportKind,
+    DiagnosticSession,
 };
 use slint::ComponentHandle;
 use std::cell::RefCell;
@@ -109,13 +110,20 @@ fn publish_file(
     Ok(())
 }
 
+enum Target {
+    Report,
+    Recording(RecordingExport),
+    Monitor,
+}
+
 struct Pending {
     result: Receiver<ReportStatus>,
-    recording: Option<RecordingExport>,
+    target: Target,
 }
 
 pub(super) enum Outcome {
     Report(ReportStatus),
+    Monitor(ReportStatus),
     Recording(RecordingExport, ReportStatus),
 }
 
@@ -141,7 +149,7 @@ impl Export {
         let Some(report) = session.prepare_report(kind) else {
             return ReportStatus::Expired;
         };
-        self.spawn(None, move || {
+        self.spawn(Target::Report, move || {
             let path = picker(kind).ok_or(ReportStatus::Cancelled)?;
             let bytes = report.json().ok_or(ReportStatus::Expired)?;
             publish(&path, bytes, || report.json().is_some())
@@ -159,16 +167,42 @@ impl Export {
         let Some(recording) = session.prepare_recording_export() else {
             return ReportStatus::Expired;
         };
-        self.spawn(Some(recording.clone()), move || {
+        self.spawn(Target::Recording(recording.clone()), move || {
             let path = picker().ok_or(ReportStatus::Cancelled)?;
             let bytes = recording.json_lines().ok_or(ReportStatus::Expired)?;
             publish_file(&path, bytes, "jsonl", || recording.json_lines().is_some())
         })
     }
 
+    pub(super) fn start_monitor(
+        &mut self,
+        selection: MonitorSelection,
+        extension: &'static str,
+        picker: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+        encode: impl FnOnce() -> Option<Vec<u8>> + Send + 'static,
+    ) -> ReportStatus {
+        if self.busy() {
+            return ReportStatus::Choosing;
+        }
+        self.spawn(Target::Monitor, move || {
+            if !selection.current() {
+                return Err(ReportStatus::Expired);
+            }
+            let path = picker().ok_or(ReportStatus::Cancelled)?;
+            if !selection.current() {
+                return Err(ReportStatus::Expired);
+            }
+            let bytes = encode().ok_or(ReportStatus::Failed)?;
+            if !selection.current() {
+                return Err(ReportStatus::Expired);
+            }
+            publish_file(&path, &bytes, extension, || selection.current())
+        })
+    }
+
     fn spawn(
         &mut self,
-        recording: Option<RecordingExport>,
+        target: Target,
         task: impl FnOnce() -> Result<(), ReportStatus> + Send + 'static,
     ) -> ReportStatus {
         let (sender, result) = sync_channel(1);
@@ -184,7 +218,7 @@ impl Export {
         if spawn.is_err() {
             return ReportStatus::Failed;
         }
-        self.pending = Some(Pending { result, recording });
+        self.pending = Some(Pending { result, target });
         ReportStatus::Choosing
     }
 
@@ -209,9 +243,10 @@ impl Export {
     }
 
     fn complete(&mut self, status: ReportStatus) -> Option<Outcome> {
-        Some(match self.pending.take()?.recording {
-            Some(recording) => Outcome::Recording(recording, status),
-            None => Outcome::Report(status),
+        Some(match self.pending.take()?.target {
+            Target::Recording(recording) => Outcome::Recording(recording, status),
+            Target::Report => Outcome::Report(status),
+            Target::Monitor => Outcome::Monitor(status),
         })
     }
 

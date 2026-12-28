@@ -132,6 +132,7 @@ enum RequestFailure {
 
 #[derive(Debug, Default)]
 pub struct PreviewSession {
+    monitor_export_owner: Option<Arc<()>>,
     generation: u64,
     sequence: u64,
     active: bool,
@@ -154,6 +155,7 @@ impl PreviewSession {
     }
 
     pub fn stop(&mut self) {
+        self.monitor_export_owner = None;
         self.active = false;
         if let Some(pending) = self.pending.as_ref() {
             self.cancel(pending.ticket);
@@ -170,6 +172,17 @@ impl PreviewSession {
     /// identity only scopes local, synthetic data.
     pub fn active_generation(&self) -> Option<u64> {
         self.active.then_some(self.generation)
+    }
+
+    pub fn select_monitor_history(
+        &mut self,
+        generation: u64,
+    ) -> Option<crate::diagnostic_session::live_monitor::MonitorSelection> {
+        (self.active_generation() == Some(generation)).then(|| {
+            crate::diagnostic_session::live_monitor::MonitorSelection::issue(
+                &mut self.monitor_export_owner,
+            )
+        })
     }
 
     pub fn can_request(&self) -> bool {
@@ -479,6 +492,7 @@ mod tests {
     #[test]
     fn counters_never_wrap_or_reuse_tickets() {
         let mut session = PreviewSession {
+            monitor_export_owner: None,
             generation: u64::MAX,
             sequence: 0,
             active: false,

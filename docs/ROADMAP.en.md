@@ -346,6 +346,7 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
 - [ ] F08.03 Per-sensor rates, display downsampling without altering raw data, bounded buffers and long sessions. Measure polling and latency per adapter.
 - [ ] F08.04 Persistent batched append-only/SQLite logs with timestamps, quality, crash recovery, quotas and rotation. Import legacy requests.json without destroying originals.
 - [ ] F08.05 Export sensor CSV, structured JSON, TXT logs and PNG charts with units, ECU, timestamps and metadata. Test escaping, CSV injection protection and large exports.
+  - **IN_PROGRESS** · [#511](https://github.com/croquete1/obdium/issues/511) · [PR #512](https://github.com/croquete1/obdium/pull/512) · [dacba25c](https://github.com/croquete1/obdium/commit/dacba25c5f43d114ce0888b844641ae0dc15e4aa) · The [Slint monitor](progress/2026-12-28-slint-monitor-export.en.md) saves CSV, JSON and TXT histories and renders the current chart as a PNG. History is limited to 60 readings per series. Windows passed 1,120 core and 239 Slint tests, UI Automation and portable installation. Full Linux validation, integration and review remain open. Persistent recording depends on F08.04.
 - [ ] F08.06 Chronological replay, speed, seeking, series comparison and simulation without physical transport. Anonymise before sharing.
 - [ ] F08.07 Configurable alerts with hysteresis, debounce, explainable rules and context. Only calculate trip statistics and consumption estimates from valid inputs. Show uncertainty.
 
