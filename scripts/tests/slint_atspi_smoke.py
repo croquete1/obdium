@@ -932,6 +932,33 @@ def require_single_button(
     return buttons[0]
 
 
+def exercise_timeline(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
+    """Keyboard-only navigation on the private X11 display, with no file picker or adapter."""
+    def activate(name: str) -> None:
+        button = wait_for_button(reader.application, name, deadline, enabled=True, reader=reader)
+        require_keyboard_focusable(button, name)
+        if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
+            tab_until_focused(reader.application, name, deadline, reader=reader)
+        # Re-read the current focus before issuing Space. A stale focus must
+        # never activate a different target, in particular a native picker.
+        button = require_single_button(read_names(reader.application, deadline, reader), name, enabled=True)
+        if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
+            raise AssertionError(f"Keyboard focus left {name!r} before activation")
+        focus_window(window_id)
+        send_space_key()
+
+    activate("Monitor timeline…")
+    activate("Try an example")
+    wait_for_accessible_name(reader.application, "Instant 1 of 29", deadline, reader=reader)
+    named = read_names(reader.application, deadline, reader)
+    require_single_button(named, "Previous instant", enabled=False)
+    require_single_button(named, "Play", enabled=True)
+    require_combo_labels(reader.application, {"Playback speed"}, reader=reader, deadline=deadline)
+    activate("Next instant")
+    wait_for_accessible_name(reader.application, "Instant 2 of 29", deadline, reader=reader)
+    require_single_button(read_names(reader.application, deadline, reader), "Previous instant", enabled=True)
+
+
 def enable_atspi_for_smoke() -> None:
     if os.environ.get(PRIVATE_ATSPI_BUS_ENV) != "1":
         raise RuntimeError(
@@ -1118,6 +1145,10 @@ def run(executable: Path) -> int:
         require_absent_names(
             named, {SYNTHETIC_RPM_NAME, ACTIVE_DEMO_NAME}, "Offline recordings page",
         )
+
+        stage = "navigate the monitor timeline and step once by keyboard"
+        exercise_timeline(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
+        application = reader.application
 
         stage = "verify read-only console access with Ctrl+7"
         page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS

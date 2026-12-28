@@ -3,8 +3,11 @@ import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
-import { LiveWorkbench, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState } from "live-workbench.slint";
-export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState }
+import { LiveWorkbench, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData } from "live-workbench.slint";
+export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData }
+
+import { TimedPlayback, PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback } from "timed-playback.slint";
+export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
 
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
@@ -1087,16 +1090,29 @@ export component PreviewWindow inherits Window {
     out property <string> throttle-position-label: @tr("Throttle position");
     in-out property <bool> monitor-open: false;
     out property <bool> monitor-visible: root.monitor-open && root.workbench-page == 1;
-    // Only the confirmed idle demo may replace the adapter controls.
-    // An error, connection or shutdown immediately restores the native status.
-    out property <bool> offline-monitor: root.monitor-visible && root.demo-active
-        && !root.native-active && !root.capture-visible && !root.disconnect-available && !root.cancel-available
+    in-out property <bool> timeline-open: false;
+    out property <bool> timeline-visible: root.timeline-open && root.workbench-page == 5;
+    changed timeline-visible => {
+        if (!self.timeline-visible) {
+            PlaybackPanel.request(PlaybackAction.pause, 0);
+        }
+    }
+    // Never hide a pending operation, error, session or shutdown for an offline view.
+    private property <bool> disconnected-idle: !root.native-active && !root.capture-visible && !root.disconnect-available && !root.cancel-available
         && root.native-status-key == UiStatus.native-disconnected
         && root.cleanup-phase == CleanupPhase.none;
+    out property <bool> offline-monitor: root.monitor-visible && root.demo-active && root.disconnected-idle;
+    private property <bool> offline-recordings: root.workbench-page == 5 && root.disconnected-idle && !root.demo-active;
+    out property <bool> offline-playback: root.timeline-visible && root.offline-recordings;
+    private property <bool> offline-header: root.offline-monitor || root.offline-recordings;
+    // Keep adapter status, disconnect and capture controls in their own
+    // toolbar. Identify the data shown below even during a live session.
+    private property <bool> playback-header: root.timeline-visible && !root.demo-active;
+    private property <bool> show-access-note: !root.offline-header && !(root.timeline-visible && root.native-active);
     out property <bool> show-monitor-summary: root.offline-monitor && WatchPanel.has-run && WatchPanel.synthetic;
     out property <bool> offline-selection: root.offline-monitor && WatchPanel.synthetic && !WatchPanel.has-run;
-    out property <bool> workbench-connection-open: root.connection-requested && !root.offline-selection;
-    out property <bool> monitor-menu-fits: !root.monitor-visible || !root.workbench-navigation-open
+    out property <bool> workbench-connection-open: root.connection-requested && !root.offline-selection && !root.offline-recordings;
+    out property <bool> monitor-menu-fits: !(root.monitor-visible || root.timeline-visible) || !root.workbench-navigation-open
         || (menu-scroll.content-width <= menu-scroll.visible-width && menu-scroll.content-y >= -1px);
     changed monitor-visible => {
         if (!self.monitor-visible && WatchPanel.state == WatchState.running) {
@@ -2560,7 +2576,8 @@ export component PreviewWindow inherits Window {
         || root.capture-denied;
     private property <bool> exporting: root.report-status == ReportStatus.choosing
         || root.capture-save-status == ReportStatus.choosing
-        || root.monitor-export-status == ReportStatus.choosing;
+        || root.monitor-export-status == ReportStatus.choosing
+        || root.playback-share-status == ReportStatus.choosing || PlaybackPanel.loading;
     out property <string> capture-picker-title: @tr("Save a request recording");
     out property <string> capture-heading: root.capture-phase == CapturePhase.recording
         ? @tr("Recording · {} · Ctrl+6", root.capture-count)
@@ -2591,6 +2608,7 @@ export component PreviewWindow inherits Window {
     callback export-report(bool);
     in property <bool> dtc-export-available;
     in property <bool> readiness-export-available;
+    in property <ReportStatus> playback-share-status: ReportStatus.idle;
     in property <ReportStatus> monitor-export-status: ReportStatus.idle;
     out property <string> monitor-export-message: monitor-export-text(root.monitor-export-status);
     pure function monitor-export-text(status: ReportStatus) -> string {
@@ -2730,7 +2748,7 @@ export component PreviewWindow inherits Window {
         width: parent.width;
         height: parent.height;
         navigate(page) => { root.select-workbench-page(page); }
-        if !root.offline-monitor : Rectangle {
+        if !root.offline-header : Rectangle {
             background: WorkbenchTheme.header;
             vertical-stretch: 0;
             min-height: 48px;
@@ -2738,7 +2756,17 @@ export component PreviewWindow inherits Window {
                 padding: 8px;
                 spacing: 10px;
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
+                Text {
+                    text: root.playback-header ? PlaybackPanel.origin
+                        : root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture
+                            ? root.synthetic-preview-heading : @tr("Diagnostic workspace");
+                    accessible-role: text;
+                    accessible-label: self.text;
+                    color: WorkbenchTheme.header-secondary;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 2;
+                }
                 if root.capture-visible : Button {
                     preferred-height: WorkbenchTheme.toolbar-height;
                     text: root.capture-heading;
@@ -2749,14 +2777,14 @@ export component PreviewWindow inherits Window {
             }
         }
         Rectangle {
-            background: root.offline-monitor ? WorkbenchTheme.header : WorkbenchTheme.panel;
+            background: root.offline-header ? WorkbenchTheme.header : WorkbenchTheme.panel;
             vertical-stretch: 0;
             VerticalLayout {
                 padding: 8px;
                 spacing: 4px;
                 WorkbenchToolbar {
-                    if !root.offline-monitor : Rectangle { width: 4px; background: root.workbench-status-color; }
-                    if !root.offline-monitor : Text {
+                    if !root.offline-header : Rectangle { width: 4px; background: root.workbench-status-color; }
+                    if !root.offline-header : Text {
                         text: root.native-status;
                         accessible-role: text;
                         accessible-id: "native-session-status";
@@ -2768,15 +2796,17 @@ export component PreviewWindow inherits Window {
                     }
                 }
                 WorkbenchToolbar {
-                    if root.offline-monitor : Text {
+                    if root.offline-header : Text {
                         text: "OBDium";
                         font-weight: 600;
                         font-size: 21px;
                         color: WorkbenchTheme.header-text;
                         vertical-alignment: center;
                     }
-                    if root.offline-monitor : Text {
-                        text: root.synthetic-preview-heading;
+                    if root.offline-header : Text {
+                        text: root.offline-playback ? PlaybackPanel.origin
+                            : root.offline-recordings ? @tr("Offline · Read-only")
+                            : root.synthetic-preview-heading;
                         accessible-role: text;
                         accessible-label: self.text;
                         color: WorkbenchTheme.header-secondary;
@@ -2785,7 +2815,7 @@ export component PreviewWindow inherits Window {
                     }
                     navigation-toggle := Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
-                        horizontal-stretch: root.offline-monitor ? 0 : 1;
+                        horizontal-stretch: root.offline-header ? 0 : 1;
                         text: root.workbench-navigation-open ? @tr("Hide navigation") : @tr("Show navigation");
                         accessible-role: button;
                         accessible-label: self.text;
@@ -2810,8 +2840,8 @@ export component PreviewWindow inherits Window {
                             navigation-toggle.focus();
                         }
                     }
-                    if !root.offline-selection : HorizontalLayout {
-                        horizontal-stretch: root.offline-monitor ? 0 : 1;
+                    if !root.offline-selection && !root.offline-recordings : HorizontalLayout {
+                        horizontal-stretch: root.offline-header ? 0 : 1;
                         connection-toggle := Button {
                             preferred-height: WorkbenchTheme.toolbar-height;
                             text: root.show-monitor-summary
@@ -2830,7 +2860,7 @@ export component PreviewWindow inherits Window {
                             }
                         }
                     }
-                    if !root.offline-monitor : Button {
+                    if !root.offline-header : Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
                         text: @tr("Disconnect adapter");
                         enabled: root.disconnect-available;
@@ -2838,7 +2868,7 @@ export component PreviewWindow inherits Window {
                         accessible-label: self.text;
                         clicked => { root.disconnect-adapter(); }
                     }
-                    if !root.offline-monitor : Button {
+                    if !root.offline-header : Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
                         text: @tr("Cancel operation and close session");
                         enabled: root.cancel-available;
@@ -4132,8 +4162,24 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                recordings-scroll := ScrollView {
+                recordings-page := Rectangle {
                     visible: root.workbench-page == 5;
+                    width: parent.width;
+                    height: parent.height;
+                    if root.timeline-visible : TimedPlayback {
+                        width: parent.width;
+                        height: parent.height;
+                        exporting: root.exporting;
+                        saved-message: root.report-status-text(root.playback-share-status);
+                        header-origin: root.playback-header;
+                        back => {
+                            root.timeline-open = false;
+                            timeline-link.focus();
+                        }
+                    }
+                }
+                recordings-scroll := ScrollView {
+                    visible: recordings-page.visible && !root.timeline-open;
                     x: 0px;
                     y: 0px;
                     width: parent.width;
@@ -4143,6 +4189,23 @@ export component PreviewWindow inherits Window {
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Offline recordings"); }
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Text {
+                            text: @tr("Monitor exports · JSON");
+                            font-size: 18px;
+                        }
+                        Text {
+                            text: @tr("Review all recorded parameters together, compare ECUs or try an example.");
+                            wrap: word-wrap;
+                        }
+                        timeline-link := Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: PlaybackPanel.loaded ? @tr("Return to timeline") : @tr("Monitor timeline…");
+                            primary: true;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            enabled: recordings-scroll.visible && !root.recording-replay-pending;
+                            clicked => { root.timeline-open = true; }
+                        }
                         Text {
                             text: @tr("Offline recording summary");
                             font-size: 18px;
@@ -4846,8 +4909,8 @@ export component PreviewWindow inherits Window {
         Rectangle { height: 1px; background: WorkbenchTheme.border; }
         Rectangle {
             background: WorkbenchTheme.panel;
-            visible: !root.offline-monitor;
-            height: root.offline-monitor ? 0px : self.preferred-height;
+            visible: root.show-access-note;
+            height: root.show-access-note ? self.preferred-height : 0px;
             vertical-stretch: 0;
             VerticalLayout {
                 padding: 6px;

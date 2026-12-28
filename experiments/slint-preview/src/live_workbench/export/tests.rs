@@ -1,4 +1,4 @@
-use super::table::{quoted, Document};
+use super::table::quoted;
 use super::*;
 use obdium::diagnostic_session::live_monitor::Period;
 use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
@@ -33,7 +33,7 @@ fn text_cells_escape_separators_and_refuse_formula_or_control_prefixes() {
     assert_eq!(quoted("°C").unwrap(), "\"°C\"");
 }
 
-fn full_history() -> Snapshot {
+pub(super) fn full_history() -> Snapshot {
     let count = MAX_LIVE_HISTORY_SERIES;
     let start = Instant::now();
     let mut history = LiveHistory::default();

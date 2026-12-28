@@ -46,13 +46,21 @@ def monitor_cases():
         yield 1, appearance, language, *size, panels, 1.0, f"monitor-{view}"
 
 
+def playback_cases():
+    for appearance, language, size, view in itertools.product(
+        (1, 2), ("en", "pt_PT"), SIZES, ("open", "panels", "compare", "shared", "copy", "connected")
+    ):
+        panels = "open" if size[0] <= 1024 or view == "connected" else "closed"
+        yield 5, appearance, language, *size, panels, 1.0, f"playback-{view}"
+
+
 def png_chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(
         ">I", zlib.crc32(kind + data) & 0xFFFFFFFF
     )
 
 
-def validate_monitor_viewport(pixels, width, height, appearance):
+def validate_monitor_viewport(pixels, width, height, appearance, *, connected=False):
     """Check the rendered paused panels, independent of OS font metrics.
 
     The known fixture has four non-empty panels and the cursor three slots
@@ -64,13 +72,20 @@ def validate_monitor_viewport(pixels, width, height, appearance):
         1: (bytes.fromhex("ffffff"), bytes.fromhex("87551d"), bytes.fromhex("166675")),
         2: (bytes.fromhex("161d21"), bytes.fromhex("f2bf75"), bytes.fromhex("79cad2")),
     }[appearance]
+    grid = bytes.fromhex("82939b" if appearance == 1 else "61747d")
     stride = width * 3
     if len(pixels) != stride * height:
         raise ValueError("invalid monitor image size")
     # Each supported layout shows a complete first plot in the right column.
     # The wide layout also shows both bottom panels. Ignore the menu and
     # combo boxes by requiring a long vertical cursor inside the plot area.
-    columns = ((0.495, 0.98),) if width < 1400 else ((0.01, 0.485), (0.5, 0.98))
+    if width < 1400:
+        columns = ((0.495, 0.98),)
+    elif connected:
+        # Navigation and adapter panels stay open beside both columns.
+        columns = ((0.355, 0.665), (0.68, 0.98))
+    else:
+        columns = ((0.01, 0.485), (0.5, 0.98))
     expected = 1 if width < 1400 else 2
     for start, end in columns:
         left, right = int(width * start) * 3, int(width * end) * 3
@@ -78,7 +93,14 @@ def validate_monitor_viewport(pixels, width, height, appearance):
         last = -3
         for y in range(height):
             row = pixels[y * stride + left:y * stride + right]
-            if row.count(plot) < width // 4 or cursor not in row:
+            if cursor not in row:
+                continue
+            # A horizontal temperature segment replaces several background
+            # rows in a narrow chart. It can coincide with a grid line.
+            painted = row.count(plot)
+            if connected and width >= 1400:
+                painted += row.count(caption) + row.count(grid)
+            if painted < width // 4:
                 continue
             # The three grid strokes each replace up to two background rows.
             if not runs or y > last + 3:
@@ -101,7 +123,7 @@ def validate_monitor_viewport(pixels, width, height, appearance):
                 raise ValueError(f"clipped cursor caption: {width}x{height}, row {bottom}")
 
 
-def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None):
+def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, connected=False):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -117,7 +139,7 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
     if len(pixels) != stride * height:
         raise ValueError("invalid snapshot byte count")
     if monitor_theme is not None:
-        validate_monitor_viewport(pixels, width, height, monitor_theme)
+        validate_monitor_viewport(pixels, width, height, monitor_theme, connected=connected)
     first = pixels[:3]
     if pixels == first * (width * height):
         raise ValueError("uniform snapshot: no visible rendered content")
@@ -153,7 +175,7 @@ def capture_matrix(binary, directory):
     directory.mkdir()
     manifest = []
     for page, appearance, language, width, height, panels, scale, fixture in itertools.chain(
-        cases(), monitor_cases()
+        cases(), monitor_cases(), playback_cases()
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -171,7 +193,10 @@ def capture_matrix(binary, directory):
         )
         digest = convert_ppm(
             ppm, png, physical_width, physical_height,
-            monitor_theme=appearance if fixture == "monitor-export" else None,
+            monitor_theme=appearance if fixture in (
+                "monitor-export", "playback-panels", "playback-connected"
+            ) else None,
+            connected=fixture == "playback-connected",
         )
         ppm.unlink()
         manifest.append({

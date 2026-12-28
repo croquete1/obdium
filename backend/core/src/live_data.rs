@@ -74,6 +74,20 @@ impl LivePid {
         }
     }
 
+    /// Numerical limits for detached, already converted monitor files. An
+    /// in-range number grants no live support, provenance or scale evidence.
+    pub fn recorded_value_range(self) -> Option<std::ops::RangeInclusive<f32>> {
+        if self.requires_verified_ecu_scale() {
+            return Some(0.0..=crate::pid::scaling::recorded_maximum(self.number())?);
+        }
+        let length = if self == Self::EngineSpeed { 2 } else { 1 };
+        let bound = |byte| {
+            self.decode_data(&[byte; 2][..length], None)
+                .map(|s| s.value)
+        };
+        Some(bound(0)?..=bound(u8::MAX)?)
+    }
+
     /// Display identifier only. Session support and scale checks still govern reads.
     pub fn read_code(self) -> Option<&'static str> {
         std::str::from_utf8(self.command()).ok()
@@ -357,6 +371,27 @@ mod tests {
 
     const ECU: EcuSource = EcuSource::Can11(0x7E8);
     const OTHER: EcuSource = EcuSource::Can11(0x7E9);
+
+    #[test]
+    fn detached_value_bounds_include_zero_and_all_supported_endpoint_scales() {
+        for (pid, low, high) in [
+            (LivePid::EngineLoad, 0.0, 100.0),
+            (LivePid::ThrottlePosition, 0.0, 100.0),
+            (LivePid::CoolantTemperature, -40.0, 215.0),
+            (LivePid::IntakeAirTemperature, -40.0, 215.0),
+            (LivePid::EngineSpeed, 0.0, 16_383.75),
+            (LivePid::VehicleSpeed, 0.0, 255.0),
+            (LivePid::ManifoldAbsolutePressure, 0.0, 2_550.0),
+            (LivePid::MassAirFlow, 0.0, 2_550.0),
+        ] {
+            let limits = pid.recorded_value_range().unwrap();
+            assert_eq!(limits, low..=high);
+            assert!(!limits.contains(&f32::NAN));
+            assert!(!limits.contains(&(high + 1.0)));
+        }
+        assert!(LivePid::MassAirFlow.requires_verified_ecu_scale());
+        assert!(LivePid::ManifoldAbsolutePressure.requires_verified_ecu_scale());
+    }
 
     #[test]
     fn displayed_codes_match_the_typed_mode_01_selector() {

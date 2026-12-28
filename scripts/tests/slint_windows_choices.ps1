@@ -281,6 +281,71 @@ function Assert-OfflineMonitor {
     Invoke-MonitorButton 'Single read'
 }
 
+function Assert-DisabledTimelineButton([string]$Label) {
+    $name = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty, $Label)
+    $role = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    $buttons = (Get-TestWindow).FindAll([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.AndCondition]::new($name, $role))
+    if ($buttons.Count -ne 1 -or $buttons[0].Current.IsEnabled -or $buttons[0].Current.IsOffscreen) {
+        throw "Expected one visible disabled timeline button for $Label"
+    }
+    Assert-ControlOwner $child $handle $buttons[0]
+}
+
+function Assert-OfflineTimeline {
+    $buttonRole = [Windows.Automation.ControlType]::Button
+    $textRole = [Windows.Automation.ControlType]::Text
+    Select-Section 'Offline recordings'
+    Invoke-MonitorButton 'Monitor timeline…'
+    $null = Get-TestControl 'Open monitor JSON…' $buttonRole
+    Invoke-MonitorButton 'Try an example'
+    $null = Get-TestControl 'SIMULATED · Offline example' $textRole
+    $null = Get-TestControl 'Instant 1 of 29' $textRole
+    Assert-DisabledTimelineButton 'Previous instant'
+    Invoke-MonitorButton 'Next instant'
+    $null = Get-TestControl 'Instant 2 of 29' $textRole
+    Invoke-MonitorButton 'Previous instant'
+    $null = Get-TestControl 'Instant 1 of 29' $textRole
+    $slider = Get-TestControl 'Playback position' ([Windows.Automation.ControlType]::Slider)
+    $range = $slider.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'Playback slider is read-only' }
+    $range.SetValue(5000)
+    $null = Get-TestControl 'Instant 15 of 29' $textRole
+    Assert-Selection 'Playback speed' '1×'
+    Select-ListItem 'Playback speed' '0.5×'
+    Assert-Selection 'Playback speed' '0.5×'
+    Invoke-MonitorButton 'Play'
+    Invoke-MonitorButton 'Pause'
+    Select-ListItem 'Chart layout' 'Compare'
+    Assert-Selection 'Show a single trace' 'All traces'
+    Select-ListItem 'Filter displayed ECUs' 'CAN 7E9'
+    Assert-Selection 'Filter displayed ECUs' 'CAN 7E9'
+    Invoke-MonitorButton 'End'
+    $null = Get-TestControl 'Instant 29 of 29' $textRole
+    Assert-DisabledTimelineButton 'Next instant'
+    Invoke-MonitorButton 'Replay'
+    $null = Get-TestControl 'Pause' $buttonRole
+    Invoke-MonitorButton 'Prepare copy…'
+    $null = Get-TestControl 'Save copy…' $buttonRole
+    Invoke-MonitorButton 'Cancel'
+    $null = Get-TestControl 'Play' $buttonRole
+    Invoke-MonitorButton 'Recordings'
+    $null = Get-TestControl 'Import request recording…' $buttonRole
+    Invoke-MonitorButton 'Return to timeline'
+    Assert-Selection 'Filter displayed ECUs' 'CAN 7E9'
+    Invoke-MonitorButton 'Close example'
+    $null = Get-TestControl 'Try an example' $buttonRole
+    Invoke-MonitorButton 'Recordings'
+    $null = Get-TestControl 'Monitor timeline…' $buttonRole
+    if (Find-StartupControl (Get-TestWindow) 'List serial ports' $buttonRole) {
+        throw 'Adapter controls remained in the disconnected recording view'
+    }
+    Select-Section 'Live data'
+    $null = Get-TestControl 'List serial ports' $buttonRole
+}
+
 $program = Get-Item -LiteralPath $Executable
 if ($program.PSIsContainer -or $program.Name -cne 'obdium-slint-preview.exe' -or
     ($program.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -313,6 +378,7 @@ try {
     $handle = $child.MainWindowHandle
     Assert-ChoiceEffects
     Assert-OfflineMonitor
+    Assert-OfflineTimeline
     if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
         throw 'Slint did not exit cleanly'
     }
@@ -329,4 +395,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, timed playback and copy confirmation.'

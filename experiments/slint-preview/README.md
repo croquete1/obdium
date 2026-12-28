@@ -161,6 +161,21 @@ Review timestamps and driving patterns before sharing. See the
 [export guide](../../docs/progress/2026-12-28-slint-monitor-export.en.md)
 or the [guia em PT-PT](../../docs/progress/2026-12-28-slint-monitor-export.pt-PT.md).
 
+### Play a monitor file offline
+
+Open **Offline recordings** (Ctrl+5) and choose **Monitor timeline…**.
+**Try an example** plays a synthetic drive. **Open monitor JSON…** accepts the
+monitor export above or its address-free copy. The player starts paused and
+never opens a diagnostic session. Step between recorded instants, seek, or
+play at 0.25× to 8×. Changing the chart or display units leaves the file intact.
+
+**Prepare copy…** explains what will remain. **Save copy…** writes a new
+local JSON with relative timing and numbered ECU aliases. The copy includes
+hidden traces and can still identify people. Review it before sharing.
+Use **Import request recording…** for older request logs without a shared
+clock. See the [timeline guide](../../docs/progress/2026-12-28-slint-timed-playback.en.md)
+and [guia em PT-PT](../../docs/progress/2026-12-28-slint-timed-playback.pt-PT.md).
+
 ## Individual Mode 01 readings on all nine protocol selections
 
 After one explicit PID 00 probe, the live selector and the read-only console

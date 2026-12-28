@@ -142,8 +142,8 @@ fn window(
     Some(values)
 }
 
-fn row(
-    lane: &Lane,
+fn row<S>(
+    lane: &Lane<S>,
     values: Option<&[Sample]>,
     view: &View,
     now: Instant,
@@ -275,11 +275,35 @@ pub(super) struct TimeAxis {
 }
 
 impl TimeAxis {
-    fn new(duration: Duration) -> Self {
+    fn new(duration: Duration, offset: Option<Duration>) -> Self {
         let span = seconds(duration);
-        let labels = (0..=4)
-            .map(|i| slint::SharedString::from(number(duration.as_secs_f64() * f64::from(i) / 4.0)))
-            .collect::<Vec<_>>();
+        let labels = if let Some(origin) = offset {
+            // Keep the file clock as the origin when a filter or a shorter
+            // window hides the first readings. Never print five equal ticks.
+            let parts = match duration.as_nanos() {
+                0 => 0,
+                1..=3 => 1,
+                _ => 4,
+            };
+            let mut labels = (0..=parts)
+                .map(|i| {
+                    let elapsed = origin + duration.mul_f64(f64::from(i) / f64::from(parts.max(1)));
+                    let label = format!("{}.{:09}", elapsed.as_secs(), elapsed.subsec_nanos());
+                    slint::SharedString::from(label.trim_end_matches('0').trim_end_matches('.'))
+                })
+                .collect::<Vec<_>>();
+            if labels.iter().any(|label| label.len() > 10) && labels.len() > 2 {
+                labels.remove(3);
+                labels.remove(1);
+            }
+            labels
+        } else {
+            (0..=4)
+                .map(|i| {
+                    slint::SharedString::from(number(duration.as_secs_f64() * f64::from(i) / 4.0))
+                })
+                .collect::<Vec<_>>()
+        };
         Self {
             span,
             ticks: ModelRc::new(VecModel::from(labels)),
@@ -299,6 +323,19 @@ pub(super) fn project(
         .iter()
         .map(|lane| window(history, lane, preferences, view.limit()))
         .collect::<Vec<_>>();
+    project_windows(lanes, windows, view, now, running, None)
+}
+
+// The file player supplies already displayed values on its own time base.
+// It cannot construct a live history, even for an imported MAP/MAF value.
+pub(super) fn project_windows<S>(
+    lanes: &[Lane<S>],
+    windows: Vec<Option<Vec<Sample>>>,
+    view: &View,
+    now: Instant,
+    running: bool,
+    epoch: Option<Instant>,
+) -> (Vec<WatchTrace>, TimeAxis) {
     let mut times = windows
         .iter()
         .flatten()
@@ -333,7 +370,12 @@ pub(super) fn project(
         .collect();
     (
         rows,
-        TimeAxis::new(bounds.map_or(Duration::ZERO, |(_, span)| span)),
+        TimeAxis::new(
+            bounds.map_or(Duration::ZERO, |(_, span)| span),
+            epoch.and_then(|origin| {
+                bounds.map(|(start, _)| start.saturating_duration_since(origin))
+            }),
+        ),
     )
 }
 

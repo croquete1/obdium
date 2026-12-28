@@ -1,0 +1,640 @@
+use super::super::presentation;
+use super::*;
+use crate::{
+    apply_ui_language, configure_measurements, core_boundary_tests::headless_window, ReadingState,
+    UiLanguage, WatchPanel,
+};
+use obdium::scalar::{Unit, UnitPreferences};
+use serde_json::{json, Value};
+
+use slint::Model;
+use std::collections::VecDeque;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+type Targets = Rc<RefCell<VecDeque<(bool, Option<PathBuf>)>>>;
+
+struct Fixture {
+    ui: PreviewWindow,
+    controller: Rc<Controller>,
+    targets: Targets,
+    seconds: Arc<AtomicU64>,
+    origin: Instant,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let ui = headless_window();
+        configure_measurements(&ui);
+        presentation::configure_numbers(&ui);
+        apply_ui_language(&ui, UiLanguage::English).unwrap();
+        ui.invoke_prepare_visual_evidence(5, 1, true, true, false);
+        ui.set_timeline_open(true);
+        assert!(ui.get_timeline_visible() && ui.get_offline_playback());
+        let targets = Targets::default();
+        let requests = Rc::clone(&targets);
+        let seconds = Arc::new(AtomicU64::default());
+        let clock = Arc::clone(&seconds);
+        let origin = Instant::now();
+        let controller = Controller::connect(
+            &ui,
+            Rc::default(),
+            Rc::default(),
+            Arc::new(move || origin + Duration::from_secs(clock.load(Ordering::SeqCst))),
+            Some(Box::new(move |_, copy| {
+                let (expected, path) = requests
+                    .borrow_mut()
+                    .pop_front()
+                    .expect("unexpected dialog");
+                assert_eq!(copy, expected);
+                Box::new(move || path)
+            })),
+        );
+        Self {
+            ui,
+            controller,
+            targets,
+            seconds,
+            origin,
+        }
+    }
+
+    fn step(&self, seconds: u64) {
+        self.seconds.store(seconds, Ordering::SeqCst);
+        self.controller
+            .tick(&self.ui, self.origin + Duration::from_secs(seconds));
+    }
+
+    fn file(&self, action: PlaybackAction, target: Option<PathBuf>) {
+        self.file_while(action, target, || {});
+    }
+
+    fn file_while(
+        &self,
+        action: PlaybackAction,
+        target: Option<PathBuf>,
+        before_reply: impl FnOnce(),
+    ) {
+        let panel = self.ui.global::<PlaybackPanel>();
+        let copy = action == PlaybackAction::Share;
+        self.targets.borrow_mut().push_back((copy, target));
+        panel.invoke_request(action, 0);
+        assert!(self.targets.borrow().is_empty());
+        assert!(self.controller.export.borrow().busy());
+        assert!(self
+            .controller
+            .export
+            .borrow_mut()
+            .reserve_picker()
+            .is_none());
+        if copy {
+            assert_eq!(self.ui.get_playback_share_status(), ReportStatus::Choosing);
+        } else {
+            assert!(panel.get_loading());
+        }
+        panel.invoke_request(PlaybackAction::Unload, 0);
+        panel.invoke_request(action, 0);
+        before_reply();
+        let mut state = self.controller.state.borrow_mut();
+        let reply = state.pending.as_ref().unwrap().receive();
+        state.complete(&self.ui, reply, (self.controller.now)());
+        drop(state);
+        self.step(self.seconds.load(Ordering::SeqCst));
+        assert!(!self.controller.export.borrow().busy());
+    }
+}
+
+#[test]
+fn stepping_and_seeking_recompute_every_graph_without_future_measurements() {
+    let f = Fixture::new();
+    let ui = &f.ui;
+    let live = ui.global::<WatchPanel>();
+    live.set_completed("41".into());
+    live.set_filter(7);
+    let panel = ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    assert_eq!(panel.get_kind(), RecordingKind::Example);
+    assert_eq!(panel.get_total(), 29);
+    assert_eq!(panel.get_instant(), 1);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_duration(), "00:56.000");
+    let row = |index| panel.get_plot().traces.row_data(index).unwrap();
+    assert_eq!(row(1).value, "0");
+    assert_eq!(row(1).maximum, "0");
+    assert_eq!(row(2).status, ReadingState::Historical);
+    assert_eq!(row(0).count, 1);
+    assert_eq!(row(0).span, "0");
+    assert_eq!(panel.get_plot().pages, 2);
+    panel.invoke_navigate(WatchAction::Next, 0);
+    assert_eq!(panel.get_plot().traces.row_count(), 2);
+    assert_eq!(row(1).code, "0111");
+    panel.invoke_navigate(WatchAction::Mode, 1);
+    assert_eq!(panel.get_plot().traces.row_count(), 6);
+    assert_eq!(panel.get_plot().legend.row_count(), 7);
+    assert_eq!(panel.get_plot().time_ticks.row_count(), 1);
+    assert_eq!(panel.get_plot().time_ticks.row_data(0).unwrap(), "0");
+    assert!(panel
+        .get_plot()
+        .traces
+        .iter()
+        .all(|r| r.count == 1 && !r.overlay.is_empty()));
+    panel.invoke_navigate(WatchAction::Isolate, 6);
+    panel.invoke_navigate(WatchAction::Filter, 2);
+    assert_eq!(panel.get_isolated(), 0);
+    assert_eq!(row(0).source, "CAN 7E9");
+    assert_eq!(panel.get_plot().traces.row_count(), 1);
+    panel.invoke_navigate(WatchAction::Mode, 2);
+    panel.invoke_request(PlaybackAction::Seek, 10000);
+    assert_eq!(row(0).count, 27);
+    assert_eq!(row(0).gaps, 2);
+    assert_eq!(row(0).bins.iter().sum::<i32>(), 27);
+    panel.invoke_navigate(WatchAction::Window, 0);
+    assert_eq!(row(0).count, 15);
+    panel.invoke_navigate(WatchAction::Mode, 1);
+    // End of a 56 s file, 15 observations with a missing response at 44 s.
+    let ticks = panel
+        .get_plot()
+        .time_ticks
+        .iter()
+        .map(|t| t.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(ticks, ["26", "33.5", "41", "48.5", "56"]);
+    panel.invoke_navigate(WatchAction::Mode, 2);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    assert_eq!(panel.get_plot().cursor, 1);
+    panel.invoke_request(PlaybackAction::Seek, 0);
+    assert_eq!(panel.get_plot().cursor, 0);
+    assert_eq!(panel.get_plot().max_cursor, 0);
+    assert_eq!(row(0).bins.iter().collect::<Vec<_>>(), [1]);
+    assert_eq!(row(0).gaps, 0);
+    assert_eq!(row(0).maximum, "0");
+    for _ in 0..5 {
+        panel.invoke_request(PlaybackAction::Next, 0);
+    }
+    assert_eq!(row(0).count, 6);
+    assert_eq!(row(0).value, "39");
+    assert_eq!(row(0).gaps, 0);
+    // A gap has no timestamp by itself. The first peer reading that
+    // bounds it is at 12 s. At 11.2 s the future gap must still be hidden.
+    panel.invoke_request(PlaybackAction::Seek, 2000);
+    assert_eq!(row(0).count, 6);
+    assert_eq!(row(0).gaps, 0);
+    assert_eq!(row(0).age, "1");
+    panel.invoke_request(PlaybackAction::Next, 0);
+    assert_eq!(row(0).count, 6);
+    assert_eq!(row(0).gaps, 1);
+    assert_eq!(row(0).status, ReadingState::Missing);
+    panel.invoke_request(PlaybackAction::Next, 0);
+    assert_eq!(row(0).gaps, 1);
+    assert_eq!(row(0).count, 7);
+    panel.invoke_request(PlaybackAction::Previous, 0);
+    assert_eq!(row(0).gaps, 1);
+    assert_eq!(row(0).maximum, "39");
+    assert_eq!(row(0).age, "0");
+    assert_eq!(row(0).value, "");
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    assert_eq!(row(0).cursor, "39");
+    assert_eq!(row(0).cursor_age, "2");
+    assert_eq!(live.get_filter(), 7);
+    assert_eq!(live.get_completed(), "41");
+    assert_eq!(live.get_traces().row_count(), 0);
+    assert!(!ui.get_demo_active());
+}
+
+#[test]
+fn clock_pauses_when_hidden_or_inspected_and_restarts_at_the_end() {
+    let f = Fixture::new();
+    let ui = &f.ui;
+    let panel = ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    f.step(5);
+    assert_eq!(panel.get_elapsed(), "00:05.000");
+    assert_eq!(panel.get_instant(), 3);
+    panel.invoke_request(PlaybackAction::Rate, 4);
+    f.step(8);
+    assert_eq!(panel.get_elapsed(), "00:17.000");
+    assert_eq!(panel.get_instant(), 9);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_plot().cursor, 1);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    f.step(9);
+    ui.invoke_prepare_visual_evidence(4, 1, true, true, false);
+    f.step(9);
+    assert!(!panel.get_playing());
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    f.step(300);
+    assert_eq!(panel.get_elapsed(), "00:21.000");
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).unwrap();
+    ui.invoke_prepare_visual_evidence(5, 1, true, true, false);
+    f.step(310);
+    assert_eq!(panel.get_elapsed(), "00:21,000");
+    assert!(panel.get_origin().contains("SIMULAÇÃO"));
+    assert_eq!(
+        panel.get_plot().traces.row_data(1).unwrap().title,
+        "Velocidade do veículo"
+    );
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    f.step(319);
+    assert!(panel.get_last() && !panel.get_playing());
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    assert!(panel.get_first() && panel.get_playing());
+    assert_eq!(panel.get_plot().traces.row_data(0).unwrap().count, 1);
+    ui.set_native_active(true);
+    ui.set_disconnect_available(true);
+    assert!(!ui.get_offline_playback());
+    assert!(ui.get_workbench_connection_open());
+    panel.invoke_request(PlaybackAction::Unload, 0);
+    assert_eq!(panel.get_plot().traces.row_count(), 0);
+    assert!(!panel.get_loaded() && !panel.get_playing());
+}
+
+struct Directory(PathBuf);
+
+impl Directory {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("obdium-timeline-{name}-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn document() -> Value {
+    // The exported stream does not timestamp every missed response. Only
+    // the latest explicit absence and valid measurements have a known time.
+    let speed = json!({
+        "pid":"010D", "ecu":"CAN 7E8","unit":"km/h","target_period_s":2,
+        "last_read_age_ns":1000000000_u64, "last_read_latency_ns":70000000,
+        "latest_status":"missing",
+        "samples":[
+            {"age_ns":5000000000_u64,"value":0,"gap_after":false},
+            {"age_ns":3000000000_u64,"value":100,"gap_after":true}
+        ]
+    });
+    let second = json!({
+        "pid":"0105", "ecu":"CAN 7E9","unit":"°C","target_period_s":5,
+        "last_read_age_ns":1000000000_u64, "last_read_latency_ns":48000000,
+        "latest_status":"observed",
+        "samples":[{"age_ns":1000000000_u64,"value":-18,"gap_after":false}]
+    });
+    let mut waiting = second.clone();
+    waiting["ecu"] = json!("CAN 7EA");
+    waiting["pid"] = json!("010F");
+    waiting["samples"] = json!([]);
+    waiting["last_read_age_ns"] = Value::Null;
+    waiting["last_read_latency_ns"] = Value::Null;
+    waiting["latest_status"] = json!("waiting");
+    json!({
+        "schema":"obdium.monitor.v1","origin":"diagnostic_session","scope":"retained",
+        "completed_reads_in_run":4,"selected_utc":"2026-01-03T12:23:54Z",
+        "series":[speed, second, waiting]
+    })
+}
+
+#[test]
+fn replacing_a_file_while_away_never_reopens_the_previous_origin_or_measurements() {
+    let dir = Directory::new("hidden");
+    let source = dir.0.join("next.json");
+    fs::write(&source, serde_json::to_vec(&document()).unwrap()).unwrap();
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 10000);
+    assert_eq!(panel.get_instant(), 29);
+    assert_eq!(panel.get_kind(), RecordingKind::Example);
+    f.file_while(PlaybackAction::Open, Some(source), || {
+        f.ui.invoke_prepare_visual_evidence(6, 1, true, true, false);
+        assert!(!f.ui.get_timeline_visible() && panel.get_loading());
+    });
+    // The user can come back before the next timer callback.
+    f.ui.invoke_prepare_visual_evidence(5, 1, true, true, false);
+    assert!(f.ui.get_timeline_visible() && !panel.get_loading());
+    assert_eq!(panel.get_kind(), RecordingKind::Recorded);
+    assert!(panel.get_origin().contains("Unverified"));
+    assert_eq!((panel.get_instant(), panel.get_total()), (1, 3));
+    assert_eq!(panel.get_plot().traces.row_data(0).unwrap().value, "0");
+    assert!(!panel.get_playing());
+}
+
+#[test]
+fn actual_import_keeps_missing_waiting_and_zero_distinct_across_units_and_failed_replacement() {
+    let dir = Directory::new("import");
+    let source = dir.0.join("original.json");
+    let raw = serde_json::to_vec(&document()).unwrap();
+    fs::write(&source, &raw).unwrap();
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    f.file(PlaybackAction::Open, Some(source.clone()));
+    assert_eq!(panel.get_feedback(), FileFeedback::Idle);
+    assert_eq!(panel.get_kind(), RecordingKind::Recorded);
+    assert!(panel.get_origin().contains("Unverified"));
+    assert_eq!(panel.get_total(), 3);
+    assert!(panel.get_first());
+    let row = |index| panel.get_plot().traces.row_data(index).unwrap();
+    assert_eq!(row(0).value, "0");
+    assert_eq!(row(0).latency, "");
+    assert_eq!(row(1).status, ReadingState::Waiting);
+    assert_eq!(row(1).count, 0);
+    assert_eq!(row(1).minimum, "");
+    panel.invoke_request(PlaybackAction::Next, 0);
+    assert_eq!(row(0).value, "100");
+    assert_eq!(row(0).status, ReadingState::Historical);
+    assert_eq!(row(0).gaps, 0);
+    let mut imperial = UnitPreferences::default();
+    imperial.set_speed(Unit::MilesPerHour);
+    imperial.set_temp(Unit::Fahrenheit);
+    f.controller
+        .state
+        .borrow_mut()
+        .player
+        .as_mut()
+        .unwrap()
+        .present(&f.ui, imperial, false);
+    assert_eq!(row(0).value, "62.137");
+    assert_eq!(row(0).unit, "mph");
+    panel.invoke_request(PlaybackAction::Next, 0);
+    assert!(panel.get_last());
+    assert_eq!(row(0).value, "");
+    assert_eq!(row(0).status, ReadingState::Missing);
+    assert_eq!(row(0).latency, "70");
+    assert_eq!(row(0).gaps, 1);
+    assert_eq!(row(0).maximum, "100");
+    assert_eq!(row(1).value, "-18");
+    assert_eq!(row(2).status, ReadingState::Waiting);
+    panel.invoke_request(PlaybackAction::Previous, 0);
+    assert_eq!(row(0).latency, "");
+    assert_eq!(row(1).count, 0);
+    let bad = dir.0.join("bad.json");
+    fs::write(&bad, b"{}").unwrap();
+    f.file(PlaybackAction::Open, Some(bad.clone()));
+    assert_eq!(panel.get_feedback(), FileFeedback::Invalid);
+    assert_eq!(panel.get_instant(), 2);
+    assert_eq!(row(0).value, "100");
+    fs::File::create(&bad)
+        .unwrap()
+        .set_len(super::super::record::MAX_BYTES as u64 + 1)
+        .unwrap();
+    f.file(PlaybackAction::Open, Some(bad));
+    assert_eq!(panel.get_feedback(), FileFeedback::TooLarge);
+    f.file(PlaybackAction::Open, Some(dir.0.join("absent.json")));
+    assert_eq!(panel.get_feedback(), FileFeedback::Io);
+    f.file(PlaybackAction::Open, None);
+    assert_eq!(panel.get_feedback(), FileFeedback::Cancelled);
+    assert_eq!(row(0).value, "100");
+    assert_eq!(fs::read(source).unwrap(), raw);
+}
+
+#[test]
+fn saving_a_copy_requires_confirmation_and_preserves_every_original_byte_and_hidden_series() {
+    let dir = Directory::new("copy");
+    let source = dir.0.join("original.json");
+    let copy = dir.0.join("copy.json");
+    let raw = serde_json::to_vec_pretty(&document()).unwrap();
+    fs::write(&source, &raw).unwrap();
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    f.file(PlaybackAction::Open, Some(source.clone()));
+    panel.invoke_navigate(WatchAction::Filter, 2);
+    assert_eq!(panel.get_plot().traces.row_count(), 1);
+    panel.set_preparing(true);
+    panel.invoke_request(PlaybackAction::Share, 0);
+    assert!(!f.controller.export.borrow().busy());
+    panel.invoke_request(PlaybackAction::Prepare, 0);
+    panel.invoke_request(PlaybackAction::Cancel, 0);
+    assert!(!panel.get_preparing());
+    panel.invoke_request(PlaybackAction::Prepare, 0);
+    f.file(PlaybackAction::Share, None);
+    assert_eq!(f.ui.get_playback_share_status(), ReportStatus::Cancelled);
+    assert!(!panel.get_preparing());
+    panel.invoke_request(PlaybackAction::Prepare, 0);
+    f.file(PlaybackAction::Share, Some(source.clone()));
+    assert_eq!(f.ui.get_playback_share_status(), ReportStatus::Occupied);
+    assert_eq!(fs::read(&source).unwrap(), raw);
+    f.file(PlaybackAction::Share, Some(dir.0.join("wrong.csv")));
+    assert_eq!(f.ui.get_playback_share_status(), ReportStatus::Invalid);
+    assert!(!dir.0.join("wrong.csv").exists());
+    f.file(PlaybackAction::Share, Some(copy.clone()));
+    assert_eq!(f.ui.get_playback_share_status(), ReportStatus::Saved);
+    assert!(!panel.get_preparing());
+    assert_eq!(fs::read(&source).unwrap(), raw);
+    let text = fs::read_to_string(&copy).unwrap();
+    assert!(!text.contains("2026") && !text.contains("CAN") && !text.contains("completed_reads"));
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+    f.file(PlaybackAction::Open, Some(copy));
+    assert_eq!(panel.get_kind(), RecordingKind::SharedRecorded);
+    assert_eq!(panel.get_filter(), 0);
+    assert_eq!(panel.get_plot().traces.row_count(), 3);
+    panel.invoke_request(PlaybackAction::Seek, 10000);
+    let first = panel.get_plot().traces.row_data(0).unwrap();
+    assert_eq!(first.source, "ECU 1");
+    assert_eq!(first.status, ReadingState::Missing);
+    assert_eq!(first.latency, "");
+    assert_eq!(first.gaps, 1);
+    assert_eq!(panel.get_plot().traces.row_data(1).unwrap().source, "ECU 2");
+    assert_eq!(panel.get_total(), 3);
+}
+
+#[test]
+fn expired_or_retired_selection_never_publishes_and_picker_lease_is_released() {
+    let dir = Directory::new("deadline");
+    let base = Instant::now();
+    for (name, retire) in [("expired.json", false), ("retired.json", true)] {
+        let file = Arc::new(example(base).unwrap());
+        let retained = (!retire).then(|| Arc::clone(&file));
+        let target = dir.0.join(name);
+        let mut export = report_export::Export::default();
+        let lease = export.reserve_picker().unwrap();
+        let destination = target.clone();
+        let submitted = Arc::new(AtomicU64::default());
+        let timer = Arc::clone(&submitted);
+        let pending = Pending::spawn(
+            lease,
+            Task::Copy(Arc::downgrade(&file)),
+            Box::new(move || {
+                if retire {
+                    drop(file);
+                } else {
+                    submitted.store(300, Ordering::SeqCst);
+                }
+                Some(destination)
+            }),
+            Arc::new(move || base + Duration::from_secs(timer.load(Ordering::SeqCst))),
+        )
+        .unwrap();
+        assert!(export.busy());
+        assert!(matches!(
+            pending.receive(),
+            Reply::Copied(ReportStatus::Expired)
+        ));
+        if let Some(active) = retained {
+            assert_eq!(Arc::strong_count(&active), 1);
+        }
+        drop(pending);
+        assert!(export.reserve_picker().is_some());
+        assert!(!target.exists());
+    }
+}
+
+#[test]
+fn the_same_pid_on_a_second_ecu_dates_a_known_gap_even_behind_a_filter() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    for _ in 0..6 {
+        panel.invoke_request(PlaybackAction::Next, 0);
+    }
+    assert_eq!(panel.get_elapsed(), "00:12.000");
+    let row = |index| panel.get_plot().traces.row_data(index).unwrap();
+    assert_eq!(row(1).value, "54");
+    assert_eq!(row(1).status, ReadingState::Historical);
+    assert_eq!(row(2).source, "CAN 7E9");
+    assert_eq!(row(2).value, "");
+    assert_eq!(row(2).status, ReadingState::Missing);
+    assert_eq!(row(2).latency, "");
+    assert_eq!(row(2).age, "0");
+    assert_eq!(row(2).gaps, 1);
+    panel.invoke_navigate(WatchAction::Filter, 2);
+    assert_eq!(row(0).status, ReadingState::Missing);
+    panel.invoke_request(PlaybackAction::Previous, 0);
+    assert_eq!(row(0).status, ReadingState::Historical);
+    assert_eq!(row(0).value, "39");
+    assert_eq!(row(0).gaps, 0);
+}
+
+#[test]
+fn the_clock_and_each_trace_change_age_on_their_own_boundaries() {
+    let f = Fixture::new();
+    let mut file = document();
+    file["series"][0]["samples"][1]["age_ns"] = json!(2_500_000_000_u64);
+    let parsed = Archive::parse(&serde_json::to_vec(&file).unwrap()).unwrap();
+    f.controller
+        .state
+        .borrow_mut()
+        .install(&f.ui, Ok(parsed), f.origin);
+    f.step(0);
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    let trace = || panel.get_plot().traces.row_data(0).unwrap();
+    let tick = |millis| {
+        f.controller
+            .tick(&f.ui, f.origin + Duration::from_millis(millis))
+    };
+    tick(2500);
+    assert_eq!(trace().age, "0");
+    tick(3000);
+    assert_eq!(trace().age, "0");
+    tick(3499);
+    assert_eq!(trace().age, "0");
+    tick(3500);
+    assert_eq!(trace().age, "1");
+    assert_eq!(trace().cursor_age, "1");
+    tick(4000);
+    assert!(panel.get_last());
+    assert_eq!(trace().status, ReadingState::Missing);
+}
+
+#[test]
+fn a_reversed_clock_also_pauses_the_rendered_transport_at_the_same_position() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    f.step(3);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    assert!(panel.get_playing());
+    f.step(2);
+    assert!(!panel.get_playing());
+    assert!(panel.get_first());
+}
+
+#[test]
+fn the_full_monitor_export_reopens_with_every_series_including_the_last_page() {
+    let dir = Directory::new("capacity");
+    let path = dir.0.join("retained.json");
+    fs::write(&path, export::full_json_for_test()).unwrap();
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    f.file(PlaybackAction::Open, Some(path));
+    assert_eq!(panel.get_feedback(), FileFeedback::Idle);
+    assert_eq!(panel.get_total(), 60);
+    assert_eq!(panel.get_plot().pages, 32);
+    assert_eq!(panel.get_plot().sources.row_count(), 129);
+    for _ in 1..32 {
+        panel.invoke_navigate(WatchAction::Next, 0);
+    }
+    assert_eq!(panel.get_plot().page, 31);
+    let row = || panel.get_plot().traces.row_data(3).unwrap();
+    assert_eq!(row().source, "CAN 18DAF17F");
+    assert_eq!(row().value, "-39");
+    assert_eq!(row().count, 1);
+    panel.invoke_request(PlaybackAction::Seek, 10000);
+    assert_eq!(row().count, 60);
+    assert_eq!(row().gaps, 60);
+    assert_eq!(row().value, "20");
+    assert_eq!(panel.get_plot().max_cursor, 119);
+    let saved = dir.0.join("copy.json");
+    panel.invoke_request(PlaybackAction::Prepare, 0);
+    f.file(PlaybackAction::Share, Some(saved.clone()));
+    assert_eq!(f.ui.get_playback_share_status(), ReportStatus::Saved);
+    let copy = Archive::read(&saved).unwrap();
+    assert_eq!(copy.tracks.len(), 128);
+    assert_eq!(copy.sources.len(), 128);
+    assert!(copy.tracks.iter().all(|track| track.samples.len() == 60));
+}
+
+#[test]
+fn gaps_without_a_peer_timestamp_and_before_first_retained_sample_are_not_invented() {
+    let f = Fixture::new();
+    let mut file = document();
+    file["series"][0]["samples"][0]["gap_after"] = json!(true);
+    file["series"][1]["samples"][0]["age_ns"] = json!(4_000_000_000_u64);
+    file["series"][1]["last_read_age_ns"] = json!(4_000_000_000_u64);
+    let file = Archive::parse(&serde_json::to_vec(&file).unwrap()).unwrap();
+    let mut player = Player::new(file, f.origin).unwrap();
+    let panel = f.ui.global::<PlaybackPanel>();
+    let speed = || panel.get_plot().traces.row_data(0).unwrap();
+    player.clock.step(&player.file.instants, true, f.origin);
+    player.present(&f.ui, UnitPreferences::default(), true);
+    assert_eq!(speed().value, "0");
+    assert_eq!(speed().status, ReadingState::Historical);
+    assert_eq!(speed().age, "1");
+    assert_eq!(speed().gaps, 0);
+    player.clock.step(&player.file.instants, true, f.origin);
+    player.present(&f.ui, UnitPreferences::default(), true);
+    assert_eq!(speed().value, "100");
+    assert_eq!(speed().gaps, 1);
+}
+
+#[test]
+fn a_single_instant_never_runs_or_mislabels_simulated_input_as_a_session() {
+    let f = Fixture::new();
+    let mut file = document();
+    file["series"] = json!([file["series"][1]]);
+    file["origin"] = json!("simulated");
+    let file = Archive::parse(&serde_json::to_vec(&file).unwrap()).unwrap();
+    f.controller
+        .state
+        .borrow_mut()
+        .install(&f.ui, Ok(file), f.origin);
+    f.step(0);
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    f.step(1000);
+    assert_eq!(panel.get_kind(), RecordingKind::Simulated);
+    assert_eq!(panel.get_total(), 1);
+    assert!(panel.get_first() && panel.get_last() && !panel.get_playing());
+    assert_eq!(panel.get_plot().traces.row_data(0).unwrap().value, "-18");
+    f.ui.set_timeline_open(false);
+    assert!(!f.ui.get_workbench_connection_open());
+    f.ui.set_native_status_key(crate::UiStatus::NativeOperationFailed);
+    assert!(f.ui.get_workbench_connection_open());
+}

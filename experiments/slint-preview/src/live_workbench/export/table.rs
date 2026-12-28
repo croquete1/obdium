@@ -1,41 +1,12 @@
 //! Only typed measurements enter these encoders. Ages are measured backwards
 //! from the selection with the monotonic clock. A discontinuity has no
 //! fabricated wall timestamp. One marker can cover several missed requests.
+use super::super::record::{Document, Sample, Series, SCHEMA};
 use super::{Lane, Snapshot};
 use crate::diagnostic_view;
 use obdium::live_history::{LiveHistorySample, MAX_LIVE_HISTORY_SAMPLES_PER_SERIES};
-use serde::Serialize;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
-
-#[derive(Serialize)]
-pub(super) struct Document<'a> {
-    schema: &'static str,
-    origin: &'static str,
-    selected_utc: &'a str,
-    scope: &'static str,
-    completed_reads_in_run: u64,
-    series: Vec<Series>,
-}
-
-#[derive(Serialize)]
-struct Series {
-    pid: String,
-    ecu: String,
-    unit: &'static str,
-    target_period_s: u64,
-    last_read_age_ns: Option<u64>,
-    last_read_latency_ns: Option<u64>,
-    latest_status: &'static str,
-    samples: Vec<Sample>,
-}
-
-#[derive(Serialize)]
-struct Sample {
-    age_ns: u64,
-    value: f32,
-    gap_after: bool,
-}
 
 fn nanos(duration: Duration) -> Option<u64> {
     duration.as_nanos().try_into().ok()
@@ -99,14 +70,14 @@ fn series(input: &Snapshot, lane: &Lane) -> Option<Series> {
     Some(Series {
         pid: format!("01{:02X}", lane.pid.number()),
         ecu: diagnostic_view::source_text(lane.source),
-        unit: unit.as_str(),
+        unit: unit.as_str().to_owned(),
         target_period_s: lane.period.duration().as_secs(),
         last_read_age_ns,
         last_read_latency_ns: match lane.latency {
             Some(latency) => Some(nanos(latency)?),
             None => None,
         },
-        latest_status,
+        latest_status: latest_status.to_owned(),
         samples,
     })
 }
@@ -118,11 +89,11 @@ struct Row<'a> {
 }
 
 impl Row<'_> {
-    fn status(&self) -> &'static str {
+    fn status(&self) -> &str {
         if self.sample.is_some() {
             "observed"
         } else {
-            self.series.latest_status
+            &self.series.latest_status
         }
     }
 }
@@ -155,7 +126,7 @@ impl<'a> Document<'a> {
             .iter()
             .any(|s| !s.samples.is_empty())
             .then_some(Self {
-                schema: "obdium.monitor.v1",
+                schema: SCHEMA,
                 origin: input.origin(),
                 selected_utc: &input.selected_utc,
                 scope: if input.visible_only {
@@ -210,7 +181,7 @@ impl<'a> Document<'a> {
                 "{prefix},{},{},{},{},{},{},",
                 quoted(&format!("PID {}", s.pid))?,
                 quoted(&s.ecu)?,
-                quoted(s.unit)?,
+                quoted(&s.unit)?,
                 s.target_period_s,
                 row.age_ns.map(|n| n.to_string()).unwrap_or_default(),
                 quoted(row.status())?

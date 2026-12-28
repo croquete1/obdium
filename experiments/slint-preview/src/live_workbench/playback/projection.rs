@@ -1,0 +1,284 @@
+//! A detached projection. The playhead selects a prefix of each track before
+//! calculating values, extrema, gaps, cursor positions or shared time limits.
+use super::super::{plot, presentation, Lane, View};
+use super::archive::{Archive, Origin, Source, Track};
+use super::clock::Transport;
+use crate::{
+    diagnostic_view, localized_live_pid_name, ChartData, PlaybackPanel, PreviewWindow,
+    RecordingKind, WatchPanel,
+};
+use obdium::live_history::LiveHistorySample;
+use obdium::scalar::{Scalar, UnitPreferences};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub(super) struct Player {
+    pub file: Arc<Archive>,
+    pub clock: Transport,
+    pub view: View,
+    // Only the differences are meaningful. Never compare this time base to
+    // the session or use any file timestamp to refresh a live reading.
+    epoch: Instant,
+    frame: Option<Frame>,
+    next_age: Option<u64>,
+}
+
+struct Frame {
+    position: u64,
+    instant: usize,
+    units: UnitPreferences,
+    language: i32,
+}
+
+impl Archive {
+    fn kind(&self) -> RecordingKind {
+        match (self.origin, self.shared) {
+            (Origin::Demo, _) => RecordingKind::Example,
+            (Origin::DeclaredDemo, false) => RecordingKind::Simulated,
+            (Origin::DeclaredDemo, true) => RecordingKind::SharedSimulated,
+            (Origin::DeclaredSession, false) => RecordingKind::Recorded,
+            (Origin::DeclaredSession, true) => RecordingKind::SharedRecorded,
+        }
+    }
+}
+
+fn label(ui: &PreviewWindow, source: Source) -> SharedString {
+    match source {
+        Source::Address(address) => presentation::source_text(ui, address),
+        Source::Alias(n) => format!("ECU {n}").into(),
+    }
+}
+
+fn model(existing: ModelRc<SharedString>, names: Vec<SharedString>) -> ModelRc<SharedString> {
+    if existing.iter().eq(names.iter().cloned()) {
+        existing
+    } else {
+        ModelRc::new(VecModel::from(names))
+    }
+}
+
+fn timestamp(ui: &PreviewWindow, ns: u64) -> SharedString {
+    let time = Duration::from_nanos(ns);
+    let minutes = time.as_secs() / 60;
+    let seconds = time.as_secs() % 60;
+    let millis = time.subsec_millis();
+    let value = format!("{seconds:02}.{millis:03}");
+    let seconds = ui.invoke_measurement_text(value.into(), ui.get_language_index());
+    format!("{minutes:02}:{seconds}").into()
+}
+
+impl Player {
+    pub fn new(file: Archive, now: Instant) -> Option<Self> {
+        now.checked_add(Duration::from_nanos(file.end()))?;
+        Some(Self {
+            clock: Transport::new(file.end()),
+            file: Arc::new(file),
+            view: View::default(),
+            epoch: now,
+            frame: None,
+            next_age: None,
+        })
+    }
+
+    fn instant(&self, age: u64) -> Option<Instant> {
+        self.epoch
+            .checked_add(Duration::from_nanos(self.file.oldest.checked_sub(age)?))
+    }
+
+    fn lanes(&self, cutoff: u64) -> Vec<Lane<Source>> {
+        self.file
+            .tracks
+            .iter()
+            .map(|track| {
+                let at = track.last_read.filter(|&age| age >= cutoff);
+                let latest = self.file.latest(track, cutoff);
+                Lane {
+                    pid: track.pid,
+                    period: track.period,
+                    source: track.source,
+                    at: latest.and_then(|age| self.instant(age)),
+                    latency: at.and(track.latency).map(Duration::from_nanos),
+                }
+            })
+            .collect()
+    }
+
+    fn window(
+        &self,
+        track: &Track,
+        latest: Option<Instant>,
+        cutoff: u64,
+        units: UnitPreferences,
+    ) -> Option<Vec<Option<LiveHistorySample>>> {
+        let target = diagnostic_view::preferred_live_unit(track.pid, units);
+        let count = track.samples.partition_point(|s| s.age_ns >= cutoff);
+        let window = &track.samples[count.saturating_sub(self.view.limit())..count];
+        let mut points = Vec::with_capacity(window.len() * 2);
+        for (i, sample) in window.iter().enumerate() {
+            let source = Scalar {
+                value: sample.value,
+                unit: track.pid.canonical_unit(),
+            };
+            let value = if source.unit == target {
+                source
+            } else {
+                source.convert(target)?
+            };
+            let observed_at = self.instant(sample.age_ns)?;
+            points.push(Some(LiveHistorySample {
+                observed_at,
+                value: value.value,
+                unit: value.unit,
+            }));
+            // A gap alone has no timestamp. A later observation in the
+            // window or another ECU on the same PID can date the break.
+            let reported_missing = latest.is_some_and(|at| at > observed_at);
+            if sample.gap_after
+                && (i + 1 < window.len()
+                    || reported_missing
+                    || self.clock.position() == self.file.end())
+            {
+                points.push(None);
+            }
+        }
+        Some(points)
+    }
+
+    fn chart(&mut self, ui: &PreviewWindow, units: UnitPreferences) -> ChartData {
+        let cutoff = self.file.oldest - self.clock.position();
+        let mut lanes = self.lanes(cutoff);
+        let (page, pages) = self.view.page_of(&mut lanes, &self.file.sources);
+        let windows = page
+            .iter()
+            .map(|lane| {
+                let track = self
+                    .file
+                    .tracks
+                    .iter()
+                    .find(|t| t.pid == lane.pid && t.source == lane.source)?;
+                self.window(track, lane.at, cutoff, units)
+            })
+            .collect::<Vec<_>>();
+        let count = windows
+            .iter()
+            .flatten()
+            .map(Vec::len)
+            .max()
+            .unwrap_or_default();
+        self.view.max_cursor = count.saturating_sub(1);
+        self.view.cursor = self.view.cursor.min(self.view.max_cursor);
+        if self.view.isolated > page.len() {
+            self.view.isolated = 0;
+        }
+        let Some(now) = self.instant(cutoff) else {
+            return ChartData::default();
+        };
+        // A sample recorded at 2.5 s changes age at 3.5 s, even when the
+        // timer has already moved the playhead label to the third second.
+        let cursor = windows.iter().flatten().filter_map(|points| {
+            points
+                .iter()
+                .rev()
+                .nth(self.view.cursor)?
+                .as_ref()
+                .map(|p| p.observed_at)
+        });
+        self.next_age = page
+            .iter()
+            .filter_map(|lane| lane.at)
+            .chain(cursor)
+            .map(|at| 1_000_000_000 - now.saturating_duration_since(at).subsec_nanos())
+            .min()
+            .and_then(|delay| self.clock.position().checked_add(u64::from(delay)));
+        let (mut rows, axis) =
+            plot::project_windows(page, windows, &self.view, now, false, Some(self.epoch));
+        for (row, lane) in rows.iter_mut().zip(page) {
+            row.title = localized_live_pid_name(ui, lane.pid);
+            row.source = label(ui, lane.source);
+        }
+        let ticks = if rows.iter().all(|row| row.count == 0) {
+            ModelRc::default()
+        } else {
+            axis.ticks
+        };
+        let previous = ui.global::<PlaybackPanel>().get_plot();
+        let sources = std::iter::once(ui.global::<WatchPanel>().get_all_sources())
+            .chain(self.file.sources.iter().map(|&id| label(ui, id)))
+            .collect();
+        let legend = if self.view.mode == 1 {
+            model(previous.legend, presentation::line_names(ui, &rows))
+        } else {
+            ModelRc::default()
+        };
+        ChartData {
+            traces: ModelRc::new(VecModel::from(rows)),
+            legend,
+            sources: model(previous.sources, sources),
+            time_ticks: ticks,
+            cursor: self.view.cursor as i32,
+            max_cursor: self.view.max_cursor as i32,
+            page: self.view.page as i32,
+            pages: pages as i32,
+        }
+    }
+
+    pub fn needs_first_frame(&self) -> bool {
+        self.frame.is_none()
+    }
+
+    pub fn present(&mut self, ui: &PreviewWindow, units: UnitPreferences, force: bool) {
+        let panel = ui.global::<PlaybackPanel>();
+        if panel.get_playing() != self.clock.playing() {
+            panel.set_playing(self.clock.playing());
+        }
+        let position = self.clock.position();
+        let instant = self.file.instants.partition_point(|&v| v <= position);
+        let language = ui.get_language_index();
+        let updated = self
+            .frame
+            .as_ref()
+            .is_none_or(|frame| frame.units != units || frame.language != language);
+        if updated {
+            panel.set_kind(self.file.kind());
+            panel.set_duration(timestamp(ui, self.file.end()));
+            panel.set_total(self.file.instants.len() as i32);
+        }
+        if force
+            || updated
+            || self
+                .frame
+                .as_ref()
+                .is_none_or(|frame| frame.position != position)
+        {
+            panel.set_elapsed(timestamp(ui, position));
+            panel.set_first(position == 0);
+            panel.set_last(position == self.file.end());
+            panel.set_instant(instant as i32);
+            panel.set_position(self.clock.slider() as f32);
+            panel.set_speed(self.clock.speed() as i32);
+        }
+        // Rebuild paths only for a new event, a visible age tick, or a
+        // change to the requested view. Slider movement alone is cheap.
+        if force
+            || updated
+            || self
+                .frame
+                .as_ref()
+                .is_none_or(|frame| frame.instant != instant)
+            || self.next_age.is_some_and(|due| position >= due)
+        {
+            panel.set_plot(self.chart(ui, units));
+            panel.set_mode(self.view.mode);
+            panel.set_filter(self.view.filter as i32);
+            panel.set_isolated(self.view.isolated as i32);
+            panel.set_window_index(self.view.window as i32);
+        }
+        self.frame = Some(Frame {
+            position,
+            instant,
+            units,
+            language,
+        });
+    }
+}

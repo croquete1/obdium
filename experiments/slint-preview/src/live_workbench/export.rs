@@ -3,7 +3,11 @@
 mod chart;
 mod table;
 
-use super::{presentation, Board, Controller, Lane, Run, View};
+use super::{
+    presentation,
+    record::{Document, MAX_BYTES},
+    Board, Controller, Lane, Run, View,
+};
 use crate::{
     localized_live_pid_name, report_export, PreviewWindow, ReportStatus, UiLanguage, WatchFormat,
     WatchPanel,
@@ -18,8 +22,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Instant, SystemTime};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
-
-const MAX_EXPORT_BYTES: usize = 8 * 1024 * 1024;
 
 impl WatchFormat {
     fn extension(self) -> &'static str {
@@ -111,15 +113,21 @@ impl Snapshot {
     }
 
     fn encode(&self, format: WatchFormat, chart: Option<ChartOptions>) -> Option<Vec<u8>> {
-        let document = table::Document::from_snapshot(self)?;
+        let document = Document::from_snapshot(self)?;
         let bytes = match format {
             WatchFormat::Csv => document.csv()?,
             WatchFormat::Json => serde_json::to_vec_pretty(&document).ok()?,
             WatchFormat::Txt => document.text()?,
             WatchFormat::Png => chart::encode(self, chart?)?,
         };
-        (!bytes.is_empty() && bytes.len() <= MAX_EXPORT_BYTES).then_some(bytes)
+        (!bytes.is_empty() && bytes.len() <= MAX_BYTES).then_some(bytes)
     }
+}
+
+pub(super) fn demo_json(board: &Board, now: Instant) -> Option<Vec<u8>> {
+    let snapshot = Snapshot::capture(board, now, false)?;
+    snapshot.simulated.then_some(())?;
+    snapshot.encode(WatchFormat::Json, None)
 }
 
 struct ChartOptions {
@@ -231,6 +239,13 @@ pub(super) fn attach<P>(
                 ui.global::<WatchPanel>().set_busy(true);
             }
         });
+}
+
+#[cfg(all(test, feature = "test-support"))]
+pub(super) fn full_json_for_test() -> Vec<u8> {
+    tests::full_history()
+        .encode(WatchFormat::Json, None)
+        .unwrap()
 }
 
 #[cfg(test)]

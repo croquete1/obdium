@@ -762,6 +762,12 @@ pub(super) fn run(
                 | "monitor-histogram"
                 | "monitor-export"
                 | "recorded-chart"
+                | "playback-open"
+                | "playback-panels"
+                | "playback-compare"
+                | "playback-shared"
+                | "playback-copy"
+                | "playback-connected"
                 | "frame"
                 | "capture-consent"
                 | "capture-active"
@@ -776,6 +782,7 @@ pub(super) fn run(
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || ((fixture == "chart" || fixture.starts_with("monitor-")) && page != 1)
         || (fixture == "frame" && (page != 2 || panels != "closed"))
+        || (fixture.starts_with("playback-") && page != 5)
         || (fixture == "recorded-chart" && (page != 5 || panels != "closed"))
         || args.next().is_some()
     {
@@ -793,6 +800,9 @@ pub(super) fn run(
     ui.invoke_prepare_visual_evidence(page, appearance, open, open, chart_fixture);
     if fixture.starts_with("monitor-") {
         super::live_workbench::visual_fixture(&ui, &fixture)?;
+    }
+    if fixture.starts_with("playback-") {
+        super::live_workbench::playback::visual_fixture(&ui, &fixture)?;
     }
     if page == 4 {
         ui.set_demo_status_key(super::UiStatus::None);

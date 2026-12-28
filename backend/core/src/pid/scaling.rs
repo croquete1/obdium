@@ -259,6 +259,23 @@ pub(super) fn standard_oxygen_volts(raw: f64) -> f64 {
     raw / 8192.0
 }
 
+/// Upper envelope across all accepted configuration bytes. This can only
+/// reject impossible recorded scalars. It is never evidence of a scale.
+pub(crate) fn recorded_maximum(pid: u8) -> Option<f32> {
+    let high = u8::MAX;
+    let data: &[u8] = match pid {
+        0x0B => &[high],
+        0x10 => &[high, high],
+        _ => return None,
+    };
+    match scale(pid, data, [high; 4])? {
+        ConfiguredValue::MapKpa(value) | ConfiguredValue::MafGramsPerSecond(value) => {
+            Some(value as f32)
+        }
+        _ => None,
+    }
+}
+
 fn scale(pid: u8, data: &[u8], config: [u8; 4]) -> Option<ConfiguredValue> {
     let [a, b, c, d] = config.map(f64::from);
     let word = |hi, lo| f64::from(u16::from_be_bytes([hi, lo]));

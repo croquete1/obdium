@@ -1,0 +1,359 @@
+//! Detached timed playback of monitor files. No session or transport handle.
+mod archive;
+mod clock;
+mod files;
+mod projection;
+#[cfg(all(test, feature = "test-support"))]
+mod tests;
+
+use super::{demo, export, Board, Run};
+use crate::{
+    display_preferences, report_export, ChartData, FileFeedback, PlaybackAction, PlaybackPanel,
+    PreviewWindow, RecordingKind, ReportStatus, WatchAction,
+};
+use archive::{Archive, Origin};
+use files::{Clock, Pending, Picker, Reply, Task};
+use obdium::diagnostic_session::live_monitor::MonitorState;
+use projection::Player;
+use slint::ComponentHandle;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
+
+fn example(now: Instant) -> Option<Archive> {
+    let mut choices = demo::choices();
+    for choice in choices.iter_mut().take(5) {
+        choice.selected = true;
+    }
+    let (mut run, at) = demo::Demo::example(&choices, now)?;
+    run.state = MonitorState::Paused;
+    let mut board = Board {
+        choices,
+        ..Board::default()
+    };
+    board.install(Run::Demo(run));
+    let mut file = Archive::parse(&export::demo_json(&board, at)?)?;
+    file.origin = Origin::Demo;
+    Some(file)
+}
+
+#[derive(Default)]
+struct State {
+    player: Option<Player>,
+    pending: Option<Pending>,
+    preparing: bool,
+}
+
+impl State {
+    fn install(&mut self, ui: &PreviewWindow, file: Result<Archive, FileFeedback>, now: Instant) {
+        let panel = ui.global::<PlaybackPanel>();
+        match file.and_then(|file| Player::new(file, now).ok_or(FileFeedback::Invalid)) {
+            Ok(player) => {
+                self.player = Some(player);
+                panel.set_feedback(FileFeedback::Idle);
+            }
+            Err(status) => panel.set_feedback(status),
+        }
+    }
+
+    fn complete(&mut self, ui: &PreviewWindow, reply: Reply, now: Instant) {
+        self.pending = None;
+        match reply {
+            Reply::Opened(result) => self.install(ui, result, now),
+            Reply::Copied(status) => {
+                ui.set_playback_share_status(status);
+                self.preparing = !matches!(status, ReportStatus::Saved | ReportStatus::Cancelled);
+                ui.global::<PlaybackPanel>().set_preparing(self.preparing);
+            }
+        }
+    }
+
+    fn unload(&mut self, ui: &PreviewWindow) {
+        self.player = None;
+        let panel = ui.global::<PlaybackPanel>();
+        panel.set_kind(RecordingKind::None);
+        panel.set_plot(ChartData::default());
+        panel.set_playing(false);
+        panel.set_instant(0);
+        panel.set_total(0);
+        panel.set_position(0.);
+        panel.set_elapsed("".into());
+        panel.set_duration("".into());
+    }
+}
+
+type PickerFactory = Box<dyn Fn(&PreviewWindow, bool) -> Picker>;
+
+pub(crate) struct Controller {
+    state: RefCell<State>,
+    export: Rc<RefCell<report_export::Export>>,
+    units: Rc<display_preferences::State>,
+    now: Clock,
+    picker: Option<PickerFactory>,
+}
+
+impl Controller {
+    pub(crate) fn attach(
+        ui: &PreviewWindow,
+        export: Rc<RefCell<report_export::Export>>,
+        units: Rc<display_preferences::State>,
+        smoke: bool,
+    ) -> Rc<Self> {
+        Self::connect(
+            ui,
+            export,
+            units,
+            Arc::new(Instant::now),
+            (!smoke).then(|| Box::new(files::picker) as PickerFactory),
+        )
+    }
+
+    fn connect(
+        ui: &PreviewWindow,
+        export: Rc<RefCell<report_export::Export>>,
+        units: Rc<display_preferences::State>,
+        now: Clock,
+        picker: Option<PickerFactory>,
+    ) -> Rc<Self> {
+        let controller = Rc::new(Self {
+            state: RefCell::default(),
+            export,
+            units,
+            now,
+            picker,
+        });
+        let panel = ui.global::<PlaybackPanel>();
+        let callback = Rc::clone(&controller);
+        let window = ui.as_weak();
+        panel.on_request(move |action, value| {
+            if let Some(ui) = window.upgrade() {
+                callback.request(&ui, action, value);
+            }
+        });
+        let callback = Rc::clone(&controller);
+        let window = ui.as_weak();
+        panel.on_navigate(move |action, value| {
+            if let Some(ui) = window.upgrade() {
+                callback.navigate(&ui, action, value);
+            }
+        });
+        controller
+    }
+
+    fn start(&self, ui: &PreviewWindow, data: &mut State, task: Task) {
+        let Some(picker) = self.picker.as_ref() else {
+            return;
+        };
+        let Some(parent) = self.export.borrow_mut().reserve_picker() else {
+            return;
+        };
+        let copy = matches!(task, Task::Copy(_));
+        data.pending = Pending::spawn(parent, task, picker(ui, copy), Arc::clone(&self.now));
+        if copy {
+            ui.set_playback_share_status(if data.pending.is_some() {
+                ReportStatus::Choosing
+            } else {
+                ReportStatus::Failed
+            });
+        } else {
+            ui.global::<PlaybackPanel>()
+                .set_feedback(if data.pending.is_some() {
+                    FileFeedback::Loading
+                } else {
+                    FileFeedback::Io
+                });
+        }
+    }
+
+    fn request(&self, ui: &PreviewWindow, action: PlaybackAction, value: i32) {
+        use PlaybackAction::*;
+        let mut data = self.state.borrow_mut();
+        let now = (self.now)();
+        if action == Pause {
+            if let Some(player) = &mut data.player {
+                player.clock.pause(now);
+                player.present(ui, self.units.get(), true);
+            }
+            return;
+        }
+        if !ui.get_timeline_visible() || data.pending.is_some() || self.export.borrow().busy() {
+            return;
+        }
+        // Confirmation is owned here, not by the visibility of the save button.
+        if data.preparing != matches!(action, Share | Cancel) {
+            return;
+        }
+        let panel = ui.global::<PlaybackPanel>();
+        panel.set_feedback(FileFeedback::Idle);
+        ui.set_playback_share_status(ReportStatus::Idle);
+        match action {
+            Open => {
+                if let Some(player) = &mut data.player {
+                    player.clock.pause(now);
+                }
+                self.start(ui, &mut data, Task::Read);
+            }
+            Example if data.player.is_none() => {
+                data.install(ui, example(now).ok_or(FileFeedback::Invalid), now)
+            }
+            Unload => data.unload(ui),
+            Prepare if data.player.is_some() => {
+                if let Some(player) = &mut data.player {
+                    player.clock.pause(now);
+                }
+                data.preparing = true;
+            }
+            Cancel => data.preparing = false,
+            Share => {
+                let Some(file) = data.player.as_ref().map(|p| Arc::downgrade(&p.file)) else {
+                    return;
+                };
+                self.start(ui, &mut data, Task::Copy(file));
+            }
+            _ => {
+                let Some(player) = &mut data.player else {
+                    return;
+                };
+                match action {
+                    Toggle => player.clock.toggle(now),
+                    Rate => player.clock.rate(value, now),
+                    Previous | Next => {
+                        player
+                            .clock
+                            .step(&player.file.instants, action == Next, now)
+                    }
+                    Seek => player.clock.seek(value),
+                    _ => return,
+                }
+                if !matches!(action, Rate) {
+                    player.view.cursor = 0;
+                }
+            }
+        }
+        panel.set_preparing(data.preparing);
+        if let Some(player) = &mut data.player {
+            player.present(ui, self.units.get(), true);
+        }
+    }
+
+    fn navigate(&self, ui: &PreviewWindow, action: WatchAction, value: i32) {
+        let mut data = self.state.borrow_mut();
+        if !ui.get_timeline_visible() || data.pending.is_some() || data.preparing {
+            return;
+        }
+        if let Some(player) = &mut data.player {
+            if action == WatchAction::Cursor {
+                player.clock.pause((self.now)());
+            }
+            player
+                .view
+                .navigate(action, value, player.file.sources.len());
+            player.present(ui, self.units.get(), true);
+        }
+    }
+
+    pub(crate) fn tick(&self, ui: &PreviewWindow, now: Instant) {
+        let mut data = self.state.borrow_mut();
+        if let Some(reply) = data.pending.as_ref().and_then(Pending::poll) {
+            data.complete(ui, reply, now);
+        }
+        if let Some(player) = &mut data.player {
+            // A picker may finish on another page. Commit the new origin
+            // and its first readings before any control can use that file.
+            if ui.get_timeline_visible() || player.needs_first_frame() {
+                player.clock.refresh(now);
+                player.present(ui, self.units.get(), false);
+            } else if player.clock.playing() {
+                player.clock.pause(now);
+                player.present(ui, self.units.get(), true);
+            }
+        }
+    }
+}
+
+/// Operates only on the built-in synthetic example. Even the sharing screen
+/// uses no native picker and never accesses a user file or device.
+pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Result<()> {
+    use slint::Model;
+    use std::io::Error;
+
+    super::presentation::configure_numbers(ui);
+    let player = Controller::attach(ui, Rc::default(), Rc::default(), true);
+    ui.set_timeline_open(true);
+    let panel = ui.global::<PlaybackPanel>();
+    if !ui.get_timeline_visible() || !ui.get_offline_playback() {
+        return Err(Error::other("Timeline is hidden"));
+    }
+    if fixture == "playback-open" {
+        return Ok(());
+    }
+    panel.invoke_request(PlaybackAction::Example, 0);
+    if fixture == "playback-shared" {
+        let now = Instant::now();
+        let copy = player
+            .state
+            .borrow()
+            .player
+            .as_ref()
+            .and_then(|p| p.file.sharing_copy())
+            .ok_or_else(|| Error::other("No example to share"))?;
+        let file = Archive::parse(&copy).ok_or_else(|| Error::other("Unreadable example copy"))?;
+        player.state.borrow_mut().install(ui, Ok(file), now);
+    }
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    match fixture {
+        "playback-compare" => panel.invoke_navigate(WatchAction::Mode, 1),
+        "playback-shared" => {
+            panel.invoke_navigate(WatchAction::Mode, 2);
+            panel.invoke_navigate(WatchAction::Filter, 2);
+            panel.invoke_navigate(WatchAction::Cursor, 1);
+        }
+        "playback-copy" => panel.invoke_request(PlaybackAction::Prepare, 0),
+        "playback-connected" => {
+            ui.set_native_active(true);
+            ui.set_native_status_key(crate::UiStatus::NativeConnectedNeedsProbe);
+            ui.set_disconnect_available(true);
+        }
+        _ => {}
+    }
+    let inspect = matches!(fixture, "playback-panels" | "playback-connected");
+    if inspect {
+        for _ in 0..3 {
+            panel.invoke_navigate(WatchAction::Cursor, 1);
+        }
+    }
+    let plot = panel.get_plot();
+    let shared = fixture == "playback-shared";
+    let count = if shared {
+        1
+    } else if fixture == "playback-compare" {
+        6
+    } else {
+        4
+    };
+    if panel.get_playing()
+        || panel.get_instant() != 22
+        || panel.get_total() != 29
+        || panel.get_preparing() != (fixture == "playback-copy")
+        || ui.get_offline_playback() == (fixture == "playback-connected")
+        || (inspect && plot.cursor != 3)
+        || plot.traces.row_count() != count
+        || plot
+            .traces
+            .row_data(if shared { 0 } else { 2 })
+            .is_none_or(|row| {
+                row.count != 21
+                    || row.gaps != 1
+                    || (shared && (row.source != "ECU 2" || row.cursor_bin == 0))
+            })
+        || plot.traces.iter().any(|row| match panel.get_mode() {
+            1 => row.overlay.is_empty(),
+            2 => row.bins.iter().sum::<i32>() != row.count,
+            _ => row.commands.is_empty(),
+        })
+    {
+        return Err(Error::other("Unexpected offline playback evidence"));
+    }
+    Ok(())
+}
