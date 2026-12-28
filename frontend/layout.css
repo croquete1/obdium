@@ -16,6 +16,20 @@
 
 .header .info {
   font-size: 1.2rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 840px) {
+  .header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .header .search-container {
+    width: 100%;
+  }
 }
 
 .container {

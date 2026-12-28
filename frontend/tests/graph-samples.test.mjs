@@ -111,7 +111,7 @@ test("legacy graph displays the shared parity trace without inventing readings",
     monotonic = row.elapsedMs;
     listener({
       payload: {
-        sessionId: "2", sourceGeneration: 0,
+        sessionId: "2", sourceGeneration: 0, viewGeneration: 0,
         name: "RPM",
         value: row.status === "observed" ? Number(row.value) : null,
         unit: row.unit,
@@ -177,7 +177,7 @@ test("legacy graph retains the same bounded 60-sample window as native history",
     monotonic = row.elapsedMs;
     listener({
       payload: {
-        sessionId: "2", sourceGeneration: 0,
+        sessionId: "2", sourceGeneration: 0, viewGeneration: 0,
         name: "RPM",
         value: Number(row.value),
         unit: row.unit,
@@ -239,28 +239,28 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
     context,
   );
   await context.trackGraph("rpm", "RPM", "RPM");
-  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: " rpm ", value: 0, unit: "rpm" } });
-  for (const event of [undefined, {}, { payload: null }, { payload: { sessionId: "2", sourceGeneration: 0, name: 7 } },
-    { payload: { sessionId: "2", sourceGeneration: 0, name: {} } }, { payload: { sessionId: "2", sourceGeneration: 0, name: "speed", value: 42, unit: "mph" } }]) {
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, viewGeneration: 0, name: " rpm ", value: 0, unit: "rpm" } });
+  for (const event of [undefined, {}, { payload: null }, { payload: { sessionId: "2", sourceGeneration: 0, viewGeneration: 0, name: 7 } },
+    { payload: { sessionId: "2", sourceGeneration: 0, viewGeneration: 0, name: {} } }, { payload: { sessionId: "2", sourceGeneration: 0, viewGeneration: 0, name: "speed", value: 42, unit: "mph" } }]) {
     listener(event);
   }
   for (const sourceGeneration of [null, 1, undefined, "0"]) {
-    listener({ payload: { sessionId: "2", sourceGeneration, name: "RPM", value: 900, unit: "RPM" } });
+    listener({ payload: { sessionId: "2", sourceGeneration, viewGeneration: 0, name: "RPM", value: 900, unit: "RPM" } });
   }
   for (const sessionId of ["1", undefined, null, 2, "02"]) {
-    listener({ payload: { sessionId, sourceGeneration: 0, name: "RPM", value: 900, unit: "RPM" } });
+    listener({ payload: { sessionId, sourceGeneration: 0, viewGeneration: 0, name: "RPM", value: 900, unit: "RPM" } });
   }
   monotonic = 1100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), ["0:01"]);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), [0]);
-  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: "RPM", value: 0, unit: "NO DATA" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, viewGeneration: 0, name: "RPM", value: 0, unit: "NO DATA" } });
   monotonic = 2100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), ["0:01", "0:02"]);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), [0, null]);
   // A delayed timer must not present an old queued reading as current.
-  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: "RPM", value: 1200, unit: "RPM" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, viewGeneration: 0, name: "RPM", value: 1200, unit: "RPM" } });
   monotonic = 4100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), ["0:01", "0:02", "0:04"]);
@@ -269,7 +269,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   assert.equal(released, 2);
   assert.deepEqual(Array.from(graph.data.labels), []);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), []);
-  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: "RPM", value: 5000, unit: "RPM" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, viewGeneration: 0, name: "RPM", value: 5000, unit: "RPM" } });
   monotonic = 5100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), []);
@@ -280,7 +280,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   monotonic = 6100;
   tick();
   assert.deepEqual(Array.from(graph.data.datasets[0].data), [null]);
-  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: "speed", value: 42, unit: "mph" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, viewGeneration: 0, name: "speed", value: 42, unit: "mph" } });
   monotonic = 7100;
   tick();
   assert.equal(graph.options.scales.y.title.text, "MPH");
@@ -288,7 +288,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   // The card bridge sends Unit::Ratio as an empty unit string.
   const name = "O2 Sensor (1) AFR";
   await context.trackGraph("rpm", name, "ratio");
-  listener({ payload: { sessionId: "2", sourceGeneration: 0, name, value: 0.98828125, unit: "" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, viewGeneration: 0, name, value: 0.98828125, unit: "" } });
   monotonic += 1000;
   tick();
   assert.equal(graph.options.scales.y.title.text, "RATIO");
@@ -296,12 +296,78 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
 
   await context.trackGraph("rpm", "ratio", "");
   assert.equal(graph.options.scales.y.title.text, "");
-  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: "ratio", value: 0.9, unit: "" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, viewGeneration: 0, name: "ratio", value: 0.9, unit: "" } });
   context.dtcSession.observe({ connected: true, sessionId: "3" });
   monotonic = 8100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), []);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), []);
+});
+
+test("pause freezes chart history and retires queued graph samples across rapid resume", async () => {
+  const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
+  const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
+  const end = source.indexOf("export function appendTerminalOutput", start);
+  let monotonic = 0, listener, tick, redraws = 0;
+  const graph = {
+    data: { labels: [], datasets: [{ data: [] }] },
+    options: { scales: { x: { title: {} }, y: { title: { text: "RPM" } } } },
+    config: { options: {} },
+    update() { redraws++; },
+  };
+  const window = { connected: true, obdViewPaused: false, obdViewGeneration: 0 };
+  const context = {
+    createGraphSampler: () => createGraphSampler(() => monotonic),
+    createTrackerRegistry, dtcSession: activeSession(), window,
+    Chart: { getChart: () => graph }, performance: { now: () => monotonic },
+    listen: async (_name, callback) => { listener = callback; return () => {}; },
+    setInterval(callback) { tick = callback; return 1; }, clearInterval() {},
+  };
+  runInNewContext(source.slice(start, end).replaceAll("export ", "") +
+    "\nthis.trackGraph = trackGraph;", context);
+  const sample = (value, viewGeneration = window.obdViewGeneration) =>
+    listener({ payload: { sessionId: "2", sourceGeneration: 0, viewGeneration, name: "RPM", value, unit: "RPM" } });
+  const points = () => Array.from(graph.data.datasets[0].data);
+  await context.trackGraph("rpm", "RPM", "RPM");
+  sample(100);
+  monotonic = 1000;
+  tick();
+  assert.deepEqual(points(), [100]);
+  sample(900);
+  window.obdViewPaused = true;
+  window.obdViewGeneration = 1;
+  monotonic = 2000;
+  const before = redraws;
+  tick();
+  sample(555, 0);
+  for (let second = 3; second <= 65; second++) {
+    monotonic = second * 1000;
+    tick();
+  }
+  assert.deepEqual(points(), [100], "pause must not append gaps or evict history");
+  assert.equal(redraws, before);
+  window.obdViewPaused = false;
+  window.obdViewGeneration = 2;
+  sample(700, 0);
+  monotonic = 66000;
+  tick();
+  assert.deepEqual(points(), [100, null]);
+  sample(0);
+  monotonic = 67000;
+  tick();
+  assert.deepEqual(points(), [100, null, 0]);
+  sample(123);
+  // Both transitions can occur between two rendering ticks.
+  window.obdViewPaused = true;
+  window.obdViewGeneration = 3;
+  window.obdViewPaused = false;
+  window.obdViewGeneration = 4;
+  sample(42);
+  sample(777, 2);
+  monotonic = 68000;
+  tick();
+  assert.deepEqual(points(), [100, null, 0, null, 42]);
+  assert.equal(graph.data.labels.at(-2), "PAUSE");
 });
 
 test("queued measurement expires at the exclusive age boundary", () => {
@@ -474,7 +540,7 @@ test("all four real chart controls retire failed graphs without interrupting cle
     clearInterval(callback) { timers.delete(callback); },
   };
   window.__TAURI__.event.listen = async (_, callback) => () => released.push(callback);
-  runInNewContext(bootstrap.split("/// Search bar functionality")[0], context);
+  runInNewContext(bootstrap.split("/// Toggle different screens")[0], context);
   const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
   const end = source.indexOf("export function appendTerminalOutput", start);
   runInNewContext(source.slice(start, end).replaceAll("export ", ""), context);
@@ -562,7 +628,7 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
       clearInterval(callback) { timers.delete(callback); },
     };
     window.__TAURI__.event.listen = context.listen;
-    runInNewContext(bootstrap.split("/// Search bar functionality")[0], context);
+    runInNewContext(bootstrap.split("/// Toggle different screens")[0], context);
     const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
     const end = source.indexOf("export function appendTerminalOutput", start);
     runInNewContext(source.slice(start, end).replaceAll("export ", "") +

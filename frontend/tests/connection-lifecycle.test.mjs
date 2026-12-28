@@ -258,6 +258,81 @@ function vehicleFixture(overrides = {}) {
   return { status, details, vin, make, window, handlers, dashboard, graphs, card, dtcSession };
 }
 
+test("dimming and filtering never leave a retired measurement on a reactivated card", async () => {
+  const app = vehicleFixture();
+  await app.status("10", true);
+  app.card("10", { value: 1101 });
+  const card = app.dashboard.childNodes[0];
+  const reading = () => card.querySelector(".value").childNodes[0].textContent;
+  let dimmed = true;
+  card.classList.contains = name => dimmed && name === "dimmed";
+  app.card("10", { value: 1901 });
+  dimmed = false;
+  assert.equal(reading(), "1901 ");
+  dimmed = true;
+  app.card("10", { value: 0, unit: "NO DATA" });
+  dimmed = false;
+  assert.equal(reading(), "N/A ");
+  app.card("10", { value: 0 });
+  assert.equal(reading(), "0 ");
+  assert.equal(app.dashboard.childNodes.length, 1);
+  assert.deepEqual(app.graphs.map(sample => sample.value), [1101, 1901, 0, 0]);
+});
+
+test("resuming the dashboard waits for a new sample without reviving the held value", async () => {
+  const app = vehicleFixture();
+  const main = readFileSync(new URL("../scripts/main.js", import.meta.url), "utf8");
+  const start = main.indexOf('pauseObdButton.addEventListener("click",');
+  const end = main.indexOf("dropdowns.forEach(", start);
+  assert.ok(start >= 0 && end > start);
+  const status = {};
+  const button = { addEventListener(type, fn) { this[type] = fn; } };
+  runInNewContext(main.slice(start, end), {
+    window: app.window, pauseObdButton: button, dashboardStatus: status,
+    document: { querySelectorAll: () => app.dashboard.childNodes },
+  });
+  await app.status("10", true);
+  app.card("10", { value: 1101 });
+  const reading = app.dashboard.childNodes[0].querySelector(".value");
+  const value = () => reading.childNodes[0].textContent;
+  const unit = () => reading.querySelector(".unit").textContent;
+  button.click();
+  app.card("10", { value: 4401 });
+  assert.equal(value(), "1101 ");
+  assert.equal(button.textContent, "RESUME");
+  const paused = status.textContent;
+  button.click();
+  assert.equal(button.textContent, "PAUSE");
+  assert.equal(value(), "— ");
+  assert.equal(unit(), "WAITING");
+  assert.match(paused, /PAUSED/);
+  app.card("9", { value: 77 });
+  assert.equal(unit(), "WAITING");
+  app.card("10", { value: 0 });
+  assert.equal(value(), "0 ");
+  assert.equal(unit(), "RPM");
+  assert.deepEqual(app.graphs.map(sample => sample.value), [1101, 0]);
+  assert.deepEqual(app.graphs.map(sample => sample.viewGeneration), [0, 2]);
+});
+
+test("explicit no-data readings never become zero or retain an old value", async () => {
+  const app = vehicleFixture();
+  await app.status("10", true);
+  const reading = () => app.dashboard.childNodes[0].querySelector(".value");
+  const value = () => reading().childNodes[0].textContent;
+  app.card("10", { value: 1000 });
+  assert.equal(value(), "1000 ");
+  app.card("10", { unit: " no data ", value: 0 });
+  assert.equal(value(), "N/A ");
+  assert.equal(reading().querySelector(".unit").textContent, "");
+  app.card("10", { value: 702 });
+  app.card("10", { unit: "NO DATA", value: null });
+  assert.equal(value(), "N/A ");
+  app.card("10", { unit: "RPM", value: 0 });
+  assert.equal(value(), "0 ");
+  assert.equal(reading().querySelector(".unit").textContent, "RPM");
+});
+
 test("a delayed card never repopulates the dashboard or a chart after a source change", async () => {
   let cleared = 0;
   let stopped = 0;
@@ -1104,7 +1179,7 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
       createElement() {
         if (++created === failAt) throw failure;
         const fields = Object.fromEntries(["category", "name", "location", "description"]
-          .map(key => ["#dtc-" + key, { textContent: "" }]));
+          .map(key => [".dtc-" + key, { textContent: "" }]));
         return { innerHTML: "", querySelector: key => fields[key] };
       },
     },
@@ -1140,7 +1215,7 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
   deliver(payload);
   assert.equal(rows.length, 2);
   assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (2)");
-  assert.equal(rows[1].querySelector("#dtc-location").textContent, "Powertrain · ECU 7E8");
+  assert.equal(rows[1].querySelector(".dtc-location").textContent, "Powertrain · ECU 7E8");
   assert.deepEqual(exports, [true, true]);
 
   // Verified absence is displayable but must not overwrite an existing log.

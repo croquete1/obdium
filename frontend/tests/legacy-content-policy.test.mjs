@@ -1,3 +1,4 @@
+import { installHeaderSearch } from "../scripts/search.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -60,7 +61,7 @@ test("application scripts are local and do not require inline execution", () => 
 });
 
 function runChartBootstrap(chartConstructor, { full = false, missingContext = false } = {}) {
-  const end = bootstrap.indexOf("/// Search bar functionality");
+  const end = bootstrap.indexOf("/// Toggle different screens");
   assert.ok(end > 0);
   const status = { textContent: "VISUALIZE VARIOUS OBD DATA OVER TIME" };
   const buttons = Array.from({ length: 4 }, () => ({ disabled: false }));
@@ -70,10 +71,13 @@ function runChartBootstrap(chartConstructor, { full = false, missingContext = fa
   } };
   const registered = [];
   const node = {
+    value: "", maxLength: 128,
+    setAttribute() {},
     addEventListener(name) { registered.push(name); },
     querySelector() { return this; },
   };
   const document = {
+    addEventListener: node.addEventListener,
     getElementById(id) {
       if (id === "graphs-status") return status;
       if (id.startsWith("chart")) {
@@ -92,6 +96,11 @@ function runChartBootstrap(chartConstructor, { full = false, missingContext = fa
   const context = { window, document, console: { error() {} } };
   if (chartConstructor) context.Chart = chartConstructor;
   runInNewContext(full ? bootstrap : bootstrap.slice(0, end), context);
+  if (full) {
+    const main = readFileSync(new URL("../scripts/main.js", import.meta.url), "utf8");
+    assert.match(main, /installHeaderSearch\(document\)/);
+    installHeaderSearch(document);
+  }
   return { window, status, buttons, registered };
 }
 

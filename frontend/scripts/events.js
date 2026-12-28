@@ -49,10 +49,13 @@ listen("update-card", (event) => {
   const { name, unit, value } = payload;
   if (typeof name !== "string" || name.length > 128 || !name.trim() ||
       typeof unit !== "string" || unit.length > 128 ||
-      /[\u0000-\u001f\u007f]/.test(name + unit) || !Number.isFinite(value)) return;
+      /[\u0000-\u001f\u007f]/.test(name + unit)) return;
+  const unavailable = unit.trim().toUpperCase() === "NO DATA";
+  if (!Number.isFinite(value) && !(unavailable && value === null)) return;
 
-  // Graph listeners can run after a reconnect, even for an accepted card.
-  emit("update-graphs", { sessionId, sourceGeneration: payload.sourceGeneration, name, value, unit });
+  // Graph listeners can run after a reconnect or a pause/resume, even for an accepted card.
+  emit("update-graphs", { sessionId, sourceGeneration: payload.sourceGeneration,
+    viewGeneration: window.obdViewGeneration ?? 0, name, value, unit });
   const dashboard = document.getElementById("dashboard-cards");
   if (!dashboard) return;
   let card = Array.from(dashboard.querySelectorAll(".card")).find(
@@ -61,6 +64,10 @@ listen("update-card", (event) => {
   if (!card) {
     card = document.createElement("div");
     card.className = "card";
+    card.role = "button";
+    card.tabIndex = 0;
+    card.ariaPressed = "false";
+    card.title = "Dim this reading and move it to the end. Activate again to restore it.";
     const title = document.createElement("h3");
     title.textContent = name;
     const reading = document.createElement("div");
@@ -73,9 +80,7 @@ listen("update-card", (event) => {
     card.appendChild(reading);
     dashboard.appendChild(card);
   }
-  if (card.classList.contains("dimmed")) return;
 
-  const unavailable = unit.toUpperCase() === "NO DATA";
   const reading = card.querySelector(".value");
   reading.childNodes[0].textContent = unavailable ? "N/A " : value.toString() + " ";
   reading.querySelector(".unit").textContent = unavailable ? "" : unit;
@@ -309,7 +314,7 @@ listen("update-pids", (event) => {
             <button type="button" class="arrow-icon" aria-expanded="false"><img src="/assets/icons/arrow-icon.png" alt=""></button>
             <span class="name"></span>
             </div>
-            <div class="pid-details" style="display: none; height: 0;">
+            <div class="pid-details" hidden>
             <div class="pid-data-columns">
                 <div class="pid-column">
                 <div class="pid-label">MODE</div>
@@ -385,31 +390,23 @@ const dtcList = document.getElementById("dtc-list");
 const dtcHeader = document.getElementById("dtc-header");
 
 const DTC_ROW_TEMPLATE = `
-          <div class="category" id="dtc-category" style="font-size: 40px; font-weight: 900; margin-left: 6px; min-width: 70px; text-align: center; display: inline-block;"></div>
-          <div class="name" style="display: inline-block; vertical-align: top;">
-              <span class="name" id="dtc-name" style="font-size: 25px; font-weight: 700;"></span>
-              <div class="name" id="dtc-location" style="color: #BDBDBD; font-size: 15px; margin-top: -5px; font-weight: 600;"></div>
-          </div>
-          <svg xmlns="http://www.w3.org/2000/svg" width="40" height="30" viewBox="0 0 24 24" fill="none"
-              stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
-              style="margin-left: 190px; position: absolute; top: 50%; transform: translateY(-50%);">
-              <path d="M5 12h14" />
-              <path d="m12 5 7 7-7 7" />
-          </svg>
-          <div class="name" id="dtc-description"
-              style="position: absolute; color: #BDBDBD; left: 240px; top: 0; bottom: 0; max-width: 600px; overflow-wrap: break-word; display: flex; align-items: center; height: 100%;"></div>
-          `;
+  <div class="dtc-category"></div>
+  <div class="dtc-origin">
+    <strong class="dtc-name"></strong>
+    <div class="dtc-location"></div>
+  </div>
+  <div class="dtc-description"></div>
+`;
 
 // Static markup only; vehicle and database text is assigned as literal text.
 function createDtcRow(row) {
   const dtcRow = document.createElement("div");
   dtcRow.className = "info-row";
-  dtcRow.style = "height: 60px; position: relative;";
   dtcRow.innerHTML = DTC_ROW_TEMPLATE;
-  dtcRow.querySelector("#dtc-category").textContent = row.category;
-  dtcRow.querySelector("#dtc-name").textContent = row.name;
-  dtcRow.querySelector("#dtc-location").textContent = row.location;
-  dtcRow.querySelector("#dtc-description").textContent = row.description;
+  dtcRow.querySelector(".dtc-category").textContent = row.category;
+  dtcRow.querySelector(".dtc-name").textContent = row.name;
+  dtcRow.querySelector(".dtc-location").textContent = row.location;
+  dtcRow.querySelector(".dtc-description").textContent = row.description;
   return dtcRow;
 }
 
@@ -495,17 +492,16 @@ listen("update-readiness-tests", (event) => {
   for (const test of tests) {
     const testRow = document.createElement("div");
     testRow.className = "info-row";
-    testRow.style.justifyContent = "space-between";
-    // Keep markup constant; diagnostic text is untrusted data.
+    // Keep diagnostic labels as plain text in each row.
     testRow.innerHTML = `
-      <div class="name" id="test-name" style="flex: 2; font-weight: 700; color: #f7f3ff;"></div>
-      <div class="name" id="test-availability" style="flex: 1; font-size: 0.97rem; font-weight: 500; text-transform: uppercase; color: #d4dadf;"></div>
-      <div class="name" id="test-completeness" style="flex: 1; font-size: 0.97rem; font-weight: 500; text-transform: uppercase; color: #d4dadf;"></div>
+      <div class="test-name"></div>
+      <div class="test-availability"></div>
+      <div class="test-completeness"></div>
     `;
     const labels = readinessLabels(test);
-    testRow.querySelector("#test-name").textContent = "TEST: " + test.name;
-    testRow.querySelector("#test-availability").textContent = labels.availability;
-    testRow.querySelector("#test-completeness").textContent = labels.completeness;
+    testRow.querySelector(".test-name").textContent = "TEST: " + test.name;
+    testRow.querySelector(".test-availability").textContent = labels.availability;
+    testRow.querySelector(".test-completeness").textContent = labels.completeness;
     readinessTests.appendChild(testRow);
   }
 

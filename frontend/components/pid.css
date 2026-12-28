@@ -39,38 +39,25 @@
   transform: rotate(-180deg);
 }
 
-.info-row.expanded + .pid-details {
-  opacity: 1;
-  transform: translateY(0);
-}
-
 .pid-details {
-  height: 0;
-  opacity: 0;
   background-color: #151515;
-  margin-top: 0px;
-
-  transform: translateY(-10px);
   font-size: 0.95rem;
-  position: static;
-  padding: 0 12px;
-  transition:
-    height 0.3s ease,
-    opacity 0.3s ease,
-    transform 0.3s ease;
+  padding: 6px 12px;
 }
 
-.info-row.expanded + .pid-details {
-  height: 83px !important;
-  opacity: 1;
-  transform: translateY(0);
+@media (prefers-reduced-motion: no-preference) {
+  .pid-details:not([hidden]) {
+    animation: show-pid 0.15s ease-out;
+  }
 }
 
-.pid-group[data-obd-catalog] .info-row.expanded + .pid-details {
-  height: auto !important;
+@keyframes show-pid {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-.pid-group[data-obd-catalog] .arrow-icon:focus-visible {
+.pid-group input:focus-visible,
+.pid-group .arrow-icon:focus-visible {
   outline: 2px solid #f7f3ff;
   outline-offset: 3px;
 }
@@ -83,7 +70,8 @@
 
 .pid-data-columns {
   display: flex;
-  gap: 40px;
+  flex-wrap: wrap;
+  gap: 12px 40px;
 }
 
 .info-row input,
@@ -176,4 +164,69 @@
 
 .info-row-scroll::-webkit-scrollbar-thumb:hover {
   background-color: #49454f;
+}
+
+#dtc-clear-status {
+  margin: 14px 0 0;
+  line-height: 1.4;
+}
+
+#view-dtcs .button-row,
+#readiness-tests .button-row {
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+#dtc-list,
+#readiness-tests-list {
+  height: auto;
+  flex: 1;
+}
+
+#view-dtcs .dtc-category {
+  color: #d3cede;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+#view-dtcs .dtc-name {
+  font-size: 1.2rem;
+  color: #f7f3ff;
+}
+
+#view-dtcs .dtc-location {
+  font-size: 0.875rem;
+  color: #cdc7d4;
+}
+
+:where(#dtc-list, #readiness-tests-list) > .info-row {
+  display: grid;
+  grid-template-columns: minmax(0, 3rem) minmax(10rem, 1fr) minmax(0, 3fr);
+  gap: 8px 18px;
+  height: auto;
+  min-height: 54px;
+  padding: 14px 12px;
+  font-size: 0.95rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+
+:where(#readiness-tests-list) > .info-row {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.test-name {
+  font-weight: 700;
+}
+
+@media (max-width: 760px) {
+  :where(#dtc-list, #readiness-tests-list) > .info-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .dtc-description,
+  .test-name {
+    grid-column: 1 / -1;
+  }
 }

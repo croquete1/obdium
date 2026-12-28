@@ -2,6 +2,7 @@ const { listen, emit } = window.__TAURI__.event;
 const { save } = window.__TAURI__.dialog;
 const { writeTextFile } = window.__TAURI__.fs;
 import { saveJsonExport } from "./json-export.mjs";
+import { installHeaderSearch } from "./search.mjs";
 
 import {
   exportDtcs,
@@ -33,12 +34,14 @@ let autoCheckCodes = false;
 let autoSaveCodes = false;
 
 // UI Components
+const headerSearch = installHeaderSearch(document);
 const dropdowns = document.querySelectorAll(".dropdown");
 const graphDropdowns = document.querySelectorAll(".graph-dropdown");
 const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
 const clearObdButton = document.getElementById("obd-clear");
 const pauseObdButton = document.getElementById("obd-pause");
+const dashboardStatus = document.getElementById("dashboard-status");
 
 // When frontend gets loaded
 // alert the backend with an event.
@@ -81,10 +84,20 @@ function handleDropdown(dropdown, toggleName, menuName) {
 clearObdButton.addEventListener("click", clearObdView);
 pauseObdButton.addEventListener("click", () => {
   window.obdViewPaused = !window.obdViewPaused;
-  if (obdViewPaused) {
+  // Retire graph events queued before either side of the pause boundary.
+  window.obdViewGeneration = (window.obdViewGeneration ?? 0) + 1;
+  if (window.obdViewPaused) {
     pauseObdButton.textContent = "RESUME";
-  } else {
-    pauseObdButton.textContent = "PAUSE";
+    dashboardStatus.textContent = "DISPLAY PAUSED · READINGS ARE FROZEN";
+    return;
+  }
+  pauseObdButton.textContent = "PAUSE";
+  dashboardStatus.textContent = "MONITOR VEHICLE OBD VALUES";
+  // A resumed card can wait a full polling cycle for its next reading.
+  for (const card of document.querySelectorAll("#dashboard-cards .card")) {
+    const reading = card.querySelector(".value");
+    reading.childNodes[0].textContent = "— ";
+    reading.querySelector(".unit").textContent = "WAITING";
   }
 });
 
@@ -261,5 +274,6 @@ input.addEventListener("keydown", (e) => {
 
 const addPidsButton = document.getElementById("pid-add");
 addPidsButton.addEventListener("click", () => {
+  headerSearch.clear();
   addCustomPIDRow();
 });

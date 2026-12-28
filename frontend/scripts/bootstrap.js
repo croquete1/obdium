@@ -158,31 +158,6 @@ window.addEventListener("resize", function () {
   }
 });
 
-/// Search bar functionality for dashboard
-
-const searchInput = document.querySelector(".search");
-
-searchInput.addEventListener("input", () => {
-  const query = searchInput.value.toLowerCase();
-  const cards = document.querySelectorAll(".card");
-  const rows = document.querySelectorAll(".info-row");
-
-  // Filter cards in dashboard
-  cards.forEach((card) => {
-    const title = card.querySelector("h3").textContent.toLowerCase();
-    const match = title.includes(query);
-    card.style.display = match ? "flex" : "none";
-  });
-
-  // Filter PID rows in edit screen
-  rows.forEach((row) => {
-    const name = row.querySelector(".name").textContent.toLowerCase();
-    const match = name.includes(query);
-    const group = row.closest(".pid-group");
-    group.style.display = match ? "block" : "none";
-  });
-});
-
 /// Toggle different screens when sidebar buttons are clicked
 
 const screens = document.querySelectorAll(".screen");
@@ -212,22 +187,26 @@ buttons.forEach((button) => {
   });
 });
 
-/// Clicking cards makes them not report data and dims them
+/// Dimming changes the reading's prominence. Only the pause control stops updates.
 
 const dashboard = document.getElementById("dashboard-cards");
 
-dashboard.addEventListener("click", (e) => {
-  const card = e.target.closest(".card");
-  if (!card) return;
+function toggleCard(event) {
+  const card = event.target.closest(".card");
+  if (!card || card.parentElement !== dashboard) return;
+  const focused = document.activeElement === card;
+  const dimmed = card.classList.toggle("dimmed");
+  card.ariaPressed = String(dimmed);
+  if (dimmed) dashboard.appendChild(card);
+  else dashboard.prepend(card);
+  if (focused) card.focus();
+}
 
-  if (card.classList.contains("dimmed")) {
-    // undim and set to first element
-    card.classList.remove("dimmed");
-    dashboard.insertBefore(card, dashboard.firstChild);
-  } else {
-    card.classList.add("dimmed");
-    dashboard.appendChild(card);
-  }
+dashboard.addEventListener("click", toggleCard);
+dashboard.addEventListener("keydown", event => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  if (!event.repeat) toggleCard(event);
 });
 
 /// Refresh serial ports

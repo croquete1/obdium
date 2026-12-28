@@ -1,21 +1,32 @@
-/* Simple search bars */
-
 .search-container {
-  position: relative;
+  flex-shrink: 0;
   width: 50%;
+  min-width: 0;
   display: flex;
   align-items: center;
-  background-color: #151515;
+  background-color: #1b1b1b;
+  border: 1px solid #736d7c;
   border-radius: 10px;
+  padding-inline: 12px 6px;
+  gap: 8px;
+}
+
+.search-container[hidden],
+.screen [data-search-hidden] {
+  display: none;
+}
+
+.search-container:focus-within,
+#search-clear:focus-visible {
+  outline: 2px solid #f7f3ff;
+  outline-offset: 2px;
 }
 
 .search {
-  position: relative;
+  flex: 1;
+  min-width: 0;
   font-size: 0.95rem;
-  background-color: #151515;
-  border-radius: 10px;
-  padding: 6px 20px;
-  width: 100%;
+  background: transparent;
   height: 35px;
   border: none;
   outline: none;
@@ -23,16 +34,34 @@
 }
 
 .search-icon {
-  position: absolute;
-  right: 15px;
   width: 16px;
   height: 16px;
   pointer-events: none;
 }
 
-.search::placeholder {
-  color: #49454f;
+.search::placeholder,
+#search-count {
+  color: #c9c4d2;
   opacity: 1;
+}
+
+#search-count {
+  max-width: 48%;
+  font-size: 0.8rem;
+}
+
+.search::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+#search-clear {
+  border: 0;
+  color: #f7f3ff;
+  background: transparent;
+  font-size: 1.4rem;
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
 }
 
 .vin-input-container {
