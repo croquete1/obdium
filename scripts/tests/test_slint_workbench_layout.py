@@ -59,8 +59,12 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
     def test_window_body_expands_not_chrome(self):
         self.assertIn("default-font-size: WorkbenchTheme.body-font-size;", self.source)
         self.assertIn("body-font-size: 13px;", self.theme)
+        self.assertIn("space-0: 0px;", self.theme)
         self.assertEqual(self.source.count("vertical-stretch: 0;"), 3)
-        self.assertRegex(self.source, r"HorizontalLayout \{\s*vertical-stretch: 1;\s*padding: 0px;\s*spacing: 0px;")
+        self.assertRegex(
+            self.source,
+            r"HorizontalLayout \{\s*vertical-stretch: 1;\s*padding: WorkbenchTheme\.space-0;\s*spacing: WorkbenchTheme\.space-0;",
+        )
 
     def test_connection_fields_have_visible_localized_labels(self):
         for label in ("Serial port", "Host serial baud rate", "Vehicle-side OBD protocol"):
