@@ -407,11 +407,7 @@ fn decode_readiness_reply(
     // An NRC must not hide an unexpected responder elsewhere in the batch.
     addressing.validate(&frames)?;
     let replies = decode_readiness_replies(frames)?;
-    if addressing
-        .sources
-        .as_ref()
-        .is_some_and(|expected| replies.len() < expected.len())
-    {
+    if addressing.missing_supporting_source(0x01, replies.len()) {
         return Err(ReadinessStatusError::IncompleteResponders);
     }
     let reply = match replies.as_slice() {
@@ -724,7 +720,7 @@ impl OBD {
 
         if self.replay_requests {
             let raw = self
-                .recorded_readiness_body(&request)
+                .recorded_diagnostic_body(&request)
                 .map_err(Error::from)?;
             return decode_readiness_reply(&raw, &addressing);
         }

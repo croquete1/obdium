@@ -227,14 +227,14 @@ mod tests {
 
     #[test]
     fn parsed_configuration_and_position_require_exact_payload() {
-        let obd = OBD::new();
-        let reply = obd
-            .parse_pid_response("7E8 06 41 4F 01 02 03 04\r")
-            .unwrap();
+        let mut obd = OBD::new();
+        let _writes =
+            obd.attach_scripted_port(&[b"7E8 06 41 4F 01 02 03 04\r>", b"7E8 03 41 49 FF\r>"]);
+        let reply = obd.query(crate::Command::new_pid(b"014F"));
         let (_, _, _, pressure) = decode_sensor_maxima(&reply, None);
         assert_eq!(pressure.value, 40.0);
         assert_eq!(pressure.unit, Unit::KiloPascal);
-        let reply = obd.parse_pid_response("7E8 03 41 49 FF\r").unwrap();
+        let reply = obd.query(crate::Command::new_pid(b"0149"));
         assert_eq!(decode_position(&reply, 0x49).value, 100.0);
         assert_eq!(decode_position(&reply, 0x4A).unit, Unit::NoData);
     }

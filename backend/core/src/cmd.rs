@@ -207,12 +207,7 @@ impl Command {
 
     /// Fixed read formats. Each client can restrict the accepted modes further.
     pub fn is_parameter_read(bytes: &[u8]) -> bool {
-        match bytes {
-            [b'0', b'1' | b'9', _, _] | [b'2', b'2', _, _, _, _] => {
-                bytes[2..].iter().all(u8::is_ascii_hexdigit)
-            }
-            _ => false,
-        }
+        crate::pid::parameter::Parameter::parse(bytes).is_some()
     }
 
     /// Check the final bytes, including values replaced through a setter.

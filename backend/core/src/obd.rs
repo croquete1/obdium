@@ -12,6 +12,7 @@ use thiserror::Error;
 
 use crate::cmd::Command;
 use crate::isotp::CanId;
+use crate::pid::parameter::{Parameter, ReadTarget};
 use crate::pid_support::{EcuSource, Pid00Inventory};
 use crate::protocol::{
     confirm_automatic_probe, confirm_legacy_probe, correlate_can_probes, has_supported_probe_reply,
@@ -139,6 +140,14 @@ pub enum Error {
 
     #[error("Invalid OBD protocol given while trying to connect. Expected number between 0-9, got: {0} ")]
     InvalidProtocol(u8),
+    #[error(transparent)]
+    PidAddress(#[from] crate::PidAddressError),
+    #[error("An ECU that reported support for the requested PID did not reply")]
+    IncompletePidResponders,
+    #[error("The scalar PID view cannot combine multiple ECU replies")]
+    MultiplePidResponders,
+    #[error(transparent)]
+    DtcResponse(Box<crate::dtc_transaction::DtcTransactionError>),
     #[error("Received invalid or mangled response to command via serial connection")]
     InvalidResponse,
     #[error(
@@ -259,7 +268,10 @@ pub(crate) fn adapter_reply_error(response: &str) -> Option<Error> {
         .then_some(Error::InvalidResponse)
 }
 
-fn diagnostic_reply_data(raw: &str) -> Result<std::borrow::Cow<'_, str>, Error> {
+pub(crate) fn diagnostic_reply_data(raw: &str) -> Result<std::borrow::Cow<'_, str>, Error> {
+    if raw.len() > MAX_ADAPTER_REPLY_BYTES {
+        return Err(Error::InvalidResponse);
+    }
     let reply = crate::response::strip_searching_status_lines(raw);
     if crate::response::is_explicit_no_data(&reply) {
         return Err(Error::NoData);
@@ -697,6 +709,8 @@ impl Write for DummySerialPort {
 
 struct PendingTransaction {
     started_at: Instant,
+    target: Option<ReadTarget>,
+    inventory: Option<Pid00Inventory>,
     expects_reset: bool,
 }
 
@@ -1146,9 +1160,21 @@ impl OBD {
         if self.pending_transaction.is_some() {
             return Err(Error::ReplyPending);
         }
+        let target = ReadTarget::parse(req.as_slice());
+        if let (Some(ReadTarget::Parameter(Parameter::Mode01(pid))), Some(probe)) =
+            (target, self.current_pid00())
+        {
+            if probe
+                .ecus()
+                .iter()
+                .all(|ecu| ecu.support(pid) == crate::pid_support::PidSupport::ReportedUnsupported)
+            {
+                return Err(crate::PidAddressError::UnsupportedPid(pid).into());
+            }
+        }
         // Any subsequent command may change adapter addressing, vehicle state,
         // or transaction provenance. Do not reuse a prior capability snapshot.
-        self.current_pid00 = None;
+        let inventory = self.current_pid00.take();
 
         // Replay has no physical transaction.
         if self.replay_requests {
@@ -1206,6 +1232,8 @@ impl OBD {
         }
         self.pending_transaction = Some(PendingTransaction {
             started_at: start,
+            target,
+            inventory,
             expects_reset: req.as_slice() == b"ATZ",
         });
         Ok(())
@@ -1224,43 +1252,34 @@ impl OBD {
         Ok(meta_data)
     }
 
+    /// The legacy terminal also uses this entry point for 03, 07 and 0A.
+    /// Those reads preserve validated raw frames without exposing a PID value.
     pub fn get_pid_response(&mut self) -> Result<Response, Error> {
-        let response = self.read_until(b'>')?;
-        self.parse_pid_response(&response)
+        let context = self.pending_transaction.as_ref().and_then(|pending| {
+            let target = pending.target?;
+            let addressing = target.addressing(self.protocol, pending.inventory.as_ref());
+            Some((target, addressing))
+        });
+        let raw = self.read_until(b'>')?;
+        let (target, addressing) = context.ok_or(Error::InvalidResponse)?;
+        target.decode(&raw, &addressing?)
     }
 
-    pub(crate) fn parse_pid_response(&self, raw_response: &str) -> Result<Response, Error> {
-        let mut response = diagnostic_reply_data(raw_response)?.replace('\r', "\n");
-
-        let payload_size = OBD::extract_payload_size(&response);
-        let ecu_names = OBD::extract_ecu_names(&response);
-        let escaped = response.clone();
-
-        response.retain(|ch| !ch.is_ascii_whitespace());
-        response = response.replacen(format!("{:02X}", payload_size).as_str(), "", 1);
-
-        OBD::strip_ecu_names(&mut response, ecu_names.as_slice());
-
-        if response.len() < 2 {
-            return Err(Error::InvalidResponse);
-        }
-
-        let parsed = Self::format_response(&response);
-        let no_whitespace = parsed.replace(" ", "");
-        let as_bytes = no_whitespace.as_bytes();
-        if as_bytes.len() < 2 {
-            return Err(Error::InvalidResponse);
-        }
-
-        let mut meta_data = Response::no_data();
-        meta_data.responding_ecus = ecu_names;
-        meta_data.formatted_response = Some(parsed.clone());
-        meta_data.raw_response = Some(escaped);
-        meta_data.payload_size = payload_size as usize;
-        meta_data.service = [as_bytes[0], as_bytes[1]];
-        meta_data.payload = Some(meta_data.payload_from_response());
-
-        Ok(meta_data)
+    /// The addressed decoder needs the original frames to distinguish
+    /// multiple responders, incomplete assembly and negative replies.
+    pub(crate) fn query_raw_pid(&mut self, request: Command) -> Response {
+        self.query_with(request, |obd, request| {
+            let raw = if obd.replay_requests {
+                obd.recorded_diagnostic_body(request)?
+            } else {
+                obd.read_until(b'>')?
+            };
+            let data = diagnostic_reply_data(&raw)?;
+            Ok(Response {
+                raw_response: Some(data.replace('\r', "\n")),
+                ..Default::default()
+            })
+        })
     }
 
     /// Legacy projection of reported Mode 01 data positions.
@@ -1321,12 +1340,6 @@ impl OBD {
             .nth(1)
             .and_then(|s| u32::from_str_radix(s, 16).ok())
             .unwrap_or(0)
-    }
-
-    pub(crate) fn strip_ecu_names(response: &mut String, ecu_names: &[String]) {
-        for ecu_name in ecu_names.iter() {
-            *response = response.replace(ecu_name, "")
-        }
     }
 
     pub(crate) fn read_until(&mut self, until: u8) -> Result<String, Error> {
@@ -1449,30 +1462,34 @@ impl OBD {
         result.map_err(|_| Error::InvalidResponse)
     }
 
-    pub(crate) fn format_response(response: &str) -> String {
-        let chunks = response
-            .as_bytes()
-            .chunks(2)
-            .map(|pair| std::str::from_utf8(pair).unwrap_or(""))
-            .collect::<Vec<&str>>();
-
-        chunks.join(" ")
-    }
-
     /// Send exactly the requested command. Mode 02 freeze-frame data needs an
     /// explicit frame number and ECU, so live Mode 01 requests are never redirected.
     /// Inspect [Response::query_error] before consuming or projecting a result.
-    pub fn query(&mut self, mut request: Command) -> Response {
+    pub fn query(&mut self, request: Command) -> Response {
+        self.query_with(request, |obd, request| {
+            if !obd.replay_requests {
+                return obd.get_pid_response();
+            }
+            if let Some(target) = ReadTarget::trouble_codes(request.as_slice()) {
+                // A recording supplies its own frames, independent of any live
+                // PID inventory. Keep negative and mixed responses typed.
+                let body = obd.recorded_diagnostic_body(request)?;
+                return target.decode(&body, &Default::default());
+            }
+            obd.get_recorded_response(request).map_err(Error::from)
+        })
+    }
+
+    fn query_with(
+        &mut self,
+        mut request: Command,
+        receive: fn(&mut Self, &Command) -> Result<Response, Error>,
+    ) -> Response {
         if let Err(error) = self.send_command(&mut request) {
             return Response::with_query_error(error);
         }
 
-        let result = if self.replay_requests {
-            self.get_recorded_response(&request).map_err(Error::from)
-        } else {
-            self.get_pid_response()
-        };
-        let response = match result {
+        let response = match receive(self, &request) {
             Ok(response) => response,
             Err(Error::NoData) => Response::no_data(),
             Err(error) => return Response::with_query_error(error),
@@ -1647,7 +1664,7 @@ impl OBD {
     }
 
     /// Borrow the last explicitly refreshed inventory while the connection
-    /// remains live and no subsequent command has been attempted.
+    /// remains live and no subsequent command has reached dispatch.
     /// This conservative checkpoint is not a durable session cache.
     pub fn current_pid00(&self) -> Option<&Pid00Inventory> {
         if self.is_connected() && !self.replay_requests {
@@ -1811,49 +1828,16 @@ impl OBD {
 
         let equation = equation.to_uppercase();
 
-        let Some(payload) = response.get_payload() else {
-            return Ok(Scalar::no_data());
-        };
-        let parse_byte = |token: &str| -> Result<u8, Error> {
-            if token.len() != 2 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return Err(Error::InvalidResponse);
-            }
-            u8::from_str_radix(token, 16).map_err(|_| Error::InvalidResponse)
-        };
-        let mut tokens = payload.split_ascii_whitespace().peekable();
-        let service = parse_byte(tokens.next().ok_or(Error::InvalidResponse)?)?;
-        if let Some(expected) = expected_header {
-            // The legacy extractor cannot establish a unique reassembled reply
-            // when multiple ECU lines were reported.
-            if service != expected[0] || response.responding_ecus.len() > 1 {
-                return Err(Error::InvalidResponse.into());
-            }
-            for byte in &expected[1..] {
-                if parse_byte(tokens.next().ok_or(Error::InvalidResponse)?)? != *byte {
-                    return Err(Error::InvalidResponse.into());
-                }
-            }
-        } else {
-            let identifier_bytes = match service {
-                0x41 => 1,
-                0x62 => 2,
-                _ => return Err(Error::InvalidResponse.into()),
-            };
-            for _ in 0..identifier_bytes {
-                parse_byte(tokens.next().ok_or(Error::InvalidResponse)?)?;
-            }
-        }
-        if tokens.peek().is_none() {
-            return Err(Error::InvalidResponse.into());
-        }
+        let tokens = response
+            .component_tokens(expected_header)
+            .map_err(|_| Error::InvalidResponse)?;
 
         // Bind only actual bytes, once. Missing variables must not become zero.
         let mut context: HashMapContext<DefaultNumericTypes> = HashMapContext::new();
-        for (index, token) in tokens.enumerate() {
-            let byte = parse_byte(token)?;
-            if let Some(variable) = ["A", "B", "C", "D", "E"].get(index) {
-                context.set_value((*variable).into(), Value::from_float(f64::from(byte)))?;
-            }
+        for (variable, token) in ["A", "B", "C", "D", "E"].into_iter().zip(tokens) {
+            let byte =
+                crate::response::parse_hex_byte(token.as_bytes()).ok_or(Error::InvalidResponse)?;
+            context.set_value(variable.into(), Value::from_float(f64::from(byte)))?;
         }
 
         let value = eval_float_with_context(&equation, &context)? as f32;
@@ -1928,7 +1912,7 @@ mod dynamic_equation_tests {
     fn mode22_formula_rejects_ambiguous_named_ecu_lines() {
         let mut obd = OBD::new();
         let mut response = fixture("62 F4 0D 01");
-        response.responding_ecus = vec!["7E8".into(), "7E9".into()];
+        response.responding_ecus = vec![CanId::Standard(0x7E8), CanId::Standard(0x7E9)];
         assert!(obd
             .calculate_dynamic_equation_with_header(
                 "A * 1.0",
@@ -3625,7 +3609,8 @@ mod serial_prompt_tests {
     fn pid00_checkpoint_fixture() -> (OBD, Arc<Mutex<FixtureState>>) {
         fixture_obd(FixtureState {
             scripted_replies: VecDeque::from([
-                b"7E8 06 41 00 80 00 00 00\r>".to_vec(),
+                // Readiness and RPM must both reach their respective transport tests.
+                b"7E8 06 41 00 80 10 00 00\r>".to_vec(),
                 b"A6\r>".to_vec(),
             ]),
             ..Default::default()
@@ -4729,7 +4714,11 @@ mod serial_prompt_tests {
     fn query_rejects_reset_even_after_valid_data_and_retires_the_probed_session() {
         for alert in ["ERR94", "LV RESET"] {
             let (mut obd, state) = pid00_checkpoint_fixture();
-            obd.refresh_current_pid00().unwrap();
+            let inventory = obd.refresh_current_pid00().unwrap();
+            assert_eq!(
+                inventory.ecus()[0].support(0x0C),
+                crate::pid_support::PidSupport::ReportedSupported
+            );
             assert!(obd.current_pid00().is_some());
             let generation = obd.session_generation();
             state
