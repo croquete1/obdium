@@ -8,6 +8,7 @@ import {
   stopGraphTracking,
   resumeGraphTracking,
   cancelDisconnectConfirmation,
+  customPids,
 } from "./features.js";
 import { runConnectionQueries } from "./connection-lifecycle.mjs";
 import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs";
@@ -39,7 +40,21 @@ window.addEventListener("measurement-source-changing", () => {
   clearDtcDisplay();
 });
 
-window.addEventListener("measurement-source-ready", () => resumeGraphTracking(lastGraphable));
+window.addEventListener("measurement-source-ready", () => {
+  customPids.sync();
+  resumeGraphTracking(lastGraphable);
+});
+
+listen("custom-pid-status", event => customPids.accept(event?.payload));
+
+listen("custom-pid-reading", event => {
+  if (!window.connected) return;
+  const reading = customPids.reading(event?.payload);
+  // Advance the sequence even while paused. A delayed prior reading must not
+  // become fresh merely because the display resumed.
+  if (!reading || window.obdViewPaused) return;
+  renderDashboardCard(reading.name, reading.text, reading.unit, reading.rowId);
+});
 
 listen("update-card", (event) => {
   const payload = event?.payload;
@@ -56,14 +71,21 @@ listen("update-card", (event) => {
   // Graph listeners can run after a reconnect or a pause/resume, even for an accepted card.
   emit("update-graphs", { sessionId, sourceGeneration: payload.sourceGeneration,
     viewGeneration: window.obdViewGeneration ?? 0, name, value, unit });
+  renderDashboardCard(name, unavailable ? "N/A" : value.toString(), unavailable ? "" : unit);
+});
+
+// Only catalog measurements enter the graph stream. A user-entered name
+// must never select or overwrite a built-in card or one of its graph series.
+function renderDashboardCard(name, text, unit, rowId) {
   const dashboard = document.getElementById("dashboard-cards");
   if (!dashboard) return;
   let card = Array.from(dashboard.querySelectorAll(".card")).find(
-    item => item.querySelector("h3")?.textContent === name,
+    item => item.dataset?.customPid === rowId && item.querySelector("h3")?.textContent === name,
   );
   if (!card) {
     card = document.createElement("div");
     card.className = "card";
+    if (rowId) card.dataset.customPid = rowId;
     card.role = "button";
     card.tabIndex = 0;
     card.ariaPressed = "false";
@@ -82,9 +104,9 @@ listen("update-card", (event) => {
   }
 
   const reading = card.querySelector(".value");
-  reading.childNodes[0].textContent = unavailable ? "N/A " : value.toString() + " ";
-  reading.querySelector(".unit").textContent = unavailable ? "" : unit;
-});
+  reading.childNodes[0].textContent = text + " ";
+  reading.querySelector(".unit").textContent = unit;
+}
 
 listen("vehicle-details", (event) => {
   const details = event?.payload;
@@ -198,6 +220,7 @@ listen("connection-status", async (event) => {
   const transition = dtcSession.observe(event?.payload);
   if (transition === "ignore" || transition === "duplicate") return;
   cancelDisconnectConfirmation();
+  customPids.sync();
   sessionModes.observe(event.payload);
   void syncUnitPreferences();
   cancelConnectionDelay?.();

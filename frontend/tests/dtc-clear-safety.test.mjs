@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { createDtcSessionGuard, requestDtcScan } from "../scripts/dtc-session.mjs";
 import { describeDtcScan, validateDtcScan } from "../scripts/dtc-scan.mjs";
+import { createCustomPids } from "../scripts/custom-pid.mjs";
 import { saveJsonExport } from "../scripts/json-export.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -27,7 +28,8 @@ test("custom PID controls dispatch only canonical reads and remove the selected 
   const fields = new Map();
   function field(key) {
     if (!fields.has(key)) fields.set(key, {
-      value: "", handlers: {},
+      value: "", handlers: {}, querySelector: field,
+      setAttribute(key, value) { this[key] = value; },
       focus() { this.focused = true; },
       addEventListener(event, callback) { this.handlers[event] = callback; },
     });
@@ -35,15 +37,26 @@ test("custom PID controls dispatch only canonical reads and remove the selected 
   }
   const calls = [];
   const notifications = [];
+  const session = createDtcSessionGuard();
+  let next = 0, removed = false;
+  const customPids = createCustomPids({
+    session, clearCard() {}, emit: async (...args) => { calls.push(args); },
+    nextId: () => (++next).toString(16).padStart(32, "0"),
+    schedule() {}, cancel() {},
+  });
+  const reply = (index, ok) => {
+    const { request, sourceGeneration, rowId } = calls[index][1];
+    return customPids.accept({ ...request, sourceGeneration, rowId, ok });
+  };
   const context = {
+    customPids,
     document: {
-      createElement: () => ({ querySelector: field, remove() {} }),
+      createElement: () => ({ querySelector: field, contains: () => false, remove() { removed = true; } }),
       getElementById: () => ({ appendChild() {} }),
     },
     btnHoldToActivate: (button, fill, callback) => { button.activate = callback; },
     listenExpandPID() {},
     addNotification(...args) { notifications.push(args); },
-    async emit(...args) { calls.push(args); },
   };
   runInNewContext(features.slice(start + "export ".length) + "\naddCustomPIDRow();", context);
   const input = n => field(`.pid-column:nth-child(${n}) .pid-value`);
@@ -55,7 +68,7 @@ test("custom PID controls dispatch only canonical reads and remove the selected 
     input(1).value = mode;
     input(2).value = pid;
     input(1).handlers.blur();
-    await field("#track-pid").activate();
+    await field(".track-pid").activate();
     assert.equal(calls.length, 0);
   }
   assert.equal(notifications.length, 4);
@@ -64,14 +77,35 @@ test("custom PID controls dispatch only canonical reads and remove the selected 
   input(1).handlers.blur();
   assert.equal(input(3).textContent, "010C");
   input(3).textContent = "stale";
-  await field("#track-pid").activate();
+  await field(".track-pid").activate();
+  assert.equal(calls.length, 0, "offline definitions must never queue a read");
+  assert.equal(field(".info-row .name").readOnly, false);
+  session.observe({ sessionId: "4", sourceGeneration: 7, connected: true });
+  await field(".track-pid").activate();
+  await field(".track-pid").activate();
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], "track-custom-pid");
-  assert.equal(calls[0][1].command, "010C");
+  const envelope = calls[0][1];
+  assert.equal(envelope.definition.command, "010C");
+  assert.equal(envelope.request.sessionId, "4");
+  assert.equal(envelope.sourceGeneration, 7);
+  assert.equal(envelope.rowId, envelope.request.requestId);
+  assert.match(field(".custom-pid-status").textContent, /Waiting/);
+  assert.equal(reply(0, false), true);
+  assert.equal(field(".info-row .name").readOnly, false);
+  await field(".track-pid").activate();
+  assert.equal(reply(1, true), true);
   assert.equal(field(".info-row .name").readOnly, true);
+  assert.match(field(".custom-pid-status").textContent, /Tracking 010C/);
   field(".info-row .name").value = "different";
-  await field("#remove-pid").activate();
-  assert.deepEqual(calls[1], ["remove-custom-pid", "Engine"]);
+  await field(".remove-pid").activate();
+  assert.equal(calls[2][0], "remove-custom-pid");
+  assert.equal(calls[2][1].rowId, calls[1][1].rowId);
+  assert.equal(calls[2][1].definition, undefined);
+  assert.equal(removed, false);
+  assert.equal(reply(1, true), false);
+  assert.equal(reply(2, true), true);
+  assert.equal(removed, true);
 });
 
 function scanFixture() {

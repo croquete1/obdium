@@ -40,3 +40,7 @@ export function nextModeRequestId() {
 export function nextUnitRequestId() {
   return nextRequestId("obdium.unit-request-sequence", globalThis.sessionStorage, globalThis.crypto);
 }
+
+export function nextCustomPidRequestId() {
+  return nextRequestId("obdium.custom-pid-request-sequence", globalThis.sessionStorage, globalThis.crypto);
+}

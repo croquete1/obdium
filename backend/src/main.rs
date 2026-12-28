@@ -120,7 +120,10 @@ fn main() {
             spawn(async move {
                 // Detect when the frontend is loaded
                 let frontend_ready_listener = Arc::clone(&frontend_ready);
-                window.listen("frontend-loaded", move |_| {
+                window.listen("frontend-loaded", move |event| {
+                    if let Ok(mut registry) = bridge::CUSTOM_PIDS_TRACKED.lock() {
+                        registry.page_loaded(event.payload());
+                    }
                     frontend_ready_listener.store(true, Ordering::SeqCst);
                 });
 

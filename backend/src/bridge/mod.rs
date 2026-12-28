@@ -1,4 +1,4 @@
-mod custom_pid;
+pub(crate) mod custom_pid;
 mod dtc_scan;
 pub mod events;
 mod pid_catalog;
@@ -8,10 +8,7 @@ mod session_request;
 use obdium::OBD;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, Weak},
-};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 pub static ACTIVE_OBD: Lazy<Mutex<Option<Arc<Mutex<OBD>>>>> = Lazy::new(|| Mutex::new(None));
 
@@ -206,8 +203,8 @@ pub(crate) fn publish_if_current<T>(
     true
 }
 
-pub(crate) static CUSTOM_PIDS_TRACKED: Lazy<Mutex<HashMap<String, CustomPid>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+pub(crate) static CUSTOM_PIDS_TRACKED: Lazy<Mutex<custom_pid::Registry>> =
+    Lazy::new(Mutex::default);
 
 // Structs that are used as payloads between frontend and backend.
 

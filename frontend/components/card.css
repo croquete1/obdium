@@ -41,6 +41,11 @@
   color: #d4dadf;
 }
 
+#dashboard-cards [data-custom-pid] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 #dashboard-cards .card {
   cursor: pointer;
 }
