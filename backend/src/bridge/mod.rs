@@ -234,12 +234,6 @@ pub(crate) struct CustomPid {
     pub equation: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub(crate) struct FrontendNotification {
-    pub title: &'static str,
-    pub description: &'static str,
-}
-
 /// All relevant information about a
 /// vehicle.
 ///

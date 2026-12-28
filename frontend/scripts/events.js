@@ -549,7 +549,10 @@ const vinInput = document.querySelector(".vin-input");
 const vinContainer = document.getElementById("vin-container");
 const vinStatus = document.getElementById("vin-request-status");
 const VIN_RESPONSE_TIMEOUT_MS = 10000;
+const VIN_FIRST_LOOKUP_TIMEOUT_MS = 180000;
 const VIN_TIMEOUT_MESSAGE = "VIN request timed out. Try again.";
+const VIN_DATABASE_HINT = "First lookup can use about 1.45 GB locally and take up to 3 minutes.";
+let vinDatabaseValidated = false;
 let pendingVin = null;
 
 function invalidateVinExport() {
@@ -557,7 +560,9 @@ function invalidateVinExport() {
   pendingVin = null;
   exportButton.disabled = true;
   vinContainer.replaceChildren();
-  vinStatus.textContent = "Enter a VIN to begin.";
+  vinStatus.textContent = vinDatabaseValidated
+    ? "Enter a VIN to begin."
+    : `Enter a VIN to begin. ${VIN_DATABASE_HINT}`;
 }
 
 invalidateVinExport();
@@ -576,12 +581,14 @@ document.getElementById("vin-decode-start").addEventListener("click", async () =
     const lookup = { requestId: nextVinRequestId(), vin: typed.toUpperCase() };
     request = { ...lookup, started };
     pendingVin = request;
-    vinStatus.textContent = "Decoding VIN…";
+    vinStatus.textContent = `Decoding VIN. ${VIN_DATABASE_HINT}`;
+    const timeoutMs = vinDatabaseValidated
+      ? VIN_RESPONSE_TIMEOUT_MS : VIN_FIRST_LOOKUP_TIMEOUT_MS;
     request.timer = setTimeout(() => {
       if (pendingVin !== request) return;
       invalidateVinExport();
       vinStatus.textContent = VIN_TIMEOUT_MESSAGE;
-    }, VIN_RESPONSE_TIMEOUT_MS);
+    }, timeoutMs);
     await emit("decode-vin", lookup);
   } catch {
     if (pendingVin !== request) return;
@@ -601,10 +608,15 @@ listen("decode-vin-result", (event) => {
     vinStatus.textContent = VIN_TIMEOUT_MESSAGE;
     return;
   }
-  const data = event.payload.data;
-  vinStatus.textContent = "VIN information unavailable.";
   if (vinInput.value.trim().toUpperCase() !== request.vin) return;
-  if (data?.vin !== request.vin) return;
+  const data = event.payload.data;
+  if (typeof data?.vin !== "string" || !data.vin) {
+    vinStatus.textContent = typeof data?.error_msg === "string" && data.error_msg
+      ? data.error_msg : "VIN information unavailable.";
+    return;
+  }
+  if (data.vin !== request.vin) return;
+  vinDatabaseValidated = true;
   vinStatus.textContent = typeof data.error_msg === "string" && data.error_msg
     ? data.error_msg : "VIN details available.";
 

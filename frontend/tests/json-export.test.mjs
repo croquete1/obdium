@@ -360,13 +360,14 @@ test("actual VIN listener requires the latest lookup even for identical input an
   const status = { textContent: "" };
   let now = 100;
   const timers = new Map();
+  const timeoutDurations = [];
   let lastTimer = 0;
   let sequence = 0;
   let rejectOld;
   runInNewContext(source.slice(start, end), {
     performance: { now: () => now },
     setTimeout(callback, ms) {
-      assert.equal(ms, 10000);
+      timeoutDurations.push(ms);
       timers.set(++lastTimer, callback);
       return lastTimer;
     },
@@ -387,12 +388,15 @@ test("actual VIN listener requires the latest lookup even for identical input an
         appendChild(child) { this.children.push(child); } }),
     },
   });
+  assert.match(status.textContent, /1\.45 GB/);
   handler({ payload: { vin: first, make: "Unsolicited" } });
   assert.equal(button.disabled, true);
   assert.equal(container.children.length, 0);
   assert.equal(notifications.length, 0);
   const dispatch = submit();
   await submit();
+  assert.match(status.textContent, /First lookup can use about 1\.45 GB locally and take up to 3 minutes/);
+  assert.deepEqual(timeoutDurations.slice(0, 2), [180000, 180000]);
   const reply = (index, data) => handler({ payload: { requestId: requests[index].requestId, data } });
   assert.equal(requests[0].vin, first);
   assert.notEqual(requests[0].requestId, requests[1].requestId);
@@ -408,8 +412,9 @@ test("actual VIN listener requires the latest lookup even for identical input an
   assert.equal(notifications.flat().includes("wrong vehicle"), false);
   await submit();
   handler({ payload: null });
-  reply(2, null);
+  reply(2, { vin: "", error_msg: "Local VIN database is unavailable. Check available storage and try again." });
   assert.equal(button.disabled, true);
+  assert.match(status.textContent, /Check available storage/);
   await submit();
   reply(3, { vin: first, make: "<img src=x onerror=alert(1)>", model: "N/A", ignored: 42 });
   assert.equal(button.disabled, false);
@@ -419,8 +424,10 @@ test("actual VIN listener requires the latest lookup even for identical input an
   reply(0, { vin: first, make: "Reordered" });
   assert.equal(container.children[1].children[1].textContent, "<IMG SRC=X ONERROR=ALERT(1)>");
   await submit();
+  assert.equal(timeoutDurations.at(-1), 10000);
   input.value = second;
   edit();
+  assert.equal(status.textContent, "Enter a VIN to begin.");
   input.value = first;
   edit();
   reply(4, { vin: first, make: "Old" });
