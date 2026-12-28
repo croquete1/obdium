@@ -31,9 +31,11 @@ Esta revisão não troca a fonte: o CSS atual referencia Montserrat sem incluir 
 
 ## Evidência e gates
 
-- Capturas inline anteriores da UI própria Tauri/Slint foram inspecionadas; não foram guardadas como ficheiros, conforme a preferência do proprietário. A captura pós-alterações do Tauri abriu sem estilos no host estático local e não serve como evidência visual; não foi anexado screenshot ao PR.
+- A captura inline do preview nativo Slint foi observada em 1440×880: os sete destinos de navegação têm nomes visíveis e o estado desconectado identifica claramente que não houve comunicação com o veículo. A imagem não foi guardada. A tentativa de observar a vista compacta foi interrompida após a janela detetar interação do utilizador; 1024×768 e PT-PT/inglês permanecem por rever. A captura pós-alterações do Tauri abriu sem estilos no host estático local e não serve como evidência visual; não há captura Tauri válida anexada ao PR.
 - Não foi executada compilação nativa: no início, `C:` tinha 21,9 GB livres, abaixo do limiar de 25 GB; no fecho foram observados 59,3 GB livres. Não foi feita limpeza de disco por esta tarefa e o aumento não foi atribuído a uma ação nossa. O binário pré-existente não corresponde a esta revisão.
-- Não foram executados testes. A verificação de compilação Slint, comportamento em 1024×768, fluxo de teclado e capturas da revisão atual ficam pendentes no PR draft.
+- Nesta continuação, no Windows com Cargo/Rust 1.100.0 e código do HEAD `0ddc1f977489c543ca975ec827783f4f42f9dad9`, passaram `cargo build --manifest-path experiments/slint-preview/Cargo.toml --release --locked`, `cargo fmt --manifest-path experiments/slint-preview/Cargo.toml --all -- --check` e `cargo test --manifest-path experiments/slint-preview/Cargo.toml --locked` (169/169). É validação local de Windows; não demonstra Linux, teclado completo, leitor de ecrã nem layout compacto.
+- Nesta continuação, `C:` passou de 58,3 GB livres no início a 49,2 GB no fecho. A tarefa não limpou nem reclamou espaço; a redução coincidiu com os builds, e os artefactos ficaram no checkout ativo.
+- A compilação Slint e a suite local já passaram. Comportamento em 1024×768, navegação por teclado, comparação PT-PT/inglês e capturas adicionais ficam pendentes no PR draft.
 - No HEAD `f3d311a319cba2d86f5a8d6415aae8481faca57f`, o status remoto `ci-local/linux` está em FAILURE (`2/9 · Falhou: rules`) e `ci-local/windows` está PENDING. Nenhum tem URL de execução e a consulta de workflow runs não devolveu Actions; a causa do status Linux não foi diagnosticada, embora o verificador estrutural local tenha passado.
 - Sem validação física, transporte ou ECU: as alterações são exclusivamente de apresentação e não alteram comandos de diagnóstico.
 
