@@ -188,7 +188,7 @@ jobs:
         shell: bash
         run: |
           node --version
-          find frontend -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -r -n 1 node --check
+          find frontend -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -r -P 2 -n 1 node --check
       - name: Frontend regression tests (all *.test.mjs)
         shell: bash
         run: |
