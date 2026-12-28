@@ -159,10 +159,15 @@ export async function addGraphDropdownOption(pid, name, unit, equation) {
 
     // A single PID can supply multiple chart series, such as lambda and
     // voltage. Deduplicate deliveries of the same signal, not the whole PID.
-    const exists = Array.prototype.some.call(
-      dropDownMenu.children,
-      (option) => option.dataset.value === pid && option.textContent === label,
-    );
+    const options = dropDownMenu.children;
+    let exists = false;
+    for (let i = 0, count = options.length; i < count; i++) {
+      const option = options[i];
+      if (option.dataset.value === pid && option.textContent === label) {
+        exists = true;
+        break;
+      }
+    }
     if (exists) continue;
 
     const pidOption = document.createElement("li");
