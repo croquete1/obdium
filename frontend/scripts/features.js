@@ -22,9 +22,16 @@ export async function exportDtcs(autoSave) {
 
   const rows = Array.from(dtcList.childNodes).filter((row) => row.nodeType === 1);
   const isCurrent = () => {
-    const current = Array.from(dtcList.childNodes).filter((row) => row.nodeType === 1);
-    return window.connected && current.length === rows.length &&
-      current.every((row, index) => row === rows[index]);
+    if (!window.connected) return false;
+    const nodes = dtcList.childNodes;
+    let index = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (node.nodeType !== 1) continue;
+      if (node !== rows[index]) return false;
+      index++;
+    }
+    return index === rows.length;
   };
   if (rows.length === 0) {
     if (!autoSave) addNotification("EXPORT UNAVAILABLE", "No verified non-empty DTC list is available.");
