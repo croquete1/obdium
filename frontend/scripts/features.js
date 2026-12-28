@@ -248,11 +248,26 @@ export async function trackGraph(graphId, name, unit, pid) {
 
   const sampler = createGraphSampler();
   let lastElapsed = null;
+  let viewGeneration = window.obdViewGeneration ?? 0;
+  let pauseBoundary = false;
   const myName = name.trim().toUpperCase();
+
+  function syncViewGeneration() {
+    const current = window.obdViewGeneration ?? 0;
+    if (viewGeneration !== current) {
+      // A pause and resume may both occur between chart ticks. Retire the
+      // pending value before accepting any sample for the new display state.
+      sampler.take();
+      viewGeneration = current;
+      pauseBoundary = true;
+    }
+  }
 
   const listener = (event) => {
     const payload = event?.payload;
-    if (!isCurrent() || !dtcSession.acceptsMeasurement(payload) || typeof payload.name !== "string") return;
+    syncViewGeneration();
+    if (!isCurrent() || window.obdViewPaused || !dtcSession.acceptsMeasurement(payload) ||
+        payload.viewGeneration !== viewGeneration || typeof payload.name !== "string") return;
     if (payload.name.trim().toUpperCase() === myName) {
       sampler.push(payload);
     }
@@ -269,6 +284,15 @@ export async function trackGraph(graphId, name, unit, pid) {
   if (!isCurrent()) ticket.stop();
   if (!ticket.attach(unlisten)) return;
 
+  function appendPoint(label, value) {
+    if (graph.data.labels.length >= MAX_GRAPH_POINTS) {
+      graph.data.labels.shift();
+      graph.data.datasets[0].data.shift();
+    }
+    graph.data.labels.push(label);
+    graph.data.datasets[0].data.push(value);
+  }
+
   function drawSample() {
     const elapsedMs = performance.now() - graph.startTime;
     const minutes = Math.floor(elapsedMs / 60000);
@@ -277,11 +301,6 @@ export async function trackGraph(graphId, name, unit, pid) {
 
     if (lastElapsed === elapsed) return;
     lastElapsed = elapsed;
-
-    if (graph.data.labels.length >= MAX_GRAPH_POINTS) {
-      graph.data.labels.shift();
-      graph.data.datasets[0].data.shift();
-    }
 
     const sample = sampler.take();
     // Ratio cards have no suffix. Keep the explicit quantity on a ratio
@@ -298,8 +317,14 @@ export async function trackGraph(graphId, name, unit, pid) {
       graph.options.scales.y.title.text = axisUnit;
     }
 
-    graph.data.datasets[0].data.push(sample ? sample.value : null);
-    graph.data.labels.push(elapsed);
+    // If a fresh sample arrives before the first resumed tick, still mark
+    // the unobserved interval rather than interpolating across the pause.
+    const values = graph.data.datasets[0].data;
+    if (pauseBoundary && sample && values.length && values.at(-1) !== null) {
+      appendPoint("PAUSE", null);
+    }
+    pauseBoundary = false;
+    appendPoint(elapsed, sample ? sample.value : null);
 
     graph.update();
   }
@@ -309,6 +334,9 @@ export async function trackGraph(graphId, name, unit, pid) {
       ticket.stop();
       return;
     }
+    syncViewGeneration();
+    // Do not advance the bounded history or redraw while the display is frozen.
+    if (window.obdViewPaused) return;
     try {
       if (!graph.config?.options) {
         window.disableGraph(graphId);

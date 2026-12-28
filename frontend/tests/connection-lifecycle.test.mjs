@@ -312,6 +312,25 @@ test("resuming the dashboard waits for a new sample without reviving the held va
   assert.equal(value(), "0 ");
   assert.equal(unit(), "RPM");
   assert.deepEqual(app.graphs.map(sample => sample.value), [1101, 0]);
+  assert.deepEqual(app.graphs.map(sample => sample.viewGeneration), [0, 2]);
+});
+
+test("explicit no-data readings never become zero or retain an old value", async () => {
+  const app = vehicleFixture();
+  await app.status("10", true);
+  const reading = () => app.dashboard.childNodes[0].querySelector(".value");
+  const value = () => reading().childNodes[0].textContent;
+  app.card("10", { value: 1000 });
+  assert.equal(value(), "1000 ");
+  app.card("10", { unit: " no data ", value: 0 });
+  assert.equal(value(), "N/A ");
+  assert.equal(reading().querySelector(".unit").textContent, "");
+  app.card("10", { value: 702 });
+  app.card("10", { unit: "NO DATA", value: null });
+  assert.equal(value(), "N/A ");
+  app.card("10", { unit: "RPM", value: 0 });
+  assert.equal(value(), "0 ");
+  assert.equal(reading().querySelector(".unit").textContent, "RPM");
 });
 
 test("a delayed card never repopulates the dashboard or a chart after a source change", async () => {

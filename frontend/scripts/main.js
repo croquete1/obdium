@@ -84,6 +84,8 @@ function handleDropdown(dropdown, toggleName, menuName) {
 clearObdButton.addEventListener("click", clearObdView);
 pauseObdButton.addEventListener("click", () => {
   window.obdViewPaused = !window.obdViewPaused;
+  // Retire graph events queued before either side of the pause boundary.
+  window.obdViewGeneration = (window.obdViewGeneration ?? 0) + 1;
   if (window.obdViewPaused) {
     pauseObdButton.textContent = "RESUME";
     dashboardStatus.textContent = "DISPLAY PAUSED · READINGS ARE FROZEN";

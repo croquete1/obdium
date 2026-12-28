@@ -49,10 +49,13 @@ listen("update-card", (event) => {
   const { name, unit, value } = payload;
   if (typeof name !== "string" || name.length > 128 || !name.trim() ||
       typeof unit !== "string" || unit.length > 128 ||
-      /[\u0000-\u001f\u007f]/.test(name + unit) || !Number.isFinite(value)) return;
+      /[\u0000-\u001f\u007f]/.test(name + unit)) return;
+  const unavailable = unit.trim().toUpperCase() === "NO DATA";
+  if (!Number.isFinite(value) && !(unavailable && value === null)) return;
 
-  // Graph listeners can run after a reconnect, even for an accepted card.
-  emit("update-graphs", { sessionId, sourceGeneration: payload.sourceGeneration, name, value, unit });
+  // Graph listeners can run after a reconnect or a pause/resume, even for an accepted card.
+  emit("update-graphs", { sessionId, sourceGeneration: payload.sourceGeneration,
+    viewGeneration: window.obdViewGeneration ?? 0, name, value, unit });
   const dashboard = document.getElementById("dashboard-cards");
   if (!dashboard) return;
   let card = Array.from(dashboard.querySelectorAll(".card")).find(
@@ -78,7 +81,6 @@ listen("update-card", (event) => {
     dashboard.appendChild(card);
   }
 
-  const unavailable = unit.toUpperCase() === "NO DATA";
   const reading = card.querySelector(".value");
   reading.childNodes[0].textContent = unavailable ? "N/A " : value.toString() + " ";
   reading.querySelector(".unit").textContent = unavailable ? "" : unit;
