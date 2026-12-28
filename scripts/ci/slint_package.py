@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import struct
+import stat
 import sys
 import tempfile
 import zipfile
@@ -104,28 +105,65 @@ def digest(path: Path) -> bytes:
         return hashlib.file_digest(stream, "sha256").digest()
 
 
+def _package_manifest(files: dict[str, PackageFile]) -> str:
+    binary = next((name for name in (NAME, NAME + ".exe") if name in files), None)
+    if binary is None or set(files) != {
+        binary, "LICENSE", *(f"data/{name}" for name in DATA)
+    }:
+        raise ValueError("Invalid package manifest")
+    return binary
+
+
+def _regular_entry(path: Path, mode_check) -> bool:
+    try:
+        details = path.lstat()
+    except OSError:
+        return False
+    # Windows junctions and other reparse points are not ordinary directories.
+    return (mode_check(details.st_mode)
+            and not (getattr(details, "st_file_attributes", 0)
+                     & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)))
+
+
 def verify(directory: Path, files: dict[str, PackageFile]) -> None:
-    actual = {p.relative_to(directory).as_posix() for p in directory.rglob("*")
-              if p.is_file() or p.is_symlink()}
-    if actual != set(files):
-        raise ValueError("Unexpected package contents")
+    binary = _package_manifest(files)
+    # Check only the reviewed directory tree. Do not descend into an unexpected
+    # directory, junction, symlink or special file, even if it is empty.
+    expected = {directory: {binary, "LICENSE", "data"}, directory / "data": set(DATA)}
+    for parent, children in expected.items():
+        if (not _regular_entry(parent, stat.S_ISDIR)
+                or {entry.name for entry in parent.iterdir()} != children):
+            raise ValueError("Unexpected package contents")
     for name, item in files.items():
         target = directory / name
-        if target.is_symlink() or item.sha256 != digest(target):
+        if not _regular_entry(target, stat.S_ISREG) or item.sha256 != digest(target):
             raise ValueError(f"Package mismatch: {name}")
 
 
 def portable(work: Path, files: dict[str, PackageFile]) -> Path:
+    _package_manifest(files)
     archive = work / f"{NAME}.zip"
+    destination = work / "Portable installation"
+    try:
+        destination.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise FileExistsError("Portable installation already exists")
+    for name, item in files.items():
+        if not _regular_entry(item.source, stat.S_ISREG) or digest(item.source) != item.sha256:
+            raise ValueError(f"Package mismatch: {name}")
     with zipfile.ZipFile(archive, "x") as package:
         for name, item in files.items():
             package.write(item.source, name)
-    destination = work / "Portable installation"
+    # Exclusive creation also rejects a destination that appeared during packing.
+    destination.mkdir()
     with zipfile.ZipFile(archive) as package:
         if sorted(package.namelist()) != sorted(files):
             raise ValueError("Invalid portable manifest")
         for name in files:
             package.extract(name, destination)
+    verify(destination, files)
     return destination
 
 
@@ -135,9 +173,7 @@ PREFIX = Path("opt") / NAME
 
 
 def stage_payload(destination: Path, files: dict[str, PackageFile], binary: str) -> None:
-    if binary not in (NAME, NAME + ".exe") or set(files) != {
-        binary, "LICENSE", *(f"data/{name}" for name in DATA)
-    }:
+    if _package_manifest(files) != binary:
         raise ValueError("Invalid package manifest")
     destination.mkdir(parents=True)
     for name, item in files.items():

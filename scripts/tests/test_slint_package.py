@@ -373,6 +373,83 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected"):
             package.verify(installed, self.files)
 
+    def test_package_verifier_rejects_empty_extra_directories(self):
+        installed = package.portable(self.root, self.files)
+        for extra in (installed / "unexpected", installed / "data/empty"):
+            with self.subTest(extra=extra.name):
+                extra.mkdir()
+                try:
+                    with self.assertRaisesRegex(ValueError, "Unexpected"):
+                        package.verify(installed, self.files)
+                finally:
+                    extra.rmdir()
+                package.verify(installed, self.files)
+
+    def test_package_verifier_rejects_redirected_root_without_following_it(self):
+        installed = package.portable(self.root, self.files)
+        redirected = self.root / "redirected-package"
+        if sys.platform == "win32":
+            result = subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J",
+                                     str(redirected), str(installed)],
+                                    capture_output=True, timeout=15)
+            if result.returncode != 0:
+                self.skipTest("Could not create a disposable Windows junction")
+            self.addCleanup(redirected.rmdir)
+            self.assertTrue(redirected.is_junction())
+        else:
+            redirected.symlink_to(installed, target_is_directory=True)
+            self.addCleanup(redirected.unlink)
+        with self.assertRaisesRegex(ValueError, "Unexpected"):
+            package.verify(redirected, self.files)
+        package.verify(installed, self.files)
+
+    def test_portable_rejects_invalid_manifest_before_creating_artifacts(self):
+        for name in ("../escape", "data/unexpected", "data"):
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory(dir=self.root) as directory:
+                    work = Path(directory)
+                    files = {**self.files, name: self.files["LICENSE"]}
+                    with self.assertRaisesRegex(ValueError, "manifest"):
+                        package.portable(work, files)
+                    self.assertFalse((work / (package.NAME + ".zip")).exists())
+                    self.assertFalse((work / "Portable installation").exists())
+
+    def test_portable_does_not_overwrite_existing_installation(self):
+        installed = self.root / "Portable installation"
+        installed.mkdir()
+        marker = installed / "LICENSE"
+        marker.write_bytes(b"existing fixture data")
+        with self.assertRaises(FileExistsError):
+            package.portable(self.root, self.files)
+        self.assertEqual(marker.read_bytes(), b"existing fixture data")
+        self.assertFalse((self.root / (package.NAME + ".zip")).exists())
+
+    def test_portable_rejects_changed_source_before_reporting_installation(self):
+        self.files["LICENSE"].source.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            package.portable(self.root, self.files)
+        self.assertFalse((self.root / (package.NAME + ".zip")).exists())
+        self.assertFalse((self.root / "Portable installation").exists())
+
+    def test_portable_verifies_extracted_bytes_after_packing(self):
+        licence = self.files["LICENSE"].source
+        original = licence.read_bytes()
+        original_write = package.zipfile.ZipFile.write
+
+        def mutate_during_pack(archive, filename, arcname=None, *args, **kwargs):
+            if arcname != "LICENSE":
+                return original_write(archive, filename, arcname, *args, **kwargs)
+            licence.write_bytes(b"changed during packing")
+            try:
+                return original_write(archive, filename, arcname, *args, **kwargs)
+            finally:
+                licence.write_bytes(original)
+
+        with patch.object(package.zipfile.ZipFile, "write", mutate_during_pack):
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                package.portable(self.root, self.files)
+        self.assertEqual(licence.read_bytes(), original)
+
     def test_windows_installers_share_the_portable_manifest(self):
         ci = package.ROOT / "scripts/ci"
         wix = ET.parse(ci / "slint-preview.wxs")
