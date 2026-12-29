@@ -2,6 +2,7 @@
 
 import argparse
 import difflib
+import io
 import re
 import sys
 from datetime import date
@@ -33,8 +34,9 @@ def read_page(name: str) -> str:
 
 def diff(name: str, old: str, new: str) -> str:
     path = f"changelog/{name}"
+    # Git patches use LF-delimited lines, not every Unicode line separator.
     return "".join(difflib.unified_diff(
-        old.splitlines(True), new.splitlines(True),
+        io.StringIO(old, newline="\n").readlines(), io.StringIO(new, newline="\n").readlines(),
         f"a/{path}" if old else "/dev/null", f"b/{path}",
     ))
 
