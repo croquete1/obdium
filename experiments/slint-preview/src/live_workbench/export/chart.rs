@@ -65,6 +65,7 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     panel.set_cursor_x(span.cursor_x);
     panel.set_window_index(input.view.window as i32);
     panel.set_cursor(input.view.cursor as i32);
+    panel.set_inspecting(input.view.inspecting());
     sheet.set_requested(
         input
             .selected_utc

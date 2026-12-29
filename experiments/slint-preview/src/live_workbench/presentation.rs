@@ -178,6 +178,7 @@ impl Board {
             panel.set_legend(ModelRc::default());
             panel.set_isolated(0);
             panel.set_cursor(0);
+            panel.set_inspecting(false);
             panel.set_cursor_time(SharedString::default());
             panel.set_cursor_x(0.0);
             panel.set_cursor_positions(ModelRc::default());
@@ -255,6 +256,7 @@ impl Board {
         panel.set_filter(self.view.filter as i32);
         panel.set_window_index(self.view.window as i32);
         panel.set_cursor(self.view.cursor as i32);
+        panel.set_inspecting(self.view.inspecting());
         panel.set_traces(ModelRc::new(VecModel::from(rows)));
     }
 }

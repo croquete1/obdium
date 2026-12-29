@@ -966,3 +966,87 @@ fn wide_playback_keeps_the_file_cursor_and_exits_for_sharing_or_session_failure(
     assert!(f.targets.borrow().is_empty());
     ui.hide().unwrap();
 }
+
+#[test]
+fn histogram_inspection_freezes_the_rendered_frame_and_only_visits_real_readings() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_navigate(WatchAction::Mode, 2);
+    panel.invoke_navigate(WatchAction::Detail, 1);
+    let rpm = || panel.get_plot().traces.row_data(0).unwrap();
+    // With just one sample, the first interval is also the last.
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    assert!(panel.get_playing());
+    assert_eq!(rpm().bin_targets.iter().collect::<Vec<_>>(), [0]);
+    panel.invoke_navigate(WatchAction::BinAt, 0);
+    assert!(!panel.get_playing());
+    assert_eq!(rpm().cursor_bin, 1);
+    assert_eq!(rpm().cursor, "810.25");
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    assert_eq!(rpm().cursor_bin, 0);
+    f.step(14);
+    panel.invoke_navigate(WatchAction::BinAt, -1);
+    panel.invoke_navigate(WatchAction::BinAt, 7); // Older than the offered first reading.
+    assert!(panel.get_playing());
+    assert_eq!(rpm().bin_targets.row_data(0), Some(6));
+    f.seconds.store(16, Ordering::SeqCst);
+    panel.invoke_navigate(WatchAction::BinAt, 6);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_elapsed(), "00:14.000");
+    assert_eq!(rpm().cursor_file_time, "2");
+    assert_eq!(rpm().cursor, "920.25");
+    panel.invoke_navigate(WatchAction::BinAt, 7);
+    assert_eq!(rpm().cursor_file_time, "0");
+    assert_eq!(rpm().cursor, "810.25");
+    panel.invoke_navigate(WatchAction::BinAt, 0);
+    assert_eq!(rpm().cursor_bin, 6);
+    assert_eq!(rpm().cursor_file_time, "14");
+    panel.invoke_navigate(WatchAction::Cursor, 0);
+    assert_eq!(rpm().cursor_bin, 0);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_elapsed(), "00:14.000");
+}
+
+#[test]
+fn the_reading_list_opens_the_right_recorded_ecu_without_moving_the_playhead() {
+    use crate::core_boundary_tests::click_at;
+    use slint::platform::WindowEvent;
+
+    let f = Fixture::new();
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(5, 1, false, false, false);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 2500);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    for mode in [0, 2] {
+        panel.invoke_navigate(WatchAction::Mode, mode);
+        slint::platform::update_timers_and_animations();
+        let image = ui.window().take_snapshot().unwrap();
+        let width = image.width() as usize;
+        // The third source is the only one with a green numbered key.
+        // Hit the title, not a chart or the separate expand button.
+        let y = image
+            .as_bytes()
+            .chunks_exact(width * 4)
+            .position(|row| row.as_chunks::<4>().0[..width / 5].contains(&[0x24, 0x61, 0x3d, 0xff]))
+            .expect("third reading on the first screen");
+        click_at(ui, 95., (y + 9) as f32);
+        assert_eq!(panel.get_isolated(), 3);
+        assert_eq!(panel.get_plot().cursor, 1);
+        assert_eq!(panel.get_elapsed(), "00:14.000");
+        let third = panel.get_plot().traces.row_data(2).unwrap();
+        assert_eq!(third.source, "CAN 7E9");
+        assert!(third.cursor.is_empty());
+        assert_eq!(third.cursor_bin, 0);
+        assert!(!panel.get_playing());
+        panel.invoke_navigate(WatchAction::Detail, 0);
+    }
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
+}

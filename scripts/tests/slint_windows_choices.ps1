@@ -321,6 +321,9 @@ function Assert-OfflineMonitor {
     (Get-ChoiceValue 'Maximum samples per trace').SetValue('15 samples')
     Assert-Selection 'Maximum samples per trace' '15 samples'
     Invoke-MonitorButton 'Pause monitoring'
+    Invoke-MonitorButton 'Open chart for Engine speed from CAN 7E8'
+    $null = Get-TestControl 'Interval in RPM' $textRole
+    Invoke-MonitorButton 'Return to the chart grid'
     Invoke-MonitorButton 'Expand Engine speed from CAN 7E8'
     $null = Get-TestControl 'Interval in RPM' $textRole
     $null = Get-TestControl 'Share' $textRole
@@ -412,6 +415,9 @@ function Assert-OfflineTimeline {
     # On a 28 s playhead, one sample back is at 26 s in the recording.
     Invoke-MonitorButton 'Move cursor back one position'
     $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+    $null = Get-TestControl 'Engine speed · CAN 7E8 · Selected reading · 1430.25 RPM' $textRole
+    $null = Get-TestControl 'Engine speed · CAN 7E8 · Latest · 1120.25 RPM · Read at 28 s' $textRole
+    $null = Get-TestControl 'Engine speed · CAN 7E8 · Cursor · #14 of 15' $textRole
     Invoke-MonitorButton 'Expand Engine speed from CAN 7E8'
     $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
     Set-Expansion 'Enlarge the chart area' 'Restore chart controls' $buttonRole `
@@ -428,6 +434,28 @@ function Assert-OfflineTimeline {
         $null = Get-TestControl 'Return to the chart grid' $buttonRole
         $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
         $null = Get-TestControl 'Instant 15 of 29' $textRole
+        if ($shape -eq 'Histograms') {
+            # The first interval contains samples at 0, 2 and 28 s. Changing
+            # bars must never advance the recording to a later instant.
+            $bins = Get-TestControl 'Histogram for Engine speed from CAN 7E8' ([Windows.Automation.ControlType]::Slider)
+            $intervals = $bins.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+            if ($intervals.Current.IsReadOnly -or $intervals.Current.Value -ne 2 -or
+                $intervals.Current.Minimum -ne 0 -or $intervals.Current.Maximum -ne 6) {
+                throw 'Unexpected RPM interval selection or bounds'
+            }
+            $intervals.SetValue(1)
+            $null = Get-TestControl 'Cursor at 28 s · 1120.25 RPM' $textRole
+            $null = Get-TestControl 'Engine speed · CAN 7E8 · Selected reading · 1120.25 RPM' $textRole
+            $intervals.SetValue(1)
+            $null = Get-TestControl 'Cursor at 2 s · 920.25 RPM' $textRole
+            $null = Get-TestControl 'Engine speed · CAN 7E8 · Selected reading · 920.25 RPM' $textRole
+            $null = Get-TestControl 'Engine speed · CAN 7E8 · Latest · 1120.25 RPM · Read at 28 s' $textRole
+            $intervals.SetValue(1)
+            $null = Get-TestControl 'Cursor at 0 s · 810.25 RPM' $textRole
+            $intervals.SetValue(2)
+            $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+            $null = Get-TestControl 'Instant 15 of 29' $textRole
+        }
     }
     Invoke-MonitorButton 'Return to the chart grid'
     $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole

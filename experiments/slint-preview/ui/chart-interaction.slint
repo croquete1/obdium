@@ -1,0 +1,122 @@
+import { WorkbenchTheme } from "workbench-theme.slint";
+
+// A sidebar row is one target. Keep the descriptive text independently
+// available to assistive technology even when the action is unavailable.
+export component TraceLink inherits Rectangle {
+    in property <bool> interactive;
+    in property <string> action;
+    in property <length> spacing;
+    callback open-chart();
+    min-height: contents.min-height;
+    preferred-height: contents.preferred-height;
+    vertical-stretch: 0;
+    contents := VerticalLayout {
+        spacing: root.spacing;
+        @children
+    }
+    if root.interactive : FocusScope {
+        width: root.width;
+        height: root.height;
+        accessible-role: button;
+        accessible-label: root.action;
+        accessible-enabled: true;
+        accessible-action-default => { root.open-chart(); }
+        key-pressed(event) => {
+            if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
+            if event.text != Key.Return && event.text != " " { return reject; }
+            root.open-chart();
+            return accept;
+        }
+        Rectangle {
+            x: -3px;
+            y: -2px;
+            width: parent.width + 6px;
+            height: parent.height + 4px;
+            border-width: parent.has-focus ? 2px : 1px;
+            border-radius: 4px;
+            border-color: parent.has-focus || hit.has-hover ? WorkbenchTheme.accent : transparent;
+        }
+        hit := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open-chart(); }
+        }
+    }
+}
+
+// One stop per histogram. The range is over non-empty bars, not samples.
+// Zero means no bar is selected (including a gap in a different trace).
+export component IntervalPicker inherits FocusScope {
+    in property <[int]> occupied;
+    in property <int> rank;
+    in property <int> total;
+    in property <string> name;
+    callback choose(int);
+    callback close-cursor();
+    // The parent also holds the axis labels below the baseline. Slint
+    // centres a shorter child unless its origin is explicit.
+    x: 0px;
+    y: 0px;
+    private property <length> step-width: self.width / max(1, root.total);
+    accessible-role: slider;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-orientation: horizontal;
+    accessible-value: root.rank;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: root.occupied.length;
+    accessible-value-step: 1;
+    accessible-action-increment => { root.step(1); }
+    accessible-action-decrement => { root.step(-1); }
+    accessible-action-set-value(value) => {
+        if value.is-float() && value.to-float() >= 0 && value.to-float() <= root.occupied.length
+            && value.to-float() == round(value.to-float()) {
+            root.select(round(value.to-float()));
+        }
+    }
+
+    function select(position: int) {
+        if position == 0 { root.close-cursor(); }
+        if position > 0 && position <= root.occupied.length {
+            root.choose(root.occupied[position - 1]);
+        }
+    }
+    function step(direction: int) {
+        let next = root.rank + direction;
+        if next >= 1 && next <= root.occupied.length { root.select(next); }
+    }
+    key-pressed(event) => {
+        if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
+        if event.text == Key.LeftArrow { root.step(-1); }
+        else if event.text == Key.RightArrow { root.step(1); }
+        else if event.text == Key.Home { root.select(1); }
+        else if event.text == Key.End { root.select(root.occupied.length); }
+        else if event.text == Key.Escape { root.close-cursor(); }
+        else if event.text == Key.Return || event.text == " " { root.select(max(1, root.rank)); }
+        else { return reject; }
+        return accept;
+    }
+    Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 4px;
+        border-width: 2px;
+        border-radius: 4px;
+        border-color: root.has-focus ? WorkbenchTheme.accent : transparent;
+    }
+    for index in root.occupied : Rectangle {
+        x: index * root.step-width;
+        width: root.step-width;
+        height: root.height;
+        border-width: 2px;
+        border-radius: 3px;
+        border-color: hit.has-hover ? WorkbenchTheme.foreground : transparent;
+        hit := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.focus();
+                root.choose(index);
+            }
+        }
+    }
+}

@@ -78,6 +78,8 @@ struct View {
     mode: i32,
     window: usize,
     cursor: usize,
+    // At offset zero, distinguish an explicitly selected bar from idle.
+    inspect_latest: bool,
     max_cursor: usize,
     isolated: usize,
 }
@@ -93,6 +95,7 @@ impl Default for View {
             mode: 0,
             window: 2,
             cursor: 0,
+            inspect_latest: false,
             max_cursor: 0,
             isolated: 0,
         }
@@ -141,7 +144,7 @@ impl View {
     fn select_page(&mut self, page: usize) {
         self.page = page;
         self.isolated = 0;
-        self.cursor = 0;
+        self.clear_cursor();
     }
 
     fn compare_sources<S: Copy + PartialEq>(&mut self, key: i32, lanes: &[Lane<S>]) {
@@ -159,11 +162,46 @@ impl View {
         }
     }
 
+    fn inspecting(&self) -> bool {
+        self.cursor > 0 || self.inspect_latest
+    }
+
+    fn clear_cursor(&mut self) {
+        self.cursor = 0;
+        self.inspect_latest = false;
+    }
+
+    // Only the active, displayed interval targets can freeze a frame.
+    // Use the last rendered model, not an advancing recording clock.
+    fn request(
+        &mut self,
+        action: WatchAction,
+        value: i32,
+        sources: usize,
+        traces: impl FnOnce() -> slint::ModelRc<crate::WatchTrace>,
+    ) -> bool {
+        use slint::Model;
+        if action != WatchAction::BinAt {
+            return self.navigate(action, value, sources);
+        }
+        if self.mode != 2 || !(0..=self.max_cursor as i32).contains(&value) {
+            return false;
+        }
+        if !traces().iter().enumerate().any(|(i, trace)| {
+            self.displays(i) && trace.bin_targets.iter().any(|target| target == value)
+        }) {
+            return false;
+        }
+        self.cursor = value as usize;
+        self.inspect_latest = value == 0;
+        true
+    }
+
     fn update_limit(&mut self, limit: usize) {
         self.max_cursor = limit;
         if self.cursor > limit {
             // A missing instant must never silently become another timestamp.
-            self.cursor = 0;
+            self.clear_cursor();
         }
     }
 
@@ -184,7 +222,7 @@ impl View {
                 self.isolated = value as usize;
                 // Only an overlay changes the time base when it is isolated.
                 if action == Isolate {
-                    self.cursor = 0;
+                    self.clear_cursor();
                 }
             }
             Filter
@@ -204,13 +242,14 @@ impl View {
                     self.select_page(0);
                 }
                 self.compare_pid = None;
+                self.inspect_latest = false;
                 self.mode = value;
             }
             Window
                 if (0..WINDOWS.len() as i32).contains(&value) && self.window != value as usize =>
             {
                 self.window = value as usize;
-                self.cursor = 0;
+                self.clear_cursor();
             }
             // Compare uses one-based positions in the union of timestamps.
             // Zero closes the inspector without resuming the session.
@@ -231,12 +270,15 @@ impl View {
                 self.cursor = value as usize;
                 return true;
             }
-            Cursor if self.mode == 1 && value == 0 => self.cursor = 0,
+            Cursor if self.mode != 0 && value == 0 => self.clear_cursor(),
             Cursor if value == 1 => self.cursor = (self.cursor + 1).min(self.max_cursor),
             Cursor if value == -1 && self.cursor > usize::from(self.mode == 1) => self.cursor -= 1,
             Previous if self.page > 0 => self.select_page(self.page - 1),
             Next if self.page + 1 < self.pages => self.select_page(self.page + 1),
             _ => {}
+        }
+        if self.cursor != previous {
+            self.inspect_latest = false;
         }
         action == Cursor && self.cursor != previous
     }
@@ -456,6 +498,7 @@ impl Board {
 
     fn control(
         &mut self,
+        ui: &PreviewWindow,
         session: &DiagnosticSession,
         action: WatchAction,
         key: i32,
@@ -477,14 +520,15 @@ impl Board {
                     match action {
                         Pause => run.pause(),
                         Resume if !self.access.busy => {
-                            self.view.cursor = 0;
+                            self.view.clear_cursor();
                             run.resume();
                         }
                         Stop => run.stop(),
                         CompareSources => self.view.compare_sources(key, &run.data().0),
                         _ => {
-                            if self.view.navigate(action, key, self.sources.len())
-                                && run.state() == MonitorState::Running
+                            if self.view.request(action, key, self.sources.len(), || {
+                                ui.global::<WatchPanel>().get_traces()
+                            }) && run.state() == MonitorState::Running
                             {
                                 run.pause();
                             }
@@ -594,7 +638,7 @@ impl Controller {
                 let same_mode = access.demo == board.access.demo;
                 board.sync_selection(&session, access);
                 if same_mode {
-                    board.control(&session, action, key, value, now);
+                    board.control(&ui, &session, action, key, value, now);
                     if !access.busy
                         && matches!(
                             action,

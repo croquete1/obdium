@@ -1069,6 +1069,33 @@ msgstr "Mostrar as duas séries"
 msgid "Show differences over time"
 msgstr "Mostrar diferenças ao longo do tempo"
 
+msgid "Open chart for {} from {}"
+msgstr "Abrir gráfico de {} da ECU {}"
+
+msgid "Histogram for {} from {}"
+msgstr "Histograma de {} da ECU {}"
+
+msgid "Select a bar again to step back."
+msgstr "Volte a selecionar a barra para recuar."
+
+msgid "Bars · ← → and Space"
+msgstr "Barras · ← → e Espaço"
+
+msgid "Latest · {} · {}"
+msgstr "Última · {} · {}"
+
+msgid "Selected reading · {}"
+msgstr "Leitura selecionada · {}"
+
+msgid "Cursor · {} s ago"
+msgstr "Cursor · há {} s"
+
+msgid "Outside this window"
+msgstr "Fora desta janela"
+
+msgid "Cursor · #{} of {}"
+msgstr "Cursor · n.º {} de {}"
+
 msgid "Chart layout"
 msgstr "Vista dos gráficos"
 

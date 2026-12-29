@@ -1,11 +1,12 @@
 import { Button, CheckBox, ScrollView, Palette } from "std-widgets.slint";
-import { ComboBox } from "choice.slint";
+import { ComboBox, WorkbenchCheckBox } from "choice.slint";
+import { TraceLink, IntervalPicker } from "chart-interaction.slint";
 import { PairPoint, ChartPair, PairTrend } from "paired-trend.slint";
 export { PairPoint, ChartPair }
 import { ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
-export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources }
+export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at }
 export enum WatchFormat { csv, json, txt, png }
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 
@@ -52,6 +53,9 @@ export struct WatchTrace {
     marker-y: float,
     has-marker: bool,
     bins: [int],
+    bin-targets: [int],
+    occupied-bins: [int],
+    cursor-rank: int,
 }
 
 export struct ChartLayouts {
@@ -68,6 +72,7 @@ export struct ChartData {
     time-ticks: [string],
     sources: [string],
     cursor: int,
+    inspecting: bool,
     cursor-time: string,
     cursor-x: float,
     cursor-positions: [float],
@@ -88,6 +93,7 @@ export global WatchPanel {
         time-ticks: WatchPanel.time-ticks,
         sources: WatchPanel.sources,
         cursor: WatchPanel.cursor,
+        inspecting: WatchPanel.inspecting,
         cursor-time: WatchPanel.cursor-time,
         cursor-x: WatchPanel.cursor-x,
         cursor-positions: WatchPanel.cursor-positions,
@@ -120,6 +126,7 @@ export global WatchPanel {
     in-out property <int> pages;
     in-out property <int> window-index: 2;
     in-out property <int> cursor;
+    in-out property <bool> inspecting;
     in-out property <string> cursor-time;
     in-out property <float> cursor-x;
     in-out property <[float]> cursor-positions;
@@ -166,6 +173,15 @@ export global WatchPanel {
     public pure function reading-caption(trace: WatchTrace, timed: bool) -> string {
         if timed { return WatchPanel.file-label(trace); }
         return WatchPanel.status-label(trace.status) + (trace.age == "" ? "" : " · " + trace.age + " s");
+    }
+    public pure function identify(trace: WatchTrace, label: string) -> string {
+        return trace.title + " · " + trace.source + " · " + label;
+    }
+    public pure function short-caption(trace: WatchTrace, timed: bool) -> string {
+        if !timed && trace.status == ReadingState.historical && trace.age != "" {
+            return @tr("Last · {} s ago", trace.age);
+        }
+        return WatchPanel.reading-caption(trace, timed);
     }
     public pure function reading-ink(trace: WatchTrace, timed: bool) -> brush {
         if timed && trace.file-time != "" { return WorkbenchTheme.foreground; }
@@ -326,7 +342,7 @@ component TraceFacts inherits VerticalLayout {
 component TraceGuide inherits MetricLabel {
     in property <int> mode;
     text: root.mode == 0 ? @tr("Read order · Latest valid samples per ECU. Missing replies break the line.")
-        : @tr("Lower limits included. Only the last upper limit counts. [n] marks the cursor.");
+        : @tr("Select a bar again to step back.") + " " + @tr("Lower limits included. Only the last upper limit counts. [n] marks the cursor.");
 }
 
 component LimitCell inherits MetricLabel {
@@ -469,13 +485,15 @@ component PairReading inherits VerticalLayout {
 
 // Include sources whose individual graphs are below the viewport.
 export component MonitorSummary inherits ScrollView {
+    in property <bool> actions-available: true;
+    callback select-trace(int);
+    changed isolated => { root.content-y = 0px; }
     in property <ChartData> data: WatchPanel.plot;
     callback select-instant(int);
     private property <[WatchTrace]> traces: root.data.traces;
     in property <int> mode: WatchPanel.mode;
     private property <string> cursor-time: root.mode == 1 ? root.data.cursor-time : "";
-    private property <int> cursor: root.data.cursor;
-    private property <bool> has-position: root.mode != 1 && root.cursor > 0;
+    private property <bool> has-position: root.mode != 1 && root.data.inspecting;
     in property <int> isolated: WatchPanel.isolated;
     private property <[WatchTrace]> visible-traces: root.isolated > 0 && root.isolated <= root.traces.length
         ? [root.traces[root.isolated - 1]] : root.traces;
@@ -499,7 +517,8 @@ export component MonitorSummary inherits ScrollView {
     content-width: self.visible-width;
     summary := WorkbenchColumn {
         padding: root.compact || root.keyed || (root.isolated > 0 && root.mode == 2) ? 6px : 12px;
-        spacing: root.tight-rows ? 3px : root.keyed ? 7px : root.compact ? 5px : 10px;
+        spacing: root.mode == 2 && root.isolated > 0 ? 6px
+            : root.tight-rows ? 3px : root.keyed ? 7px : root.compact ? 5px : 10px;
         HorizontalLayout {
             spacing: 6px;
             WorkbenchHeading {
@@ -523,7 +542,10 @@ export component MonitorSummary inherits ScrollView {
             }
         }
         Rectangle { height: 1px; background: WorkbenchTheme.border; }
-        for trace[i] in root.visible-traces : VerticalLayout {
+        for trace[i] in root.visible-traces : TraceLink {
+            interactive: root.actions-available && !root.keyed && root.isolated == 0 && trace.count > 0;
+            action: @tr("Open chart for {} from {}", trace.title, trace.source);
+            open-chart => { root.select-trace(i + 1); }
             spacing: root.tight-rows ? 0px : 2px;
             if !root.keyed : HorizontalLayout {
                 spacing: 6px;
@@ -532,6 +554,14 @@ export component MonitorSummary inherits ScrollView {
                     ink: WatchPanel.trace-ink(self.number);
                 }
                 MetricLabel { text: trace.title; font-weight: 600; horizontal-stretch: 1; }
+                if parent.interactive : Text {
+                    text: "›";
+                    accessible-role: none;
+                    font-weight: 700;
+                    font-size: 17px;
+                    color: WorkbenchTheme.accent;
+                    vertical-alignment: center;
+                }
             }
             if root.keyed : HorizontalLayout {
                 spacing: 6px;
@@ -581,7 +611,8 @@ export component MonitorSummary inherits ScrollView {
                     horizontal-stretch: 1;
                 }
                 MetricLabel {
-                    text: !root.has-position ? WatchPanel.reading-caption(trace, root.timed)
+                    accessible-label: !root.has-position ? WatchPanel.reading-caption(trace, root.timed) : self.text;
+                    text: !root.has-position ? WatchPanel.short-caption(trace, root.timed)
                         : trace.cursor == "" ? ""
                         : root.timed ? @tr("At {} s", WatchPanel.number(trace.cursor-file-time))
                         : @tr("{} s ago", WatchPanel.number(trace.cursor-age));
@@ -619,11 +650,38 @@ export component MonitorSummary inherits ScrollView {
     }
 }
 
+// The cursor is relative to each trace's own displayed slots, including
+// gaps. It does not imply a common time between sensors in panel mode.
+component PositionCaption inherits HorizontalLayout {
+    in property <WatchTrace> trace;
+    in property <int> back;
+    in property <bool> timed;
+    in property <string> latest;
+    in property <string> description;
+    private property <int> slots: root.trace.count + root.trace.gaps;
+    spacing: 6px;
+    MetricLabel {
+        text: root.back >= root.slots ? @tr("Outside this window")
+            : @tr("Cursor · #{} of {}", root.slots - root.back, root.slots);
+        accessible-label: WatchPanel.identify(root.trace, self.text);
+        color: WorkbenchTheme.accent;
+        font-weight: 600;
+    }
+    MetricLabel {
+        text: root.latest;
+        accessible-label: WatchPanel.identify(root.trace, root.description);
+        horizontal-stretch: 1;
+        horizontal-alignment: right;
+        color: WatchPanel.reading-ink(root.trace, root.timed);
+    }
+}
+
 component MetricsPlot inherits Rectangle {
     in property <bool> timed;
     in property <WatchTrace> trace;
     in property <int> mode;
     in property <int> cursor;
+    in property <bool> inspecting;
     in property <bool> compact;
     in property <length> extra-plot-height;
     in property <bool> print-mode;
@@ -636,8 +694,19 @@ component MetricsPlot inherits Rectangle {
     in property <bool> has-summary;
     callback control(WatchAction, int);
     private property <brush> ink: WatchPanel.trace-ink(root.number);
+    private property <bool> selected: root.inspecting && root.trace.count > 0;
+    private property <bool> side-detail: root.enlarged && root.has-summary;
     private property <string> current-value: root.trace.value == "" ? "—"
         : WatchPanel.number(root.trace.value) + " " + root.trace.unit;
+    private property <string> latest-label: root.trace.value == ""
+        ? WatchPanel.reading-caption(root.trace, root.timed)
+        : @tr("Latest · {} · {}", root.current-value, WatchPanel.reading-caption(root.trace, root.timed));
+    private property <string> secondary: root.trace.value == "" ? root.latest-label
+        : root.current-value + " · " + WatchPanel.short-caption(root.trace, root.timed);
+    private property <string> cursor-time: root.trace.cursor == "" ? @tr("Cursor")
+        : root.timed ? @tr("Cursor · {} s", WatchPanel.number(root.trace.cursor-file-time))
+        : @tr("Cursor · {} s ago", WatchPanel.number(root.trace.cursor-age));
+    private property <brush> selection-ink: root.trace.cursor == "" ? WorkbenchTheme.warning : WorkbenchTheme.accent;
     background: WorkbenchTheme.plot;
     border-color: root.enlarged ? WorkbenchTheme.accent : WorkbenchTheme.border;
     border-width: 1px;
@@ -667,9 +736,19 @@ component MetricsPlot inherits Rectangle {
                         font-weight: 700;
                         horizontal-stretch: 1;
                     }
+                    // In compact view the side heading and the navigator already
+                    // identify the cursor. A third label would wrap the title.
+                    if root.selected && root.side-detail && !root.narrow : MetricLabel {
+                        text: @tr("Cursor");
+                        color: root.selection-ink;
+                        font-weight: 600;
+                    }
                     MetricLabel {
-                        text: root.current-value;
-                        font-size: root.enlarged ? 25px : 19px;
+                        text: root.selected ? WatchPanel.inspected(root.trace) : root.current-value;
+                        accessible-label: root.selected
+                            ? WatchPanel.identify(root.trace, @tr("Selected reading · {}", self.text)) : self.text;
+                        color: root.selected ? root.selection-ink : WorkbenchTheme.foreground;
+                        font-size: root.enlarged && (!root.narrow || root.wide-chart || root.print-mode) ? 25px : 19px;
                         font-weight: 700;
                         horizontal-alignment: right;
                     }
@@ -684,12 +763,15 @@ component MetricsPlot inherits Rectangle {
                         wrap: no-wrap;
                     }
                     MetricLabel {
-                        text: !root.timed && !root.enlarged && root.narrow
-                            && root.trace.status == ReadingState.historical && root.trace.age != ""
-                            ? @tr("Last · {} s ago", root.trace.age)
+                        text: root.selected ? (root.side-detail ? root.secondary : root.cursor-time)
+                            : root.narrow ? WatchPanel.short-caption(root.trace, root.timed)
                             : WatchPanel.reading-caption(root.trace, root.timed);
-                        accessible-label: WatchPanel.reading-caption(root.trace, root.timed);
-                        color: WatchPanel.reading-ink(root.trace, root.timed);
+                        accessible-label: root.selected
+                            ? (root.side-detail ? WatchPanel.identify(root.trace, root.latest-label)
+                                : WatchPanel.cursor-caption(root.trace, root.timed))
+                            : WatchPanel.reading-caption(root.trace, root.timed);
+                        color: root.selected && !root.side-detail ? root.selection-ink
+                            : WatchPanel.reading-ink(root.trace, root.timed);
                         horizontal-alignment: right;
                         horizontal-stretch: 1;
                     }
@@ -703,12 +785,6 @@ component MetricsPlot inherits Rectangle {
                 enabled: root.enlarged || root.trace.count > 0;
                 clicked => { root.control(WatchAction.detail, root.enlarged ? 0 : root.number); }
             }
-        }
-        if root.enlarged && !root.has-summary && root.cursor > 0 : MetricLabel {
-            text: WatchPanel.cursor-caption(root.trace, root.timed);
-            font-size: 15px;
-            font-weight: 700;
-            color: root.trace.cursor == "" ? WorkbenchTheme.warning : WorkbenchTheme.accent;
         }
         if root.trace.count > 0 && root.mode == 0 : WorkbenchChart {
             compact: true;
@@ -804,6 +880,20 @@ component MetricsPlot inherits Rectangle {
                         color: WorkbenchTheme.foreground;
                     }
                 }
+                if !root.print-mode && root.trace.occupied-bins.length > 0 : IntervalPicker {
+                    width: parent.width;
+                    height: limits.baseline;
+                    name: @tr("Histogram for {} from {}", root.trace.title, root.trace.source);
+                    occupied: root.trace.occupied-bins;
+                    rank: root.trace.cursor-rank;
+                    total: root.trace.bins.length;
+                    choose(index) => {
+                        if index >= 0 && index < root.trace.bin-targets.length && root.trace.bin-targets[index] >= 0 {
+                            root.control(WatchAction.bin-at, root.trace.bin-targets[index]);
+                        }
+                    }
+                    close-cursor => { root.control(WatchAction.cursor, 0); }
+                }
                 for edge[i] in root.trace.edges : Text {
                     x: i * limits.step - self.width / 2;
                     y: limits.baseline + 2px + Math.mod(i, limits.lines) * 17px;
@@ -815,10 +905,13 @@ component MetricsPlot inherits Rectangle {
                 }
             }
         }
-        if !root.enlarged && root.cursor > 0 && root.trace.count > 0 : MetricLabel {
-            text: WatchPanel.cursor-caption(root.trace, root.timed);
-            color: WorkbenchTheme.accent;
-            font-weight: 600;
+        // Keep the chart's origin fixed when a selection appears.
+        if !root.side-detail && root.selected : PositionCaption {
+            trace: root.trace;
+            back: root.cursor;
+            timed: root.timed;
+            latest: root.secondary;
+            description: root.latest-label;
         }
         if (!root.enlarged || !root.has-summary) && (root.trace.count > 0 || root.enlarged) : TraceFacts {
             trace: root.trace;
@@ -1266,7 +1359,10 @@ component Selection inherits VerticalLayout {
                     text: choice.code;
                     checked <=> choice.selected;
                     accessible-label: choice.title + " · " + choice.code;
-                    toggled => { WatchPanel.control(WatchAction.toggle, choice.pid, self.checked ? 1 : 0); }
+                    toggled => {
+                        self.focus();
+                        WatchPanel.control(WatchAction.toggle, choice.pid, self.checked ? 1 : 0);
+                    }
                 }
                 VerticalLayout {
                     horizontal-stretch: 1;
@@ -1325,7 +1421,17 @@ component ChartNavigation inherits HorizontalLayout {
         enabled: root.data.cursor > 0;
         clicked => { root.control(WatchAction.cursor, -1); }
     }
-    Rectangle { horizontal-stretch: 1; }
+    Rectangle {
+        horizontal-stretch: 1;
+        if root.mode == 2 : Text {
+            text: @tr("Bars · ← → and Space");
+            visible: self.preferred-width <= parent.width;
+            font-size: 12px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: WorkbenchTheme.accent;
+        }
+    }
     if root.data.pages > 1 : Button {
         preferred-height: WorkbenchTheme.control-height;
         min-width: WorkbenchTheme.control-height;
@@ -1463,6 +1569,7 @@ export component TracePage inherits VerticalLayout {
                 compact: true;
                 mode: root.mode;
                 cursor: root.data.cursor;
+                inspecting: root.data.inspecting;
                 horizontal-stretch: 1;
             }
         }
@@ -1531,6 +1638,7 @@ export component MonitorSheet inherits Window {
                 detail-height: WatchPanel.traces.length == 1 ? 380px : 120px;
                 mode: WatchPanel.mode;
                 cursor: WatchPanel.cursor;
+                inspecting: WatchPanel.inspecting;
                 width: WatchPanel.traces.length == 1 ? parent.width : (parent.width - 14px) / 2;
                 height: WatchPanel.traces.length == 1 ? 506px : 246px;
                 x: i == 1 || i == 3 ? self.width + 14px : 0px;
@@ -1573,7 +1681,7 @@ component ExportBar inherits VerticalLayout {
             accessible-label: @tr("Monitor export format");
             enabled: !root.folded && !WatchPanel.busy;
         }
-        visible-only := CheckBox {
+        visible-only := WorkbenchCheckBox {
             text: @tr("Current chart only");
             accessible-label: self.text;
             enabled: !root.folded && !root.chart && !WatchPanel.busy;
@@ -1646,6 +1754,8 @@ component MonitorProbe inherits Button {
 // The same viewport is used for presentation and the native layout check.
 // A horizontal scrollbar in this column can cover the lower cursor scale.
 export component ChartViewport inherits ScrollView {
+    in property <int> detail;
+    changed detail => { self.content-y = 0px; }
     in property <bool> wide-chart;
     changed wide-chart => { self.content-y = 0px; }
     callback measured(length);
@@ -1720,6 +1830,7 @@ export component LiveWorkbench inherits VerticalLayout {
         }
     }
     charts-scroll := ChartViewport {
+        detail: WatchPanel.mode != 1 ? WatchPanel.isolated : 0;
         toolbar-overflow: max(0px, root.min-width - root.width);
         wide-chart: root.wide-chart;
         measured(overflow) => { root.measured(overflow); }

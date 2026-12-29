@@ -231,7 +231,7 @@ impl Controller {
                     _ => return,
                 }
                 if !matches!(action, Rate) {
-                    player.view.cursor = 0;
+                    player.view.clear_cursor();
                 }
             }
         }
@@ -251,7 +251,9 @@ impl Controller {
                 player.compare_sources(value);
             } else if player
                 .view
-                .navigate(action, value, player.file.sources.len())
+                .request(action, value, player.file.sources.len(), || {
+                    ui.global::<PlaybackPanel>().get_plot().traces
+                })
             {
                 player.clock.freeze_frame();
             }

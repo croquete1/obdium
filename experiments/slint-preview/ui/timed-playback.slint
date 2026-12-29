@@ -249,6 +249,8 @@ export component TimedPlayback inherits VerticalLayout {
         // Keep the entire height available for the source list, including
         // when the adapter toolbar and recording controls are both visible.
         if root.show-summary : MonitorSummary {
+            actions-available: !root.busy;
+            select-trace(position) => { PlaybackPanel.navigate(WatchAction.detail, position); }
             width: WorkbenchTheme.compact-connection-width;
             compact: true;
             timed: true;
@@ -265,6 +267,7 @@ export component TimedPlayback inherits VerticalLayout {
                 enabled: !root.busy;
             }
             charts-scroll := ChartViewport {
+                detail: PlaybackPanel.mode != 1 ? PlaybackPanel.isolated : 0;
                 toolbar-overflow: max(0px, root.min-width - root.width);
                 wide-chart: root.wide-chart;
                 measured(overflow) => { root.measured(overflow); }

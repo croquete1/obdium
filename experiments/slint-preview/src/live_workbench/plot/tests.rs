@@ -911,3 +911,60 @@ fn equal_values_have_a_flat_difference_but_absent_pairs_have_no_zero() {
         assert!(point.level.is_finite());
     }
 }
+
+#[test]
+fn interval_navigation_skips_gaps_and_empty_bins_and_wraps_through_genuine_zeroes() {
+    let start = Instant::now();
+    let data = history(
+        start,
+        &[Some(0.), Some(30.), None, Some(0.), Some(10.), Some(0.)],
+    );
+    let at = start + Duration::from_secs(5);
+    let mut view = View {
+        mode: 2,
+        ..View::default()
+    };
+    let inspect = |view: &mut View| {
+        let (rows, axis) = project(&[lane(at)], &data, Default::default(), view, at, false);
+        view.update_limit(axis.steps);
+        rows[0].clone()
+    };
+    let first = inspect(&mut view);
+    assert_eq!(first.bins.iter().collect::<Vec<_>>(), [3, 0, 1, 0, 0, 1]);
+    assert_eq!(first.occupied_bins.iter().collect::<Vec<_>>(), [0, 2, 5]);
+    assert_eq!(
+        first.bin_targets.iter().collect::<Vec<_>>(),
+        [0, -1, 1, -1, -1, 4]
+    );
+    assert_eq!((first.cursor_bin, first.cursor_rank), (0, 0));
+    let choose = |view: &mut View, row: &WatchTrace, offset| {
+        view.request(crate::WatchAction::BinAt, offset, 1, || {
+            ModelRc::new(VecModel::from(vec![row.clone()]))
+        })
+    };
+    for bad in [-1, 2, 3, 5, i32::MAX] {
+        assert!(!choose(&mut view, &first, bad));
+        assert_eq!((view.cursor, view.inspect_latest), (0, false));
+    }
+    for back in [0, 2, 5, 0] {
+        let row = inspect(&mut view);
+        assert!(choose(&mut view, &row, back));
+        let current = inspect(&mut view);
+        assert_eq!(
+            (view.cursor, view.inspect_latest),
+            (back as usize, back == 0)
+        );
+        assert_eq!((current.cursor_bin, current.cursor_rank), (1, 1));
+        assert_eq!(current.cursor, "0");
+    }
+    assert!(choose(&mut view, &first, 4));
+    let top = inspect(&mut view);
+    assert_eq!((top.cursor_bin, top.cursor_rank), (6, 3));
+    assert_eq!(top.cursor, "30");
+    view.isolated = 2;
+    assert!(!choose(&mut view, &top, 1));
+    view.isolated = 0;
+    view.mode = 0;
+    assert!(!choose(&mut view, &top, 1));
+    assert_eq!(view.cursor, 4);
+}

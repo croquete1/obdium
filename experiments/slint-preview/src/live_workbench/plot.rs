@@ -12,6 +12,7 @@ use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 type Sample = Option<LiveHistorySample>;
+const BIN_COUNT: usize = 6;
 
 #[derive(Clone, Copy, Debug)]
 struct Scale {
@@ -26,7 +27,7 @@ impl Scale {
     }
 
     fn step(self) -> f64 {
-        (self.high - self.low) / 6.
+        (self.high - self.low) / BIN_COUNT as f64
     }
 
     fn label(self, value: f64) -> String {
@@ -39,42 +40,79 @@ struct Stats {
     measured: Scale,
     mean: f64,
     count: i32,
-    bins: Vec<i32>,
 }
 
 fn bin_index(value: f64, low: f64, high: f64) -> usize {
     if low == high {
         0
     } else {
-        (((value - low) / (high - low) * 6.0) as usize).min(5)
+        (((value - low) / (high - low) * BIN_COUNT as f64) as usize).min(BIN_COUNT - 1)
     }
 }
 
 fn statistics(points: &[Sample]) -> Option<Stats> {
-    let values = points.iter().flatten().map(|p| f64::from(p.value));
+    let mut values = points.iter().flatten().map(|p| f64::from(p.value));
     let first = values.clone().next()?;
     let (low, high, sum, count) =
-        values
-            .clone()
-            .try_fold((first, first, 0.0, 0), |(low, high, sum, count), value| {
-                value.is_finite().then_some((
-                    low.min(value),
-                    high.max(value),
-                    sum + value,
-                    count + 1,
-                ))
-            })?;
-    let mut bins = vec![0; if high == low { 1 } else { 6 }];
-    for value in values {
-        let index = bin_index(value, low, high);
-        bins[index] += 1;
-    }
+        values.try_fold((first, first, 0.0, 0), |(low, high, sum, count), value| {
+            value
+                .is_finite()
+                .then_some((low.min(value), high.max(value), sum + value, count + 1))
+        })?;
     Some(Stats {
         measured: Scale { low, high },
         mean: sum / f64::from(count),
         count,
-        bins,
     })
+}
+
+// Count and select from the same unrounded observations. Offset zero is
+// the most recent slot. Missing slots count for time, never for a bar.
+fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: usize) {
+    let count = if scale.high == scale.low {
+        1
+    } else {
+        BIN_COUNT
+    };
+    let mut bins = vec![0; count];
+    let mut targets = vec![-1; count];
+    let mut seek_older = trace.cursor_bin;
+    for (back, sample) in points.iter().rev().enumerate() {
+        let Some(sample) = sample else { continue };
+        let bin = bin_index(f64::from(sample.value), scale.low, scale.high);
+        bins[bin] += 1;
+        // First activation (or wrap) selects the newest observation.
+        // Another activation in the same interval steps back exactly once.
+        if seek_older == bin as i32 + 1 && back > cursor {
+            targets[bin] = back as i32;
+            seek_older = 0;
+        } else if targets[bin] < 0 {
+            targets[bin] = back as i32;
+        }
+    }
+
+    // One keyboard stop per chart, in order of occupied intervals only.
+    let occupied: Vec<i32> = (0..count)
+        .filter(|&i| bins[i] > 0)
+        .map(|i| i as i32)
+        .collect();
+    trace.cursor_rank = occupied
+        .iter()
+        .position(|i| i + 1 == trace.cursor_bin)
+        .map_or(0, |i| i as i32 + 1);
+    trace.occupied_bins = ModelRc::new(VecModel::from(occupied));
+    trace.bin_targets = ModelRc::new(VecModel::from(targets));
+    let width = (scale.high - scale.low) / count as f64;
+    if count > 1 {
+        trace.bin_width = number(width).into();
+    }
+    let mut edges = (0..count)
+        .map(|i| slint::SharedString::from(scale.label(scale.low + i as f64 * width)))
+        .collect::<Vec<_>>();
+    edges.push(trace.maximum.clone());
+    trace.edges = ModelRc::new(VecModel::from(edges));
+    trace.peak = bins.iter().copied().max().unwrap_or_default();
+    trace.bins = ModelRc::new(VecModel::from(bins));
 }
 
 fn number(value: f64) -> String {
@@ -259,7 +297,7 @@ fn row<S>(
         result.cursor_file_time = bounds
             .and_then(|scale| scale.file_time(point.observed_at))
             .unwrap_or_default();
-        if view.mode == 2 && view.cursor > 0 {
+        if view.mode == 2 && view.inspecting() {
             result.cursor_bin =
                 1 + bin_index(f64::from(point.value), measured.low, measured.high) as i32;
         }
@@ -311,17 +349,7 @@ fn row<S>(
             }
         }
     } else if view.mode == 2 {
-        let width = (measured.high - measured.low) / stats.bins.len() as f64;
-        if stats.bins.len() > 1 {
-            result.bin_width = number(width).into();
-        }
-        let mut edges = (0..stats.bins.len())
-            .map(|i| slint::SharedString::from(measured.label(measured.low + i as f64 * width)))
-            .collect::<Vec<_>>();
-        edges.push(result.maximum.clone());
-        result.edges = ModelRc::new(VecModel::from(edges));
-        result.peak = stats.bins.iter().copied().max().unwrap_or_default();
-        result.bins = ModelRc::new(VecModel::from(stats.bins));
+        histogram(&mut result, points, measured, view.cursor);
     } else if let Some(plot) =
         diagnostic_view::chart_slots(points.iter().map(|p| p.map(|s| s.value)))
     {

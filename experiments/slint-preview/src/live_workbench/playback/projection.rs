@@ -212,6 +212,7 @@ impl Player {
             cursor_x: axis.cursor_x,
             cursor_positions: axis.positions,
             cursor: self.view.cursor as i32,
+            inspecting: self.view.inspecting(),
             max_cursor: self.view.max_cursor as i32,
             page: self.view.page as i32,
             pages: self.view.pages as i32,

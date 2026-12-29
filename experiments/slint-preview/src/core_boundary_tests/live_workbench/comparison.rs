@@ -637,3 +637,166 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
     assert_eq!(f.worker.borrow().submitted_requests, 0);
     ui.hide().unwrap();
 }
+
+#[test]
+fn histogram_click_and_keyboard_visit_actual_samples_in_the_chosen_interval() {
+    check_histogram_at(1440., 880., false);
+}
+
+#[test]
+fn compact_histogram_keeps_the_hit_target_in_place_with_both_sidebars() {
+    check_histogram_at(960., 540., true);
+}
+
+fn check_histogram_at(w: f32, h: f32, sidebars: bool) {
+    use slint::platform::{Key, WindowEvent};
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, sidebars, sidebars, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(w, h));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 2, 0);
+    panel.invoke_control(WatchAction::Detail, 1, 0);
+    slint::platform::update_timers_and_animations();
+    let snapshot = ui.window().take_snapshot().unwrap();
+    let width = snapshot.width() as usize;
+    let ink = [0x16, 0x66, 0x75, 0xff];
+    let (x, y) = snapshot
+        .as_bytes()
+        .chunks_exact(width * 4)
+        .enumerate()
+        .find_map(|(y, row)| {
+            let pixels = row.as_chunks::<4>().0;
+            let mut bars = pixels
+                .split(|p| *p != ink)
+                .filter(|run| run.len() > if sidebars { 35 } else { 80 });
+            let first = bars.next()?;
+            (bars.count() == 5).then(|| {
+                let left = pixels
+                    .windows(first.len())
+                    .position(|slice| slice == first)
+                    .unwrap();
+                (left + first.len() / 2, y)
+            })
+        })
+        .expect("all six RPM bars must be visible");
+    let rpm = || panel.get_traces().row_data(0).unwrap();
+    assert_eq!(rpm().cursor_bin, 0);
+    // The label band is outside the plot. A centred input layer used to
+    // intercept clicks here and draw its focus border through the labels.
+    let baseline = y + snapshot
+        .as_bytes()
+        .chunks_exact(width * 4)
+        .skip(y)
+        .take_while(|row| row.as_chunks::<4>().0[x] == ink)
+        .count();
+    click_at(ui, x as f32, (baseline + 7) as f32);
+    assert_eq!(rpm().cursor_bin, 0, "axis labels must not select a bar");
+    // In the inclusive 29-position window, the last two readings below
+    // 1137 RPM are samples 17 and 16 (zero based), not neighbours of 28.
+    click_at(ui, x as f32, y as f32);
+    assert_eq!(panel.get_cursor(), 11);
+    assert_eq!(rpm().cursor_bin, 1);
+    assert_eq!(rpm().cursor, "920.25");
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    // The first click must not push the plot down to insert a caption.
+    // The same point just inside the original top edge stays in the bar.
+    let top = y + 1
+        - snapshot
+            .as_bytes()
+            .chunks_exact(width * 4)
+            .take(y + 1)
+            .rev()
+            .take_while(|row| row.as_chunks::<4>().0[x] == ink)
+            .count();
+    let after = ui.window().take_snapshot().unwrap();
+    let selected = [0x87, 0x55, 0x1d, 0xff];
+    assert_eq!(
+        after.as_bytes().as_chunks::<4>().0[(top + 5) * width + x],
+        selected,
+        "moving the plot breaks repeated clicks at the same position ({width} px)"
+    );
+    press_key(ui, " ".into());
+    assert_eq!(panel.get_cursor(), 12);
+    assert_eq!(rpm().cursor, "810.25");
+    press_key(ui, Key::End.into());
+    assert_eq!(rpm().cursor_bin, 6);
+    assert_eq!(rpm().cursor, "2770.25");
+    assert_eq!(panel.get_cursor(), 5);
+    press_key(ui, Key::Home.into());
+    assert_eq!(rpm().cursor_bin, 1);
+    assert_eq!(panel.get_cursor(), 11);
+    press_key(ui, Key::RightArrow.into());
+    assert_eq!(rpm().cursor_bin, 2);
+    assert_eq!(rpm().cursor, "1340.25");
+    press_key(ui, Key::Escape.into());
+    assert_eq!(rpm().cursor_bin, 0);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    // The latest actual sample remains selectable at offset zero.
+    panel.invoke_control(WatchAction::BinAt, 0, 0);
+    assert_eq!(rpm().cursor_bin, 4);
+    assert_eq!(rpm().cursor, "1790.25");
+    // Resume breaks trends. The new trailing slot is a gap and cannot
+    // freeze the running monitor. The newest real RPM is now one back.
+    panel.invoke_control(WatchAction::Resume, 0, 0);
+    assert_eq!(rpm().cursor_bin, 0);
+    assert_eq!(rpm().gaps, 1);
+    assert_eq!(rpm().bin_targets.row_data(3), Some(1));
+    for gap in [-1, 0] {
+        panel.invoke_control(WatchAction::BinAt, gap, 0);
+        assert_eq!(panel.get_state(), WatchState::Running);
+    }
+    panel.invoke_control(WatchAction::BinAt, 1, 0);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(rpm().cursor_bin, 4);
+    assert_eq!(rpm().cursor, "1790.25");
+    panel.invoke_control(WatchAction::Resume, 0, 0);
+    assert_eq!(rpm().cursor_bin, 0);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+}
+
+#[test]
+fn histogram_export_marks_the_selected_bar_and_keeps_the_latest_selection_visible() {
+    let f = Fixture::simulated(29);
+    let root = directory("histogram-selection");
+    let panel = f.ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 2, 0);
+    panel.invoke_control(WatchAction::Detail, 1, 0);
+    let accent = [0x16, 0x66, 0x75, 0xff];
+    let selected = [0x87, 0x55, 0x1d, 0xff];
+    for (offset, expected, first, fourth) in [
+        (11, "920.25", selected, accent),
+        (0, "1790.25", accent, selected),
+    ] {
+        panel.invoke_control(WatchAction::BinAt, offset, 0);
+        assert_eq!(panel.get_traces().row_data(0).unwrap().cursor, expected);
+        let png = f.save(root.join("rpm.png"), WatchFormat::Png, true);
+        let (width, rgba) = decoded_plot(&png);
+        let pixels = rgba.as_chunks::<4>().0;
+        let height = pixels.len() / width;
+        assert_eq!((width, height), (1560, 714));
+        // Sample well inside the two populated bars, away from grid lines,
+        // and count the chosen value's ink above its timestamp.
+        let row = &pixels[height * 2 / 3 * width..];
+        assert_eq!(row[width / 8], first);
+        assert_eq!(row[7 * width / 12], fourth);
+        let headline = pixels
+            .chunks_exact(width)
+            .skip(140)
+            .take(27)
+            .flat_map(|line| &line[3 * width / 4..width - 24])
+            .filter(|pixel| **pixel == accent)
+            .count();
+        assert!(
+            headline > 50,
+            "missing selected headline at offset {offset}"
+        );
+    }
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    fs::remove_dir(root).unwrap();
+}
