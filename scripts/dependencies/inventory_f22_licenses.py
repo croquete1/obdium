@@ -39,7 +39,7 @@ def license_files(package):
     declared = package.get("license_file")
     if declared:
         candidates.add(root / declared)
-    files = []
+    files = {}
     unresolved = False
     for path in sorted(candidates):
         # Do not resolve links, including dangling or cyclic ones.
@@ -54,8 +54,13 @@ def license_files(package):
         if not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
             unresolved = True
             continue
-        files.append({"path": relative.as_posix(), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
-    return files, unresolved
+        # Cargo can declare an alias such as LICENSES/../LICENSE. Report the
+        # resolved relative path once, not once per spelling; keep distinct names
+        # even if they have identical content or refer to the same inode.
+        canonical = relative.as_posix()
+        if canonical not in files:
+            files[canonical] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return [{"path": name, "sha256": files[name]} for name in sorted(files, key=Path)], unresolved
 
 
 def registry_provenance(package, entry):

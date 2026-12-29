@@ -3,6 +3,8 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 import tarfile
 import tempfile
@@ -303,6 +305,58 @@ class LicenseCandidateTests(unittest.TestCase):
         files, unresolved = MODULE.license_files(self.package)
         self.assertFalse(unresolved)
         self.assertEqual([x["path"] for x in files], ["LICENSE", "LICENSES/font.txt"])
+
+    def test_declared_aliases_are_reported_once_and_sorted_by_path(self):
+        folder = self.root / "LICENSES"
+        folder.mkdir()
+        notice = self.root / "NOTICE"
+        notice.write_bytes(b"fixture notice")
+        expected = self.expected + [{"path": "NOTICE", "sha256": hashlib.sha256(b"fixture notice").hexdigest()}]
+        for declared in ("LICENSES/../LICENSE", str(folder / ".." / "LICENSE"), "LICENSES/../NOTICE"):
+            with self.subTest(declared=declared):
+                self.package["license_file"] = declared
+                self.assertEqual(MODULE.license_files(self.package), (expected, False))
+
+    def test_distinct_names_with_identical_content_are_preserved(self):
+        original = self.root / "LICENSE"
+        copy = self.root / "COPYING"
+        copy.write_bytes(original.read_bytes())
+        self.assertEqual(MODULE.license_files(self.package), (
+            [{"path": "COPYING", "sha256": self.expected[0]["sha256"]}, *self.expected], False,
+        ))
+
+    def test_hardlink_names_are_preserved(self):
+        try:
+            os.link(self.root / "LICENSE", self.root / "NOTICE")
+        except OSError as error:
+            self.skipTest(f"hard links unavailable in fixture: {error.errno}")
+        self.assertEqual(MODULE.license_files(self.package), (
+            self.expected + [{"path": "NOTICE", "sha256": self.expected[0]["sha256"]}], False,
+        ))
+
+    def test_unavailable_declared_candidate_retains_valid_license(self):
+        self.package["license_file"] = "missing/../MISSING-LICENSE"
+        self.assert_unresolved()
+
+    def test_cli_reports_one_canonical_license(self):
+        (self.root / "LICENSES").mkdir()
+        lock = self.root / "Cargo.lock"
+        lock.write_text('[[package]]\nname = "fixture"\nversion = "1.0.0"\n', encoding="utf-8")
+        metadata = self.root / "metadata.json"
+        package = {**self.package, "id": "fixture", "name": "fixture", "version": "1.0.0",
+                   "license_file": "LICENSES/../LICENSE", "license": "MIT"}
+        metadata.write_text(json.dumps({"packages": [package], "resolve": {
+            "root": "fixture", "nodes": [{"id": "fixture", "deps": []}],
+        }}), encoding="utf-8")
+        result = subprocess.run([sys.executable, "-B", str(SPEC.origin), "--lock", str(lock),
+                                 "--metadata", str(metadata), "--target-metadata", str(metadata),
+                                 "--target", "synthetic"], capture_output=True, text=True, check=True)
+        rows = [json.loads(line.split(" ", 1)[1]) for line in result.stdout.splitlines()
+                if line.startswith("F22_LICENSE_PACKAGE ")]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["license_files"], self.expected)
+        self.assertEqual(rows[0]["review_flags"], [])
+        self.assertNotIn(str(self.root), result.stdout)
 
     def test_external_declared_path(self):
         self.package["license_file"] = "../outside/NOTICE"
