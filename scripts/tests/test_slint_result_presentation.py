@@ -39,7 +39,11 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("stroke: WorkbenchTheme.chart-grid;", self.theme)
         self.assertIn("stroke-width: 1px;", self.theme)
         self.assertIn("commands: trend.commands;", self.ui)
-        self.assertIn("stroke-width: 2px;", self.theme)
+        self.assertIn("stroke-width: 2.4px;", self.theme)
+        self.assertIn("stroke: root.ink;", self.theme)
+        for token in ("accent", "warning", "observed", "error", "chart-violet", "chart-magenta"):
+            for ink, plot in zip(theme_pair(self.theme, token), theme_pair(self.theme, "plot")):
+                self.assertGreaterEqual(contrast(ink, plot), 3.0, token)
 
     def test_explicit_text_colors_have_four_point_five_contrast(self):
         for token in ("foreground", "accent", "observed", "warning", "error"):

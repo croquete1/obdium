@@ -40,7 +40,8 @@ def monitor_cases():
     # Keep the existing desktop matrix intact. The small screen stresses
     # the open sidebar, the larger window shows the four-panel comparison.
     for appearance, language, size, view in itertools.product(
-        (1, 2), ("en", "pt_PT"), SIZES, ("selection", "panels", "compare", "histogram", "export")
+        (1, 2), ("en", "pt_PT"), SIZES,
+        ("selection", "panels", "compare", "histogram", "export", "detail", "distribution", "ecu"),
     ):
         panels = "open" if size[0] <= 1024 else "closed"
         yield 1, appearance, language, *size, panels, 1.0, f"monitor-{view}"
@@ -137,6 +138,18 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
         2: (bytes.fromhex("161d21"), bytes.fromhex("f2bf75"), bytes.fromhex("79cad2")),
     }[appearance]
     grid = bytes.fromhex("82939b" if appearance == 1 else "61747d")
+    # A one-pixel centre guide between scanlines covers half of each
+    # adjoining pixel. Only accept that exact blend on the chart surface.
+    # The software renderer premultiplies both channels before adding.
+    half_grid = bytes(ink * 127 // 255 + bg * 128 // 255 for ink, bg in zip(grid, plot))
+    # Connected windows have narrow cards. Count all four line colors
+    # and the bands denoting missing samples on the plotting surface.
+    green, red, gap = (
+        bytes.fromhex(value) for value in (
+            ("24613d", "a43838", "efe9e1") if appearance == 1
+            else ("8dd4ab", "f2a5a4", "32312b")
+        )
+    )
     stride = width * 3
     if len(pixels) != stride * height:
         raise ValueError("invalid monitor image size")
@@ -158,8 +171,7 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
     expected = 1 if width < 1400 else 2
     for start, end in columns:
         left, right = int(width * start) * 3, int(width * end) * 3
-        runs = []
-        last = -3
+        columns_by_x = {}
         for y in range(height):
             row = pixels[y * stride + left:y * stride + right]
             if cursor not in row:
@@ -168,17 +180,30 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
             # rows in a narrow chart. It can coincide with a grid line.
             painted = row.count(plot)
             if connected and width >= 1400:
-                painted += row.count(caption) + row.count(grid)
+                painted += sum(
+                    row.count(color) for color in (caption, grid, half_grid, cursor, green, red, gap)
+                )
             if painted < width // 4:
                 continue
-            # The three grid strokes each replace up to two background rows.
-            if not runs or y > last + 3:
-                runs.append([y, y])
-            last = y
-            runs[-1][1] = y
-        # The 88px plot reserves two 8px margins. Allow for fractional
-        # coordinates and rasterization. Keep room for all three text rows.
-        visible = [(a, b) for a, b in runs if b - a >= 65]
+            # A sloping amber series can cross every row. Only a cursor
+            # stays in one column through a complete data area.
+            x = row.find(cursor)
+            while x >= 0:
+                if x % 3 == 0:
+                    runs = columns_by_x.setdefault(x, [])
+                    # The grid strokes can each replace two rows.
+                    if not runs or y > runs[-1][1] + 3:
+                        runs.append([y, y])
+                    runs[-1][1] = y
+                x = row.find(cursor, x + 1)
+        # Adjacent columns of the same cursor count as one chart.
+        visible = []
+        strokes = sorted((a, b) for runs in columns_by_x.values() for a, b in runs if b - a >= 65)
+        for top, bottom in strokes:
+            if visible and top <= visible[-1][1]:
+                visible[-1][1] = max(visible[-1][1], bottom)
+            else:
+                visible.append([top, bottom])
         if len(visible) < expected:
             raise ValueError(f"missing monitor chart: {width}x{height}, {visible}")
         for _, bottom in visible[:expected]:

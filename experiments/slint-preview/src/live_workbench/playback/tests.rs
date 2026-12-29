@@ -206,6 +206,42 @@ fn stepping_and_seeking_recompute_every_graph_without_future_measurements() {
 }
 
 #[test]
+fn expanded_playback_panel_uses_the_same_recorded_slots_and_never_resumes_on_close() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    f.step(14);
+    panel.invoke_navigate(WatchAction::Detail, 3);
+    assert_eq!(panel.get_isolated(), 3);
+    assert!(panel.get_playing());
+    // The timer has not presented the next frame yet. A click must use
+    // exactly the samples the user can see, even at a slow rendering rate.
+    f.seconds.store(16, Ordering::SeqCst);
+    panel.invoke_navigate(WatchAction::SampleAt, 1);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_elapsed(), "00:14.000");
+    let row = || panel.get_plot().traces.row_data(2).unwrap();
+    assert!(row().cursor.is_empty() && !row().marks.cursor_present);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    assert_eq!(row().cursor_file_time, "10");
+    assert_eq!(row().cursor, "39");
+    panel.invoke_navigate(WatchAction::Detail, 0);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_isolated(), 0);
+    assert_eq!(panel.get_plot().cursor, 2);
+    panel.invoke_navigate(WatchAction::Detail, 3);
+    assert_eq!(panel.get_plot().cursor, 2);
+    assert_eq!(row().cursor_file_time, "10");
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    assert!(panel.get_playing());
+    assert_eq!(panel.get_plot().cursor, 0);
+    panel.invoke_navigate(WatchAction::SampleAt, 0);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_elapsed(), "00:14.000");
+}
+
+#[test]
 fn clock_pauses_when_hidden_or_inspected_and_restarts_at_the_end() {
     let f = Fixture::new();
     let ui = &f.ui;
@@ -743,4 +779,42 @@ fn cursor_keeps_file_time_when_zoomed_and_never_uses_an_observation_beyond_seek(
     panel.invoke_navigate(WatchAction::Mode, 2);
     assert!(panel.get_plot().cursor_time.is_empty());
     assert_eq!(panel.get_plot().cursor, 0);
+}
+
+#[test]
+fn comparing_the_same_parameter_in_a_recording_keeps_the_file_clock_and_original_sources() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    assert_eq!(
+        panel.get_plot().layouts.names.row_data(3).unwrap(),
+        "010D by ECU"
+    );
+    panel.invoke_navigate(WatchAction::Filter, 2);
+    panel.invoke_navigate(WatchAction::CompareSources, 13);
+    assert_eq!(panel.get_filter(), 0);
+    assert_eq!(panel.get_layout_index(), 3);
+    assert_eq!(panel.get_plot().common_ticks.row_count(), 3);
+    assert_eq!(panel.get_plot().traces.row_count(), 2);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    let at = |i| panel.get_plot().traces.row_data(i).unwrap();
+    assert_eq!(at(0).cursor, "41");
+    assert_eq!(at(1).cursor, "39");
+    assert_eq!(at(1).cursor_file_time, "42");
+    panel.invoke_navigate(WatchAction::CursorAt, 16);
+    assert_eq!(panel.get_plot().cursor_time, "12");
+    assert!(at(1).cursor.is_empty());
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    panel.invoke_navigate(WatchAction::Filter, 1);
+    assert_eq!(panel.get_layout_index(), 1);
+    assert_eq!(panel.get_filter(), 1);
+    assert_eq!(panel.get_plot().cursor, 0);
+    assert!(panel
+        .get_plot()
+        .traces
+        .iter()
+        .all(|t| t.source == "CAN 7E8"));
+    assert_eq!(f.ui.global::<WatchPanel>().get_traces().row_count(), 0);
 }

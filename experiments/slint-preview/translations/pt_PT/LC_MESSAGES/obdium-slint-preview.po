@@ -1066,8 +1066,8 @@ msgstr "Cursor · {} posições atrás"
 msgid "Each bar includes the lower limit. Only the last includes the upper limit. Brackets mark the cursor count."
 msgstr "Cada barra inclui o limite inferior. Só a última inclui o superior. Os parênteses retos identificam a barra do cursor."
 
-msgid "Elapsed time · Each trace has its own scale. Select a trace to inspect overlaps."
-msgstr "Tempo decorrido · Cada série tem a sua escala. Se as linhas se sobrepuserem, selecione uma série."
+msgid "Elapsed time · Same PID and unit share a scale. Select a trace to inspect overlaps."
+msgstr "Tempo decorrido · Escala por PID e unidade. Selecione uma série para ver as sobreposições."
 
 msgid "Export scope"
 msgstr "Âmbito"
@@ -1240,8 +1240,8 @@ msgstr "Em reprodução"
 msgid "Single instant"
 msgstr "Instante único"
 
-msgid "Time from start of file · Each trace has its own scale. Select a trace to inspect overlaps."
-msgstr "Tempo desde o início do ficheiro · Cada série tem a sua escala. Se as linhas se sobrepuserem, selecione uma série."
+msgid "Time from start of file · Same PID and unit share a scale. Select a trace to inspect overlaps."
+msgstr "Desde o início do ficheiro · Escala por PID e unidade. Selecione uma série para ver as sobreposições."
 
 msgid "Monitor exports · JSON"
 msgstr "Exportações do monitor · JSON"
@@ -1279,8 +1279,8 @@ msgstr "Cursor · {} s"
 msgid "Earlier comparison time"
 msgstr "Instante anterior da comparação"
 
-msgid "From first reading · Independent scales"
-msgstr "Desde a primeira leitura · Escalas próprias"
+msgid "From first reading · Scale per PID"
+msgstr "Desde o início · Escala por PID"
 
 msgid "Inspect readings"
 msgstr "Inspecionar leituras"
@@ -1291,17 +1291,17 @@ msgstr "Instante seguinte da comparação"
 msgid "Pause and inspect"
 msgstr "Pausar e inspecionar"
 
-msgid "Time from first visible reading · Independent scales · Select a point to see readings at that instant."
-msgstr "Tempo desde a primeira leitura visível · Escala própria por série · Selecione um ponto para ver as leituras desse instante."
+msgid "Time from first visible reading · Scale per PID and unit · Select a point to see readings at that instant."
+msgstr "Desde a primeira leitura visível · Escala por PID e unidade · Selecione um ponto para ver as leituras desse instante."
 
-msgid "Time from start of file · Independent scales · Select a point to see readings at that instant."
-msgstr "Tempo desde o início do ficheiro · Escala própria por série · Selecione um ponto para ver as leituras desse instante."
+msgid "Time from start of file · Scale per PID and unit · Select a point to see readings at that instant."
+msgstr "Desde o início do ficheiro · Escala por PID e unidade · Selecione um ponto para ver as leituras desse instante."
 
-msgid "Time from the first visible reading · Each trace has its own scale."
-msgstr "Tempo desde a primeira leitura visível · Cada série tem a sua escala."
+msgid "Time from the first visible reading · Sources with the same PID and unit share a scale."
+msgstr "Desde a primeira leitura visível · As fontes com o mesmo PID e unidade partilham a escala."
 
-msgid "Time in file · Independent scales"
-msgstr "Tempo no ficheiro · Escalas próprias"
+msgid "Time in file · Scale per PID"
+msgstr "Tempo no ficheiro · Escala por PID"
 
 msgid "Ranges"
 msgstr "Intervalos"
@@ -4162,3 +4162,42 @@ msgstr "Gravação interrompida · Ctrl+6"
 
 msgid "Recording limit reached · Ctrl+6"
 msgstr "Limite de gravação atingido · Ctrl+6"
+
+msgid "{} s ago"
+msgstr "há {} s"
+
+msgid "Expand"
+msgstr "Ampliar"
+
+msgid "Grid"
+msgstr "Grelha"
+
+msgid "Return to the chart grid"
+msgstr "Voltar à grelha de gráficos"
+
+msgid "Expand {} from {}"
+msgstr "Ampliar {} de {}"
+
+msgid "Interval in {}"
+msgstr "Intervalo em {}"
+
+msgid "Samples"
+msgstr "Amostras"
+
+msgid "Share"
+msgstr "Proporção"
+
+msgid "Select a position or use − and + to inspect it."
+msgstr "Selecione uma posição ou utilize − e + para a inspecionar."
+
+msgid "Cursor readings"
+msgstr "Leituras no cursor"
+
+msgid "{} to {} inclusive"
+msgstr "{} a {} inclusive"
+
+msgid "{} to under {}"
+msgstr "{} a menos de {}"
+
+msgid "{} by ECU"
+msgstr "{} por ECU"

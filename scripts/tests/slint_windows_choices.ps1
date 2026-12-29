@@ -296,6 +296,10 @@ function Assert-OfflineMonitor {
     (Get-ChoiceValue 'Maximum samples per trace').SetValue('15 samples')
     Assert-Selection 'Maximum samples per trace' '15 samples'
     Invoke-MonitorButton 'Pause monitoring'
+    Invoke-MonitorButton 'Expand Engine speed from CAN 7E8'
+    $null = Get-TestControl 'Interval in RPM' $textRole
+    $null = Get-TestControl 'Share' $textRole
+    $null = Get-TestControl 'Return to the chart grid' $buttonRole
     Assert-Selection 'Monitor export format' 'CSV'
     $null = Get-TestControl 'Current chart only' ([Windows.Automation.ControlType]::CheckBox)
     foreach ($format in @('JSON', 'TXT', 'PNG', 'CSV')) {
@@ -305,6 +309,8 @@ function Assert-OfflineMonitor {
         $button = Get-TestControl $label ([Windows.Automation.ControlType]::Button)
         if (!$button.Current.IsEnabled) { throw "Unavailable monitor export action for $format" }
     }
+    Invoke-MonitorButton 'Return to the chart grid'
+    $null = Get-TestControl 'Expand Engine speed from CAN 7E8' $buttonRole
     Invoke-MonitorButton 'Resume monitoring'
     Invoke-MonitorButton 'Single read'
     Invoke-MonitorButton 'Live monitor'
@@ -353,8 +359,21 @@ function Assert-OfflineTimeline {
     # On a 28 s playhead, one sample back is at 26 s in the recording.
     Invoke-MonitorButton 'Move cursor back one position'
     $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+    Invoke-MonitorButton 'Expand Engine speed from CAN 7E8'
+    $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+    Invoke-MonitorButton 'Return to the chart grid'
+    $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
     $null = Get-TestControl 'Instant 15 of 29' $textRole
     Invoke-MonitorButton 'Move cursor towards the latest reading'
+    Select-ListItem 'Chart layout' '010D by ECU'
+    Assert-Selection 'Chart layout' '010D by ECU'
+    Assert-Selection 'Filter displayed ECUs' 'All ECUs'
+    Invoke-MonitorButton 'Inspect readings'
+    $null = Get-TestControl 'Cursor · 28 s' $textRole
+    $null = Get-TestControl 'Instant 15 of 29' $textRole
+    Invoke-MonitorButton 'Close cursor'
+    Select-ListItem 'Chart layout' 'Panels'
+    Assert-Selection 'Chart layout' 'Panels'
     Assert-Selection 'Playback speed' '1×'
     Select-ListItem 'Playback speed' '0.5×'
     Assert-Selection 'Playback speed' '0.5×'
@@ -452,4 +471,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, live comparison stepping, recording observation times, timed playback, comparison at distinct observation times and copy confirmation.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, expanded histograms, cursor retention across grid changes, live comparison stepping, same-PID ECU comparison, recording observation times, timed playback, comparison at distinct observation times and copy confirmation.'

@@ -585,15 +585,30 @@ pub(super) fn chart_number(value: f32, unit: Unit) -> String {
 pub(crate) struct ChartPlot {
     pub commands: String,
     pub ticks: [String; 3],
+    pub heights: Vec<Option<f32>>,
 }
 
-fn chart_tick_number(value: f64, step: f64) -> String {
-    if value.abs() >= 1e7 || step < 0.001 {
-        format!("{value:.9e}")
-    } else {
-        let precision = (-step.log10().floor() + 2.0).clamp(1.0, 8.0) as usize;
-        format!("{value:.precision$}")
+// Keep the familiar three decimals for ordinary measurements. For a very
+// small interval, neighbouring limits still need distinct, ordered labels.
+pub(crate) fn chart_label(value: f64, step: f64) -> String {
+    if value == 0. {
+        return "0".into();
     }
+    if (step > 0. && step < 1e-8) || value.abs() >= 1e7 || value.abs() < 0.001 {
+        let digits = if step > 0. && step < value.abs() * 0.001 {
+            9
+        } else {
+            3
+        };
+        return format!("{value:.digits$e}");
+    }
+    let digits = if step == 0. {
+        3
+    } else {
+        (-step.log10().floor()).clamp(3., 8.) as usize
+    };
+    let text = format!("{value:.digits$}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 fn chart_plot(samples: &[Option<LiveHistorySample>]) -> Option<ChartPlot> {
@@ -631,12 +646,14 @@ pub(crate) fn chart_slots(
     let plot_height = 92.0;
     let plot_left = 2.0;
     let plot_bottom = 96.0;
-    // Invert the same transform at the three Slint grid positions.
-    let step = range * 25.0 / plot_height;
-    let ticks = [25.0, 50.0, 75.0].map(|y| {
-        let value = lower + ((plot_bottom - y) / plot_height) * range;
-        chart_tick_number(value, step)
-    });
+    // The line retains its original padding. Place the outer guides at
+    // the observed extrema. A constant trace stays on the middle guide.
+    let (low, high) = if span == 0. {
+        (minimum - padding, maximum + padding)
+    } else {
+        (minimum, maximum)
+    };
+    let ticks = [high, (high + low) / 2., low].map(|value| chart_label(value, (high - low) / 2.));
     let point = |index: usize, value: f32| {
         let x = if count == 1 {
             50.0
@@ -648,14 +665,17 @@ pub(crate) fn chart_slots(
     };
 
     let mut commands = String::new();
+    let mut heights = Vec::with_capacity(count);
     let mut connected = false;
     let mut positions = values.enumerate().peekable();
     while let Some((index, value)) = positions.next() {
         let Some(value) = value else {
+            heights.push(None);
             connected = false;
             continue;
         };
         let (x, y) = point(index, value);
+        heights.push(Some(y as f32));
         if !commands.is_empty() {
             commands.push(' ');
         }
@@ -682,7 +702,11 @@ pub(crate) fn chart_slots(
         }
         connected = true;
     }
-    Some(ChartPlot { commands, ticks })
+    Some(ChartPlot {
+        commands,
+        ticks,
+        heights,
+    })
 }
 
 pub(crate) struct LiveChartSeries {
@@ -701,6 +725,7 @@ pub(crate) struct LiveChartSeries {
     pub age_seconds: String,
     pub age_singular: bool,
     pub commands: String,
+    pub heights: Vec<Option<f32>>,
     pub ticks: [String; 3],
 }
 
@@ -818,6 +843,7 @@ pub(crate) fn observed_live_chart(
             age_seconds: age.to_string(),
             age_singular: age == 1,
             commands: plot.commands,
+            heights: plot.heights,
             ticks: plot.ticks,
         });
     }
@@ -2274,7 +2300,7 @@ mod tests {
         assert_eq!(chart.series[0].unit, "RPM");
         assert_eq!(chart.series[0].elapsed_span_value, "2.000");
         assert_eq!(chart.series[0].elapsed_span_unit, "s");
-        assert_eq!(chart.series[0].ticks, ["798.9", "500.0", "201.1"]);
+        assert_eq!(chart.series[0].ticks, ["1000", "500", "0"]);
         assert_eq!(chart.series[0].age_seconds, "8");
         assert!(!chart.series[0].age_singular);
         assert!(chart.series[0].commands.starts_with("M "));
@@ -2284,7 +2310,7 @@ mod tests {
         assert!(chart.series[1].sample_singular);
         assert_eq!(chart.series[1].elapsed_span_value, "0.000");
         assert_eq!(chart.series[1].elapsed_span_unit, "ms");
-        assert_eq!(chart.series[1].ticks, ["616.3", "600.0", "583.7"]);
+        assert_eq!(chart.series[1].ticks, ["630", "600", "570"]);
         assert_eq!(chart.series[1].age_seconds, "7");
         assert!(chart.series[1].commands.contains("M "));
         assert_eq!(chart.series[1].commands.matches("M ").count(), 2);
@@ -2324,6 +2350,17 @@ mod tests {
     }
 
     #[test]
+    fn chart_rulers_put_the_numeric_limits_on_the_actual_extrema() {
+        let plot = chart_slots([Some(810.25), None, Some(2770.25)].into_iter()).unwrap();
+        assert_eq!(plot.ticks, ["2770.25", "1790.25", "810.25"]);
+        let flat = chart_slots([Some(55.)].into_iter()).unwrap();
+        assert_eq!(flat.ticks, ["57.75", "55", "52.25"]);
+        let tiny = chart_slots([Some(10.), Some(10.000_03)].into_iter()).unwrap();
+        let labels = tiny.ticks.map(|s| s.parse::<f64>().unwrap());
+        assert!(labels[0] > labels[1] && labels[1] > labels[2]);
+    }
+
+    #[test]
     fn chart_ticks_use_the_padded_plot_transform() {
         let now = std::time::Instant::now();
         let sample = |value| {
@@ -2335,13 +2372,13 @@ mod tests {
         };
         assert!(chart_plot(&[]).is_none());
         let ordinary = chart_plot(&[sample(0.0), sample(1000.0)]).expect("two samples");
-        assert_eq!(ordinary.ticks, ["798.9", "500.0", "201.1"]);
+        assert_eq!(ordinary.ticks, ["1000", "500", "0"]);
         assert_eq!(ordinary.commands, "M 2.00 91.82 L 98.00 8.18");
         let zero = chart_plot(&[sample(0.0)]).expect("observed zero");
-        assert_eq!(zero.ticks, ["0.0543", "0.0000", "-0.0543"]);
+        assert_eq!(zero.ticks, ["0.1", "0", "-0.1"]);
         assert_eq!(zero.commands.matches("M ").count(), 2);
         let negative = chart_plot(&[sample(-40.0), sample(-20.0)]).expect("negative range");
-        assert_eq!(negative.ticks, ["-24.02", "-30.00", "-35.98"]);
+        assert_eq!(negative.ticks, ["-20", "-30", "-40"]);
         for values in [
             [f32::MAX, f32::MAX],
             [f32::MIN, f32::MAX],

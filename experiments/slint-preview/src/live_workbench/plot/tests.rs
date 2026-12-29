@@ -163,7 +163,7 @@ fn compare_uses_elapsed_time_and_never_joins_disconnected_points() {
     let series = [point(0, 0.), point(2, 5.), None, point(10, 10.)];
     let stats = statistics(&series).unwrap();
     assert_eq!(
-        overlay(&series, &stats, start, Duration::from_secs(10)),
+        overlay(&series, stats.measured, start, Duration::from_secs(10)),
         "M 2.000 95.000 L 21.200 50.000 M 98.000 3.500 L 98.000 6.500"
     );
     assert!(statistics(&[None, None]).is_none());
@@ -281,6 +281,200 @@ fn one_observation_has_one_time_tick_and_a_blank_chart_has_none() {
         false,
     );
     assert_eq!(empty.ticks.row_count(), 0);
+}
+
+#[test]
+fn comparison_keeps_equal_speeds_level_and_uses_only_visible_peers() {
+    let start = Instant::now();
+    let end = start + Duration::from_secs(2);
+    let line = |unit, first, last| {
+        Some(vec![
+            Some(LiveHistorySample {
+                observed_at: start,
+                value: first,
+                unit,
+            }),
+            Some(LiveHistorySample {
+                observed_at: end,
+                value: last,
+                unit,
+            }),
+        ])
+    };
+    let lanes = [
+        lane(end),
+        Lane {
+            source: EcuSource::Can11(0x7E9),
+            ..lane(end)
+        },
+        Lane {
+            pid: LivePid::EngineSpeed,
+            ..lane(end)
+        },
+    ];
+    let data = vec![
+        line(Unit::KilometersPerHour, 0., 40.),
+        line(Unit::KilometersPerHour, 80., 40.),
+        line(Unit::RPM, 800., 1600.),
+    ];
+    let mut view = View {
+        mode: 1,
+        cursor: 1,
+        ..View::default()
+    };
+    let project = |view: &View| project_windows(&lanes, data.clone(), view, end, false, None).0;
+    let rows = project(&view);
+    assert_eq!(rows[0].cursor, "40");
+    assert_eq!(rows[1].cursor, "40");
+    assert_eq!(rows[0].cursor_y, 50.0);
+    assert_eq!(rows[1].cursor_y, 50.0);
+    assert_eq!(rows[0].overlay, "M 2.000 95.000 L 98.000 50.000");
+    assert_eq!(rows[1].overlay, "M 2.000 5.000 L 98.000 50.000");
+    assert_eq!(rows[2].overlay, "M 2.000 95.000 L 98.000 5.000");
+    assert_eq!(rows[0].maximum, "40");
+    assert_eq!(rows[1].minimum, "40");
+
+    view.isolated = 1;
+    let solo = project(&view);
+    assert_eq!(solo[0].cursor_y, 5.);
+    assert!(solo[1].overlay.is_empty());
+    assert!(solo[2].overlay.is_empty());
+}
+
+#[test]
+fn shared_scales_require_a_matching_pid_and_unit_and_reject_mixed_samples() {
+    let start = Instant::now();
+    let end = start + Duration::from_secs(2);
+    let lanes = [
+        Lane {
+            pid: LivePid::EngineLoad,
+            ..lane(end)
+        },
+        Lane {
+            pid: LivePid::ThrottlePosition,
+            ..lane(end)
+        },
+        lane(end),
+        Lane {
+            source: EcuSource::Can11(0x7E9),
+            ..lane(end)
+        },
+        Lane {
+            source: EcuSource::Can11(0x7EA),
+            ..lane(end)
+        },
+    ];
+    let point = |observed_at, unit, value| {
+        Some(LiveHistorySample {
+            observed_at,
+            unit,
+            value,
+        })
+    };
+    let line = |unit, first, last| Some(vec![point(start, unit, first), point(end, unit, last)]);
+    let windows = vec![
+        line(Unit::Percent, 15., 30.),
+        line(Unit::Percent, 90., 60.),
+        line(Unit::KilometersPerHour, 10., 50.),
+        line(Unit::MilesPerHour, 12., 3.),
+        Some(vec![
+            point(start, Unit::KilometersPerHour, 180.),
+            point(end, Unit::MilesPerHour, 1.),
+        ]),
+    ];
+    let view = View {
+        mode: 1,
+        cursor: 1,
+        ..View::default()
+    };
+    let (rows, axis) = project_windows(&lanes, windows, &view, end, false, None);
+    assert_eq!(axis.steps, 2);
+    assert_eq!(
+        rows.iter()
+            .take(4)
+            .map(|row| row.cursor_y)
+            .collect::<Vec<_>>(),
+        [5., 95., 5., 95.]
+    );
+    assert_eq!(rows[4].status, ReadingState::Invalid);
+    assert!(rows[4].overlay.is_empty() && rows[4].cursor.is_empty());
+}
+
+#[test]
+fn expanding_a_short_history_never_transfers_the_cursor_to_a_different_sample() {
+    let start = Instant::now();
+    let at = start + Duration::from_secs(2);
+    let item = |t, value| {
+        Some(LiveHistorySample {
+            observed_at: t,
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    let lanes = [
+        lane(at),
+        Lane {
+            source: EcuSource::Can11(0x7E9),
+            ..lane(at)
+        },
+    ];
+    let data = vec![
+        Some(vec![item(start, 5.), None, item(at, 16.)]),
+        Some(vec![item(start, 0.), item(at, 8.)]),
+    ];
+    for mode in [0, 2] {
+        let view = View {
+            mode,
+            cursor: 2,
+            ..View::default()
+        };
+        let (grid, axis) = project_windows(&lanes, data.clone(), &view, at, false, None);
+        assert_eq!(axis.steps, 2);
+        assert_eq!(grid[0].cursor, "5");
+        assert_eq!(grid[1].cursor, "");
+        let mut detail = View {
+            isolated: 2,
+            ..view
+        };
+        let (solo, axis) = project_windows(&lanes, data.clone(), &detail, at, false, None);
+        assert_eq!(axis.steps, 1);
+        detail.update_limit(axis.steps);
+        assert_eq!(detail.cursor, 0);
+        assert_eq!(solo[1].cursor, "8");
+        assert_eq!(solo[1].cursor_bin, 0);
+    }
+}
+
+#[test]
+fn histogram_edges_do_not_collapse_to_identical_labels_for_close_readings() {
+    let start = Instant::now();
+    let now = start + Duration::from_secs(1);
+    let data = history(start, &[Some(10.), Some(10.0003)]);
+    let view = View {
+        mode: 2,
+        cursor: 1,
+        ..View::default()
+    };
+    let (rows, _) = project(
+        &[lane(now)],
+        &data,
+        UnitPreferences::default(),
+        &view,
+        now,
+        false,
+    );
+    let row = &rows[0];
+    let edges: Vec<_> = row
+        .edges
+        .iter()
+        .map(|edge| edge.parse::<f64>().unwrap())
+        .collect();
+    assert_eq!(edges.len(), 7);
+    assert!(edges.windows(2).all(|pair| pair[0] < pair[1]), "{edges:?}");
+    assert_eq!(row.cursor_bin, 1);
+    assert_eq!(row.bins.iter().collect::<Vec<_>>(), [1, 0, 0, 0, 0, 1]);
+    assert_ne!(row.minimum, row.maximum);
+    assert_eq!(row.value, row.maximum);
 }
 
 #[test]

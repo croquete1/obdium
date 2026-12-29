@@ -68,6 +68,11 @@ impl Snapshot {
         }
         let mut view = board.view;
         if visible_only {
+            if view.compare_pid.is_some_and(|pid| {
+                view.mode != 1 || view.filter != 0 || !super::shared_pids(&lanes).contains(&pid)
+            }) {
+                return None;
+            }
             let page = view.page_of(&mut lanes, &board.sources);
             // Never widen a frozen selection if its source or page disappeared.
             if view.filter > board.sources.len()
@@ -77,7 +82,7 @@ impl Snapshot {
             {
                 return None;
             }
-            lanes = if view.mode == 1 && view.isolated != 0 {
+            lanes = if view.isolated != 0 {
                 let selected = page.get(view.isolated - 1)?.clone();
                 // Keep the displayed ordinal for PNG. The frozen selection
                 // still contains exactly one lane for every export format.

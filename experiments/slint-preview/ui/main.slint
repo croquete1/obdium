@@ -1,10 +1,12 @@
 import { Palette, Button, CheckBox, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
 import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
+import { ChartMarks } from "workbench-theme.slint";
+export { ChartMarks }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
-import { LiveWorkbench, MonitorTabs, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData } from "live-workbench.slint";
-export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData }
+import { LiveWorkbench, MonitorTabs, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, ChartLayouts } from "live-workbench.slint";
+export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, ChartLayouts }
 
 import { TimedPlayback, PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback } from "timed-playback.slint";
 export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
@@ -25,6 +27,7 @@ struct RecordedTrend {
     latest-entry: string,
     unit: string,
     commands: string,
+    marks: ChartMarks,
     tick-top: string,
     tick-middle: string,
     tick-bottom: string,
@@ -56,6 +59,7 @@ struct LiveTrend {
     age-seconds: string,
     age-singular: bool,
     commands: string,
+    marks: ChartMarks,
     tick-top: string,
     tick-middle: string,
     tick-bottom: string,
@@ -3437,6 +3441,7 @@ export component PreviewWindow inherits Window {
                                 WorkbenchChart {
                                     compact: root.height < 640px;
                                     commands: trend.commands;
+                                    marks: trend.marks;
                                     tick-top: root.measurement-text(trend.tick-top, root.language-index);
                                     tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
                                     tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
@@ -4492,6 +4497,7 @@ export component PreviewWindow inherits Window {
                                 WorkbenchChart {
                                     compact: root.height < 640px;
                                     commands: trend.commands;
+                                    marks: trend.marks;
                                     tick-top: root.measurement-text(trend.tick-top, root.language-index);
                                     tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
                                     tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);

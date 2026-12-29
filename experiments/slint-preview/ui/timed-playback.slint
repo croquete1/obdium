@@ -23,6 +23,7 @@ export global PlaybackPanel {
     in-out property <int> speed: 2;
     in-out property <ChartData> plot;
     in-out property <int> mode;
+    in-out property <int> layout-index;
     in-out property <int> filter;
     in-out property <int> isolated;
     in-out property <int> window-index: 2;
@@ -227,6 +228,7 @@ export component TimedPlayback inherits VerticalLayout {
             traces: PlaybackPanel.plot.traces;
             mode: PlaybackPanel.mode;
             cursor-time: PlaybackPanel.plot.cursor-time;
+            cursor: PlaybackPanel.plot.cursor;
             isolated: PlaybackPanel.isolated;
         }
         VerticalLayout {
@@ -300,6 +302,7 @@ export component TimedPlayback inherits VerticalLayout {
                         short-window: root.height < 630px;
                         filter <=> PlaybackPanel.filter;
                         mode <=> PlaybackPanel.mode;
+                        layout-index <=> PlaybackPanel.layout-index;
                         isolated <=> PlaybackPanel.isolated;
                         window-index <=> PlaybackPanel.window-index;
                         wide-tools: charts-scroll.visible-width >= 1000px;

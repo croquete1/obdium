@@ -156,6 +156,100 @@ fn a_paused_chart_exports_only_the_selected_window_and_isolated_signal() {
 }
 
 #[test]
+fn expanded_panel_and_distribution_export_only_the_requested_ecu() {
+    let f = Fixture::simulated(29);
+    let root = directory("expanded-panel");
+    let panel = f.ui.global::<WatchPanel>();
+    for mode in [0, 2] {
+        panel.invoke_control(WatchAction::Mode, mode, 0);
+        panel.invoke_control(WatchAction::Detail, 3, 0);
+        assert_eq!(panel.get_isolated(), 3);
+        for invalid in [-1, 5, i32::MAX] {
+            panel.invoke_control(WatchAction::Detail, invalid, 0);
+        }
+        panel.invoke_control(WatchAction::Isolate, 0, 0);
+        assert_eq!(panel.get_isolated(), 3);
+        let json = f.save(
+            root.join(format!("third-{mode}.json")),
+            WatchFormat::Json,
+            true,
+        );
+        let doc: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        let series = doc["series"].as_array().unwrap();
+        assert_eq!(series.len(), 1);
+        assert_eq!(series[0]["pid"], "010D");
+        assert_eq!(series[0]["ecu"], "CAN 7E9");
+        assert_eq!(series[0]["samples"].as_array().unwrap().len(), 27);
+        let png = f.save(
+            root.join(format!("third-{mode}.png")),
+            WatchFormat::Png,
+            false,
+        );
+        let info = png::Decoder::new(Cursor::new(&png)).read_info().unwrap();
+        assert_eq!(info.info().height, 714);
+        panel.invoke_control(WatchAction::Detail, 0, 0);
+        assert_eq!(panel.get_isolated(), 0);
+        let grid = f.save(
+            root.join(format!("grid-{mode}.json")),
+            WatchFormat::Json,
+            true,
+        );
+        let doc: serde_json::Value = serde_json::from_slice(&grid).unwrap();
+        assert_eq!(doc["series"].as_array().unwrap().len(), 4);
+    }
+    panel.invoke_control(WatchAction::Detail, 2, 0);
+    panel.invoke_control(WatchAction::Next, 0, 0);
+    assert_eq!(panel.get_isolated(), 0);
+    assert_eq!(panel.get_page(), 1);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn selecting_a_slot_pauses_the_live_plot_without_turning_gaps_into_readings() {
+    let f = Fixture::simulated(29);
+    let panel = f.ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Resume, 0, 0);
+    assert_eq!(panel.get_state(), WatchState::Running);
+    panel.invoke_control(WatchAction::Detail, 3, 0);
+    // Resuming marks a deliberate interruption after the last reading.
+    assert_eq!(panel.get_max_cursor(), 29);
+    for invalid in [i32::MIN, -1, 30, i32::MAX] {
+        panel.invoke_control(WatchAction::SampleAt, invalid, 0);
+    }
+    assert_eq!(panel.get_state(), WatchState::Running);
+    assert_eq!(panel.get_cursor(), 0);
+    panel.invoke_control(WatchAction::SampleAt, 23, 0);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(panel.get_cursor(), 23);
+    let third = || panel.get_traces().row_data(2).unwrap();
+    assert!(third().cursor.is_empty());
+    assert!(!third().marks.cursor_present);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    assert_eq!(third().cursor, "39");
+    assert!(third().marks.cursor_present);
+    panel.invoke_control(WatchAction::Detail, 0, 0);
+    assert_eq!(panel.get_cursor(), 24);
+    assert_eq!(third().cursor, "39");
+    panel.invoke_control(WatchAction::Detail, 3, 0);
+    assert_eq!(panel.get_cursor(), 24);
+    panel.invoke_control(WatchAction::Resume, 0, 0);
+    assert_eq!(panel.get_cursor(), 0);
+    panel.invoke_control(WatchAction::SampleAt, 0, 0);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert!(!third().marks.cursor_present);
+    panel.invoke_control(WatchAction::Resume, 0, 0);
+    panel.invoke_control(WatchAction::Mode, 2, 0);
+    panel.invoke_control(WatchAction::SampleAt, 3, 0);
+    assert_eq!(panel.get_state(), WatchState::Running);
+    assert_eq!(panel.get_cursor(), 0);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_ne!(third().cursor_bin, 0);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+}
+
+#[test]
 fn portable_chart_is_a_real_png_rendered_by_the_plot_components() {
     let f = Fixture::simulated(28);
     let root = directory("png");

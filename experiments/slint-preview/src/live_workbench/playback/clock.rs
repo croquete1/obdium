@@ -67,6 +67,11 @@ impl Transport {
 
     pub fn pause(&mut self, now: Instant) {
         self.refresh(now);
+        self.freeze_frame();
+    }
+
+    /// Keep the samples actually drawn at the time of a chart selection.
+    pub fn freeze_frame(&mut self) {
         self.anchor = None;
     }
 

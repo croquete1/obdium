@@ -44,19 +44,23 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
         self.assertIn('accessible-label: root.language-label;', self.ui)
         self.assertIn("baud-choice.current-index, protocol-choice.current-index", self.ui)
 
-    def test_chart_preserves_two_paths_and_original_normalized_geometry(self):
+    def test_chart_keeps_two_paths_and_places_new_rulers_at_normalized_extrema(self):
         chart = self.theme.split("export component WorkbenchChart", 1)[1]
         self.assertEqual(chart.count("Path {"), 2)
         self.assertEqual(chart.count("viewbox-width: 100;"), 2)
         self.assertEqual(chart.count("viewbox-height: 100;"), 2)
-        self.assertIn('commands: "M 0 25 L 100 25 M 0 50 L 100 50 M 0 75 L 100 75";', chart)
+        self.assertIn('commands: "M 0 8.18 L 100 8.18 M 0 50 L 100 50 M 0 91.82 L 100 91.82";', chart)
         self.assertIn("commands: root.commands;", chart)
         self.assertIn("commands: trend.commands;", self.ui)
-        for label, y in (("top", "0.25"), ("middle", "0.5"), ("bottom", "0.75")):
+        for label, y in (("top", "0.0818"), ("middle", "0.5"), ("bottom", "0.9182")):
             self.assertIn(f"tick-{label}: root.measurement-text(trend.tick-{label}, root.language-index);", self.ui)
             self.assertIn(f"text: root.tick-{label};", chart)
-            self.assertIn(f"y: 8px + (parent.height - 16px) * {y} - self.height / 2;", chart)
-        self.assertEqual(chart.count("x: root.tick-gutter;"), 2)
+            self.assertIn(f"y: 8px + root.graph-height * {y} - self.height / 2;", chart)
+        self.assertEqual(chart.count("Path {\n        x: root.tick-gutter;"), 2)
+        self.assertIn("for index in root.marks.missing", chart)
+        self.assertIn("if root.marks.cursor-present", chart)
+        self.assertIn("root.position-x(root.marks.latest-index)", chart)
+        self.assertEqual(self.ui.count("marks: trend.marks;"), 2)
         self.assertEqual(chart.count("width: parent.width - root.tick-gutter - 8px;"), 2)
         self.assertIn("text: root.live-trend-summary(trend);", self.ui)
 

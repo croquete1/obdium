@@ -81,7 +81,17 @@ impl TimeAxis {
         } else {
             let (start, end) =
                 times.fold((first, first), |(min, max), at| (min.min(at), max.max(at)));
-            (start, end, 0, None)
+            // A panel cursor includes explicit missing slots. The limits
+            // belong to the same validated windows as the displayed data.
+            let count = windows
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| view.displays(*index))
+                .filter_map(|(_, window)| window.as_ref())
+                .map(Vec::len)
+                .max()
+                .unwrap_or_default();
+            (start, end, count.saturating_sub(1), None)
         };
         let duration = end.saturating_duration_since(start);
         // File time survives filtering and zoom. A live plot is relative

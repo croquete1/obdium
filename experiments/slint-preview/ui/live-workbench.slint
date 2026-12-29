@@ -1,9 +1,9 @@
 import { Button, CheckBox, ScrollView, Palette } from "std-widgets.slint";
 import { ComboBox } from "choice.slint";
-import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
+import { ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
-export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at }
+export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources }
 export enum WatchFormat { csv, json, txt, png }
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 
@@ -37,6 +37,7 @@ export struct WatchTrace {
     mean: string,
     maximum: string,
     commands: string,
+    marks: ChartMarks,
     ticks: [string],
     overlay: string,
     cursor: string,
@@ -50,7 +51,14 @@ export struct WatchTrace {
     bins: [int],
 }
 
+export struct ChartLayouts {
+    names: [string],
+    pids: [int],
+}
+
 export struct ChartData {
+    layouts: ChartLayouts,
+    common-ticks: [string],
     traces: [WatchTrace],
     legend: [string],
     time-ticks: [string],
@@ -68,6 +76,8 @@ export struct ChartData {
 // never commands or a synthetic session identity.
 export global WatchPanel {
     out property <ChartData> plot: {
+        layouts: WatchPanel.layouts,
+        common-ticks: WatchPanel.common-ticks,
         traces: WatchPanel.traces,
         legend: WatchPanel.legend,
         time-ticks: WatchPanel.time-ticks,
@@ -84,6 +94,13 @@ export global WatchPanel {
     in-out property <[WatchChoice]> choices;
     in-out property <[WatchTrace]> traces;
     in-out property <[string]> sources;
+    in-out property <[string]> common-ticks;
+    in-out property <ChartLayouts> layouts;
+    in-out property <int> layout-index;
+    out property <[string]> base-layouts: [@tr("Panels"), @tr("Compare"), @tr("Histograms")];
+    public pure function ecu-comparison(code: string) -> string {
+        return @tr("{} by ECU", code);
+    }
     out property <string> all-sources: @tr("All ECUs");
     out property <string> legacy: @tr("Legacy");
     in-out property <int> filter;
@@ -154,6 +171,9 @@ export global WatchPanel {
         }
         return WatchPanel.number(trace.value) + " " + trace.unit;
     }
+    public pure function share(count: int, total: int) -> string {
+        return WatchPanel.number("" + round(1000 * count / max(1, total)) / 10) + " %";
+    }
     public pure function inspected(trace: WatchTrace) -> string {
         if trace.status == ReadingState.invalid { return WatchPanel.status-label(trace.status); }
         return trace.cursor == "" ? @tr("No sample")
@@ -164,7 +184,7 @@ export global WatchPanel {
             return @tr("Cursor at {} s · {}", WatchPanel.number(trace.cursor-file-time), WatchPanel.inspected(trace));
         }
         return @tr("Cursor") + " · " + WatchPanel.inspected(trace)
-            + (!timed && trace.cursor != "" ? " · " + trace.cursor-age + " s" : "");
+            + (!timed && trace.cursor != "" ? " · " + @tr("{} s ago", WatchPanel.number(trace.cursor-age)) : "");
     }
     out property <string> notice:
         WatchPanel.state == WatchState.no-data ? @tr("The adapter reported NO DATA. Monitoring stopped.")
@@ -192,8 +212,7 @@ component MetricLabel inherits Text {
     accessible-label: self.text;
 }
 
-// Independent scales, shared elapsed time. Each trace also has its own
-// labelled legend and a line key so the chart is not the sole evidence.
+// The same key identifies a reading, its chart and the exported panel.
 component TraceKey inherits Rectangle {
     in property <int> number;
     in property <brush> ink;
@@ -226,12 +245,79 @@ export component MonitorTabs inherits HorizontalLayout {
     }
 }
 
+// Show the exact text of every class boundary, including the final
+// inclusive upper bound. Percentages exclude gaps just like the bars.
+component Distribution inherits VerticalLayout {
+    in property <WatchTrace> trace;
+    in property <bool> narrow;
+    private property <length> quantity-width: root.narrow ? 32px : 90px;
+    private property <length> share-width: root.narrow ? 50px : 82px;
+    spacing: 4px;
+    HorizontalLayout {
+        MetricLabel {
+            text: @tr("Interval in {}", root.trace.unit);
+            horizontal-stretch: 1;
+            font-weight: 600;
+        }
+        MetricLabel {
+            text: root.narrow ? "n" : @tr("Samples");
+            accessible-label: @tr("Samples");
+            width: root.quantity-width;
+            horizontal-alignment: right;
+            font-weight: 600;
+        }
+        MetricLabel {
+            text: root.narrow ? "%" : @tr("Share");
+            accessible-label: @tr("Share");
+            width: root.share-width;
+            horizontal-alignment: right;
+            font-weight: 600;
+        }
+    }
+    for count[i] in root.trace.bins : Rectangle {
+        private property <bool> current: i + 1 == root.trace.cursor-bin;
+        background: self.current ? WorkbenchTheme.plot : transparent;
+        border-width: self.current ? 1px : 0px;
+        border-radius: 4px;
+        border-color: WorkbenchTheme.accent;
+        height: max(26px, cells.preferred-height);
+        cells := HorizontalLayout {
+            private property <bool> current: parent.current;
+            spacing: 4px;
+            padding: 3px;
+            MetricLabel {
+                private property <string> low: WatchPanel.number(root.trace.edges[i]);
+                private property <string> high: WatchPanel.number(root.trace.edges[i + 1]);
+                text: i + 1 == root.trace.bins.length
+                    ? @tr("{} to {} inclusive", self.low, self.high)
+                    : @tr("{} to under {}", self.low, self.high);
+                accessible-label: (parent.current ? @tr("Cursor") + " · " : "") + self.text;
+                horizontal-stretch: 1;
+                font-weight: parent.current ? 700 : 400;
+            }
+            MetricLabel {
+                text: parent.current ? "[" + count + "]" : count;
+                font-weight: parent.current ? 700 : 400;
+                width: root.quantity-width;
+                horizontal-alignment: right;
+            }
+            MetricLabel {
+                text: WatchPanel.share(count, root.trace.count);
+                width: root.share-width;
+                horizontal-alignment: right;
+            }
+        }
+    }
+}
+
 // Include sources whose individual graphs are below the viewport.
 export component MonitorSummary inherits ScrollView {
     in property <[WatchTrace]> traces: WatchPanel.traces;
     in property <int> mode: WatchPanel.mode;
     in property <string> cursor-time: root.mode == 1 ? WatchPanel.cursor-time : "";
-    in property <int> isolated: root.mode == 1 ? WatchPanel.isolated : 0;
+    in property <int> cursor: WatchPanel.cursor;
+    private property <bool> has-position: root.mode != 1 && root.cursor > 0;
+    in property <int> isolated: WatchPanel.isolated;
     private property <[WatchTrace]> visible-traces: root.isolated > 0 && root.isolated <= root.traces.length
         ? [root.traces[root.isolated - 1]] : root.traces;
     in property <bool> timed;
@@ -256,6 +342,7 @@ export component MonitorSummary inherits ScrollView {
             WorkbenchHeading {
                 text: root.ranges-only ? @tr("Ranges and gaps")
                     : root.inspecting ? @tr("Readings at {} s", WatchPanel.number(root.cursor-time))
+                    : root.has-position ? @tr("Cursor readings")
                     : root.keyed ? @tr("Latest readings") : @tr("Readings on this page");
                 font-size: 17px;
                 horizontal-stretch: 1;
@@ -274,9 +361,13 @@ export component MonitorSummary inherits ScrollView {
         Rectangle { height: 1px; background: WorkbenchTheme.border; }
         for trace[i] in root.visible-traces : VerticalLayout {
             spacing: root.keyed && !root.fits-both ? 0px : 2px;
-            if !root.keyed : MetricLabel {
-                text: trace.title;
-                font-weight: 600;
+            if !root.keyed : HorizontalLayout {
+                spacing: 6px;
+                TraceKey {
+                    number: root.isolated > 0 ? root.isolated : i + 1;
+                    ink: WatchPanel.trace-ink(self.number);
+                }
+                MetricLabel { text: trace.title; font-weight: 600; horizontal-stretch: 1; }
             }
             if root.keyed : HorizontalLayout {
                 spacing: 6px;
@@ -315,17 +406,30 @@ export component MonitorSummary inherits ScrollView {
             if !root.keyed : HorizontalLayout {
                 spacing: 6px;
                 MetricLabel {
-                    text: trace.value == "" ? "—" : WatchPanel.number(trace.value) + " " + trace.unit;
+                    text: root.has-position ? WatchPanel.inspected(trace)
+                        : trace.value == "" ? "—" : WatchPanel.number(trace.value) + " " + trace.unit;
+                    color: !root.has-position ? WorkbenchTheme.foreground
+                        : trace.cursor == "" ? WorkbenchTheme.warning : WorkbenchTheme.accent;
                     font-size: 17px;
                     font-weight: 700;
                     horizontal-stretch: 1;
                 }
                 MetricLabel {
-                    text: WatchPanel.reading-caption(trace, root.timed);
-                    color: WatchPanel.reading-ink(trace, root.timed);
+                    text: !root.has-position ? WatchPanel.reading-caption(trace, root.timed)
+                        : trace.cursor == "" ? ""
+                        : root.timed ? @tr("At {} s", WatchPanel.number(trace.cursor-file-time))
+                        : @tr("{} s ago", WatchPanel.number(trace.cursor-age));
+                    color: root.has-position ? WorkbenchTheme.foreground : WatchPanel.reading-ink(trace, root.timed);
                 }
             }
             Rectangle { height: 1px; background: WorkbenchTheme.border; }
+            if !root.keyed && root.isolated > 0 : MetricLabel {
+                text: WatchPanel.range-label(trace);
+            }
+            if root.mode == 2 && root.isolated > 0 : Distribution {
+                trace: trace;
+                narrow: true;
+            }
         }
     }
 }
@@ -338,10 +442,17 @@ component MetricsPlot inherits Rectangle {
     in property <bool> compact;
     in property <length> extra-plot-height;
     in property <bool> print-mode;
+    in property <int> number;
+    in property <bool> enlarged;
+    in property <length> detail-height;
+    in property <bool> paired;
+    in property <bool> has-summary;
+    callback control(WatchAction, int);
+    private property <brush> ink: WatchPanel.trace-ink(root.number);
     private property <string> current-value: root.trace.value == "" ? "—"
         : WatchPanel.number(root.trace.value) + " " + root.trace.unit;
-    background: WorkbenchTheme.panel;
-    border-color: WorkbenchTheme.border;
+    background: WorkbenchTheme.plot;
+    border-color: root.enlarged ? WorkbenchTheme.accent : WorkbenchTheme.border;
     border-width: 1px;
     border-radius: 8px;
     min-height: contents.preferred-height;
@@ -351,33 +462,71 @@ component MetricsPlot inherits Rectangle {
         spacing: root.compact ? 3px : 5px;
         alignment: start;
         HorizontalLayout {
-            spacing: 8px;
-            MetricLabel { text: root.trace.title; font-size: root.compact ? 14px : 16px; font-weight: 600; horizontal-stretch: 1; }
-            if !root.compact : MetricLabel { text: root.trace.code; color: WorkbenchTheme.accent; font-weight: 600; }
-            if root.compact : MetricLabel { text: root.current-value; font-size: 19px; font-weight: 700; }
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            MetricLabel {
-                text: (root.compact ? root.trace.code + " · " : "") + root.trace.source
-                    + " · " + @tr("Target {} s", root.trace.interval);
+            spacing: 7px;
+            // Keep the two plotting areas level when a translated title
+            // needs a second line next to the open adapter panel.
+            min-height: root.paired && root.width < 500px ? 54px : 0px;
+            TraceKey { number: root.number; ink: root.ink; }
+            VerticalLayout {
+                spacing: 2px;
                 horizontal-stretch: 1;
+                // Let each row divide its own width. A long numeric value
+                // must not take space from the interval on the row below.
+                HorizontalLayout {
+                    spacing: 6px;
+                    MetricLabel {
+                        text: root.trace.title;
+                        font-size: root.enlarged ? 17px : 14px;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                    }
+                    MetricLabel {
+                        text: root.current-value;
+                        font-size: root.enlarged ? 25px : 19px;
+                        font-weight: 700;
+                        horizontal-alignment: right;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    MetricLabel {
+                        text: root.trace.code + " · " + root.trace.source;
+                    }
+                    if !root.enlarged : MetricLabel {
+                        text: "· " + @tr("Target {} s", root.trace.interval);
+                        wrap: no-wrap;
+                    }
+                    MetricLabel {
+                        text: WatchPanel.reading-caption(root.trace, root.timed);
+                        color: WatchPanel.reading-ink(root.trace, root.timed);
+                        horizontal-alignment: right;
+                        horizontal-stretch: 1;
+                    }
+                }
             }
-            MetricLabel {
-                text: WatchPanel.reading-caption(root.trace, root.timed);
-                color: WatchPanel.reading-ink(root.trace, root.timed);
-                font-weight: 600;
+            if !root.print-mode : Button {
+                text: root.enlarged ? @tr("Grid") : @tr("Expand");
+                accessible-label: root.enlarged ? @tr("Return to the chart grid")
+                    : @tr("Expand {} from {}", root.trace.title, root.trace.source);
+                preferred-height: WorkbenchTheme.control-height;
+                enabled: root.enlarged || root.trace.count > 0;
+                clicked => { root.control(WatchAction.detail, root.enlarged ? 0 : root.number); }
             }
         }
-        if !root.compact : MetricLabel {
-            text: root.current-value;
-            font-size: 25px;
+        if root.enlarged && root.cursor > 0 : MetricLabel {
+            text: WatchPanel.cursor-caption(root.trace, root.timed);
+            font-size: 15px;
             font-weight: 700;
+            color: root.trace.cursor == "" ? WorkbenchTheme.warning : WorkbenchTheme.accent;
         }
         if root.trace.count > 0 && root.mode == 0 : WorkbenchChart {
             compact: true;
-            height: root.print-mode ? 120px : root.compact ? 88px + root.extra-plot-height : 148px;
-            positions: root.trace.count + root.trace.gaps;
+            height: root.print-mode || root.enlarged ? root.detail-height
+                : max(108px, 82px + root.extra-plot-height);
+            marks: root.trace.marks;
+            ink: root.ink;
+            interactive: !root.print-mode;
+            inspect(offset) => { root.control(WatchAction.sample-at, offset); }
             cursor: root.cursor;
             commands: root.trace.commands;
             tick-top: WatchPanel.number(root.trace.ticks[0]);
@@ -385,19 +534,50 @@ component MetricsPlot inherits Rectangle {
             tick-bottom: WatchPanel.number(root.trace.ticks[2]);
         }
         if root.trace.count > 0 && root.mode == 2 : Rectangle {
-            height: root.print-mode ? 126px : root.compact ? 100px + root.extra-plot-height : 144px;
+            height: root.print-mode || root.enlarged ? root.detail-height : 100px + root.extra-plot-height;
             background: WorkbenchTheme.plot;
             border-radius: 4px;
-            // Each limit is printed once, at the edge shared by adjacent bars.
-            // Stagger the ticks at narrow widths instead of eliding values.
+            // Measure the localized boundaries in the native font. Reserve
+            // half a label at either end, then stagger only as many rows
+            // as needed to keep every shared boundary readable.
+            measure := VerticalLayout {
+                visible: false;
+                for edge in root.trace.edges : Text {
+                    text: WatchPanel.number(edge);
+                    font-size: 12px;
+                }
+            }
             limits := Rectangle {
-                x: 36px;
-                width: max(1px, parent.width - 72px);
+                private property <length> inset: max(26px, measure.preferred-width / 2 + 4px);
+                x: self.inset;
+                width: max(1px, parent.width - 2 * self.inset);
                 y: 4px;
                 height: parent.height - 8px;
-                private property <bool> stagger: self.width < 404px;
-                private property <length> baseline: self.height - (self.stagger ? 35px : 20px);
                 private property <length> step: self.width / max(1, root.trace.bins.length);
+                private property <int> lines: clamp(ceil((measure.preferred-width + 8px) / self.step), 1, 3);
+                private property <length> baseline: self.height - (3px + 17px * self.lines);
+                private property <int> guide: floor(root.trace.peak / 2);
+                // An integer step must leave enough room for the label on
+                // the bar below it, even when the peak count is large.
+                if limits.guide > 0 && limits.baseline - 22px > 22px * root.trace.peak : Rectangle {
+                    y: limits.baseline - (limits.baseline - 22px) * limits.guide / max(1, root.trace.peak);
+                    height: 1px;
+                    background: WorkbenchTheme.chart-grid;
+                    Text {
+                        x: -limits.inset;
+                        y: -self.height / 2;
+                        width: limits.inset - 5px;
+                        font-size: 12px;
+                        horizontal-alignment: right;
+                        text: limits.guide;
+                        color: WorkbenchTheme.foreground;
+                    }
+                }
+                Rectangle {
+                    y: limits.baseline;
+                    height: 1px;
+                    background: WorkbenchTheme.chart-grid;
+                }
                 for count[i] in root.trace.bins : Rectangle {
                     private property <bool> selected: root.trace.cursor-bin == i + 1;
                     private property <string> low: WatchPanel.number(root.trace.edges[i]);
@@ -411,11 +591,16 @@ component MetricsPlot inherits Rectangle {
                         y: parent.height - self.height;
                         width: parent.width;
                         height: (parent.height - 22px) * count / max(1, root.trace.peak);
-                        background: parent.selected ? WorkbenchTheme.warning : WorkbenchTheme.accent;
+                        border-radius: 3px;
+                        background: parent.selected ? WorkbenchTheme.warning : root.ink;
+                        border-width: parent.selected ? 2px : 0px;
+                        border-color: WorkbenchTheme.foreground;
                     }
                     Text {
                         y: bar.y - 20px;
-                        text: parent.selected ? "[" + count + "]" : count;
+                        text: (parent.selected ? "[" + count + "]" : "" + count)
+                            + ((root.enlarged || root.print-mode) && limits.step > 104px
+                                ? "  ·  " + WatchPanel.share(count, root.trace.count) : "");
                         font-size: 13px;
                         font-weight: parent.selected ? 800 : 500;
                         accessible-role: text;
@@ -430,14 +615,19 @@ component MetricsPlot inherits Rectangle {
                 }
                 for edge[i] in root.trace.edges : Text {
                     x: i * limits.step - self.width / 2;
-                    y: limits.baseline + (limits.stagger && (i == 1 || i == 3 || i == 5) ? 17px : 1px);
-                    width: 78px;
+                    y: limits.baseline + 2px + Math.mod(i, limits.lines) * 17px;
+                    width: self.preferred-width;
                     font-size: 12px;
                     text: WatchPanel.number(edge);
                     horizontal-alignment: center;
                     color: WorkbenchTheme.foreground;
                 }
             }
+        }
+        if !root.enlarged && root.cursor > 0 && root.trace.count > 0 : MetricLabel {
+            text: WatchPanel.cursor-caption(root.trace, root.timed);
+            color: WorkbenchTheme.accent;
+            font-weight: 600;
         }
         if root.trace.count > 0 : MetricLabel {
             text: @tr("Min {} · Mean {} · Max {}", WatchPanel.number(root.trace.minimum),
@@ -448,16 +638,15 @@ component MetricsPlot inherits Rectangle {
             text: @tr("Samples {} · Gaps {} · Span {} s", root.trace.count, root.trace.gaps, WatchPanel.number(root.trace.span))
                 + (root.compact && root.trace.latency != "" ? " · " + @tr("Last read took {} ms", root.trace.latency) : "");
         }
-        if !root.compact && root.mode == 2 && root.trace.bin-width != "" : MetricLabel {
+        if root.enlarged && root.mode == 2 && root.trace.bin-width != "" : MetricLabel {
             text: @tr("Interval width {}", WatchPanel.number(root.trace.bin-width)) + " " + root.trace.unit;
         }
-        if !root.compact && root.trace.latency != "" : MetricLabel {
-            text: @tr("Last read took {} ms", root.trace.latency);
+        if root.enlarged : MetricLabel {
+            text: @tr("Target {} s", root.trace.interval)
+                + (root.mode == 0 ? " · " + @tr("Select a position or use − and + to inspect it.") : "");
         }
-        if root.cursor > 0 && root.trace.count > 0 : MetricLabel {
-            text: WatchPanel.cursor-caption(root.trace, root.timed);
-            color: WorkbenchTheme.accent;
-            font-weight: 600;
+        if root.mode == 2 && root.enlarged && !root.has-summary : Distribution {
+            trace: root.trace;
         }
     }
 }
@@ -599,16 +788,16 @@ component Overlay inherits VerticalLayout {
     }
     if root.print-mode : MetricLabel {
         text: (root.inspecting ? @tr("Cursor · {} s", WatchPanel.number(root.data.cursor-time)) + "   ·   " : "")
-            + @tr("Time from the first visible reading · Each trace has its own scale.");
+            + @tr("Time from the first visible reading · Sources with the same PID and unit share a scale.");
         font-weight: 600;
     }
     if !root.print-mode && !root.grid && (!root.inspecting || !root.narrow) : MetricLabel {
         text: root.inspecting
-            ? (root.timed ? @tr("Time from start of file · Independent scales · Select a point to see readings at that instant.")
-                : @tr("Time from first visible reading · Independent scales · Select a point to see readings at that instant."))
-            : root.timed && root.has-summary ? @tr("Time in file · Independent scales")
-            : root.timed ? @tr("Time from start of file · Each trace has its own scale. Select a trace to inspect overlaps.")
-            : @tr("Elapsed time · Each trace has its own scale. Select a trace to inspect overlaps.");
+            ? (root.timed ? @tr("Time from start of file · Scale per PID and unit · Select a point to see readings at that instant.")
+                : @tr("Time from first visible reading · Scale per PID and unit · Select a point to see readings at that instant."))
+            : root.timed && root.has-summary ? @tr("Time in file · Scale per PID")
+            : root.timed ? @tr("Time from start of file · Same PID and unit share a scale. Select a trace to inspect overlaps.")
+            : @tr("Elapsed time · Same PID and unit share a scale. Select a trace to inspect overlaps.");
     }
     if !root.print-mode : HorizontalLayout {
         spacing: 8px;
@@ -632,7 +821,7 @@ component Overlay inherits VerticalLayout {
             control(kind, value) => { root.control(kind, value); }
         }
         if root.grid : MetricLabel {
-            text: @tr("From first reading · Independent scales");
+            text: @tr("From first reading · Scale per PID");
             vertical-alignment: center;
         }
     }
@@ -643,7 +832,7 @@ component Overlay inherits VerticalLayout {
             control(kind, value) => { root.control(kind, value); }
         }
         MetricLabel {
-            text: root.timed ? @tr("Time in file · Independent scales") : @tr("From first reading · Independent scales");
+            text: root.timed ? @tr("Time in file · Scale per PID") : @tr("From first reading · Scale per PID");
             horizontal-stretch: 1;
             horizontal-alignment: right;
         }
@@ -659,16 +848,51 @@ component Overlay inherits VerticalLayout {
                 - (root.timed ? 152px : root.moving ? 171px : 232px), 102px, 510px)
             : root.short-window && root.inspecting ? 142px
             : 214px + min(128px, root.narrow ? root.extra-plot-height * 0.6 : 2 * root.extra-plot-height);
-        private property <length> cursor-left: 8px + (self.width - 16px) * root.data.cursor-x / 100;
+        // A numeric ruler is meaningful for a single source. Multi-unit
+        // overlays keep their individual ranges beside the labelled curves.
+        private property <[string]> levels: (root.isolated > 0 && root.isolated <= root.data.traces.length)
+            ? root.data.traces[root.isolated - 1].ticks
+            : root.data.common-ticks;
+        measure := VerticalLayout {
+            visible: false;
+            for value in canvas.levels : Text {
+                text: WatchPanel.number(value);
+                font-size: 12px;
+            }
+        }
+        private property <length> inset: self.levels.length == 3 ? max(52px, measure.preferred-width + 12px) : 8px;
+        private property <length> graph-width: max(1px, self.width - self.inset - 8px);
+        private property <length> cursor-left: self.inset + self.graph-width * root.data.cursor-x / 100;
+        pure function tick-position(i: int) -> length {
+            return self.inset + self.graph-width * (root.data.time-ticks.length <= 1
+                ? 0.5 : 0.02 + 0.96 * i / max(1, root.data.time-ticks.length - 1));
+        }
         background: WorkbenchTheme.plot;
         border-color: WorkbenchTheme.chart-grid;
         border-width: 1px;
         border-radius: 6px;
         clip: true;
-        Path {
-            x: 8px;
+        for value[i] in canvas.levels : Text {
+            visible: i == 1 || canvas.levels[0] != canvas.levels[2];
+            text: WatchPanel.number(value);
+            x: 4px;
+            width: canvas.inset - 10px;
+            y: 8px + (parent.height - 16px) * (0.05 + i * 0.45) - self.height / 2;
+            horizontal-alignment: right;
+            font-size: 12px;
+            color: WorkbenchTheme.foreground;
+        }
+        for tick[i] in root.data.time-ticks : Rectangle {
+            x: canvas.tick-position(i);
             y: 8px;
-            width: parent.width - 16px;
+            height: parent.height - 16px;
+            width: 1px;
+            background: WorkbenchTheme.border;
+        }
+        Path {
+            x: canvas.inset;
+            y: 8px;
+            width: canvas.graph-width;
             height: parent.height - 16px;
             fit: fill;
             viewbox-width: 100;
@@ -679,16 +903,16 @@ component Overlay inherits VerticalLayout {
             fill: transparent;
         }
         for trace[i] in root.data.traces : Path {
-            x: 8px;
+            x: canvas.inset;
             y: 8px;
-            width: parent.width - 16px;
+            width: canvas.graph-width;
             height: parent.height - 16px;
             fit: fill;
             viewbox-width: 100;
             viewbox-height: 100;
             commands: root.isolated == 0 || root.isolated == i + 1 ? trace.overlay : "";
             stroke: root.ink(i);
-            stroke-width: 2px;
+            stroke-width: root.isolated > 0 || root.data.traces.length == 1 ? 2.8px : 2px;
             stroke-line-cap: round;
             stroke-line-join: round;
             fill: transparent;
@@ -714,7 +938,7 @@ component Overlay inherits VerticalLayout {
         for trace[i] in root.data.traces : Rectangle {
             visible: trace.has-marker && (root.isolated == 0 || root.isolated == i + 1)
                 && (!root.inspecting || abs(self.x + self.width / 2 - canvas.cursor-left) > 16px);
-            x: 8px + (parent.width - 16px) * trace.marker-x / 100 - self.width / 2;
+            x: canvas.inset + canvas.graph-width * trace.marker-x / 100 - self.width / 2;
             y: 8px + (parent.height - 16px) * trace.marker-y / 100 - self.height / 2;
             width: 20px;
             height: 20px;
@@ -743,8 +967,8 @@ component Overlay inherits VerticalLayout {
             border-color: root.ink(i);
         }
         if root.inspecting && !root.print-mode : TouchArea {
-            x: 8px;
-            width: parent.width - 16px;
+            x: canvas.inset;
+            width: canvas.graph-width;
             mouse-cursor: crosshair;
             clicked => {
                 root.control(WatchAction.cursor-at, WatchPanel.nearest-position(
@@ -755,9 +979,7 @@ component Overlay inherits VerticalLayout {
     Rectangle {
         height: 20px;
         for tick[i] in root.data.time-ticks : MetricLabel {
-            private property <float> fraction: root.data.time-ticks.length <= 1
-                ? 0.5 : 0.02 + 0.96 * i / (root.data.time-ticks.length - 1);
-            x: max(0px, min(parent.width - self.width, 8px + (parent.width - 16px) * self.fraction - self.width / 2));
+            x: max(0px, min(parent.width - self.width, canvas.tick-position(i) - self.width / 2));
             y: 0px;
             width: self.preferred-width;
             text: WatchPanel.number(tick) + " s";
@@ -913,6 +1135,7 @@ export component TracePage inherits VerticalLayout {
     in property <ChartData> data;
     callback control(WatchAction, int);
     in-out property <int> mode;
+    in-out property <int> layout-index;
     in-out property <int> filter;
     in-out property <int> window-index;
     in-out property <int> isolated;
@@ -922,7 +1145,9 @@ export component TracePage inherits VerticalLayout {
     in property <length> viewport-height;
     in property <bool> two-column;
     in property <length> extra-plot-height;
-    private property <int> columns: root.two-column ? 2 : 1;
+    private property <bool> enlarged: root.mode != 1 && root.isolated > 0 && root.isolated <= root.data.traces.length;
+    private property <[WatchTrace]> panels: root.enlarged ? [root.data.traces[root.isolated - 1]] : root.data.traces;
+    private property <int> columns: root.two-column && !root.enlarged ? 2 : 1;
     private property <bool> navigation: root.data.pages > 1 || root.mode != 1;
     spacing: 6px;
     HorizontalLayout {
@@ -936,10 +1161,16 @@ export component TracePage inherits VerticalLayout {
         }
         ComboBox {
             preferred-height: WorkbenchTheme.control-height;
-            model: [@tr("Panels"), @tr("Compare"), @tr("Histograms")];
-            current-index <=> root.mode;
+            model: root.data.layouts.names;
+            current-index <=> root.layout-index;
             accessible-label: @tr("Chart layout");
-            selected(value) => { root.control(WatchAction.mode, self.current-index); }
+            selected(value) => {
+                if self.current-index < WatchPanel.base-layouts.length {
+                    root.control(WatchAction.mode, self.current-index);
+                } else {
+                    root.control(WatchAction.compare-sources, root.data.layouts.pids[self.current-index - WatchPanel.base-layouts.length]);
+                }
+            }
         }
         ComboBox {
             preferred-height: WorkbenchTheme.control-height;
@@ -980,10 +1211,16 @@ export component TracePage inherits VerticalLayout {
         // Use the layout's measured height for each row, including wrapped
         // text, missing data, cursor labels and the actual native font.
         spacing: 8px;
-        for row in Math.ceil(root.data.traces.length / root.columns) : HorizontalLayout {
+        for row in Math.ceil(root.panels.length / root.columns) : HorizontalLayout {
             spacing: 10px;
-            for column in min(root.columns, root.data.traces.length - row * root.columns) : MetricsPlot {
-                trace: root.data.traces[row * root.columns + column];
+            for column in min(root.columns, root.panels.length - row * root.columns) : MetricsPlot {
+                trace: root.panels[row * root.columns + column];
+                number: root.enlarged ? root.isolated : row * root.columns + column + 1;
+                enlarged: root.enlarged;
+                paired: root.columns == 2;
+                has-summary: root.has-summary;
+                detail-height: clamp(root.viewport-height - (root.wide-tools ? 266px : 304px), 148px, 520px);
+                control(kind, value) => { root.control(kind, value); }
                 timed: root.timed;
                 extra-plot-height: root.extra-plot-height;
                 min-width: 0px;
@@ -1052,15 +1289,17 @@ export component MonitorSheet inherits Window {
             isolated <=> WatchPanel.isolated;
         }
         if WatchPanel.mode != 1 : Rectangle {
-            height: WatchPanel.traces.length > 2 ? 506px : 246px;
+            height: WatchPanel.traces.length == 2 ? 246px : 506px;
             for row[i] in WatchPanel.traces : MetricsPlot {
                 trace: row;
+                number: root.first-line + i;
                 compact: true;
                 print-mode: true;
+                detail-height: WatchPanel.traces.length == 1 ? 380px : 120px;
                 mode: WatchPanel.mode;
                 cursor: WatchPanel.cursor;
                 width: WatchPanel.traces.length == 1 ? parent.width : (parent.width - 14px) / 2;
-                height: 246px;
+                height: WatchPanel.traces.length == 1 ? 506px : 246px;
                 x: i == 1 || i == 3 ? self.width + 14px : 0px;
                 y: i > 1 ? 260px : 0px;
             }
@@ -1267,6 +1506,7 @@ export component LiveWorkbench inherits VerticalLayout {
                 viewport-height: charts-scroll.visible-height;
                 short-window: root.height < 630px;
                 mode <=> WatchPanel.mode;
+                layout-index <=> WatchPanel.layout-index;
                 filter <=> WatchPanel.filter;
                 window-index <=> WatchPanel.window-index;
                 isolated <=> WatchPanel.isolated;

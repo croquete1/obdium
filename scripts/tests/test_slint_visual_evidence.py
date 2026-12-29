@@ -44,14 +44,15 @@ class SlintVisualEvidenceTests(unittest.TestCase):
 
     def test_offline_monitor_covers_both_languages_themes_and_each_native_layout(self):
         actual = list(CAPTURE.monitor_cases())
-        self.assertEqual(len(actual), 20 * len(CAPTURE.SIZES))
+        self.assertEqual(len(actual), 32 * len(CAPTURE.SIZES))
         self.assertTrue(set(actual).isdisjoint(CAPTURE.cases()))
         self.assertEqual(set(actual), {
             (1, theme, language, width, height, "open" if width <= 1024 else "closed", 1.0, fixture)
             for theme in (1, 2)
             for language in ("en", "pt_PT")
             for width, height in CAPTURE.SIZES
-            for fixture in ("monitor-selection", "monitor-panels", "monitor-compare", "monitor-histogram", "monitor-export")
+            for fixture in ("monitor-selection", "monitor-panels", "monitor-compare", "monitor-histogram",
+                            "monitor-export", "monitor-detail", "monitor-distribution", "monitor-ecu")
         })
 
     def test_active_monitor_includes_pending_cancel_and_all_controls_in_view(self):
@@ -317,6 +318,44 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             pixels[start:start + 900] = bytes.fromhex("61747d") * 300
         CAPTURE.validate_monitor_viewport(pixels, width, height, 2, connected=True)
 
+    def test_connected_playback_requires_a_cursor_across_the_antialiased_grid(self):
+        # A horizontal temperature segment touching the half-pixel centre
+        # guide on Linux covers four rows. Only the cursor crosses all four.
+        for scheme, colors in (
+            (1, ("ffffff", "87551d", "166675", "a43838", "ecd7d7", "c0c9cd")),
+            (2, ("161d21", "f2bf75", "79cad2", "f2a5a4", "41383a", "3b474e")),
+        ):
+            with self.subTest(scheme=scheme):
+                self.check_antialiased_grid(scheme, colors)
+
+    def check_antialiased_grid(self, scheme, colors):
+        width, height = 1440, 880
+        plot, cursor, caption, line, edge, guide = map(bytes.fromhex, colors)
+        pixels = bytearray(plot * width * height)
+
+        def draw(x, y, length, color):
+            start = (y * width + x) * 3
+            pixels[start:start + length * 3] = color * length
+
+        for top in (389, 635):
+            for x in (890, 1342):
+                for y in range(top, top + 76):
+                    draw(x, y, 2, cursor)
+                for y in range(top + 110, top + 119):
+                    draw(x, y, 12, caption)
+        for y in range(671, 675):
+            if y in (672, 673):
+                draw(1040, y, 277, guide)
+                draw(1317, y, 64, line)
+            else:
+                draw(1317, y, 80, edge)
+            draw(1342, y, 2, cursor)
+        CAPTURE.validate_monitor_viewport(pixels, width, height, scheme, connected=True)
+        for y in range(671, 675):
+            draw(1342, y, 2, plot)
+        with self.assertRaisesRegex(ValueError, "missing monitor chart"):
+            CAPTURE.validate_monitor_viewport(pixels, width, height, scheme, connected=True)
+
     def test_menu_only_layout_requires_two_rows_to_its_right(self):
         width, height = 1440, 880
         pixels = bytearray(bytes.fromhex("ffffff") * width * height)
@@ -391,6 +430,18 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                 stroke(482, y, 16, "166675")
             convert()
             self.assertTrue(target.is_file())
+
+    def test_a_sloping_amber_trace_cannot_pass_as_a_vertical_cursor(self):
+        width, height = 960, 540
+        pixels = bytearray(bytes.fromhex("ffffff") * width * height)
+        for y in range(330, 408):
+            start = (width * y + 500 + y) * 3
+            pixels[start:start + 6] = bytes.fromhex("87551d") * 2
+        for y in range(458, 467):
+            start = (width * y + 495) * 3
+            pixels[start:start + 36] = bytes.fromhex("166675") * 12
+        with self.assertRaisesRegex(ValueError, "missing monitor chart"):
+            CAPTURE.validate_monitor_viewport(pixels, width, height, 1)
 
     def test_wide_monitor_must_include_both_bottom_charts(self):
         width, height = 1440, 880
