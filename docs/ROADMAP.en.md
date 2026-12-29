@@ -330,6 +330,7 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
 ### F07 — Interface and accessibility (P1, F03/F04 contracts)
 
 - [ ] F07.01 UX audit and original design system. Connection/Dashboard/DTC/Readiness/Monitors/ECU/VIN/History/Reports/Settings navigation with clear identity and actions. (IN_PROGRESS — #498, #500)
+  - **IN_PROGRESS** · [#498](https://github.com/croquete1/obdium/issues/498) · [PR #530](https://github.com/croquete1/obdium/pull/530) · [0d4e05f1](https://github.com/croquete1/obdium/commit/0d4e05f1701208575618254d2b9a2f172c1fcf65) · [Navigation and contrast across seven Slint pages](progress/2026-12-29-slint-native-pages.en.md). Keyboard tests, control outlines, local shortcuts and 197 captures per system. Visual review and integration remain open.
 - [ ] F07.02 Original proposal: migrate JavaScript incrementally to TypeScript and Vite and decide on React or an alternative by ADR. Avoid a full rewrite. Use typed IPC and contract tests. See [the migration decision](#f22--native-slint-migration) for the native direction.
 - [ ] F07.03 Responsive desktop layout, light and dark themes, keyboard, visible focus, labels and contrast. Reduce minimum width and never communicate status through colour alone.
 - [ ] F07.04 Prioritise PT-PT and English, metric/imperial units per category and local number and date formats. Allow further community translations.

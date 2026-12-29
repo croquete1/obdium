@@ -1,0 +1,72 @@
+# Navegação e contraste nas sete páginas Slint
+
+[#498](https://github.com/croquete1/obdium/issues/498) · [PR #530](https://github.com/croquete1/obdium/pull/530) · [0d4e05f1](https://github.com/croquete1/obdium/commit/0d4e05f1701208575618254d2b9a2f172c1fcf65)
+
+F07.01, F07.03 e F22.06 continuam **IN_PROGRESS**. A base é a [PR #500](https://github.com/croquete1/obdium/pull/500), revisão `d11bbae8`. As [capturas nativas](https://github.com/croquete1/obdium/pull/530) usam dados sintéticos.
+
+## O que se pode fazer sem adaptador
+
+| Página | Problema observado e correção |
+| --- | --- |
+| Tempo real | Um seletor vazio e ações indisponíveis deixavam a pessoa sem orientação. A página dá acesso à demonstração e às gravações. A porta vazia mostra uma indicação sem selecionar um dispositivo. |
+| Diagnóstico | A pesquisa local de DTC ficava depois dos comandos do veículo. Abre primeiro e responde a Enter. Os atalhos mantêm os campos e levam às categorias, prontidão, dados históricos e PID personalizados. |
+| Veículo e ECU | A identificação, o VIN local e as ECU têm atalhos permanentes. A ausência de sessão deixa de parecer um pedido em curso. |
+| Demonstração | Os comandos aparecem antes da lista extensa de capacidades. A amostra identifica a simulação, o sensor e a categoria de DTC. O exemplo distingue 0 km/h de uma resposta em falta. |
+| Gravações | A importação JSON e JSONL surge primeiro. Os detalhes dependem da gravação e o estado dos perfis continua visível se a importação falhar. |
+| Definições | Aspeto, idioma e seis unidades usam grupos com rótulos. A navegação preserva as alterações pendentes e os controlos de consentimento, migração e recuperação. |
+| Consola | Treze atalhos identificam códigos de leitura. Escolher um código preenche o campo e devolve-lhe o foco. O envio é separado e requer a autorização Rust existente. |
+
+A captura nativa tinha outro problema. As opções e os resultados da demonstração não seguiam a inicialização normal. A preparação agora usa a mesma função das listas e uma resposta aceite pela sessão sintética. A imagem não pressupõe uma ligação física.
+
+## Contraste e alvos de navegação
+
+O [relato de contraste](https://github.com/croquete1/obdium/issues/498#issuecomment-8160498609) afetava o seletor ativo. O contorno reutilizava a cor da grelha. Ao passar o ponteiro, o painel ficava dos dois lados do contorno. A nova cor dos controlos é independente da grelha. O foco tem dois píxeis de espessura.
+
+| Contorno face ao painel | Claro | Escuro |
+| --- | ---: | ---: |
+| Anterior, com ponteiro | 2,71∶1 | 2,84∶1 |
+| Atual, em repouso | 3,75∶1 | 4,69∶1 |
+| Atual, com ponteiro ou foco | 5,60∶1 | 7,39∶1 |
+
+O mesmo problema afetava os campos de texto. O novo contorno abrange os doze pontos de edição e mantém os rótulos, a introdução de texto e a validação do componente nativo. A 960 × 540 no Windows, o limite exterior do campo de DTC passou de 1,03∶1 para 3,75∶1 em tema claro e de 1,49∶1 para 4,69∶1 em escuro. Na consola passou de 1,10∶1 para 4,10∶1 e de 1,48∶1 para 5,45∶1, respetivamente.
+
+Os ícones ficavam seis píxeis acima do centro e o clique não selecionava a página. O ícone e o rótulo agora ativam o mesmo botão nativo, com uma única paragem de foco. A altura de cada destino adapta-se entre 32 e 46 píxeis. Permanecem os atalhos Ctrl+1 a Ctrl+7.
+
+Outras 14 capturas usam a renderização por software do Slint no Windows. Um teste enviou eventos de ponteiro, foco e teclado numa cópia isolada da mesma interface. Estas imagens documentam o contorno e a edição. A matriz do executável de distribuição e os testes pelo teclado são independentes.
+
+## Regressões observadas
+
+- `enabled_choice_has_a_distinct_edge_at_rest_on_hover_and_on_focus` detetou 2,963∶1 no contorno claro sobre a superfície. Verifica os píxeis interiores e exteriores na posição real do seletor, incluindo após abrir e fechar com Escape.
+- `editable_fields_keep_an_outline_without_losing_native_text_entry` falhou no contorno do campo de DTC. O teste verifica a apresentação em repouso, ao passar o ponteiro, ao receber o foco e ao introduzir P0300.
+- `navigation_centres_icons_and_accepts_the_whole_row_at_both_sizes` falhou com o ícone descentrado. Mede o alinhamento e clica no ícone fora do botão de texto.
+- `compact_navigation_and_each_workspace_fit_with_both_panels_open` detetou deslocamento horizontal, incluindo 14 píxeis em PT-PT no Linux. Exercita as sete páginas e as gravações com e sem sessão simulada.
+- `captures_show_the_localized_choices_and_accepted_demo_without_an_adapter` e `console_shortcuts_only_edit_the_current_field_and_keep_the_real_gate` verificam a apresentação e os efeitos dos atalhos.
+
+## Validação local
+
+Código `0d4e05f1701208575618254d2b9a2f172c1fcf65` com Rust 1.100.0. As verificações acima passaram. Cada sistema gerou 197 capturas nativas, com os temas explícitos, inglês, PT-PT, 960 × 540, 1024 × 768, 1440 × 880 e os casos de escala adicional da matriz.
+
+| Sistema | Verificações | SHA-256 do executável |
+| --- | --- | --- |
+| Windows x64 | 222 testes Rust, 143 testes Slint dos scripts, UI Automation e pacote portátil | `2f9fe7eef511b1dfebebd3de47bcab5193036bbc98a095ab51cbb805ece7b597` |
+| Linux x64 | 227 testes Rust, 418 testes dos scripts, AT-SPI, X11, Weston e ciclo privado do DEB | `6adcc21d05b6223d199c5dd429bdca8da32255a69bf05515fd3321dcd277c47b` |
+
+Executar Cargo em `experiments/slint-preview` e os restantes comandos na raiz. O empacotamento usa o binário de cada sistema.
+
+- `cargo +1.100.0 fmt --all -- --check`
+- `cargo clippy --locked --offline --all-targets -- -D warnings`
+- `cargo clippy --locked --offline --all-targets --features test-support -- -D warnings`
+- `cargo test --locked --offline --features test-support`
+- `cargo build --locked --offline --release`
+- `python -B -m unittest discover -s scripts/tests -p "test_slint*.py" -q`
+- `python -B scripts/capture_slint_visual_evidence.py <binary> <empty-directory>`
+- `python -B scripts/ci/slint_package.py`
+- `git diff --check`
+
+A interação passou pelos scripts `scripts/tests/slint_windows_choices.ps1` e `scripts/tests/slint_atspi_smoke.py`. No Linux também foi executada a descoberta com `test_*.py` na cópia isolada do repositório.
+
+## Limites e reversão
+
+As alterações desta PR abrangem o Slint, a validação e a documentação. Mantêm os dados, o transporte e a autorização. Para reverter a apresentação, reverter `0d4e05f1` e depois `83da0dcf`. O painel adaptável e os gráficos completos são validados em conjunto numa árvore temporária separada.
+
+As Actions permanecem desativadas. A revisão independente, a avaliação humana da acessibilidade e da paleta do sistema, a validação de DPI físico, os instaladores Windows, a CI aplicável e a integração continuam pendentes. Não houve ensaio em veículo nem aprovação de lançamento.
