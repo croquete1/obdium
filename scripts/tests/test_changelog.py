@@ -79,6 +79,114 @@ class ChangelogTests(unittest.TestCase):
                     self.assertEqual(page, header + content.split(b"\n", 1)[1])
                     self.assertIn(index_line.encode("utf-8"), index_path.read_bytes())
 
+    def test_patch_applies_to_tracked_crlf_with_and_without_normalization(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, timeout=10, check=True)
+        index = self.notes / "README.md"
+        original_index = index.read_text(encoding="utf-8")
+        separators = ("", "\u2028", "\u2029", "\u0085", "\v", "\f", "\r",
+                      "\x1c", "\x1d", "\x1e")
+        cases = [(autocrlf, separator, crlf, crlf, "no")
+                 for autocrlf in ("false", "true") for separator in separators
+                 for crlf in (False, True)]
+        cases += [
+            ("false", "", True, False, "no"), ("false", "", False, True, "no"),
+            ("true", "\r", True, False, "no"), ("true", "\r", False, True, "no"),
+            ("false", "", True, True, "change"), ("true", "\v", True, True, "change"),
+        ]
+        for number, (autocrlf, separator, index_crlf, source_crlf, ignore) in enumerate(cases):
+            with self.subTest(autocrlf=autocrlf, separator=ascii(separator),
+                              index_crlf=index_crlf, source_crlf=source_crlf, ignore=ignore):
+                subprocess.run(["git", "config", "core.autocrlf", autocrlf],
+                               cwd=self.root, timeout=10, check=True)
+                subprocess.run(["git", "config", "apply.ignoreWhitespace", ignore],
+                               cwd=self.root, timeout=10, check=True)
+                def bytes_for(text, crlf):
+                    return text.replace("\n", "\r\n" if crlf else "\n").encode("utf-8")
+                index_text = original_index.replace("# Changes", "# Changes" + separator + "notes")
+                source_text = ("# Draft\n\n## Português\n\n- Ação" + separator
+                               + "continua\n\n## English\n\n- Action\n")
+                ib = bytes_for(index_text, index_crlf)
+                sb = bytes_for(source_text, source_crlf)
+                index.write_bytes(ib)
+                self.source.write_bytes(sb)
+                subprocess.run(["git", "add", "--", "changelog/README.md", "changelog/unreleased.md"],
+                               cwd=self.root, capture_output=True, timeout=10, check=True)
+                version = f"7.0.{number}"
+                index_before = subprocess.check_output(
+                    ["git", "ls-files", "--stage"], cwd=self.root, timeout=10)
+                index_eol = subprocess.check_output(
+                    ["git", "ls-files", "--eol", "--", "changelog/README.md"],
+                    cwd=self.root, timeout=10)
+                result = self.generate(version)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(subprocess.check_output(
+                    ["git", "ls-files", "--stage"], cwd=self.root, timeout=10), index_before)
+                self.assertEqual(index.read_bytes(), ib)
+                self.assertEqual(self.source.read_bytes(), sb)
+                target = self.notes / f"{version}.md"
+                self.assertFalse(target.exists())
+                check = subprocess.run(["git", "apply", "--check", "-"], cwd=self.root,
+                                       input=result.stdout, capture_output=True, timeout=10)
+                self.assertEqual(check.returncode, 0, check.stderr)
+                subprocess.run(["git", "apply", "-"], cwd=self.root, input=result.stdout,
+                               capture_output=True, timeout=10, check=True)
+                page = target.read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+                self.assertEqual(page, f"# OBDium {version} · 2026-12-01\n"
+                                 + source_text.split("\n", 1)[1])
+                expected = index_text.replace("## Versões · Versions\n",
+                    f"## Versões · Versions\n\n- [{version}]({version}.md) · 2026-12-01 · "
+                    f"[Release](https://github.com/croquete1/obdium/releases/tag/v{version})\n")
+                self.assertEqual(index.read_bytes().replace(b"\r\n", b"\n").decode("utf-8"), expected)
+                if index_crlf and (autocrlf == "false" or b"i/-text" in index_eol):
+                    self.assertEqual(index.read_bytes(), bytes_for(expected, True))
+                if autocrlf == "false" and source_crlf:
+                    self.assertIn(b"\r\n", self.source.read_bytes())
+
+    def test_patch_preserves_mixed_index_endings(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, timeout=10, check=True)
+        subprocess.run(["git", "config", "core.autocrlf", "false"],
+                       cwd=self.root, timeout=10, check=True)
+        index = self.notes / "README.md"
+        marker = "## Versões · Versions\n".encode("utf-8")
+        ib = b"# Changes\r\n\r\n" + marker + b"\nPrevious entry.\r\n"
+        index.write_bytes(ib)
+        self.source.write_bytes(self.source.read_text("utf-8").replace("\n", "\r\n").encode("utf-8"))
+        subprocess.run(["git", "add", "--", "changelog/README.md", "changelog/unreleased.md"],
+                       cwd=self.root, capture_output=True, timeout=10, check=True)
+        result = self.generate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(index.read_bytes(), ib)
+        subprocess.run(["git", "apply", "-"], cwd=self.root, input=result.stdout,
+                       capture_output=True, timeout=10, check=True)
+        entry = ("\n- [1.2.3](1.2.3.md) · 2026-12-01 · "
+                 "[Release](https://github.com/croquete1/obdium/releases/tag/v1.2.3)\n").encode("utf-8")
+        self.assertEqual(index.read_bytes(), ib.replace(marker, marker + entry))
+
+    def test_crlf_git_refusal_emits_no_patch(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, timeout=10, check=True)
+        for key, value in (("core.autocrlf", "false"), ("apply.whitespace", "error"),
+                           ("core.whitespace", "blank-at-eol,cr-at-eol")):
+            subprocess.run(["git", "config", key, value], cwd=self.root,
+                           timeout=10, check=True)
+        index = self.notes / "README.md"
+        ib = index.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8")
+        sb = "# Draft\r\n\r\n## Português\r\n\r\n- Ação  \r\n\r\n## English\r\n\r\n- Action\r\n".encode("utf-8")
+        index.write_bytes(ib)
+        self.source.write_bytes(sb)
+        for whitespace, reason in (("error", b"Git rejected"),
+                                   ("fix", b"would modify patch contents"),
+                                   ("strip", b"would modify patch contents")):
+            with self.subTest(whitespace=whitespace):
+                subprocess.run(["git", "config", "apply.whitespace", whitespace],
+                               cwd=self.root, timeout=10, check=True)
+                result = self.generate()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(index.read_bytes(), ib)
+                self.assertEqual(self.source.read_bytes(), sb)
+                self.assertFalse((self.notes / "1.2.3.md").exists())
+
     def test_invalid_inputs_produce_no_patch(self):
         for version, date in (("../x", "2026-01-01"), ("1.02.3", "2026-01-01"),
                               ("1.2.3", "2026-02-29")):
