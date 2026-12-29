@@ -65,8 +65,19 @@ Run Cargo in `experiments/slint-preview` and the remaining commands at the repos
 
 The native input checks used `scripts/tests/slint_windows_choices.ps1` and `scripts/tests/slint_atspi_smoke.py`. Linux also ran discovery for `test_*.py` on an isolated copy of the repository.
 
+## Action groups and assistive navigation
+
+In [2a806725](https://github.com/croquete1/obdium/commit/2a80672519d8acf47326bf7bdf402464f5e72cf4), four local actions now have stable named groups in the accessibility tree. Observations and actions share the same visual layout and have separate checks. In Recordings, the JSON and JSON Lines formats name the group. Import status is announced separately. The demo, local lookup, import and console prefill shortcuts keep their existing access conditions.
+
+The new AT-SPI check failed on the previous UI because the disconnected action group was missing. The first version of the group still exposed a duplicate unknown-role child with the same name. The visual heading now shares the theme tokens and leaves the label to the group. AT-SPI passed with a single named group. The Windows test checks each group role, name and associated control on all four pages and the separate readiness heading. Of 48 PT-PT Windows captures, 42 remained byte-identical. All six changes were on Recordings and were reviewed at 960 × 540, 1024 × 768 and 1440 × 880. A trial composition with [PR #485](https://github.com/croquete1/obdium/pull/485) at `73cd9435` no longer conflicts on the result count.
+
+Formatting, strict Clippy with and without test support, release builds and 197 captures per system passed again. Windows passed 222 Rust tests, 144 Slint script tests, UI Automation and portable packaging. Linux passed 227 Rust tests, all 419 script tests, AT-SPI, X11, Weston and the private DEB install, upgrade, recovery and removal cycle.
+
+- Windows x64 · SHA-256 `c5f743768a7e1ce4aab8fbc5f2edd2b80475f1c25406417e2a2eb5c522ace274`
+- Linux x64 · SHA-256 `272c7cb0161add4dcd2071e701e3ac941246053791e6f7ebe978cff08ca3b31a`
+
 ## Limits and rollback
 
-This PR covers Slint, verification and documentation. Storage, transport and authorization are unchanged. Revert `0d4e05f1`, then `83da0dcf`, to restore the previous presentation. The adaptive pane and chart changes are tested together in a separate temporary tree.
+This PR covers Slint, verification and documentation. Storage, transport and authorization are unchanged. Revert `2a806725`, `0d4e05f1` and `83da0dcf` in this order, to restore the previous presentation. The adaptive pane and chart changes are tested together in a separate temporary tree.
 
 Actions remain disabled. Independent review, human accessibility and system palette evaluation, physical DPI checks, Windows installers, applicable CI and integration remain open. No vehicle test or release approval.

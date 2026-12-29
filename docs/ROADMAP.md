@@ -318,7 +318,7 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 
 ### F07 — Interface e acessibilidade (P1; contratos F03/F04)
 - [ ] F07.01 Auditoria UX e design system próprio, navegação Connection/Dashboard/DTC/Readiness/Monitors/ECU/VIN/History/Reports/Settings; manter identidade e ações claras. (IN_PROGRESS — #498, #500)
-  - **IN_PROGRESS** · [#498](https://github.com/croquete1/obdium/issues/498) · [PR #530](https://github.com/croquete1/obdium/pull/530) · [0d4e05f1](https://github.com/croquete1/obdium/commit/0d4e05f1701208575618254d2b9a2f172c1fcf65) · [Navegação e contraste nas sete páginas Slint](progress/2026-12-29-slint-native-pages.pt-PT.md). Testes de teclado, contornos dos controlos, atalhos locais e 197 capturas por sistema. A revisão visual e a integração continuam pendentes.
+  - **IN_PROGRESS** · [#498](https://github.com/croquete1/obdium/issues/498) · [PR #530](https://github.com/croquete1/obdium/pull/530) · [2a806725](https://github.com/croquete1/obdium/commit/2a80672519d8acf47326bf7bdf402464f5e72cf4) · [Navegação e contraste nas sete páginas Slint](progress/2026-12-29-slint-native-pages.pt-PT.md). Testes de teclado, grupos de ações, contornos dos controlos, atalhos locais e 197 capturas por sistema. A revisão visual e a integração continuam pendentes.
 - [ ] F07.02 Migrar JS incrementalmente para TypeScript e Vite; decidir React ou alternativa por ADR, sem reescrever tudo. IPC tipado e testes de contrato.
 - [ ] F07.03 Layout responsivo desktop, temas claro/escuro, teclado, foco visível, labels e contrastes; reduzir largura mínima atual; sem cor como único indicador de estado.
 - [ ] F07.04 i18n PT-PT e inglês primeiro, unidades métricas/imperiais por categoria, formatos de data/número locais; outras traduções comunitárias.

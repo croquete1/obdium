@@ -65,8 +65,19 @@ Executar Cargo em `experiments/slint-preview` e os restantes comandos na raiz. O
 
 A interação passou pelos scripts `scripts/tests/slint_windows_choices.ps1` e `scripts/tests/slint_atspi_smoke.py`. No Linux também foi executada a descoberta com `test_*.py` na cópia isolada do repositório.
 
+## Grupos de ações e navegação assistida
+
+Em [2a806725](https://github.com/croquete1/obdium/commit/2a80672519d8acf47326bf7bdf402464f5e72cf4), as quatro ações locais passam a ter grupos com nomes estáveis na árvore de acessibilidade. As observações e as ações partilham a disposição visual e têm verificações distintas. Em Gravações, os formatos JSON e JSON Lines dão o nome ao grupo. O estado da importação é anunciado separadamente. Os atalhos para a demonstração, a pesquisa local, a importação e o preenchimento da consola mantêm as condições de acesso existentes.
+
+O novo teste AT-SPI falhou na versão anterior por não encontrar o grupo de trabalho sem adaptador. A primeira versão com o grupo ainda expunha o mesmo nome numa segunda entrada de função desconhecida. O título visual herda o estilo através dos tokens do tema e o seu texto fica fora da árvore assistida. O AT-SPI voltou a passar e encontrou um único grupo. O teste Windows verifica o tipo de grupo, o nome e o controlo associado nas quatro páginas e a presença do título da secção de prontidão. Entre as 48 capturas PT-PT do Windows, 42 mantiveram o mesmo conteúdo binário. As seis alterações de imagem ocorreram em Gravações e foram revistas nos tamanhos 960 × 540, 1024 × 768 e 1440 × 880. Um ensaio de composição com a [PR #485](https://github.com/croquete1/obdium/pull/485) em `73cd9435` já não colide na contagem dos resultados.
+
+Voltaram a passar a formatação, Clippy com e sem suporte de teste, a compilação de distribuição e 197 capturas em cada sistema. No Windows passaram 222 testes Rust, 144 testes dos scripts Slint, UI Automation e o pacote portátil. No Linux passaram 227 testes Rust, os 419 testes dos scripts, AT-SPI, X11, Weston e o ciclo privado de instalação, atualização, recuperação e remoção do DEB.
+
+- Windows x64 · SHA-256 `c5f743768a7e1ce4aab8fbc5f2edd2b80475f1c25406417e2a2eb5c522ace274`
+- Linux x64 · SHA-256 `272c7cb0161add4dcd2071e701e3ac941246053791e6f7ebe978cff08ca3b31a`
+
 ## Limites e reversão
 
-As alterações desta PR abrangem o Slint, a validação e a documentação. Mantêm os dados, o transporte e a autorização. Para reverter a apresentação, reverter `0d4e05f1` e depois `83da0dcf`. O painel adaptável e os gráficos completos são validados em conjunto numa árvore temporária separada.
+As alterações desta PR abrangem o Slint, a validação e a documentação. Mantêm os dados, o transporte e a autorização. Para reverter a apresentação, reverter `2a806725`, `0d4e05f1` e `83da0dcf` por esta ordem. O painel adaptável e os gráficos completos são validados em conjunto numa árvore temporária separada.
 
 As Actions permanecem desativadas. A revisão independente, a avaliação humana da acessibilidade e da paleta do sistema, a validação de DPI físico, os instaladores Windows, a CI aplicável e a integração continuam pendentes. Não houve ensaio em veículo nem aprovação de lançamento.
