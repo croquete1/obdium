@@ -16,9 +16,8 @@ export function createGraphSampler(now = () => performance.now()) {
   return {
     push(payload) {
       const rawUnit = payload?.unit;
-      const timestamp = now();
       const value = payload?.value;
-      if (typeof rawUnit !== "string" || !Number.isFinite(value) || !Number.isFinite(timestamp)) {
+      if (typeof rawUnit !== "string" || !Number.isFinite(value)) {
         return discard();
       }
       if (rawUnit !== previousUnit) {
@@ -28,6 +27,8 @@ export function createGraphSampler(now = () => performance.now()) {
       if (normalizedUnit === "NO DATA") {
         return discard();
       }
+      const timestamp = now();
+      if (!Number.isFinite(timestamp)) return discard();
       pendingValue = value;
       pendingUnit = normalizedUnit;
       receivedAt = timestamp;
