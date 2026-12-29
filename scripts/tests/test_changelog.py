@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import tempfile
@@ -21,10 +22,10 @@ class ChangelogTests(unittest.TestCase):
         self.source = self.notes / "unreleased.md"
         self.source.write_text("# Draft\n\n## Português\n\n- Ação\n\n## English\n\n- Action\n", encoding="utf-8")
 
-    def generate(self, version="1.2.3", date="2026-12-01"):
+    def generate(self, version="1.2.3", date="2026-12-01", env=None):
         return subprocess.run(
             [sys.executable, str(ROOT / "scripts/changelog.py"), version, date],
-            cwd=self.root, capture_output=True, timeout=10,
+            cwd=self.root, capture_output=True, timeout=10, env=env,
         )
 
     def test_patch_preserves_both_languages_and_prevents_overwrite(self):
@@ -162,30 +163,45 @@ class ChangelogTests(unittest.TestCase):
                  "[Release](https://github.com/croquete1/obdium/releases/tag/v1.2.3)\n").encode("utf-8")
         self.assertEqual(index.read_bytes(), ib.replace(marker, marker + entry))
 
-    def test_crlf_git_refusal_emits_no_patch(self):
+    def test_git_refusal_emits_no_patch_for_lf_and_crlf(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, timeout=10, check=True)
-        for key, value in (("core.autocrlf", "false"), ("apply.whitespace", "error"),
+        for key, value in (("core.autocrlf", "false"),
                            ("core.whitespace", "blank-at-eol,cr-at-eol")):
             subprocess.run(["git", "config", key, value], cwd=self.root,
                            timeout=10, check=True)
         index = self.notes / "README.md"
-        ib = index.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8")
-        sb = "# Draft\r\n\r\n## Português\r\n\r\n- Ação  \r\n\r\n## English\r\n\r\n- Action\r\n".encode("utf-8")
-        index.write_bytes(ib)
-        self.source.write_bytes(sb)
-        for whitespace, reason in (("error", b"Git rejected"),
-                                   ("fix", b"would modify patch contents"),
-                                   ("strip", b"would modify patch contents")):
-            with self.subTest(whitespace=whitespace):
-                subprocess.run(["git", "config", "apply.whitespace", whitespace],
-                               cwd=self.root, timeout=10, check=True)
-                result = self.generate()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(result.stdout, b"")
-                self.assertIn(reason, result.stderr)
-                self.assertEqual(index.read_bytes(), ib)
-                self.assertEqual(self.source.read_bytes(), sb)
-                self.assertFalse((self.notes / "1.2.3.md").exists())
+        text = index.read_text(encoding="utf-8")
+        source = "# Draft\n\n## Português\n\n- Ação  \n\n## English\n\n- Action\n"
+        for ending in ("\n", "\r\n"):
+            ib = text.replace("\n", ending).encode("utf-8")
+            sb = source.replace("\n", ending).encode("utf-8")
+            index.write_bytes(ib)
+            self.source.write_bytes(sb)
+            for whitespace, reason in (("error", b"Git rejected"),
+                                       ("fix", b"would modify patch contents"),
+                                       ("strip", b"would modify patch contents")):
+                with self.subTest(ending=repr(ending), whitespace=whitespace):
+                    subprocess.run(["git", "config", "apply.whitespace", whitespace],
+                                   cwd=self.root, timeout=10, check=True)
+                    result = self.generate()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertIn(reason, result.stderr)
+                    self.assertEqual(index.read_bytes(), ib)
+                    self.assertEqual(self.source.read_bytes(), sb)
+                    self.assertFalse((self.notes / "1.2.3.md").exists())
+
+    def test_missing_git_emits_no_unvalidated_patch(self):
+        index = self.notes / "README.md"
+        index.write_bytes(index.read_text("utf-8").encode("utf-8"))
+        self.source.write_bytes(self.source.read_text("utf-8").encode("utf-8"))
+        empty_path = self.root / "no-git"
+        empty_path.mkdir()
+        result = self.generate(env={**os.environ, "PATH": str(empty_path)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"Git is required", result.stderr)
+        self.assertFalse((self.notes / "1.2.3.md").exists())
 
     def test_invalid_inputs_produce_no_patch(self):
         for version, date in (("../x", "2026-01-01"), ("1.02.3", "2026-01-01"),

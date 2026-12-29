@@ -1,4 +1,4 @@
-"""Generate a reviewable Git patch for bilingual release notes. No writes or network."""
+"""Generate a reviewable, Git-checked patch for bilingual release notes. No writes or network."""
 
 import argparse
 import difflib
@@ -76,9 +76,6 @@ def prepare(version: str, day: str) -> str:
     index_patch = diff("README.md", index, updated)
     source_patch = diff("unreleased.md", source, DRAFT)
     canonical = release_patch + index_patch + source_patch
-    if raw_index == index and raw_source == source:
-        return canonical
-
     # Do not advertise a byte-preserving patch when the current Git policy
     # would rewrite significant Markdown whitespace during application.
     try:
@@ -86,6 +83,8 @@ def prepare(version: str, day: str) -> str:
             ["git", "config", "--get", "apply.whitespace"],
             capture_output=True, timeout=10,
         )
+    except FileNotFoundError as exc:
+        raise ValueError("Git is required to validate changelog patches") from exc
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Git configuration check timed out") from exc
     if whitespace.returncode not in (0, 1):
@@ -99,6 +98,8 @@ def prepare(version: str, day: str) -> str:
                 ["git", "apply", "--check", "--no-ignore-whitespace", "-"],
                 input=patch.encode("utf-8"), capture_output=True, timeout=10,
             )
+        except FileNotFoundError as exc:
+            raise ValueError("Git is required to validate changelog patches") from exc
         except subprocess.TimeoutExpired as exc:
             raise ValueError("Git patch check timed out") from exc
         return checked.returncode == 0
