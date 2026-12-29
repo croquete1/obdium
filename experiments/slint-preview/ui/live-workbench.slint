@@ -1,5 +1,7 @@
 import { Button, CheckBox, ScrollView, Palette } from "std-widgets.slint";
 import { ComboBox } from "choice.slint";
+import { PairPoint, ChartPair, PairTrend } from "paired-trend.slint";
+export { PairPoint, ChartPair }
 import { ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
@@ -41,6 +43,7 @@ export struct WatchTrace {
     ticks: [string],
     overlay: string,
     cursor: string,
+    cursor-ambiguous: bool,
     cursor-age: string,
     cursor-file-time: string,
     cursor-y: float,
@@ -54,13 +57,6 @@ export struct WatchTrace {
 export struct ChartLayouts {
     names: [string],
     pids: [int],
-}
-
-// A difference exists only for a pair of sources observed together.
-export struct ChartPair {
-    applicable: bool,
-    difference: string,
-    unit: string,
 }
 
 export struct ChartData {
@@ -185,6 +181,7 @@ export global WatchPanel {
         return WatchPanel.number("" + round(1000 * count / max(1, total)) / 10) + " %";
     }
     public pure function inspected(trace: WatchTrace) -> string {
+        if trace.cursor-ambiguous { return @tr("Multiple readings"); }
         if trace.status == ReadingState.invalid { return WatchPanel.status-label(trace.status); }
         return trace.cursor == "" ? @tr("No sample")
             : WatchPanel.number(trace.cursor) + " " + trace.unit;
@@ -271,6 +268,7 @@ component TraceFacts inherits VerticalLayout {
     in property <bool> compact;
     in property <bool> enlarged;
     in property <bool> beside;
+    in property <bool> wide-chart;
     in property <int> mode;
     private property <bool> rows: root.beside && root.mode == 0;
     spacing: root.compact ? 3px : 5px;
@@ -299,22 +297,28 @@ component TraceFacts inherits VerticalLayout {
         }
         Rectangle { height: 1px; background: WorkbenchTheme.border; }
     }
-    if !root.rows && root.trace.count > 0 : MetricLabel {
-        text: @tr("Min {} · Mean {} · Max {}", WatchPanel.number(root.trace.minimum),
-            WatchPanel.number(root.trace.mean), WatchPanel.number(root.trace.maximum)) + " " + root.trace.unit;
+    private property <string> values: @tr("Min {} · Mean {} · Max {}", WatchPanel.number(root.trace.minimum),
+        WatchPanel.number(root.trace.mean), WatchPanel.number(root.trace.maximum)) + " " + root.trace.unit;
+    private property <string> samples: @tr("Samples {} · Gaps {} · Span {} s", root.trace.count,
+        root.trace.gaps, WatchPanel.number(root.trace.span))
+        + (root.compact && root.trace.latency != "" ? " · " + @tr("Last read took {} ms", root.trace.latency) : "");
+    if !root.rows && root.trace.count > 0 && !root.wide-chart : MetricLabel {
+        text: root.values;
         font-weight: 600;
     }
-    if !root.rows && root.trace.count > 0 : MetricLabel {
-        text: @tr("Samples {} · Gaps {} · Span {} s", root.trace.count, root.trace.gaps, WatchPanel.number(root.trace.span))
-            + (root.compact && root.trace.latency != "" ? " · " + @tr("Last read took {} ms", root.trace.latency) : "");
+    if !root.rows && root.trace.count > 0 && !root.wide-chart : MetricLabel { text: root.samples; }
+    if root.wide-chart && root.trace.count > 0 : HorizontalLayout {
+        spacing: 12px;
+        MetricLabel { text: root.values; font-weight: 600; }
+        MetricLabel { text: root.samples; horizontal-alignment: right; }
     }
     if root.enlarged && root.mode == 2 && root.trace.bin-width != "" : MetricLabel {
         text: @tr("Interval width {}", WatchPanel.number(root.trace.bin-width)) + " " + root.trace.unit;
     }
-    if root.enlarged && !root.rows : MetricLabel {
+    if root.enlarged && !root.rows && !root.wide-chart : MetricLabel {
         text: @tr("Target {} s", root.trace.interval);
     }
-    if root.enlarged && root.mode == 0 : MetricLabel {
+    if root.enlarged && root.mode == 0 && !root.wide-chart : MetricLabel {
         text: @tr("Select a position or use − and + to inspect it.");
     }
 }
@@ -431,6 +435,17 @@ component Distribution inherits VerticalLayout {
 }
 
 // The labels keep the direction of subtraction explicit in either layout.
+component DifferencePlot inherits PairTrend {
+    in property <ChartData> data;
+    pair: root.data.pair;
+    positions: root.data.cursor-positions;
+    cursor: root.data.cursor;
+    extent: WatchPanel.number(root.pair.extent);
+    first: root.data.time-ticks.length > 0 ? WatchPanel.number(root.data.time-ticks[0]) + " s" : "";
+    last: root.data.time-ticks.length > 1 ? WatchPanel.number(root.data.time-ticks[root.data.time-ticks.length - 1]) + " s" : "";
+    inspect(x) => { root.select(WatchPanel.nearest-position(root.positions, x)); }
+}
+
 component PairReading inherits VerticalLayout {
     in property <ChartPair> pair;
     in property <[WatchTrace]> traces;
@@ -454,11 +469,12 @@ component PairReading inherits VerticalLayout {
 
 // Include sources whose individual graphs are below the viewport.
 export component MonitorSummary inherits ScrollView {
-    in property <[WatchTrace]> traces: WatchPanel.traces;
+    in property <ChartData> data: WatchPanel.plot;
+    callback select-instant(int);
+    private property <[WatchTrace]> traces: root.data.traces;
     in property <int> mode: WatchPanel.mode;
-    in property <string> cursor-time: root.mode == 1 ? WatchPanel.cursor-time : "";
-    in property <ChartPair> pair: WatchPanel.pair;
-    in property <int> cursor: WatchPanel.cursor;
+    private property <string> cursor-time: root.mode == 1 ? root.data.cursor-time : "";
+    private property <int> cursor: root.data.cursor;
     private property <bool> has-position: root.mode != 1 && root.cursor > 0;
     in property <int> isolated: WatchPanel.isolated;
     private property <[WatchTrace]> visible-traces: root.isolated > 0 && root.isolated <= root.traces.length
@@ -469,7 +485,11 @@ export component MonitorSummary inherits ScrollView {
     private property <bool> latest-live: root.keyed && !root.timed && !root.inspecting;
     // Keep details in the visible pane. Expanding a legend below a full
     // chart would change a part of the window the user cannot see.
+    private property <bool> paired: root.inspecting && root.data.pair.applicable && root.visible-traces.length == 2;
     private property <bool> fits-both: root.height >= 514px || root.visible-traces.length <= 4;
+    // The player header leaves less height than the monitor. Tighten the
+    // row gaps before the jump buttons fall below the visible pane.
+    private property <bool> tight-rows: root.keyed && (!root.fits-both || (root.paired && root.height < 460px));
     private property <bool> details;
     private property <bool> ranges-only: root.keyed && !root.fits-both && root.details;
     changed keyed => { root.details = false; }
@@ -479,11 +499,12 @@ export component MonitorSummary inherits ScrollView {
     content-width: self.visible-width;
     summary := WorkbenchColumn {
         padding: root.compact || root.keyed || (root.isolated > 0 && root.mode == 2) ? 6px : 12px;
-        spacing: root.keyed ? (root.fits-both ? 7px : 3px) : root.compact ? 5px : 10px;
+        spacing: root.tight-rows ? 3px : root.keyed ? 7px : root.compact ? 5px : 10px;
         HorizontalLayout {
             spacing: 6px;
             WorkbenchHeading {
                 text: root.ranges-only ? @tr("Ranges and gaps")
+                    : root.inspecting && !root.fits-both ? @tr("At {} s", WatchPanel.number(root.cursor-time))
                     : root.inspecting ? @tr("Readings at {} s", WatchPanel.number(root.cursor-time))
                     : root.has-position ? @tr("Cursor readings")
                     : root.keyed ? @tr("Latest readings") : @tr("Readings on this page");
@@ -503,7 +524,7 @@ export component MonitorSummary inherits ScrollView {
         }
         Rectangle { height: 1px; background: WorkbenchTheme.border; }
         for trace[i] in root.visible-traces : VerticalLayout {
-            spacing: root.keyed && !root.fits-both ? 0px : 2px;
+            spacing: root.tight-rows ? 0px : 2px;
             if !root.keyed : HorizontalLayout {
                 spacing: 6px;
                 TraceKey {
@@ -584,9 +605,16 @@ export component MonitorSummary inherits ScrollView {
             }
             if !root.keyed && root.isolated > 0 : TraceGuide { mode: root.mode; }
         }
-        if root.inspecting && root.pair.applicable && root.visible-traces.length == 2 : PairReading {
-            pair: root.pair;
-            traces: root.visible-traces;
+        if root.paired : VerticalLayout {
+            spacing: root.tight-rows ? WorkbenchTheme.space-1 : 6px;
+            PairReading {
+                pair: root.data.pair;
+                traces: root.visible-traces;
+            }
+            DifferencePlot {
+                data: root.data;
+                select(position) => { root.select-instant(position); }
+            }
         }
     }
 }
@@ -602,7 +630,9 @@ component MetricsPlot inherits Rectangle {
     in property <int> number;
     in property <bool> enlarged;
     in property <length> detail-height;
+    in property <bool> wide-chart;
     in property <bool> paired;
+    in property <bool> narrow;
     in property <bool> has-summary;
     callback control(WatchAction, int);
     private property <brush> ink: WatchPanel.trace-ink(root.number);
@@ -649,12 +679,16 @@ component MetricsPlot inherits Rectangle {
                     MetricLabel {
                         text: root.trace.code + " · " + root.trace.source;
                     }
-                    if !root.enlarged : MetricLabel {
+                    if !root.enlarged || (root.wide-chart && !root.has-summary) : MetricLabel {
                         text: "· " + @tr("Target {} s", root.trace.interval);
                         wrap: no-wrap;
                     }
                     MetricLabel {
-                        text: WatchPanel.reading-caption(root.trace, root.timed);
+                        text: !root.timed && !root.enlarged && root.narrow
+                            && root.trace.status == ReadingState.historical && root.trace.age != ""
+                            ? @tr("Last · {} s ago", root.trace.age)
+                            : WatchPanel.reading-caption(root.trace, root.timed);
+                        accessible-label: WatchPanel.reading-caption(root.trace, root.timed);
                         color: WatchPanel.reading-ink(root.trace, root.timed);
                         horizontal-alignment: right;
                         horizontal-stretch: 1;
@@ -791,6 +825,7 @@ component MetricsPlot inherits Rectangle {
             mode: root.mode;
             compact: root.compact;
             enlarged: root.enlarged;
+            wide-chart: root.wide-chart;
         }
         if root.mode == 2 && root.enlarged && !root.has-summary : Distribution {
             trace: root.trace;
@@ -911,6 +946,7 @@ component Overlay inherits VerticalLayout {
     in property <int> first-line: 1;
     private property <bool> inspecting: root.data.cursor-time != "";
     in property <bool> narrow;
+    in property <bool> wide-chart;
     in property <bool> has-summary;
     in property <length> viewport-height;
     // When the user hides the readings pane the plot still needs a key.
@@ -919,7 +955,24 @@ component Overlay inherits VerticalLayout {
     private property <int> key-columns: root.grid ? 3 : 1;
     private property <bool> paired-key: !root.print-mode && root.inspecting
         && root.data.pair.applicable && root.legend-rows.length == 2;
-    private property <length> page-controls: root.narrow && root.data.pages > 1 ? 42px : 0px;
+    private property <length> page-controls: (root.narrow || root.wide-chart) && root.data.pages > 1 ? 42px : 0px;
+    // A user who closed the side panes keeps a full-width plot. Change
+    // the contents in place rather than putting the second plot offscreen.
+    private property <bool> difference-requested;
+    private property <bool> show-differences: root.paired-key && self.difference-requested;
+    changed paired-key => { if !self.paired-key { self.difference-requested = false; } }
+    // The scroll viewport already excludes the header and transport.
+    // Leave three control rows and ticks, plus the monitor's export bar
+    // and a pager when it cannot share the first row.
+    private property <length> plot-height: root.print-mode ? 322px
+        : root.wide-chart ? clamp(root.viewport-height - root.page-controls
+            - (root.grid ? root.grid-height + 92px : root.has-summary ? 126px : 182px), 134px, 716px)
+        : root.grid ? clamp(root.viewport-height - root.page-controls - root.grid-height
+            - (root.moving ? 124px : 162px), 94px, 412px)
+        : root.has-summary ? clamp(root.viewport-height - root.page-controls
+            - (root.timed ? 152px : root.moving ? 171px : 232px), 102px, 510px)
+        : root.short-window && root.inspecting ? 142px
+        : 214px + min(128px, root.narrow ? root.extra-plot-height * 0.6 : 2 * root.extra-plot-height);
     // Each grid row needs a title, source with reading, and range.
     // Free up the second row on short pages and when isolating a trace.
     private property <length> grid-height: Math.ceil(root.legend-rows.length / root.key-columns) * 60px;
@@ -965,6 +1018,12 @@ component Overlay inherits VerticalLayout {
             enabled: root.data.max-cursor > 0;
             clicked => { root.control(WatchAction.cursor, root.inspecting ? 0 : 1); }
         }
+        if root.paired-key : Button {
+            text: root.show-differences ? @tr("Traces") : @tr("Differences");
+            preferred-height: WorkbenchTheme.control-height;
+            accessible-label: root.show-differences ? @tr("Show both traces") : @tr("Show differences over time");
+            clicked => { root.difference-requested = !root.difference-requested; }
+        }
         if root.inspecting && (!root.narrow || root.grid) : InstantStepper {
             data: root.data;
             control(kind, value) => { root.control(kind, value); }
@@ -986,152 +1045,151 @@ component Overlay inherits VerticalLayout {
             horizontal-alignment: right;
         }
     }
-    canvas := Rectangle {
-        // The scroll viewport already excludes the header and transport.
-        // Leave three control rows and ticks, plus the monitor's export bar
-        // and a pager when it cannot share the first row.
-        height: root.print-mode ? 322px
-            : root.grid ? clamp(root.viewport-height - root.page-controls - root.grid-height
-                - (root.moving ? 124px : 162px), 94px, 412px)
-            : root.has-summary ? clamp(root.viewport-height - root.page-controls
-                - (root.timed ? 152px : root.moving ? 171px : 232px), 102px, 510px)
-            : root.short-window && root.inspecting ? 142px
-            : 214px + min(128px, root.narrow ? root.extra-plot-height * 0.6 : 2 * root.extra-plot-height);
-        // A numeric ruler is meaningful for a single source. Multi-unit
-        // overlays keep their individual ranges beside the labelled curves.
-        private property <[string]> levels: (root.isolated > 0 && root.isolated <= root.data.traces.length)
-            ? root.data.traces[root.isolated - 1].ticks
-            : root.data.common-ticks;
-        measure := VerticalLayout {
-            visible: false;
-            for value in canvas.levels : Text {
+    if root.show-differences : DifferencePlot {
+        data: root.data;
+        graph-height: max(86px, root.plot-height - 56px);
+        select(position) => { root.control(WatchAction.cursor-at, position); }
+    }
+    if !root.show-differences : VerticalLayout {
+        spacing: 8px;
+        canvas := Rectangle {
+            height: root.plot-height;
+            // A numeric ruler is meaningful for a single source. Multi-unit
+            // overlays keep their individual ranges beside the labelled curves.
+            private property <[string]> levels: (root.isolated > 0 && root.isolated <= root.data.traces.length)
+                ? root.data.traces[root.isolated - 1].ticks
+                : root.data.common-ticks;
+            measure := VerticalLayout {
+                visible: false;
+                for value in canvas.levels : Text {
+                    text: WatchPanel.number(value);
+                    font-size: 12px;
+                }
+            }
+            private property <length> inset: self.levels.length == 3 ? max(52px, measure.preferred-width + 12px) : 8px;
+            private property <length> graph-width: max(1px, self.width - self.inset - 8px);
+            private property <length> cursor-left: self.inset + self.graph-width * root.data.cursor-x / 100;
+            pure function tick-position(i: int) -> length {
+                return self.inset + self.graph-width * (root.data.time-ticks.length <= 1
+                    ? 0.5 : 0.02 + 0.96 * i / max(1, root.data.time-ticks.length - 1));
+            }
+            background: WorkbenchTheme.plot;
+            border-color: WorkbenchTheme.chart-grid;
+            border-width: 1px;
+            border-radius: 6px;
+            clip: true;
+            for value[i] in canvas.levels : Text {
+                visible: i == 1 || canvas.levels[0] != canvas.levels[2];
                 text: WatchPanel.number(value);
+                x: 4px;
+                width: canvas.inset - 10px;
+                y: 8px + (parent.height - 16px) * (0.05 + i * 0.45) - self.height / 2;
+                horizontal-alignment: right;
                 font-size: 12px;
-            }
-        }
-        private property <length> inset: self.levels.length == 3 ? max(52px, measure.preferred-width + 12px) : 8px;
-        private property <length> graph-width: max(1px, self.width - self.inset - 8px);
-        private property <length> cursor-left: self.inset + self.graph-width * root.data.cursor-x / 100;
-        pure function tick-position(i: int) -> length {
-            return self.inset + self.graph-width * (root.data.time-ticks.length <= 1
-                ? 0.5 : 0.02 + 0.96 * i / max(1, root.data.time-ticks.length - 1));
-        }
-        background: WorkbenchTheme.plot;
-        border-color: WorkbenchTheme.chart-grid;
-        border-width: 1px;
-        border-radius: 6px;
-        clip: true;
-        for value[i] in canvas.levels : Text {
-            visible: i == 1 || canvas.levels[0] != canvas.levels[2];
-            text: WatchPanel.number(value);
-            x: 4px;
-            width: canvas.inset - 10px;
-            y: 8px + (parent.height - 16px) * (0.05 + i * 0.45) - self.height / 2;
-            horizontal-alignment: right;
-            font-size: 12px;
-            color: WorkbenchTheme.foreground;
-        }
-        for tick[i] in root.data.time-ticks : Rectangle {
-            x: canvas.tick-position(i);
-            y: 8px;
-            height: parent.height - 16px;
-            width: 1px;
-            background: WorkbenchTheme.border;
-        }
-        Path {
-            x: canvas.inset;
-            y: 8px;
-            width: canvas.graph-width;
-            height: parent.height - 16px;
-            fit: fill;
-            viewbox-width: 100;
-            viewbox-height: 100;
-            commands: "M 0 5 L 100 5 M 0 50 L 100 50 M 0 95 L 100 95";
-            stroke: WorkbenchTheme.chart-grid;
-            stroke-width: 1px;
-            fill: transparent;
-        }
-        for trace[i] in root.data.traces : Path {
-            x: canvas.inset;
-            y: 8px;
-            width: canvas.graph-width;
-            height: parent.height - 16px;
-            fit: fill;
-            viewbox-width: 100;
-            viewbox-height: 100;
-            commands: root.isolated == 0 || root.isolated == i + 1 ? trace.overlay : "";
-            stroke: root.ink(i);
-            stroke-width: root.isolated > 0 || root.data.traces.length == 1 ? 2.8px : 2px;
-            stroke-line-cap: round;
-            stroke-line-join: round;
-            fill: transparent;
-        }
-        if root.data.time-ticks.length == 0 : Rectangle {
-            x: 2px;
-            y: 2px;
-            width: parent.width - 4px;
-            height: parent.height - 4px;
-            background: WorkbenchTheme.plot;
-            MetricLabel {
-                text: @tr("No readings on this chart");
-                horizontal-alignment: center;
-            }
-        }
-        if root.inspecting : Rectangle {
-            x: canvas.cursor-left - 1px;
-            y: 8px;
-            width: 2px;
-            height: parent.height - 16px;
-            background: WorkbenchTheme.foreground;
-        }
-        for trace[i] in root.data.traces : Rectangle {
-            visible: trace.has-marker && (root.isolated == 0 || root.isolated == i + 1)
-                && (!root.inspecting || abs(self.x + self.width / 2 - canvas.cursor-left) > 16px);
-            x: canvas.inset + canvas.graph-width * trace.marker-x / 100 - self.width / 2;
-            y: 8px + (parent.height - 16px) * trace.marker-y / 100 - self.height / 2;
-            width: 20px;
-            height: 20px;
-            border-radius: 10px;
-            border-width: 2px;
-            border-color: root.ink(i);
-            background: WorkbenchTheme.plot;
-            Text {
-                text: root.first-line + i;
-                font-size: 13px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
                 color: WorkbenchTheme.foreground;
             }
-        }
-        for trace[i] in root.data.traces : Rectangle {
-            visible: root.inspecting && trace.cursor != "" && (root.isolated == 0 || root.isolated == i + 1);
-            x: canvas.cursor-left - self.width / 2;
-            y: 8px + (parent.height - 16px) * trace.cursor-y / 100 - self.height / 2;
-            width: 10px;
-            height: 10px;
-            border-radius: 5px;
-            background: WorkbenchTheme.plot;
-            border-width: 3px;
-            border-color: root.ink(i);
-        }
-        if root.inspecting && !root.print-mode : TouchArea {
-            x: canvas.inset;
-            width: canvas.graph-width;
-            mouse-cursor: crosshair;
-            clicked => {
-                root.control(WatchAction.cursor-at, WatchPanel.nearest-position(
-                    root.data.cursor-positions, 100 * self.mouse-x / max(1px, self.width)));
+            for tick[i] in root.data.time-ticks : Rectangle {
+                x: canvas.tick-position(i);
+                y: 8px;
+                height: parent.height - 16px;
+                width: 1px;
+                background: WorkbenchTheme.border;
+            }
+            Path {
+                x: canvas.inset;
+                y: 8px;
+                width: canvas.graph-width;
+                height: parent.height - 16px;
+                fit: fill;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                commands: "M 0 5 L 100 5 M 0 50 L 100 50 M 0 95 L 100 95";
+                stroke: WorkbenchTheme.chart-grid;
+                stroke-width: 1px;
+                fill: transparent;
+            }
+            for trace[i] in root.data.traces : Path {
+                x: canvas.inset;
+                y: 8px;
+                width: canvas.graph-width;
+                height: parent.height - 16px;
+                fit: fill;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                commands: root.isolated == 0 || root.isolated == i + 1 ? trace.overlay : "";
+                stroke: root.ink(i);
+                stroke-width: root.isolated > 0 || root.data.traces.length == 1 ? 2.8px : 2px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                fill: transparent;
+            }
+            if root.data.time-ticks.length == 0 : Rectangle {
+                x: 2px;
+                y: 2px;
+                width: parent.width - 4px;
+                height: parent.height - 4px;
+                background: WorkbenchTheme.plot;
+                MetricLabel {
+                    text: @tr("No readings on this chart");
+                    horizontal-alignment: center;
+                }
+            }
+            if root.inspecting : Rectangle {
+                x: canvas.cursor-left - 1px;
+                y: 8px;
+                width: 2px;
+                height: parent.height - 16px;
+                background: WorkbenchTheme.foreground;
+            }
+            for trace[i] in root.data.traces : Rectangle {
+                visible: trace.has-marker && (root.isolated == 0 || root.isolated == i + 1)
+                    && (!root.inspecting || abs(self.x + self.width / 2 - canvas.cursor-left) > 16px);
+                x: canvas.inset + canvas.graph-width * trace.marker-x / 100 - self.width / 2;
+                y: 8px + (parent.height - 16px) * trace.marker-y / 100 - self.height / 2;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                border-width: 2px;
+                border-color: root.ink(i);
+                background: WorkbenchTheme.plot;
+                Text {
+                    text: root.first-line + i;
+                    font-size: 13px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    color: WorkbenchTheme.foreground;
+                }
+            }
+            for trace[i] in root.data.traces : Rectangle {
+                visible: root.inspecting && trace.cursor != "" && (root.isolated == 0 || root.isolated == i + 1);
+                x: canvas.cursor-left - self.width / 2;
+                y: 8px + (parent.height - 16px) * trace.cursor-y / 100 - self.height / 2;
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: WorkbenchTheme.plot;
+                border-width: 3px;
+                border-color: root.ink(i);
+            }
+            if root.inspecting && !root.print-mode : TouchArea {
+                x: canvas.inset;
+                width: canvas.graph-width;
+                mouse-cursor: crosshair;
+                clicked => {
+                    root.control(WatchAction.cursor-at, WatchPanel.nearest-position(
+                        root.data.cursor-positions, 100 * self.mouse-x / max(1px, self.width)));
+                }
             }
         }
-    }
-    Rectangle {
-        height: 20px;
-        for tick[i] in root.data.time-ticks : MetricLabel {
-            x: max(0px, min(parent.width - self.width, canvas.tick-position(i) - self.width / 2));
-            y: 0px;
-            width: self.preferred-width;
-            text: WatchPanel.number(tick) + " s";
+        Rectangle {
+            height: 20px;
+            for tick[i] in root.data.time-ticks : MetricLabel {
+                x: max(0px, min(parent.width - self.width, canvas.tick-position(i) - self.width / 2));
+                y: 0px;
+                width: self.preferred-width;
+                text: WatchPanel.number(tick) + " s";
+            }
         }
     }
     for row in Math.ceil(root.legend-rows.length / root.key-columns) : HorizontalLayout {
@@ -1241,6 +1299,7 @@ component Selection inherits VerticalLayout {
 }
 
 component ChartNavigation inherits HorizontalLayout {
+    in property <bool> narrow;
     in property <bool> timed;
     in property <ChartData> data;
     callback control(WatchAction, int);
@@ -1276,7 +1335,10 @@ component ChartNavigation inherits HorizontalLayout {
         clicked => { root.control(WatchAction.previous, 0); }
     }
     if root.data.pages > 1 : MetricLabel {
-        text: @tr("Page {} of {}", root.data.page + 1, root.data.pages);
+        text: root.narrow ? "" + (root.data.page + 1) + " / " + root.data.pages
+            : @tr("Page {} of {}", root.data.page + 1, root.data.pages);
+        wrap: no-wrap;
+        accessible-label: @tr("Page {} of {}", root.data.page + 1, root.data.pages);
     }
     if root.data.pages > 1 : Button {
         preferred-height: WorkbenchTheme.control-height;
@@ -1289,6 +1351,8 @@ component ChartNavigation inherits HorizontalLayout {
 }
 
 export component TracePage inherits VerticalLayout {
+    in property <bool> narrow;
+    in property <bool> wide-chart;
     in property <bool> timed;
     in property <bool> moving;
     in property <bool> short-window;
@@ -1310,7 +1374,7 @@ export component TracePage inherits VerticalLayout {
     private property <int> columns: root.two-column && !root.enlarged ? 2 : 1;
     private property <bool> navigation: root.data.pages > 1 || root.mode != 1;
     spacing: 6px;
-    HorizontalLayout {
+    if !root.wide-chart : HorizontalLayout {
         spacing: 8px;
         ComboBox {
             preferred-height: WorkbenchTheme.control-height;
@@ -1341,6 +1405,7 @@ export component TracePage inherits VerticalLayout {
             selected(value) => { root.control(WatchAction.window, self.current-index); }
         }
         if root.wide-tools && root.navigation : ChartNavigation {
+            narrow: true;
             timed: root.timed;
             data: root.data;
             mode: root.mode;
@@ -1348,7 +1413,8 @@ export component TracePage inherits VerticalLayout {
             min-width: 426px;
         }
     }
-    if !root.wide-tools && root.navigation : ChartNavigation {
+    if (!root.wide-tools || root.wide-chart) && root.navigation : ChartNavigation {
+        narrow: root.narrow;
         timed: root.timed;
         data: root.data;
         mode: root.mode;
@@ -1358,6 +1424,7 @@ export component TracePage inherits VerticalLayout {
         timed: root.timed;
         short-window: root.short-window;
         narrow: !root.wide-tools;
+        wide-chart: root.wide-chart;
         grid: root.grid-key;
         has-summary: root.has-summary;
         viewport-height: root.viewport-height;
@@ -1378,10 +1445,14 @@ export component TracePage inherits VerticalLayout {
                 number: root.enlarged ? root.isolated : row * root.columns + column + 1;
                 enlarged: root.enlarged;
                 paired: root.columns == 2;
+                narrow: root.narrow || (root.columns == 2 && !root.wide-tools);
                 has-summary: root.has-summary;
-                    // When the pane owns the stats and cursor, budget for
-                    // the controls, the card title and a wrapped source.
-                    detail-height: root.has-summary
+                wide-chart: root.wide-chart;
+                // Reserve the header and controls. Without a side list,
+                // keep room for the cursor and statistics under the plot.
+                detail-height: root.wide-chart
+                    ? clamp(root.viewport-height - (root.has-summary ? 132px : 185px), 120px, 740px)
+                    : root.has-summary
                         ? clamp(root.viewport-height - (root.wide-tools ? 198px : 236px), 128px, 586px)
                         : clamp(root.viewport-height - (root.wide-tools ? 266px : 304px), 148px, 520px);
                 control(kind, value) => { root.control(kind, value); }
@@ -1395,6 +1466,9 @@ export component TracePage inherits VerticalLayout {
                 horizontal-stretch: 1;
             }
         }
+    }
+    if root.wide-chart && root.enlarged && root.mode == 0 && !root.has-summary : MetricLabel {
+        text: @tr("Select a position or use − and + to inspect it.");
     }
     if root.mode != 1 && !(root.enlarged && root.has-summary) : TraceGuide { mode: root.mode; }
 }
@@ -1473,7 +1547,9 @@ export component MonitorSheet inherits Window {
 }
 
 component ExportBar inherits VerticalLayout {
-    in property <string> feedback;
+    in property <bool> folded;
+    visible: !root.folded;
+    height: self.visible ? self.preferred-height : 0px;
     private property <WatchFormat> format: formats.current-index == 1 ? WatchFormat.json
         : formats.current-index == 2 ? WatchFormat.txt : formats.current-index == 3 ? WatchFormat.png : WatchFormat.csv;
     private property <bool> chart: root.format == WatchFormat.png;
@@ -1489,25 +1565,27 @@ component ExportBar inherits VerticalLayout {
         spacing: 8px;
         formats := ComboBox {
             preferred-height: WorkbenchTheme.control-height;
-            width: 110px;
+            // The compact row still fits JSON, the check box and the
+            // translated action with the vertical scrollbar gutter.
+            width: root.compact ? 88px : 110px;
             current-index: 0;
             model: ["CSV", "JSON", "TXT", "PNG"];
             accessible-label: @tr("Monitor export format");
-            enabled: !WatchPanel.busy;
+            enabled: !root.folded && !WatchPanel.busy;
         }
         visible-only := CheckBox {
             text: @tr("Current chart only");
             accessible-label: self.text;
-            enabled: !root.chart && !WatchPanel.busy;
+            enabled: !root.folded && !root.chart && !WatchPanel.busy;
             visible: !root.chart;
             width: root.chart ? 0px : self.preferred-width;
         }
-        Rectangle { width: root.compact ? 0px : 6px; }
+        if !root.compact : Rectangle { width: 6px; }
         Button {
             preferred-height: WorkbenchTheme.control-height;
             text: root.chart ? @tr("Save chart") : @tr("Save readings");
             accessible-label: self.text;
-            enabled: WatchPanel.export-available && !WatchPanel.busy
+            enabled: !root.folded && WatchPanel.export-available && !WatchPanel.busy
                 && (!(root.chart || visible-only.checked) || WatchPanel.chart-available);
             clicked => { WatchPanel.save(root.format, root.chart || visible-only.checked); }
             horizontal-stretch: 0;
@@ -1519,21 +1597,17 @@ component ExportBar inherits VerticalLayout {
         }
     }
     if root.compact : MetricLabel { text: root.scope; }
-    if root.feedback != "" : MetricLabel {
-        text: root.feedback;
-        font-weight: 600;
-        accessible-live-region: polite;
-    }
 }
 
 component MonitorCommands inherits HorizontalLayout {
     in property <bool> synthetic;
+    in property <bool> compact;
     spacing: 8px;
     // Keep the focused control alive as Start changes into Pause/Resume.
     monitor-action := Button {
         preferred-height: WorkbenchTheme.control-height;
         horizontal-stretch: 0;
-        text: WatchPanel.state == WatchState.running ? @tr("Pause monitoring")
+        private property <string> action-label: WatchPanel.state == WatchState.running ? @tr("Pause monitoring")
             : WatchPanel.state == WatchState.paused ? @tr("Resume monitoring")
             : WatchPanel.has-run ? @tr("New selection")
             : root.synthetic ? @tr("Start simulated monitoring") : @tr("Start read-only monitoring");
@@ -1541,7 +1615,9 @@ component MonitorCommands inherits HorizontalLayout {
             ? (WatchPanel.state == WatchState.running || !WatchPanel.busy)
             : WatchPanel.start-available;
         primary: WatchPanel.active || !WatchPanel.has-run;
-        accessible-label: self.text;
+        text: root.compact && WatchPanel.active
+            ? (WatchPanel.state == WatchState.running ? @tr("Pause") : @tr("Resume")) : self.action-label;
+        accessible-label: self.action-label;
         clicked => {
             let action = WatchPanel.state == WatchState.running ? WatchAction.pause
                 : WatchPanel.state == WatchState.paused ? WatchAction.resume
@@ -1552,8 +1628,8 @@ component MonitorCommands inherits HorizontalLayout {
     if WatchPanel.active : Button {
         preferred-height: WorkbenchTheme.control-height;
         horizontal-stretch: 0;
-        text: @tr("Stop monitoring");
-        accessible-label: self.text;
+        text: root.compact ? @tr("Stop") : @tr("Stop monitoring");
+        accessible-label: @tr("Stop monitoring");
         clicked => {
             WatchPanel.control(WatchAction.stop, 0, 0);
             monitor-action.focus();
@@ -1567,7 +1643,22 @@ component MonitorProbe inherits Button {
     accessible-label: self.text;
 }
 
+// The same viewport is used for presentation and the native layout check.
+// A horizontal scrollbar in this column can cover the lower cursor scale.
+export component ChartViewport inherits ScrollView {
+    in property <bool> wide-chart;
+    changed wide-chart => { self.content-y = 0px; }
+    callback measured(length);
+    // A clipped toolbar never contributes to the scroll content width.
+    in property <length> toolbar-overflow;
+    private property <length> overflow: max(root.toolbar-overflow, self.content-width - self.visible-width);
+    init => { root.measured(root.overflow); }
+    changed overflow => { root.measured(root.overflow); }
+}
+
 export component LiveWorkbench inherits VerticalLayout {
+    in property <bool> wide-chart;
+    callback measured(length);
     in property <bool> session-header;
     in property <bool> has-summary;
     in property <string> export-feedback;
@@ -1586,7 +1677,11 @@ export component LiveWorkbench inherits VerticalLayout {
     init => { back-button.focus(); }
     HorizontalLayout {
         spacing: 8px;
-        if !root.session-header : WorkbenchHeading { text: @tr("Live monitor"); horizontal-stretch: 1; }
+        if !root.session-header : WorkbenchHeading {
+            text: root.width < 572px ? @tr("Monitor") : @tr("Live monitor");
+            accessible-label: @tr("Live monitor");
+            horizontal-stretch: 1;
+        }
         if !root.session-header && WatchPanel.has-run : MetricLabel { text: @tr("Completed reads {}", WatchPanel.completed); }
         back-button := Button {
             preferred-height: WorkbenchTheme.control-height;
@@ -1599,7 +1694,7 @@ export component LiveWorkbench inherits VerticalLayout {
             clicked => { root.probe(); }
         }
         if root.session-header : Rectangle { horizontal-stretch: 1; }
-        if root.session-header : MonitorCommands { }
+        if root.session-header : MonitorCommands { compact: root.width < 525px; }
     }
     if !root.in-demo-header && (root.synthetic || WatchPanel.synthetic) : WorkbenchAlert {
         text: @tr("SIMULATED · Offline samples only");
@@ -1624,15 +1719,24 @@ export component LiveWorkbench inherits VerticalLayout {
             synthetic: root.synthetic;
         }
     }
-    charts-scroll := ScrollView {
+    charts-scroll := ChartViewport {
+        toolbar-overflow: max(0px, root.min-width - root.width);
+        wide-chart: root.wide-chart;
+        measured(overflow) => { root.measured(overflow); }
         vertical-stretch: 1;
         WorkbenchColumn {
             padding: 0px;
             padding-right: 14px;
             spacing: 8px;
             if WatchPanel.state == WatchState.paused || WatchPanel.state == WatchState.stopped : ExportBar {
-                feedback: root.export-feedback;
+                folded: root.wide-chart;
                 compact: root.width < 960px;
+            }
+            if (WatchPanel.state == WatchState.paused || WatchPanel.state == WatchState.stopped)
+                && root.export-feedback != "" : MetricLabel {
+                text: root.export-feedback;
+                font-weight: 600;
+                accessible-live-region: polite;
             }
             if !WatchPanel.has-run && !root.native-active && !root.synthetic : MetricLabel {
                 text: @tr("Connect an adapter and probe for supported parameters, or explore the monitor offline.");
@@ -1659,7 +1763,9 @@ export component LiveWorkbench inherits VerticalLayout {
                 compact: root.session-header && root.height < 500px;
             }
             if WatchPanel.has-run : TracePage {
+                narrow: root.width < 520px;
                 data: WatchPanel.plot;
+                wide-chart: root.wide-chart;
                 has-summary: root.has-summary;
                 moving: WatchPanel.state == WatchState.running;
                 viewport-height: charts-scroll.visible-height;

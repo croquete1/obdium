@@ -856,7 +856,12 @@ fn paired_difference_in_a_recording_uses_the_cursor_and_never_the_playhead_as_a_
     assert!(pair.applicable);
     assert_eq!(pair.difference, "2");
     assert_eq!(pair.unit, "km/h");
-    panel.invoke_navigate(WatchAction::CursorAt, 16);
+    assert_eq!(
+        (pair.points.row_count(), pair.matched, pair.equal),
+        (22, 21, 4)
+    );
+    assert_eq!((pair.earlier, pair.later), (16, 0));
+    panel.invoke_navigate(WatchAction::CursorAt, pair.earlier);
     assert_eq!(panel.get_plot().cursor_time, "12");
     assert_eq!(panel.get_elapsed(), "00:42.000");
     assert!(panel.get_plot().pair.difference.is_empty());
@@ -899,6 +904,65 @@ fn keyboard_follows_the_example_into_playback_without_retraversing_the_sidebar()
     press(Key::Tab.into());
     press(" ".into());
     assert_eq!(panel.get_instant(), 2);
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
+}
+
+#[test]
+fn wide_playback_keeps_the_file_cursor_and_exits_for_sharing_or_session_failure() {
+    use crate::core_boundary_tests::press_key;
+    use crate::UiStatus;
+    use slint::platform::{Key, WindowEvent};
+
+    let f = Fixture::new();
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(5, 1, false, false, false);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<PlaybackPanel>();
+    let render = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+    };
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    render();
+    assert!(!ui.get_chart_area_available());
+    press_key(ui, Key::F11.into());
+    assert!(!ui.get_wide_chart());
+    panel.invoke_navigate(WatchAction::Mode, 1);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    panel.invoke_navigate(WatchAction::CursorAt, 16);
+    render();
+    assert!(ui.get_chart_area_available());
+    press_key(ui, Key::F11.into());
+    render();
+    assert!(ui.get_wide_chart());
+    assert_eq!(panel.get_plot().cursor_time, "12");
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    assert!(!panel.get_playing());
+    panel.invoke_request(PlaybackAction::Prepare, 0);
+    render();
+    assert!(panel.get_preparing());
+    assert!(!ui.get_wide_chart());
+    assert!(!ui.get_chart_area_available());
+    panel.invoke_request(PlaybackAction::Cancel, 0);
+    render();
+    assert!(ui.get_chart_area_available());
+    assert!(!ui.get_wide_chart());
+    ui.invoke_toggle_chart_area();
+    render();
+    assert!(ui.get_wide_chart());
+    ui.set_native_active(true);
+    ui.set_native_status_key(UiStatus::NativeOperationFailed);
+    ui.set_cancel_available(true);
+    render();
+    assert!(!ui.get_wide_chart());
+    assert!(ui.get_cancel_available());
+    assert!(!ui.get_chart_area_available());
+    assert_eq!(panel.get_plot().cursor_time, "12");
     assert!(f.targets.borrow().is_empty());
     ui.hide().unwrap();
 }

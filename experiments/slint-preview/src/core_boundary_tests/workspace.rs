@@ -2,14 +2,6 @@ use super::{headless_window, PreviewWindow, UiStatus};
 use slint::platform::{Key, WindowEvent};
 use slint::ComponentHandle;
 
-pub(crate) fn press_key(ui: &PreviewWindow, text: slint::SharedString) {
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-    ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text });
-    slint::platform::update_timers_and_animations();
-}
-
 fn workbench() -> PreviewWindow {
     let ui = headless_window();
     ui.window().set_size(slint::LogicalSize::new(960., 540.));

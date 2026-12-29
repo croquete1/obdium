@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+mod trend_inspection;
+
 const LIVE_CHART_PARITY_TRACE: &str =
     include_str!("../../../scripts/benchmarks/fixtures/live-chart-parity.csv");
 const LIVE_CHART_CAPACITY_TRACE: &str =
@@ -517,7 +520,13 @@ fn number(args: &mut impl Iterator<Item = OsString>) -> io::Result<i32> {
         .map_err(|_| io::Error::other("invalid visual evidence number"))
 }
 
-fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
+fn verify_viewport(ui: &PreviewWindow) -> io::Result<()> {
+    if (ui.get_monitor_visible() || ui.get_timeline_visible()) && ui.get_chart_overflow() > 0.5 {
+        return Err(io::Error::other(format!(
+            "Chart controls require horizontal scrolling by {} px",
+            ui.get_chart_overflow()
+        )));
+    }
     if !ui.get_monitor_sidebar_fits() {
         return Err(io::Error::other(
             "Session selector overlaps monitor readings",
@@ -557,6 +566,11 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
     if !ui.window().is_visible() {
         return Err(io::Error::other("visual evidence window is not visible"));
     }
+    Ok(())
+}
+
+fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
+    verify_viewport(ui)?;
     let pixels = ui
         .window()
         .take_snapshot()
@@ -692,19 +706,18 @@ fn populate_recorded_chart(ui: &PreviewWindow) -> io::Result<()> {
     let pid = LivePid::VehicleSpeed;
     let mut history = super::recorded_trends::History::default();
     let mut rows = Vec::new();
-    for (index, speed) in [
-        Some(0_u8),
-        Some(42),
-        None,
-        Some(31),
-        Some(50),
-        Some(24),
-        None,
-        Some(60),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    // Other requests in the file create holes in these entry numbers.
+    // The fifth speed response is file entry 11, never entry five.
+    for (entry, speed) in [
+        (1, Some(0_u8)),
+        (3, Some(42)),
+        (4, None),
+        (9, Some(31)),
+        (11, Some(50)),
+        (12, Some(24)),
+        (14, None),
+        (17, Some(60)),
+    ] {
         let outcome = match speed {
             None => RecordedLiveOutcome::NoData,
             Some(speed) => RecordedLiveOutcome::Replies(vec![RecordedLiveReply {
@@ -720,7 +733,7 @@ fn populate_recorded_chart(ui: &PreviewWindow) -> io::Result<()> {
             .receive(
                 pid,
                 Ok(RecordedLiveRead {
-                    entry: index + 1,
+                    entry,
                     pid,
                     outcome,
                 }),
@@ -753,6 +766,26 @@ pub(super) fn run(
     let height = number(&mut args)?;
     let panels = argument(&mut args)?;
     let fixture = argument(&mut args)?;
+    let wide = matches!(
+        fixture.as_str(),
+        "monitor-detail-wide"
+            | "monitor-distribution-wide"
+            | "monitor-ecu-wide"
+            | "monitor-session-cursor-wide"
+            | "playback-panels-wide"
+            | "playback-session-cursor-wide"
+            | "playback-connected-wide"
+    );
+    let fixture = if wide {
+        fixture.trim_end_matches("-wide").to_owned()
+    } else {
+        fixture
+    };
+    let (fixture, inspect) = match fixture.as_str() {
+        "chart-cursor" => ("chart".to_owned(), true),
+        "recorded-chart-cursor" => ("recorded-chart".to_owned(), true),
+        _ => (fixture, false),
+    };
     let automatic = panels == "automatic" && fixture == "default";
     // Automatic evidence opens navigation and lets the workspace decide
     // whether the secondary form belongs on the selected page.
@@ -785,6 +818,7 @@ pub(super) fn run(
                 | "playback-panels"
                 | "playback-compare"
                 | "playback-cursor"
+                | "playback-ecu"
                 | "playback-isolated"
                 | "playback-shared"
                 | "playback-copy"
@@ -830,7 +864,7 @@ pub(super) fn run(
         super::live_workbench::visual_fixture(&ui, &fixture)?;
     }
     if fixture.starts_with("playback-") {
-        super::live_workbench::playback::visual_fixture(&ui, &fixture)?;
+        super::live_workbench::playback::visual_fixture(&ui, &fixture, open)?;
     }
     if page == 4 {
         ui.set_demo_status_key(super::UiStatus::None);
@@ -887,6 +921,28 @@ pub(super) fn run(
     ui.window()
         .set_size(LogicalSize::new(width as f32, height as f32));
     ui.show()?;
+    if wide {
+        if page == 5 && fixture != "playback-session-cursor" {
+            ui.global::<crate::PlaybackPanel>()
+                .invoke_navigate(crate::WatchAction::Detail, 1);
+        }
+        ui.invoke_toggle_chart_area();
+        if !ui.get_wide_chart() {
+            return Err(io::Error::other("Wide chart not available for this fixture").into());
+        }
+    }
+    if inspect {
+        slint::platform::update_timers_and_animations();
+        if fixture == "chart" {
+            let trend = ui
+                .get_live_trends()
+                .row_data(0)
+                .ok_or_else(|| io::Error::other("Missing synthetic series"))?;
+            ui.invoke_inspect_live(trend.source, 3);
+        } else {
+            ui.invoke_inspect_recorded(5);
+        }
+    }
     if fixture == "chart" {
         ui.invoke_show_live_chart_evidence();
     } else if fixture == "recorded-chart" {

@@ -150,6 +150,21 @@ pub(super) fn trends(series: Vec<LiveChartSeries>) -> ModelRc<LiveTrend> {
         .into_iter()
         .map(|series| {
             let [tick_top, tick_middle, tick_bottom] = series.ticks;
+            let marks = match series.samples.iter().flatten().next() {
+                Some(first) => {
+                    use crate::chart_markers::Reference;
+                    let data = series.samples.iter().map(|sample| {
+                        let time = sample
+                            .and_then(|s| s.observed_at.checked_duration_since(first.observed_at));
+                        (
+                            sample.map(|s| s.value),
+                            time.map(Reference::Elapsed).unwrap_or(Reference::Unknown),
+                        )
+                    });
+                    crate::chart_markers::inspectable(&series.heights, data, first.unit)
+                }
+                None => Default::default(),
+            };
             let row = LiveTrend {
                 source: series.source.into(),
                 sample_count: series.sample_count.into(),
@@ -165,7 +180,7 @@ pub(super) fn trends(series: Vec<LiveChartSeries>) -> ModelRc<LiveTrend> {
                 age_seconds: series.age_seconds.into(),
                 age_singular: series.age_singular,
                 commands: series.commands.into(),
-                marks: crate::chart_markers::marks(&series.heights, 0),
+                marks,
                 tick_top: tick_top.into(),
                 tick_middle: tick_middle.into(),
                 tick_bottom: tick_bottom.into(),

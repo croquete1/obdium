@@ -6,6 +6,17 @@ export global WorkbenchTheme {
     private property <bool> known-scheme: Palette.color-scheme != ColorScheme.unknown;
     private property <bool> dark: Palette.color-scheme == ColorScheme.dark;
     out property <length> body-font-size: 13px;
+    out property <length> space-0: 0px;
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 24px;
+    out property <length> space-6: 32px;
+    out property <length> border-width: 1px;
+    out property <length> radius-sm: 4px;
+    out property <length> radius-md: 8px;
+    out property <length> radius-lg: 12px;
     out property <length> navigation-height: 46px;
     out property <length> control-height: 36px;
     out property <length> toolbar-height: 32px;
@@ -148,7 +159,14 @@ export component WorkbenchShortcutScope inherits FocusScope {
 
 // The heights and indices refer to the same bounded window as the path.
 // A missing position has no value and is never drawn as a point on the axis.
+export struct ChartReading {
+    value: string,
+    reference: string,
+    y: float,
+}
+
 export struct ChartMarks {
+    readings: [ChartReading],
     positions: int,
     missing: [int],
     latest-index: int,
@@ -162,7 +180,12 @@ export component WorkbenchChart inherits Rectangle {
     in property <string> commands;
     in property <string> tick-top;
     in property <ChartMarks> marks;
-    in property <int> cursor;
+    // Manual readings and ordered replay can inspect the newest point too.
+    // The monitor continues to pass a backwards offset, where zero is live.
+    in property <int> selected-position;
+    private property <bool> trend-selected: root.selected-position > 0
+        && root.selected-position <= root.positions && root.marks.readings.length == root.positions;
+    in property <int> cursor: root.trend-selected ? root.positions - root.selected-position : 0;
     in property <string> tick-middle;
     in property <string> tick-bottom;
     in property <brush> ink: WorkbenchTheme.accent;
@@ -171,7 +194,9 @@ export component WorkbenchChart inherits Rectangle {
     private property <length> graph-height: max(1px, root.height - 36px);
     private property <length> graph-width: max(1px, root.width - root.tick-gutter - 8px);
     private property <int> positions: root.marks.positions;
-    private property <bool> inspecting: root.cursor > 0 && root.cursor < root.positions;
+    private property <bool> inspecting: root.trend-selected || (root.cursor > 0 && root.cursor < root.positions);
+    private property <bool> selected-observed: root.trend-selected
+        ? root.marks.readings[root.selected-position - 1].value != "" : root.marks.cursor-present;
     private property <int> intervals: root.positions >= 9 && root.graph-width >= 290px ? 4
         : root.positions >= 3 && root.graph-width >= 156px ? 2 : min(1, max(0, root.positions - 1));
     // Chart slots are indexed by observation order, never by elapsed time.
@@ -300,7 +325,7 @@ export component WorkbenchChart inherits Rectangle {
         x: root.position-x(root.positions - root.cursor - 1) - 1px;
         y: 8px;
         background: WorkbenchTheme.warning;
-        if root.marks.cursor-present : Rectangle {
+        if root.selected-observed : Rectangle {
             width: 12px;
             height: 12px;
             border-radius: 6px;
@@ -308,7 +333,9 @@ export component WorkbenchChart inherits Rectangle {
             border-color: WorkbenchTheme.warning;
             background: WorkbenchTheme.plot;
             x: (parent.width - self.width) / 2;
-            y: root.graph-height * root.marks.cursor-y / 100 - self.height / 2;
+            y: root.graph-height * (root.trend-selected
+                ? root.marks.readings[root.selected-position - 1].y
+                : root.marks.cursor-y) / 100 - self.height / 2;
             Rectangle {
                 width: 4px;
                 height: 4px;
@@ -319,7 +346,7 @@ export component WorkbenchChart inherits Rectangle {
             }
         }
     }
-    if root.interactive && root.positions > 1 : TouchArea {
+    if root.interactive && (root.positions > 1 || root.marks.readings.length == 1) : TouchArea {
         x: root.tick-gutter;
         width: root.graph-width;
         mouse-cursor: crosshair;

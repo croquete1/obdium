@@ -1,0 +1,162 @@
+import { Button } from "std-widgets.slint";
+import { WorkbenchTheme } from "workbench-theme.slint";
+
+export struct PairPoint {
+    paired: bool,
+    equal: bool,
+    level: float,
+}
+
+export struct ChartPair {
+    applicable: bool,
+    difference: string,
+    unit: string,
+    points: [PairPoint],
+    matched: int,
+    equal: int,
+    extent: string,
+    earlier: int,
+    later: int,
+}
+
+component Caption inherits Text {
+    color: WorkbenchTheme.foreground;
+    font-size: 13px;
+    wrap: word-wrap;
+    vertical-alignment: center;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+// The time positions come from the overlay. A bar is one simultaneous
+// observation, a ring is equality, and a cross has no numeric height.
+export component PairTrend inherits VerticalLayout {
+    in property <ChartPair> pair;
+    in property <length> graph-height: 100px;
+    in property <[float]> positions;
+    in property <int> cursor;
+    in property <string> extent;
+    in property <string> first;
+    in property <string> last;
+    callback select(int);
+    callback inspect(float);
+    private property <int> missing: root.pair.points.length - root.pair.matched;
+    private property <int> current: root.positions.length - root.cursor;
+    spacing: WorkbenchTheme.space-1;
+    vertical-stretch: 0;
+    Caption {
+        text: @tr("Pairs {} / {} · Equal {}", root.pair.matched, root.pair.points.length, root.pair.equal)
+            + (root.pair.unit == "" ? "" : " · " + root.pair.unit);
+        font-weight: 600;
+    }
+    if root.pair.matched > 0 : Rectangle {
+        height: root.graph-height;
+        border-width: WorkbenchTheme.border-width;
+        border-color: WorkbenchTheme.chart-grid;
+        border-radius: WorkbenchTheme.radius-sm;
+        background: WorkbenchTheme.plot;
+        ruler := VerticalLayout {
+            x: 4px;
+            width: self.preferred-width;
+            y: 1px;
+            height: root.graph-height - 24px;
+            for label[i] in [root.extent, "0", root.extent == "" ? "" : "−" + root.extent] : Text {
+                text: label;
+                color: WorkbenchTheme.foreground;
+                accessible-role: none;
+                font-size: 12px;
+                horizontal-alignment: right;
+                vertical-alignment: i == 0 ? top : i == 1 ? center : bottom;
+            }
+        }
+        field := Rectangle {
+            x: ruler.width + 12px;
+            width: parent.width - self.x - 8px;
+            height: parent.height;
+            private property <length> baseline: (root.graph-height - 22px) / 2;
+            private property <length> amplitude: self.baseline - 9px;
+            Rectangle {
+                y: field.baseline;
+                height: 1px;
+                background: WorkbenchTheme.chart-grid;
+            }
+            if root.current >= 0 && root.current < root.positions.length : Rectangle {
+                x: field.width * root.positions[root.current] / 100 - 1px;
+                y: 3px;
+                width: 2px;
+                height: root.graph-height - 27px;
+                background: WorkbenchTheme.foreground;
+            }
+            for point[i] in (root.positions.length == root.pair.points.length ? root.pair.points : []) : Rectangle {
+                x: parent.width * root.positions[i] / 100;
+                width: 0px;
+                height: parent.height;
+                if point.paired && !point.equal : Rectangle {
+                    width: clamp(0.54 * field.width / max(1, root.positions.length), 2px, 12px);
+                    height: max(1px, abs(point.level) * field.amplitude);
+                    x: -self.width / 2;
+                    y: field.baseline - (point.level > 0 ? self.height : 0px);
+                    background: WorkbenchTheme.accent;
+                }
+                if point.equal : Rectangle {
+                    x: -3px;
+                    y: field.baseline - 3px;
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 4px;
+                    border-color: WorkbenchTheme.accent;
+                    border-width: 2px;
+                    background: WorkbenchTheme.plot;
+                }
+                if !point.paired : Text {
+                    text: "×";
+                    x: -7px;
+                    y: root.graph-height - 23px;
+                    width: 14px;
+                    height: 19px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    color: WorkbenchTheme.warning;
+                    font-weight: 700;
+                    font-size: 16px;
+                    accessible-role: none;
+                }
+            }
+            TouchArea {
+                mouse-cursor: crosshair;
+                clicked => { root.inspect(100 * self.mouse-x / max(1px, self.width)); }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
+        if root.pair.matched > 0 : Caption { text: root.first; }
+        Caption {
+            horizontal-stretch: 1;
+            horizontal-alignment: center;
+            text: @tr("× Unpaired {}", root.missing);
+            color: root.missing > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        }
+        if root.pair.matched > 0 && root.positions.length > 1 : Caption {
+            text: root.last;
+            horizontal-alignment: right;
+        }
+    }
+    if root.missing > 0 : HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
+        Button {
+            text: @tr("‹ Unpaired");
+            accessible-label: @tr("Earlier instant without a unique pair");
+            height: WorkbenchTheme.control-height;
+            enabled: root.pair.earlier > 0;
+            clicked => { root.select(root.pair.earlier); }
+        }
+        Button {
+            text: @tr("Unpaired ›");
+            accessible-label: @tr("Later instant without a unique pair");
+            height: WorkbenchTheme.control-height;
+            enabled: root.pair.later > 0;
+            clicked => { root.select(root.pair.later); }
+        }
+    }
+}

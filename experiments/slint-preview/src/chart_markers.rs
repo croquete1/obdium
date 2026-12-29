@@ -1,6 +1,6 @@
 //! Display-only coordinates for charts indexed by read order.
-use crate::ChartMarks;
-use slint::{ModelRc, VecModel};
+use crate::{ChartMarks, ChartReading};
+use slint::{ModelExt, ModelRc, VecModel};
 
 pub(crate) fn marks(heights: &[Option<f32>], cursor: usize) -> ChartMarks {
     let Some((latest, latest_y)) = heights
@@ -28,7 +28,56 @@ pub(crate) fn marks(heights: &[Option<f32>], cursor: usize) -> ChartMarks {
         latest_y,
         cursor_present: cursor_y.is_some(),
         cursor_y: cursor_y.unwrap_or_default(),
+        readings: Default::default(),
     }
+}
+
+// A file entry and an offset from the first observed sample have distinct
+// meanings. A live gap can span several requests and has no inferred time.
+#[derive(Clone, Copy)]
+pub(crate) enum Reference {
+    Entry(usize),
+    Elapsed(std::time::Duration),
+    Unknown,
+}
+
+pub(crate) fn inspectable(
+    heights: &[Option<f32>],
+    data: impl ExactSizeIterator<Item = (Option<f32>, Reference)>,
+    unit: obdium::scalar::Unit,
+) -> ChartMarks {
+    let mut result = marks(heights, 0);
+    if result.positions == 0 || data.len() != heights.len() {
+        return result;
+    }
+    let mut slots = Vec::with_capacity(data.len());
+    for ((value, reference), &height) in data.zip(heights) {
+        if value.is_some() != height.is_some()
+            || value.is_some_and(|v| !v.is_finite())
+            || height.is_some_and(|y| !(0.0..=100.0).contains(&y))
+        {
+            return result;
+        }
+        slots.push((value, reference, height));
+    }
+    // Keep numbers in the model. Formatting the whole history for each ECU
+    // on every refresh would allocate strings for points nobody inspects.
+    result.readings = ModelRc::new(
+        VecModel::from(slots).map(move |(value, reference, height)| ChartReading {
+            value: value
+                .map(|v| crate::recording::recorded_number(v, unit).into())
+                .unwrap_or_default(),
+            reference: match reference {
+                Reference::Entry(index) => index.to_string().into(),
+                Reference::Elapsed(time) => {
+                    crate::diagnostic_view::chart_label(time.as_secs_f64(), 0.).into()
+                }
+                Reference::Unknown => Default::default(),
+            },
+            y: height.unwrap_or_default(),
+        }),
+    );
+    result
 }
 
 #[cfg(test)]
@@ -36,6 +85,40 @@ mod tests {
     use super::*;
     use crate::diagnostic_view::chart_slots;
     use slint::Model;
+
+    #[test]
+    fn trend_inspection_uses_observed_offsets_and_never_assembles_partial_coordinates() {
+        use obdium::scalar::Unit;
+        use std::time::Duration;
+        let interval = Reference::Elapsed(Duration::from_micros(450));
+        let points = [
+            (Some(-4.25), interval),
+            (None, Reference::Unknown),
+            (Some(0.), Reference::Elapsed(Duration::from_millis(3500))),
+        ];
+        let plot = chart_slots(points.iter().map(|(value, _)| *value)).unwrap();
+        let data = inspectable(&plot.heights, points.into_iter(), Unit::RPM);
+        assert_eq!(data.readings.row_count(), 3);
+        let sample = data.readings.row_data(0).unwrap();
+        assert_eq!(sample.value, "-4.25");
+        assert_eq!(sample.reference, "4.500e-4");
+        assert_eq!(Some(sample.y), plot.heights[0]);
+        let gap = data.readings.row_data(1).unwrap();
+        assert!(gap.value.is_empty() && gap.reference.is_empty());
+        let zero = data.readings.row_data(2).unwrap();
+        assert_eq!(zero.reference, "3.5");
+        assert_eq!(zero.value, "0");
+        for bad in [
+            vec![(Some(3.), interval)],
+            vec![(Some(f32::NAN), interval), points[1], points[2]],
+            vec![(Some(1.), interval), (Some(42.), interval), points[2]],
+            vec![points[0], points[1], (None, interval)],
+        ] {
+            let unavailable = inspectable(&plot.heights, bad.into_iter(), Unit::RPM);
+            assert_eq!(unavailable.readings.row_count(), 0);
+            assert_eq!(unavailable.positions, 3);
+        }
+    }
 
     #[test]
     fn cursor_and_missing_positions_follow_the_rendered_trace_even_with_a_trailing_gap() {

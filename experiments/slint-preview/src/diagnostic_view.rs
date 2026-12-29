@@ -726,6 +726,7 @@ pub(crate) struct LiveChartSeries {
     pub age_singular: bool,
     pub commands: String,
     pub heights: Vec<Option<f32>>,
+    pub samples: Vec<Option<LiveHistorySample>>,
     pub ticks: [String; 3],
 }
 
@@ -844,6 +845,7 @@ pub(crate) fn observed_live_chart(
             age_singular: age == 1,
             commands: plot.commands,
             heights: plot.heights,
+            samples,
             ticks: plot.ticks,
         });
     }

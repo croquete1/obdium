@@ -14,6 +14,28 @@ SPEC.loader.exec_module(CAPTURE)
 
 
 class SlintVisualEvidenceTests(unittest.TestCase):
+    def test_hidden_connection_form_keeps_the_pending_timeline_control_case(self):
+        actual = list(CAPTURE.collapsed_pending_cases())
+        expanded = set(CAPTURE.timeline_session_cases())
+        self.assertEqual(len(actual), 4 * len(CAPTURE.SIZES))
+        self.assertEqual(len(set(actual)), len(actual))
+        for page, appearance, language, width, height, panels, scale, fixture in actual:
+            self.assertEqual((page, panels, fixture), (5, "closed", "playback-session-pending"))
+            self.assertIn((page, appearance, language, width, height, "open", scale, fixture), expanded)
+
+    def test_recorded_pairs_visit_an_unpaired_instant_with_and_without_navigation(self):
+        cases = list(CAPTURE.recorded_pair_cases())
+        expected = {
+            (5, appearance, language, *size, panels, 1.0, "playback-ecu")
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+            for panels in ("open", "closed")
+        }
+        self.assertEqual(len(cases), len(expected))
+        self.assertEqual(set(cases), expected)
+        self.assertTrue(expected.isdisjoint(CAPTURE.playback_cases()))
+
     def test_local_pages_keep_the_default_and_the_expanded_connection_views(self):
         default = list(CAPTURE.local_workspace_cases())
         expanded = set(CAPTURE.cases())
@@ -292,6 +314,61 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for size in CAPTURE.SIZES
         })
 
+    def test_wide_chart_cases_preserve_source_session_and_base_cases(self):
+        actual = list(CAPTURE.wide_chart_cases())
+        self.assertEqual(len(actual), len(set(actual)))
+        self.assertEqual(set(actual), {
+            (page, appearance, language, *size, panels, 1.0, fixture)
+            for page, fixture, panels in (
+                (1, "monitor-detail-wide", "open"), (1, "monitor-detail-wide", "closed"),
+                (1, "monitor-distribution-wide", "open"), (1, "monitor-ecu-wide", "open"),
+                (1, "monitor-session-cursor-wide", "open"), (5, "playback-panels-wide", "open"),
+                (5, "playback-connected-wide", "open"), (5, "playback-session-cursor-wide", "open"),
+            )
+            for appearance in (1, 2)
+            for language in ("pt_PT", "en")
+            for size in CAPTURE.SIZES
+        })
+        for group in (CAPTURE.monitor_cases, CAPTURE.comparison_cases, CAPTURE.playback_cases,
+                      CAPTURE.timeline_session_cases, CAPTURE.trend_inspection_cases):
+            self.assertTrue(set(actual).isdisjoint(group()))
+
+    def test_trend_cursor_covers_both_ordinal_charts_at_every_desktop_size(self):
+        actual = list(CAPTURE.trend_inspection_cases())
+        self.assertEqual(len(actual), len(set(actual)))
+        self.assertTrue(set(actual).isdisjoint(CAPTURE.cases()))
+        self.assertEqual(set(actual), {
+            (page, appearance, language, *size, "closed", 1.0, fixture)
+            for page, fixture in ((1, "chart-cursor"), (5, "recorded-chart-cursor"))
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+        })
+
+    def test_trend_cursor_distinguishes_the_recorded_marker_from_a_live_gap(self):
+        width, height = 960, 540
+
+        def image(x, ring, length=140):
+            pixels = bytearray(width * height * 3)
+            for step in range(length):
+                spread = 5 if ring and 28 <= step <= 34 else 1
+                offset = 3 * ((100 + step) * width + x - spread)
+                pixels[offset:offset + 6 * spread] = bytes.fromhex("87551d") * (2 * spread)
+            return bytes(pixels)
+
+        def check(pixels, recorded):
+            CAPTURE.validate_trend_cursor(pixels, width, height, 1, recorded)
+
+        check(image(501, False), False)
+        check(image(557, True), True)
+        for pixels, recorded in (
+            (image(557, False), True), (image(501, True), False),
+            (image(557, True), False), (image(557, True, 62), True),
+            (image(501, False)[:-3], False),
+        ):
+            with self.assertRaises(ValueError):
+                check(pixels, recorded)
+
     def test_recorded_chart_covers_both_languages_themes_and_sizes(self):
         cases = {case for case in CAPTURE.cases() if case[-1] == "recorded-chart"}
         self.assertEqual(cases, {
@@ -343,6 +420,35 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             start = (width * y + 1000) * 3
             pixels[start:start + 900] = bytes.fromhex("61747d") * 300
         CAPTURE.validate_monitor_viewport(pixels, width, height, 2, connected=True)
+
+    def test_pending_playback_with_closed_panels_checks_each_caption_in_its_own_column(self):
+        width, height = 1440, 880
+        pixels = bytearray(bytes.fromhex("ffffff") * width * height)
+
+        def paint(x, top, rows, color):
+            for y in range(top, top + rows):
+                start = (width * y + x) * 3
+                pixels[start:start + 6] = bytes.fromhex(color) * 2
+
+        def validate():
+            CAPTURE.validate_monitor_viewport(
+                pixels, width, height, 1, connected=True, menu_open=False,
+            )
+
+        for top in (347, 584):
+            for x in (595, 1302):
+                paint(x, top, 76, "87551d")
+            paint(740, top + 111, 10, "166675")
+        # A visible right-hand caption must never complete the left card.
+        paint(21, 458, 10, "166675")
+        paint(21, 695, 2, "166675")
+        with self.assertRaisesRegex(ValueError, "clipped cursor caption: 1440x880, row 659"):
+            validate()
+        paint(21, 695, 10, "166675")
+        validate()
+        paint(740, 458, 10, "ffffff")
+        with self.assertRaisesRegex(ValueError, "clipped cursor caption: 1440x880, row 422"):
+            validate()
 
     def test_connected_first_chart_reaches_the_actual_gutter_after_the_wide_menu(self):
         # The left card spans x=546..973 with the icon menu. The y labels
@@ -447,6 +553,68 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         CAPTURE.validate_monitor_viewport(pixels, width, height, 2, menu_open=False)
         with self.assertRaisesRegex(ValueError, "clipped cursor caption"):
             CAPTURE.validate_monitor_viewport(pixels, width, height, 2, menu_open=True)
+
+    def test_expanded_checks_follow_the_rendered_view_and_available_panels(self):
+        for theme in (1, 2):
+            check = CAPTURE.expanded_checks
+            self.assertEqual(check("monitor-detail", "open", theme), (theme, False, False))
+            self.assertEqual(check("monitor-detail-wide", "closed", theme), (theme, False, True))
+            self.assertEqual(check("monitor-distribution", "open", theme), (theme, True, False))
+            self.assertEqual(check("monitor-distribution-wide", "open", theme), (theme, True, True))
+            self.assertEqual(check("playback-panels-wide", "open", theme), (theme, False, True))
+            self.assertEqual(check("playback-connected-wide", "open", theme), (theme, False, False))
+            self.assertIsNone(check("monitor-distribution", "closed", theme))
+            self.assertIsNone(check("monitor-ecu-wide", "open", theme))
+            self.assertIsNone(check("playback-compare", "closed", theme))
+
+    def test_difference_plot_leaves_room_for_the_jump_controls_in_both_themes(self):
+        for theme, border in ((1, "82939b"), (2, "61747d")):
+            width, height = 960, 540
+            edge = bytes.fromhex(border) * 224
+
+            def check(rows):
+                pixels = bytearray(width * height * 3)
+                for x, y in rows:
+                    start = (width * y + x) * 3
+                    pixels[start:start + len(edge)] = edge
+                CAPTURE.validate_pair_viewport(pixels, width, height, theme)
+
+            check([(242, 362), (242, 461), (516, 309), (516, 498)])
+            check([(21, 336), (21, 435)])
+            with self.assertRaisesRegex(ValueError, "clipped unpaired controls"):
+                check([(218, 381), (218, 480)])
+            with self.assertRaisesRegex(ValueError, "missing difference plot"):
+                check([(516, 309), (516, 498)])
+            with self.assertRaisesRegex(ValueError, "missing difference plot"):
+                check([(21, 362), (242, 461)])
+            with self.assertRaisesRegex(ValueError, "missing difference plot"):
+                check([(9, 361), (9, 430)])
+
+    def test_wide_view_requires_more_space_than_the_normal_open_menu(self):
+        for theme, accent in ((1, "166675"), (2, "79cad2")):
+            width, height = 960, 540
+            pixels = bytearray(width * height * 3)
+
+            def paint(left, y, length):
+                start = (width * y + left) * 3
+                pixels[start:start + length * 3] = bytes.fromhex(accent) * length
+
+            paint(510, 200, 400)
+            paint(510, 505, 400)
+            CAPTURE.validate_expanded_viewport(pixels, width, height, theme)
+            with self.assertRaisesRegex(ValueError, "wide chart"):
+                CAPTURE.validate_expanded_viewport(pixels, width, height, theme, wide=True)
+            paint(280, 200, 640)
+            # Extending just one edge must not disguise a cropped card.
+            with self.assertRaisesRegex(ValueError, "wide chart"):
+                CAPTURE.validate_expanded_viewport(pixels, width, height, theme, wide=True)
+            paint(280, 505, 640)
+            CAPTURE.validate_expanded_viewport(pixels, width, height, theme, wide=True)
+            pixels[:] = bytes(len(pixels))
+            paint(280, 300, 640)
+            paint(280, 505, 640)
+            with self.assertRaisesRegex(ValueError, "wide chart"):
+                CAPTURE.validate_expanded_viewport(pixels, width, height, theme, wide=True)
 
     def test_expanded_plot_needs_a_complete_frame_beyond_the_sidebar(self):
         for theme, accent in ((1, "166675"), (2, "79cad2")):

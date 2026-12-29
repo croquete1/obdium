@@ -36,7 +36,8 @@ pub(super) fn horizontal(at: Instant, start: Instant, span: Duration) -> f64 {
 }
 
 impl TimeAxis {
-    pub(super) fn new(
+    pub(super) fn new<S: PartialEq>(
+        lanes: &[super::Lane<S>],
         windows: &[Option<Vec<Sample>>],
         view: &View,
         epoch: Option<Instant>,
@@ -57,6 +58,7 @@ impl TimeAxis {
         // At most six visible traces of 60 measurements each. Only compare
         // needs sorted unique times. A discontinuity has no timestamp.
         let mut positions = ModelRc::default();
+        let mut pair = Default::default();
         let (start, end, steps, selected) = if view.mode == 1 {
             let mut instants = std::iter::once(first).chain(times).collect::<Vec<_>>();
             instants.sort_unstable();
@@ -69,6 +71,7 @@ impl TimeAxis {
                 .and_then(|i| instants.iter().rev().nth(i))
                 .copied();
             if selected.is_some() {
+                pair = super::paired::project(lanes, windows, &instants, view);
                 let span = end.saturating_duration_since(start);
                 positions = ModelRc::new(VecModel::from(
                     instants
@@ -100,7 +103,7 @@ impl TimeAxis {
         let offset = start.saturating_duration_since(origin);
         Self {
             span: seconds(duration),
-            pair: Default::default(),
+            pair,
             ticks: ticks(offset, duration),
             steps,
             positions,

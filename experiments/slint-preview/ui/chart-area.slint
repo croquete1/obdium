@@ -1,0 +1,12 @@
+import { Button } from "std-widgets.slint";
+import { WorkbenchTheme } from "workbench-theme.slint";
+
+export component ChartAreaButton inherits Button {
+    in property <bool> wide;
+    text: (root.wide ? @tr("Restore view") : @tr("Wide view")) + " · F11";
+    accessible-label: root.wide ? @tr("Restore chart controls") : @tr("Enlarge the chart area");
+    accessible-expandable: true;
+    accessible-expanded: root.wide;
+    preferred-height: WorkbenchTheme.toolbar-height;
+    horizontal-stretch: 0;
+}

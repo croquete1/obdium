@@ -1,0 +1,105 @@
+import { Button } from "std-widgets.slint";
+import { WorkbenchTheme } from "workbench-theme.slint";
+
+// The slider represents observed positions, never interpolated measurements.
+// The value stays available to assistive technology even for a missing reading.
+export component TrendControls inherits FocusScope {
+    in property <string> source;
+    in property <string> caption;
+    in property <int> count;
+    in property <int> selection;
+    callback select(int);
+    private property <bool> inspecting: root.selection > 0 && root.selection <= root.count;
+    private property <int> current: root.inspecting ? root.selection : root.count;
+    out property <bool> available: root.count > 0;
+    enabled: root.available;
+    visible: root.available;
+    min-width: row.min-width;
+    min-height: self.visible ? row.min-height : 0px;
+    preferred-height: self.visible ? row.preferred-height : 0px;
+    vertical-stretch: 0;
+    accessible-role: slider;
+    accessible-label: @tr("Cursor") + " · " + root.source;
+    accessible-enabled: root.enabled;
+    accessible-orientation: horizontal;
+    accessible-value: root.current;
+    accessible-value-minimum: 1;
+    accessible-value-maximum: root.count;
+    accessible-value-step: 1;
+    accessible-action-increment => { root.step(1); }
+    accessible-action-decrement => { root.step(-1); }
+    accessible-action-set-value(value) => {
+        if value.is-float() && value.to-float() >= 1 && value.to-float() <= root.count {
+            root.select(round(value.to-float()));
+        }
+    }
+
+    public function inspect(back: int) {
+        if back < 0 || back >= root.count { return; }
+        root.focus();
+        root.select(root.count - back);
+    }
+    function step(direction: int) {
+        if root.available { root.select(clamp(root.current + direction, 1, root.count)); }
+    }
+    key-pressed(event) => {
+        if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
+        if event.text == Key.LeftArrow { root.step(-1); }
+        else if event.text == Key.RightArrow { root.step(1); }
+        else if event.text == Key.Home { root.select(1); }
+        else if event.text == Key.End { root.select(root.count); }
+        else if event.text == Key.Escape && root.inspecting { root.select(0); }
+        else if event.text == " " || event.text == Key.Return {
+            root.select(root.inspecting ? 0 : root.count);
+        } else { return reject; }
+        return accept;
+    }
+    row := HorizontalLayout {
+        spacing: 6px;
+        Button {
+            text: "−";
+            width: 36px;
+            height: WorkbenchTheme.control-height;
+            enabled: root.current > 1;
+            accessible-label: @tr("Move cursor back one position") + " · " + root.source;
+            clicked => { root.step(-1); root.focus(); }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 104px;
+            border-radius: 4px;
+            border-color: root.has-focus ? WorkbenchTheme.accent : transparent;
+            border-width: 2px;
+            background: root.inspecting ? WorkbenchTheme.plot : transparent;
+            min-height: max(WorkbenchTheme.control-height, reading.preferred-height + 8px);
+            reading := Text {
+                x: 6px;
+                width: parent.width - 12px;
+                height: parent.height;
+                text: root.caption;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: root.inspecting ? WorkbenchTheme.accent : WorkbenchTheme.foreground;
+                font-weight: root.inspecting ? 600 : 400;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: root.source + " · " + self.text;
+                accessible-live-region: polite;
+            }
+        }
+        Button {
+            text: "+";
+            width: 36px;
+            height: WorkbenchTheme.control-height;
+            enabled: root.current < root.count;
+            accessible-label: @tr("Move cursor towards the latest reading") + " · " + root.source;
+            clicked => { root.step(1); root.focus(); }
+        }
+        Button {
+            height: WorkbenchTheme.control-height;
+            text: root.inspecting ? @tr("Close cursor") : @tr("Cursor");
+            accessible-label: self.text + " · " + root.source;
+            clicked => { root.select(root.inspecting ? 0 : root.count); root.focus(); }
+        }
+    }
+}

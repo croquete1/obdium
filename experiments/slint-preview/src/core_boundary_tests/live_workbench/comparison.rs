@@ -1,6 +1,7 @@
 //! Check the comparison controls and the PNGs produced by the real export path.
 use super::exports::directory;
 use super::*;
+use crate::core_boundary_tests::click_at;
 use crate::WatchFormat;
 use std::fs;
 use std::io::Cursor;
@@ -77,17 +78,6 @@ fn png_keeps_the_comparison_cursor_and_the_isolated_signal_key() {
     assert_eq!(file["series"][0]["samples"].as_array().unwrap().len(), 27);
     assert_eq!(f.worker.borrow().submitted_requests, 0);
     fs::remove_dir(root).unwrap();
-}
-
-fn click_at(ui: &PreviewWindow, x: f32, y: f32) {
-    use slint::platform::{PointerEventButton, WindowEvent};
-    let position = slint::LogicalPosition::new(x, y);
-    let button = PointerEventButton::Left;
-    ui.window()
-        .dispatch_event(WindowEvent::PointerPressed { position, button });
-    ui.window()
-        .dispatch_event(WindowEvent::PointerReleased { position, button });
-    slint::platform::update_timers_and_animations();
 }
 
 #[test]
@@ -476,7 +466,17 @@ fn paired_difference_in_the_monitor_distinguishes_a_missing_speed_from_zero() {
     assert!(pair.applicable);
     assert_eq!(pair.difference, "2");
     assert_eq!(pair.unit, "km/h");
-    action(WatchAction::CursorAt, 23);
+    assert_eq!(
+        (pair.points.row_count(), pair.matched, pair.equal),
+        (29, 27, 4)
+    );
+    assert_eq!((pair.earlier, pair.later), (23, 7));
+    action(WatchAction::CursorAt, pair.later);
+    assert_eq!(panel.get_cursor_time(), "44");
+    let missing = panel.get_pair();
+    assert!(missing.difference.is_empty());
+    assert_eq!((missing.earlier, missing.later), (23, 0));
+    action(WatchAction::CursorAt, missing.earlier);
     assert_eq!(panel.get_cursor_time(), "12");
     assert!(panel.get_pair().applicable);
     assert!(panel.get_pair().difference.is_empty());
@@ -490,4 +490,150 @@ fn paired_difference_in_the_monitor_distinguishes_a_missing_speed_from_zero() {
     action(WatchAction::Mode, 1);
     assert!(!panel.get_pair().applicable);
     assert_eq!(f.worker.borrow().submitted_requests, 0);
+}
+
+#[test]
+fn chart_area_keyboard_expands_the_measurement_and_restores_the_original_view() {
+    use crate::core_boundary_tests::press_key;
+    use slint::platform::{Key, WindowEvent};
+
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Detail, 3, 0);
+    panel.invoke_control(WatchAction::SampleAt, 22, 0);
+    let dimensions = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+        let image = ui.window().take_snapshot().unwrap();
+        let mut heights = vec![0; image.width() as usize];
+        let mut width = 0;
+        for row in image.as_bytes().chunks_exact(image.width() as usize * 4) {
+            let pixels = row.as_chunks::<4>().0;
+            let grid = [0x82, 0x93, 0x9b, 255];
+            width = width.max(pixels.iter().filter(|&&px| px == grid).count());
+            for (height, &pixel) in heights.iter_mut().zip(pixels) {
+                if pixel == [0x87, 0x55, 0x1d, 255] {
+                    *height += 1;
+                }
+            }
+        }
+        (width, heights.into_iter().max().unwrap())
+    };
+    let before = dimensions();
+    assert!(before.1 > 64, "visible cursor {before:?}");
+    press_key(ui, Key::F11.into());
+    let large = dimensions();
+    assert!(
+        large.0 > before.0 + 120 && large.1 > before.1 + 64,
+        "before {before:?}, focused {large:?}"
+    );
+    assert!(ui.get_workbench_connection_open());
+    assert_eq!(panel.get_cursor(), 22);
+    assert_eq!(panel.get_isolated(), 3);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    press_key(ui, Key::F11.into());
+    assert_eq!(dimensions(), before);
+    assert_eq!(panel.get_cursor(), 22);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+}
+
+#[test]
+fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
+    use crate::core_boundary_tests::press_key;
+    use slint::platform::{Key, WindowEvent};
+
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    let action = |kind, value| panel.invoke_control(kind, value, 0);
+    action(WatchAction::CompareSources, 13);
+    action(WatchAction::Cursor, 1);
+    action(WatchAction::CursorAt, 8);
+    press_key(ui, Key::F11.into());
+    assert!(ui.get_wide_chart());
+    let plot = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+        let image = ui.window().take_snapshot().unwrap();
+        let rows: Vec<_> = image
+            .as_bytes()
+            .chunks_exact(image.width() as usize * 4)
+            .map(|r| &r.as_chunks::<4>().0[..260])
+            .collect();
+        let borders: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| {
+                (row.iter()
+                    .filter(|&&pixel| pixel == [0x82, 0x93, 0x9b, 255])
+                    .count()
+                    > 190)
+                    .then_some(i)
+            })
+            .collect();
+        let [top, bottom] = borders[..] else {
+            panic!("Expected an entire difference plot in the readings pane: {borders:?}");
+        };
+        assert!(
+            bottom >= top + 95 && bottom + 58 < rows.len(),
+            "plot {top}..{bottom}"
+        );
+        // Locate both crosses in the non-numeric band. These deliberately
+        // do not share the data bar or equality marker at the zero line.
+        let crosses: Vec<_> = (0..260)
+            .filter(|&x| {
+                rows[bottom - 19..bottom].iter().any(|row| {
+                    let [r, g, b, _] = row[x];
+                    r < 200 && r > g && g > b && g < 145 && b < 100
+                })
+            })
+            .collect();
+        let left = *crosses.first().expect("earlier missing observation") as f32;
+        let right = *crosses.last().expect("later missing observation") as f32;
+        assert!(
+            right - left > 100.,
+            "Both missing positions must be visible"
+        );
+        let midpoint = (left + right) / 2.;
+        let centre = |earlier| {
+            let group: Vec<_> = crosses
+                .iter()
+                .map(|&x| x as f32)
+                .filter(|&x| (x < midpoint) == earlier)
+                .collect();
+            (group.first().unwrap() + group.last().unwrap()) / 2.
+        };
+        (centre(true), centre(false), bottom as f32)
+    };
+    let (a, b, y) = plot();
+    click_at(ui, a, y - 12.);
+    assert_eq!(panel.get_cursor_time(), "12");
+    assert!(panel.get_pair().difference.is_empty());
+    let (_, _, bottom) = plot();
+    click_at(ui, 182., bottom + 42.);
+    assert_eq!(panel.get_cursor_time(), "44");
+    assert!(panel.get_pair().difference.is_empty());
+    let (_, _, bottom) = plot();
+    // Two crosses 32 s apart define the same linear time axis as
+    // the overlay. At t=0 both sources reported a genuine zero.
+    click_at(ui, a - (b - a) * 12. / 32., bottom - 60.);
+    assert_eq!(panel.get_cursor_time(), "0");
+    assert_eq!(panel.get_pair().difference, "0");
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
 }

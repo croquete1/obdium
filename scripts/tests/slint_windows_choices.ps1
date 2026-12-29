@@ -84,7 +84,8 @@ function Assert-DisabledPort {
 function Set-Expansion {
     param(
         [string]$Label, [string]$Next, [Windows.Automation.ControlType]$Role,
-        [string]$ChildLabel, [Windows.Automation.ControlType]$ChildRole, [bool]$Expanded
+        [string]$ChildLabel, [Windows.Automation.ControlType]$ChildRole, [bool]$Expanded,
+        [switch]$HideChildOnExpansion
     )
     $before = Get-TestControl $Label $Role
     $pattern = [Windows.Automation.ExpandCollapsePattern]::Pattern
@@ -95,6 +96,7 @@ function Set-Expansion {
         [Windows.Automation.ExpandCollapseState]::Collapsed
     }
     if ($action.Current.ExpandCollapseState -eq $state) { throw "Unexpected initial state: $Label" }
+    $expectChild = if ($HideChildOnExpansion) { !$Expanded } else { $Expanded }
     if ($Expanded) { $action.Expand() } else { $action.Collapse() }
 
     $deadline = $clock.Elapsed.TotalSeconds + 5
@@ -102,7 +104,7 @@ function Set-Expansion {
         $window = Get-TestWindow
         $after = Find-StartupControl $window $Next $Role
         $content = Find-StartupControl $window $ChildLabel $ChildRole
-        if ($after -and [bool]$content -eq $Expanded) {
+        if ($after -and [bool]$content -eq $expectChild) {
             Assert-ControlOwner $child $handle $after
             if ($content) { Assert-ControlOwner $child $handle $content }
             $updated = $after.GetCurrentPattern($pattern)
@@ -290,6 +292,21 @@ function Assert-OfflineMonitor {
     Assert-DisabledButton 'Later comparison time'
     Invoke-MonitorButton 'Close cursor'
     $null = Get-TestControl 'Inspect readings' $buttonRole
+    # Keep both the cursor and the paused session when borrowing the same
+    # plot area for the difference between the two vehicle-speed sources.
+    Select-ListItem 'Chart layout' '010D by ECU'
+    Invoke-MonitorButton 'Inspect readings'
+    Invoke-MonitorButton 'Show differences over time'
+    $null = Get-TestControl 'Difference at cursor' $textRole
+    $null = Get-TestControl 'Resume monitoring' $buttonRole
+    Assert-DisabledButton 'Later comparison time'
+    Invoke-MonitorButton 'Earlier comparison time'
+    Invoke-MonitorButton 'Show both traces'
+    $null = Get-TestControl 'Later comparison time' $buttonRole
+    $null = Get-TestControl 'Show differences over time' $buttonRole
+    Invoke-MonitorButton 'Close cursor'
+    Select-ListItem 'Chart layout' 'Compare'
+    Assert-Selection 'Show a single trace' 'All traces'
     Set-Expansion 'Show readings' 'Hide readings' $buttonRole 'Latest readings' $textRole $true
     Assert-Selection 'Chart layout' 'Compare'
     Invoke-MonitorButton 'Resume monitoring'
@@ -307,6 +324,24 @@ function Assert-OfflineMonitor {
     Invoke-MonitorButton 'Expand Engine speed from CAN 7E8'
     $null = Get-TestControl 'Interval in RPM' $textRole
     $null = Get-TestControl 'Share' $textRole
+    (Get-ChoiceValue 'Monitor export format').SetValue('JSON')
+    Assert-Selection 'Monitor export format' 'JSON'
+    Set-Expansion 'Enlarge the chart area' 'Restore chart controls' $buttonRole `
+        'Chart layout' ([Windows.Automation.ControlType]::ComboBox) $true -HideChildOnExpansion
+    $null = Get-TestControl 'Resume monitoring' $buttonRole
+    $null = Get-TestControl 'Stop monitoring' $buttonRole
+    $null = Get-TestControl 'Interval in RPM' $textRole
+    foreach ($name in @('Chart layout', 'Maximum samples per trace', 'Monitor export format')) {
+        $node = Find-StartupControl (Get-TestWindow) $name ([Windows.Automation.ControlType]::ComboBox)
+        if ($node -and $node.Current.IsEnabled) { throw "A hidden chart selector is still active: $name" }
+    }
+    Set-Expansion 'Restore chart controls' 'Enlarge the chart area' $buttonRole `
+        'Chart layout' ([Windows.Automation.ControlType]::ComboBox) $false -HideChildOnExpansion
+    Assert-Selection 'Monitor export format' 'JSON'
+    (Get-ChoiceValue 'Monitor export format').SetValue('CSV')
+    Assert-Selection 'Filter displayed ECUs' 'CAN 7E8'
+    Assert-Selection 'Chart layout' 'Histograms'
+    Assert-Selection 'Maximum samples per trace' '15 samples'
     $null = Get-TestControl 'Return to the chart grid' $buttonRole
     (Get-ChoiceValue 'Chart layout').SetValue('Panels')
     Assert-Selection 'Chart layout' 'Panels'
@@ -379,6 +414,14 @@ function Assert-OfflineTimeline {
     $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
     Invoke-MonitorButton 'Expand Engine speed from CAN 7E8'
     $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+    Set-Expansion 'Enlarge the chart area' 'Restore chart controls' $buttonRole `
+        'Chart layout' ([Windows.Automation.ControlType]::ComboBox) $true -HideChildOnExpansion
+    $null = Get-TestControl 'Play' $buttonRole
+    $null = Get-TestControl 'Instant 15 of 29' $textRole
+    $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+    Set-Expansion 'Restore chart controls' 'Enlarge the chart area' $buttonRole `
+        'Chart layout' ([Windows.Automation.ControlType]::ComboBox) $false -HideChildOnExpansion
+    $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
     foreach ($shape in @('Histograms', 'Panels')) {
         Select-ListItem 'Chart layout' $shape
         Assert-Selection 'Chart layout' $shape
@@ -398,6 +441,16 @@ function Assert-OfflineTimeline {
     $null = Get-TestControl 'Difference at cursor' $textRole
     $null = Get-TestControl 'CAN 7E8 minus CAN 7E9' $textRole
     $null = Get-TestControl '2 km/h' $textRole
+    $null = Get-TestControl 'Instant 15 of 29' $textRole
+    Assert-DisabledButton 'Later instant without a unique pair'
+    Invoke-MonitorButton 'Earlier instant without a unique pair'
+    $null = Get-TestControl 'Cursor · 12 s' $textRole
+    $null = Get-TestControl 'No unique pair at this instant' $textRole
+    $null = Get-TestControl 'Instant 15 of 29' $textRole
+    Assert-DisabledButton 'Earlier instant without a unique pair'
+    Assert-DisabledButton 'Later instant without a unique pair'
+    Invoke-MonitorButton 'Later comparison time'
+    $null = Get-TestControl 'Cursor · 14 s' $textRole
     $null = Get-TestControl 'Instant 15 of 29' $textRole
     Invoke-MonitorButton 'Close cursor'
     Select-ListItem 'Chart layout' 'Panels'
@@ -499,4 +552,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, expanded histograms, cursor retention across grid changes, live comparison stepping, same-PID ECU comparison, recording observation times, timed playback, comparison at distinct observation times and copy confirmation.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, expanded histograms, wide chart and timeline controls, cursor retention across grid changes, live comparison stepping, same-PID differences and unpaired instants, recording observation times, timed playback, comparison at distinct observation times and copy confirmation.'

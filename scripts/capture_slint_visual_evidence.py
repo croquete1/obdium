@@ -36,6 +36,38 @@ def cases():
             yield 3, appearance, language, *size, "open", 1.0, "catalogue-install"
 
 
+def wide_chart_cases():
+    # Keep both initial navigation choices. Wide view may borrow the menu
+    # area but must not force a hidden readings pane back onto the screen.
+    for appearance, language, size in itertools.product((1, 2), ("en", "pt_PT"), SIZES):
+        yield 1, appearance, language, *size, "closed", 1.0, "monitor-detail-wide"
+        for fixture in ("monitor-detail-wide", "monitor-distribution-wide", "monitor-ecu-wide",
+                        "monitor-session-cursor-wide"):
+            yield 1, appearance, language, *size, "open", 1.0, fixture
+        for fixture in ("playback-panels-wide", "playback-connected-wide", "playback-session-cursor-wide"):
+            yield 5, appearance, language, *size, "open", 1.0, fixture
+
+
+def collapsed_pending_cases():
+    for appearance, language, size in itertools.product((1, 2), ("en", "pt_PT"), SIZES):
+        yield 5, appearance, language, *size, "closed", 1.0, "playback-session-pending"
+
+
+def recorded_pair_cases():
+    # Keep the file paused at 42 s while the user visits an unpaired
+    # observation at 12 s. Both a side legend and an inline key must work.
+    for appearance, language, size, panels in itertools.product(
+        (1, 2), ("en", "pt_PT"), SIZES, ("open", "closed"),
+    ):
+        yield 5, appearance, language, *size, panels, 1.0, "playback-ecu"
+
+
+def trend_inspection_cases():
+    for appearance, language, size in itertools.product((1, 2), ("en", "pt_PT"), SIZES):
+        yield 1, appearance, language, *size, "closed", 1.0, "chart-cursor"
+        yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart-cursor"
+
+
 def local_workspace_cases():
     # Live opens the adapter form and recordings already own their layout.
     # Capture the other destinations without forcing a manual expansion.
@@ -142,7 +174,39 @@ def png_chunk(kind, data):
     )
 
 
-def validate_expanded_viewport(pixels, width, height, appearance, distribution=False):
+def expanded_checks(fixture, panels, appearance):
+    wide = fixture.endswith("-wide")
+    view = fixture.removesuffix("-wide")
+    if view in ("monitor-detail", "monitor-distribution") and (wide or panels == "open"):
+        return appearance, view == "monitor-distribution", wide
+    # The connected example keeps the adapter controls. Some widths
+    # also show a readings pane. Require the whole frame in both cases.
+    if wide and view in ("playback-panels", "playback-connected"):
+        return appearance, False, view == "playback-panels"
+    return None
+
+
+def validate_pair_viewport(pixels, width, height, appearance):
+    """Keep the difference plot, time labels and both jump controls in view."""
+    if len(pixels) != width * height * 3:
+        raise ValueError("invalid paired image size")
+    # The compact and full readings panes start at x <= 232, including
+    # the 220px menu. Look only here, away from the overlaid traces.
+    edge = bytes.fromhex({1: "82939b", 2: "61747d"}[appearance]) * 180
+    rows = []
+    for y in range(120, height):
+        line = pixels[y * width * 3:(y * width + 450) * 3]
+        x = line.find(edge)
+        if x >= 0 and x % 3 == 0:
+            rows.append((x // 3, y))
+    if len(rows) != 2 or rows[0][0] != rows[1][0] or rows[1][1] - rows[0][1] < 82:
+        raise ValueError(f"missing difference plot at {width}x{height}: {rows[:3]}")
+    # Reserve the tick row, 36px jump buttons, spacing and viewport inset.
+    if height - rows[1][1] < 76:
+        raise ValueError(f"clipped unpaired controls at {width}x{height}: {rows}")
+
+
+def validate_expanded_viewport(pixels, width, height, appearance, distribution=False, wide=False):
     """Both rounded frame edges must be visible around the expanded graph."""
     if len(pixels) != width * height * 3:
         raise ValueError("invalid expanded image size")
@@ -159,6 +223,15 @@ def validate_expanded_viewport(pixels, width, height, appearance, distribution=F
             rows.append(y)
     if len(rows) != 2 or rows[1] - rows[0] < 190:
         raise ValueError(f"clipped expanded chart: {width}x{height}, edges {rows[:3]}")
+    if wide:
+        # At 960 px even the readings panel leaves 640 px of chart.
+        # Require a meaningful increase over the regular 420 px frame,
+        # including a full-height plot, not just a working F11 toggle.
+        wide_edge = accent * (width * 3 // 5)
+        if rows[1] - rows[0] < 250 or any(
+            pixels[y * stride:(y + 1) * stride].find(wide_edge) < 0 for y in rows
+        ):
+            raise ValueError(f"short or narrow wide chart: {width}x{height}, edges {rows}")
     if distribution:
         # The selected interval has eight samples with decimal endpoints.
         # A taller row means the final digits spilled onto a separate line.
@@ -204,11 +277,14 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
     # Each supported layout shows a complete first plot in the right column.
     # The wide layout also shows both bottom panels. Ignore the menu and
     # combo boxes by requiring a long vertical cursor inside the plot area.
+    # A pending operation keeps the session controls visible even when
+    # both sidebar panels are closed. Only open panels shift the charts.
+    narrow_cards = connected and menu_open is not False and width >= 1400
     if width < 1400:
         # The summary is 270 px wide. The caption starts just after it
         # when closing the 196 / 220 px navigation column.
         columns = ((0.295 if menu_open is False else 0.495, 0.98),)
-    elif connected:
+    elif narrow_cards:
         # Read the entire first card up to the gutter, including the
         # extra width used when the navigation has icons. The columns
         # remain disjoint. Both must still contain two separate cursors.
@@ -229,7 +305,7 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
             # A horizontal temperature segment replaces several background
             # rows in a narrow chart. It can coincide with a grid line.
             painted = row.count(plot)
-            if connected and width >= 1400:
+            if narrow_cards:
                 painted += sum(
                     row.count(color) for color in (caption, grid, half_grid, cursor, green, red, gap)
                 )
@@ -370,8 +446,44 @@ def validate_comparison_viewport(pixels, width, height, appearance, fixture, men
             raise ValueError(f"clipped comparison time scale: {fixture}, column {left}")
 
 
+def validate_trend_cursor(pixels, width, height, appearance, recorded):
+    """Check the real 1× plot, including the distinction between a gap and a point."""
+    stride = width * 3
+    if len(pixels) != stride * height:
+        raise ValueError("invalid trend image size")
+    ink = bytes.fromhex("87551d" if appearance == 1 else "f2bf75")
+    # Full-width snapshots have 70 px of outside padding/card edges and a
+    # 64 px ordinate gutter plus 8 px at the right. The live gap is centred.
+    # The fifth of eight file responses is 1/14 of the trace past the centre.
+    centre = width / 2 + 21
+    expected = round(centre + (0.96 * (width - 142) / 14 if recorded else 0))
+    columns = range(expected - 10, expected + 11)
+    lines = {
+        x: [y for y in range(height) if pixels[y * stride + x * 3:y * stride + x * 3 + 3] == ink]
+        for x in columns
+    }
+    column = max(lines, key=lambda x: len(lines[x]))
+    ys = lines[column]
+    if len(ys) < 100:
+        raise ValueError("missing trend cursor at the selected response")
+    # An observed sample has a 12 px ring. The gap has only a vertical
+    # guide plus a short dash at the foot of the chart, outside this band.
+    start, end = ys[0], ys[-1]
+    if len(ys) < 0.9 * (end - start):
+        raise ValueError("interrupted trend cursor")
+    ring = [
+        y for y in range(start + 3, end - 7)
+        if pixels[y * stride + (column - 7) * 3:y * stride + (column + 8) * 3].count(ink) >= 5
+    ]
+    # The recorded reading is 50 on a 0–60 scale with a small plot inset.
+    if recorded and not any(abs((y - start) / (end - start) - 0.2212) < 0.04 for y in ring):
+        raise ValueError("missing marker at the measured value")
+    if not recorded and ring:
+        raise ValueError("unexpected marker over missing live sample")
+
+
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, connected=False,
-                menu_open=None, comparison=None, expanded=None):
+                menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -394,6 +506,10 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         validate_comparison_viewport(pixels, width, height, *comparison)
     if expanded is not None:
         validate_expanded_viewport(pixels, width, height, *expanded)
+    if pair_theme is not None:
+        validate_pair_viewport(pixels, width, height, pair_theme)
+    if trend is not None:
+        validate_trend_cursor(pixels, width, height, *trend)
     first = pixels[:3]
     if pixels == first * (width * height):
         raise ValueError("uniform snapshot: no visible rendered content")
@@ -431,7 +547,8 @@ def capture_matrix(binary, directory):
     for page, appearance, language, width, height, panels, scale, fixture in itertools.chain(
         cases(), monitor_cases(), session_monitor_cases(), playback_cases(), comparison_cases(),
         timeline_session_cases(), compact_timeline_cases(), monitor_key_cases(), local_workspace_cases(),
-        expanded_sidebar_cases(),
+        expanded_sidebar_cases(), trend_inspection_cases(), wide_chart_cases(), recorded_pair_cases(),
+        collapsed_pending_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -457,8 +574,13 @@ def capture_matrix(binary, directory):
             connected=fixture in ("playback-connected", "playback-session-pending")
             or fixture.startswith("monitor-session-"),
             menu_open=panels == "open",
-            expanded=(appearance, fixture == "monitor-distribution") if panels == "open"
-            and fixture in ("monitor-detail", "monitor-distribution") else None,
+            trend=(appearance, fixture == "recorded-chart-cursor") if fixture in (
+                "chart-cursor", "recorded-chart-cursor",
+            ) else None,
+            expanded=expanded_checks(fixture, panels, appearance),
+            pair_theme=appearance if fixture == "playback-ecu" or (
+                fixture in ("monitor-ecu", "monitor-ecu-wide") and panels == "open"
+            ) else None,
             comparison=(appearance, fixture, panels == "open") if (width, height, scale) == (960, 540, 1.0)
             and fixture in (*COMPARISON_FIXTURES, *MONITOR_KEYS, "playback-compare", "playback-session-compare",
                             "playback-session-cursor")

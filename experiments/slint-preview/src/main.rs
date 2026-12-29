@@ -27,6 +27,8 @@ mod replay_worker;
 mod report_export;
 mod session_recording;
 mod staged_file;
+#[cfg(test)]
+mod test_window;
 mod upgrade_profile;
 mod vehicle_frame;
 mod vin_view;
@@ -2907,7 +2909,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         return Err(io::Error::other("Missing translated live trend"));
     };
     if ui.get_live_chart_instruction().as_str()
-        != "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
+        != "Leituras individuais, da mais antiga à mais recente."
         || ui.get_live_trend_count() != 1
         || ui.get_live_range_zero().as_str() != "Amplitude observada: 0,0 a 62,2 km/h"
         || ui.get_live_trend_zero().as_str()
@@ -2993,7 +2995,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         || ui.get_live_result_row_one().as_str() != "CAN 7E9: no reply"
         || ui.get_live_age_description().as_str() != "Response batch completed 1 second ago"
         || ui.get_live_chart_instruction().as_str()
-            != "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
+            != "Individual requests, from oldest to newest."
         || ui.get_live_trend_zero().as_str()
             != "1 sample; min 0.0; max 0.0; latest 0.0 RPM (1 second ago)"
         || ui.invoke_live_gap_text(interrupted).as_str()
@@ -7663,8 +7665,7 @@ mod core_boundary_tests {
     mod vehicle_frame;
     mod window;
     mod workspace;
-    pub(super) use window::headless_window;
-    pub(super) use workspace::press_key;
+    pub(super) use crate::test_window::{click_at, headless_window, press_key};
 
     use super::*;
     use crate::session::Observation;

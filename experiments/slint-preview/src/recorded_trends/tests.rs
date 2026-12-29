@@ -68,11 +68,28 @@ fn recorded_trends_keep_sources_request_order_and_gaps() {
     assert_eq!(other.minimum, "32");
     assert_eq!(other.latest, "33");
     assert_eq!(other.commands.matches("M ").count(), 4);
+    // The second file entry is RPM. Both speed traces must address the
+    // remaining entries by their real file numbers, even where an ECU is absent.
+    for readings in [&primary.marks.readings, &other.marks.readings] {
+        assert_eq!(
+            readings
+                .iter()
+                .map(|r| r.reference.to_string())
+                .collect::<Vec<_>>(),
+            ["1", "3", "4", "5"]
+        );
+    }
+    assert_eq!(primary.marks.readings.row_data(0).unwrap().value, "0");
+    assert_eq!(primary.marks.readings.row_data(1).unwrap().value, "42");
+    assert!(other.marks.readings.row_data(1).unwrap().value.is_empty());
+    assert!(primary.marks.readings.row_data(2).unwrap().value.is_empty());
+    assert_eq!(other.marks.readings.row_data(3).unwrap().value, "33");
     units.set_speed(Unit::MilesPerHour);
     let changed = history.display(SPEED, units).charts.row_data(0).unwrap();
     assert_eq!(changed.latest, "62.14");
     assert_eq!(changed.latest, rows[0].sample.alternate_value);
     assert_eq!(changed.unit, "mph");
+    assert_eq!(changed.marks.readings.row_data(3).unwrap().value, "62.14");
     assert_eq!(changed.commands, primary.commands);
     assert!(matches!(
         next(&mut core, &mut history, SPEED),
@@ -161,6 +178,11 @@ fn replay_bounds_history_and_rejects_repeated_positions() {
     assert_eq!(limited.first_entry, "2");
     assert_eq!(limited.last_entry, "61");
     assert_eq!(limited.positions, "60");
+    let readings = limited.charts.row_data(0).unwrap().marks.readings;
+    assert_eq!(readings.row_count(), 60);
+    assert_eq!(readings.row_data(0).unwrap().reference, "2");
+    assert_eq!(readings.row_data(59).unwrap().reference, "61");
+    assert!(readings.row_data(60).is_none());
     assert_eq!(limited.charts.row_data(0).unwrap().minimum, "2");
     assert!(matches!(
         history.receive(SPEED, Ok(speed(61, source, 0))),

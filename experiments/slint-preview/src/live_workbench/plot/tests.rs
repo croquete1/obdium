@@ -746,3 +746,168 @@ fn paired_difference_requires_unambiguous_contemporaneous_peers_in_display_units
     };
     assert!(!pair(&[lane(now), different], vec![speed(0.)], vec![speed(0.)]).applicable);
 }
+
+#[test]
+fn ambiguous_observations_do_not_pick_the_first_value_for_the_cursor_legend() {
+    let now = Instant::now();
+    let second = Lane {
+        source: EcuSource::Can11(0x7e9),
+        ..lane(now)
+    };
+    let value = |value| {
+        Some(LiveHistorySample {
+            observed_at: now,
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    for pair in [None, Some(LivePid::VehicleSpeed)] {
+        let view = View {
+            mode: 1,
+            cursor: 1,
+            compare_pid: pair,
+            ..Default::default()
+        };
+        let (rows, axis) = project_windows(
+            &[lane(now), second.clone()],
+            vec![Some(vec![value(17.), value(19.)]), Some(vec![value(0.)])],
+            &view,
+            now,
+            false,
+            None,
+        );
+        assert_eq!(axis.steps, 1);
+        assert!(axis.pair.difference.is_empty());
+        assert_eq!(rows[1].cursor, "0");
+        assert_eq!(rows[0].count, 2);
+        assert_eq!(rows[0].cursor, "");
+    }
+}
+
+#[test]
+fn the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_inventing_gap_times()
+{
+    let source = Instant::now();
+    let at = |step| source + Duration::from_nanos(step);
+    let sample = |step, value| {
+        Some(LiveHistorySample {
+            observed_at: at(step),
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    let lanes = [
+        lane(at(21)),
+        Lane {
+            source: EcuSource::Can11(0x7e9),
+            ..lane(at(21))
+        },
+    ];
+    let project = |cursor| {
+        let view = View {
+            mode: 1,
+            cursor,
+            compare_pid: Some(lanes[0].pid),
+            ..Default::default()
+        };
+        project_windows(
+            &lanes,
+            vec![
+                Some(vec![
+                    sample(1, 0.),
+                    None,
+                    sample(6, 8.),
+                    sample(7, 1.),
+                    sample(8, 2.),
+                    sample(8, 3.),
+                    sample(20, 2.),
+                ]),
+                Some(vec![
+                    sample(1, 0.),
+                    sample(2, 8.),
+                    sample(6, 6.),
+                    sample(7, 5.),
+                    sample(8, 1.),
+                    sample(21, 2.),
+                ]),
+            ],
+            &view,
+            at(21),
+            false,
+            Some(source),
+        )
+    };
+    let (_, axis) = project(5);
+    assert_eq!(axis.steps, 7);
+    assert_eq!(axis.cursor_time, "0.000000006");
+    assert_eq!(
+        axis.positions.iter().collect::<Vec<_>>(),
+        vec![2., 6.8, 26., 30.8, 35.6, 93.2, 98.]
+    );
+    let pair = axis.pair;
+    assert_eq!(pair.matched, 3);
+    assert_eq!(pair.equal, 1);
+    assert_eq!(pair.extent, "4");
+    assert_eq!(pair.difference, "2");
+    assert_eq!((pair.earlier, pair.later), (6, 3));
+    assert_eq!(pair.points.row_count(), 7);
+    let zero = pair.points.row_data(0).unwrap();
+    assert!(zero.paired && zero.equal);
+    for slot in [1, 4, 5, 6] {
+        let p = pair.points.row_data(slot).unwrap();
+        assert!(!p.paired && !p.equal);
+    }
+    assert_eq!(pair.points.row_data(2).unwrap().level, 0.5);
+    assert_eq!(pair.points.row_data(3).unwrap().level, -1.);
+    let (rows, ambiguous) = project(3);
+    assert!(rows[0].cursor_ambiguous);
+    assert!(!rows[1].cursor_ambiguous);
+    assert!(ambiguous.pair.difference.is_empty());
+    assert_eq!((ambiguous.pair.earlier, ambiguous.pair.later), (6, 2));
+    assert_eq!(project(7).1.pair.earlier, 0);
+    assert_eq!(project(1).1.pair.later, 0);
+    for off in [0, 8] {
+        let pair = project(off).1.pair;
+        assert!(!pair.applicable);
+        assert_eq!(pair.points.row_count(), 0);
+    }
+}
+
+#[test]
+fn equal_values_have_a_flat_difference_but_absent_pairs_have_no_zero() {
+    let now = Instant::now();
+    let lanes = [
+        lane(now),
+        Lane {
+            source: EcuSource::Can11(0x7e9),
+            ..lane(now)
+        },
+    ];
+    let view = View {
+        mode: 1,
+        cursor: 1,
+        compare_pid: Some(lanes[0].pid),
+        ..Default::default()
+    };
+    let value = Some(LiveHistorySample {
+        observed_at: now,
+        value: 31.,
+        unit: Unit::KilometersPerHour,
+    });
+    for other in [value, None] {
+        let (_, axis) = project_windows(
+            &lanes,
+            vec![Some(vec![value]), Some(vec![other])],
+            &view,
+            now,
+            false,
+            None,
+        );
+        let point = axis.pair.points.row_data(0).unwrap();
+        assert!(axis.pair.extent.is_empty());
+        assert_eq!(point.paired, other.is_some());
+        assert_eq!(point.equal, other.is_some());
+        assert_eq!(axis.pair.difference, if other.is_some() { "0" } else { "" });
+        assert!(point.level.is_finite());
+    }
+}

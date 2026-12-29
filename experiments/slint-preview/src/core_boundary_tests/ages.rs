@@ -87,6 +87,7 @@ fn observations(
 #[test]
 fn age_ticks_keep_models_and_advance_independent_ecu_clocks() {
     let ui = headless_window();
+    crate::configure_measurements(&ui);
     apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
     check_other_responses(&ui);
     let (mut session, state, target) = new_failure_session();
@@ -116,6 +117,14 @@ fn age_ticks_keep_models_and_advance_independent_ecu_clocks() {
     assert!(!first.commands.is_empty());
     assert!(!ui.get_live_read_available());
     assert!(ui.get_live_trend_zero().contains("km/h"));
+    slint::platform::update_timers_and_animations();
+    ui.invoke_inspect_live(first.source.clone(), 58);
+    let inspect = || {
+        slint::platform::update_timers_and_animations();
+        let row = ui.get_live_trends().row_data(0).unwrap();
+        ui.invoke_trend_reading(ui.get_live_inspection(), row.marks, row.unit, false)
+    };
+    assert_eq!(inspect(), "#58/60 · +57 s · 98 km/h");
     ui.set_report_status(ReportStatus::Saved);
     refresh(
         &ui,
@@ -151,6 +160,7 @@ fn age_ticks_keep_models_and_advance_independent_ecu_clocks() {
     assert_eq!(current.age_seconds.as_str(), "1");
     assert!(current.age_singular);
     assert_eq!(current.commands, first.commands);
+    assert_eq!(inspect(), "#58/60 · +57 s · 98 km/h");
     let older = trends.row_data(1).unwrap();
     assert_eq!(older.source.as_str(), "CAN 7E9");
     assert_eq!(older.age_seconds.as_str(), "3");
@@ -171,10 +181,12 @@ fn age_ticks_keep_models_and_advance_independent_ecu_clocks() {
     assert!(!ui.get_live_age_singular());
     assert!(ui.get_live_trend_zero().ends_with("(há 5 segundos)"));
     assert_eq!(trends.row_data(1).unwrap().age_seconds.as_str(), "7");
+    assert_eq!(inspect(), "#58/60 · +57 s · 98 km/h");
 
     units.set_speed(Unit::MilesPerHour);
     refresh(&ui, &session, last, &mut last, true, units);
     assert!(trends != ui.get_live_trends());
+    assert_eq!(inspect(), "Selecione um ponto no gráfico");
     let converted = ui.get_live_trends().row_data(0).unwrap();
     assert_eq!(converted.unit.as_str(), "mph");
     assert_eq!(converted.latest.as_str(), "62.1");

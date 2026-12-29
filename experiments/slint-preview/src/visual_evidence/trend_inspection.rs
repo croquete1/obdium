@@ -1,0 +1,168 @@
+use super::*;
+use crate::test_window::{click_at, headless_window, press_key};
+use slint::platform::WindowEvent;
+
+fn trend_window(recorded: bool) -> PreviewWindow {
+    let ui = headless_window();
+    crate::configure_measurements(&ui);
+    apply_ui_language(&ui, UiLanguage::English).unwrap();
+    ui.invoke_prepare_visual_evidence(if recorded { 5 } else { 1 }, 1, false, false, true);
+    if recorded {
+        populate_recorded_chart(&ui).unwrap();
+    } else {
+        populate_chart(&ui).unwrap();
+    }
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    if recorded {
+        ui.invoke_show_recorded_chart_evidence();
+    } else {
+        ui.invoke_show_live_chart_evidence();
+    }
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    verify_viewport(&ui).unwrap();
+    ui
+}
+
+// Locate the chart on the actual rendered page. Neither text metrics nor the
+// number of rows above the trace are the same on every desktop.
+fn plot_middle(ui: &PreviewWindow) -> f32 {
+    let snapshot = ui.window().take_snapshot().unwrap();
+    let stride = snapshot.width() as usize * 4;
+    let rows = snapshot
+        .as_bytes()
+        .chunks_exact(stride)
+        .enumerate()
+        .filter_map(|(y, row)| {
+            let white = row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|&&px| px == [255, 255, 255, 255])
+                .count();
+            (white > 700).then_some(y)
+        })
+        .collect::<Vec<_>>();
+    let plot = rows
+        .chunk_by(|a, b| *b <= *a + 4)
+        .max_by_key(|r| r.len())
+        .unwrap();
+    assert!(
+        plot.len() > 100,
+        "expected a chart, found {} rows",
+        plot.len()
+    );
+    plot[plot.len() / 2] as f32
+}
+
+fn has_guide(ui: &PreviewWindow, x: usize) -> bool {
+    let snapshot = ui.window().take_snapshot().unwrap();
+    let stride = snapshot.width() as usize * 4;
+    (x - 4..=x + 4).any(|column| {
+        snapshot
+            .as_bytes()
+            .chunks_exact(stride)
+            .filter(|row| row[4 * column..4 * column + 4] == [0x87, 0x55, 0x1d, 255])
+            .count()
+            > 100
+    })
+}
+
+#[test]
+fn trend_inspection_visits_a_live_gap_without_converting_it_to_zero() {
+    let ui = trend_window(false);
+    let y = plot_middle(&ui);
+    assert!(!has_guide(&ui, 501));
+    click_at(&ui, 501., y);
+    assert!(
+        has_guide(&ui, 501),
+        "the selected live gap needs a vertical guide"
+    );
+    ui.hide().unwrap();
+}
+
+#[test]
+fn trend_inspection_selects_a_recorded_response_on_the_rendered_trace() {
+    let ui = trend_window(true);
+    let y = plot_middle(&ui);
+    // Eight responses, position five is four sevenths of the plot width.
+    assert!(!has_guide(&ui, 557));
+    click_at(&ui, 557., y);
+    assert!(
+        has_guide(&ui, 557),
+        "the recorded response needs a vertical guide"
+    );
+    ui.hide().unwrap();
+}
+
+fn caption(ui: &PreviewWindow, recorded: bool) -> slint::SharedString {
+    let (position, marks, unit) = if recorded {
+        let row = ui.get_recorded_history().charts.row_data(0).unwrap();
+        (ui.get_recorded_inspection(), row.marks, row.unit)
+    } else {
+        let row = ui.get_live_trends().row_data(0).unwrap();
+        (ui.get_live_inspection(), row.marks, row.unit)
+    };
+    ui.invoke_trend_reading(position, marks, unit, recorded)
+}
+
+#[test]
+fn live_cursor_steps_to_a_zero_and_latest_then_closes_without_requesting_data() {
+    use slint::platform::Key;
+
+    let ui = trend_window(false);
+    let submitted = Rc::new(std::cell::Cell::new(false));
+    let observed = submitted.clone();
+    ui.on_read_live(move |_| observed.set(true));
+    let y = plot_middle(&ui);
+    click_at(&ui, 501., y);
+    assert_eq!(caption(&ui, false), "#3/5 · No sample");
+    press_key(&ui, Key::LeftArrow.into());
+    assert_eq!(caption(&ui, false), "#2/5 · +1 s · 1000 RPM");
+    press_key(&ui, Key::Home.into());
+    assert_eq!(caption(&ui, false), "#1/5 · +0 s · 0 RPM");
+    press_key(&ui, Key::LeftArrow.into());
+    assert_eq!(ui.get_live_inspection(), 1);
+    press_key(&ui, Key::End.into());
+    assert_eq!(caption(&ui, false), "#5/5 · +4 s · 750 RPM");
+    assert!(has_guide(&ui, 894));
+    press_key(&ui, Key::Escape.into());
+    assert_eq!(ui.get_live_inspection(), 0);
+    assert!(!has_guide(&ui, 894));
+    press_key(&ui, " ".into());
+    assert_eq!(ui.get_live_inspection(), 5);
+    assert!(!submitted.get());
+    populate_chart(&ui).unwrap();
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    assert_eq!(ui.get_live_inspection(), 0);
+    assert!(!has_guide(&ui, 894));
+}
+
+#[test]
+fn file_position_is_localized_and_clears_on_replacement_even_at_the_same_length() {
+    use slint::platform::Key;
+
+    let ui = trend_window(true);
+    let y = plot_middle(&ui);
+    click_at(&ui, 557., y);
+    assert_eq!(caption(&ui, true), "#5/8 · Entry 11 · 50 km/h");
+    apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+    press_key(&ui, Key::RightArrow.into());
+    assert_eq!(caption(&ui, true), "#6/8 · Registo 12 · 24 km/h");
+    press_key(&ui, Key::RightArrow.into());
+    assert_eq!(caption(&ui, true), "#7/8 · Registo 14 · Sem amostra");
+    press_key(&ui, Key::Home.into());
+    assert_eq!(caption(&ui, true), "#1/8 · Registo 1 · 0 km/h");
+    assert_eq!(ui.get_recorded_history().positions, "8");
+    populate_recorded_chart(&ui).unwrap();
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    assert_eq!(ui.get_recorded_inspection(), 0);
+    assert_eq!(caption(&ui, true), "Selecione um ponto no gráfico");
+}

@@ -280,7 +280,11 @@ impl Controller {
 
 /// Operates only on the built-in synthetic example. Even the sharing screen
 /// uses no native picker and never accesses a user file or device.
-pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Result<()> {
+pub(crate) fn visual_fixture(
+    ui: &PreviewWindow,
+    fixture: &str,
+    connection_requested: bool,
+) -> std::io::Result<()> {
     use slint::Model;
     use std::io::Error;
 
@@ -311,6 +315,29 @@ pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     match fixture {
         "playback-compare" | "playback-session-compare" => {
             panel.invoke_navigate(WatchAction::Mode, 1)
+        }
+        "playback-ecu" => {
+            panel.invoke_navigate(WatchAction::CompareSources, 13);
+            panel.invoke_navigate(WatchAction::Cursor, 1);
+            let latest = panel.get_plot();
+            if latest.pair.difference != "2" || latest.pair.earlier != 16 {
+                return Err(Error::other("Missing earlier unpaired instant"));
+            }
+            panel.invoke_navigate(WatchAction::CursorAt, latest.pair.earlier);
+            let data = panel.get_plot();
+            if data.cursor_time != "12"
+                || !data.pair.applicable
+                || !data.pair.difference.is_empty()
+                || data.pair.matched != 21
+                || data.pair.equal != 4
+                || data.pair.points.row_count() != 22
+                || data.traces.row_data(0).is_none_or(|r| r.cursor != "54")
+                || data.traces.row_data(1).is_none_or(|r| !r.cursor.is_empty())
+            {
+                return Err(Error::other(
+                    "Incorrect pair at the missing file observation",
+                ));
+            }
         }
         "playback-cursor" | "playback-isolated" | "playback-session-cursor" => {
             panel.invoke_navigate(WatchAction::Mode, 1);
@@ -370,8 +397,11 @@ pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     }
     let plot = panel.get_plot();
     let shared = fixture == "playback-shared";
+    let paired = fixture == "playback-ecu";
     let count = if shared {
         1
+    } else if paired {
+        2
     } else if panel.get_mode() == 1 {
         6
     } else {
@@ -383,7 +413,10 @@ pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         || panel.get_preparing() != (fixture == "playback-copy")
         || ui.get_offline_playback() == session
         || ui.get_timeline_session() != (session && !pending)
-        || ui.get_workbench_connection_open() != (expanded || pending)
+        // The idle connected fixture explicitly opens the details. During a
+        // pending operation the toolbar keeps cancellation even with both
+        // side panes closed. Check the original request independently.
+        || ui.get_workbench_connection_open() != (expanded || (pending && connection_requested))
         || ui.get_cancel_available() != pending
         || ui.get_disconnect_available() != (session && !pending)
         || (inspect
@@ -394,7 +427,7 @@ pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         || plot.traces.row_count() != count
         || plot
             .traces
-            .row_data(if shared { 0 } else { 2 })
+            .row_data(if shared { 0 } else if paired { 1 } else { 2 })
             .is_none_or(|row| {
                 row.count != 21
                     || row.gaps != 1

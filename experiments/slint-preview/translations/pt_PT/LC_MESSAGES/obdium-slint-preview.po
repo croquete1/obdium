@@ -694,8 +694,8 @@ msgstr "Selecione uma medição indicada como suportada para consultar o respeti
 msgid "No successful reads yet. Request the same value again to build a trend."
 msgstr "Ainda não existem leituras bem-sucedidas. Solicite novamente o mesmo valor para criar uma tendência."
 
-msgid "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
-msgstr "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
+msgid "Individual requests, from oldest to newest."
+msgstr "Leituras individuais, da mais antiga à mais recente."
 
 msgid "History capacity reached; some ECU/PID series may be omitted."
 msgstr "Foi atingido o limite do histórico; algumas séries ECU/PID podem ter sido omitidas."
@@ -993,6 +993,81 @@ msgstr "{} menos {}"
 
 msgid "No unique pair at this instant"
 msgstr "Sem par único neste instante"
+
+msgid "Select a point on the chart"
+msgstr "Selecione um ponto no gráfico"
+
+msgid "Entry {}"
+msgstr "Registo {}"
+
+msgid "+{} s"
+msgstr "+{} s"
+
+msgid "Restore view"
+msgstr "Repor vista"
+
+msgid "Wide view"
+msgstr "Vista ampla"
+
+msgid "Restore chart controls"
+msgstr "Repor controlos do gráfico"
+
+msgid "Enlarge the chart area"
+msgstr "Ampliar área do gráfico"
+
+msgid "Open JSON…"
+msgstr "Abrir JSON…"
+
+msgid "Monitor"
+msgstr "Monitor"
+
+msgid "Last · {} s ago"
+msgstr "Última há {} s"
+
+msgid "Resume"
+msgstr "Retomar"
+
+msgid "Stop"
+msgstr "Parar"
+
+msgid "Back"
+msgstr "Voltar"
+
+msgid "Back to recordings"
+msgstr "Voltar às gravações"
+
+msgid "Multiple readings"
+msgstr "Várias leituras"
+
+msgid "Pairs {} / {} · Equal {}"
+msgstr "Pares {} / {} · Iguais {}"
+
+msgid "× Unpaired {}"
+msgstr "× Sem par {}"
+
+msgid "‹ Unpaired"
+msgstr "‹ Sem par"
+
+msgid "Unpaired ›"
+msgstr "Sem par ›"
+
+msgid "Earlier instant without a unique pair"
+msgstr "Instante anterior sem um par único"
+
+msgid "Later instant without a unique pair"
+msgstr "Instante seguinte sem um par único"
+
+msgid "Traces"
+msgstr "Séries"
+
+msgid "Differences"
+msgstr "Diferenças"
+
+msgid "Show both traces"
+msgstr "Mostrar as duas séries"
+
+msgid "Show differences over time"
+msgstr "Mostrar diferenças ao longo do tempo"
 
 msgid "Chart layout"
 msgstr "Vista dos gráficos"
@@ -1386,6 +1461,45 @@ msgstr "Recuar o cursor uma posição"
 
 msgid "Move cursor towards the latest reading"
 msgstr "Avançar o cursor para a leitura mais recente"
+
+msgid "{} s ago"
+msgstr "há {} s"
+
+msgid "Expand"
+msgstr "Ampliar"
+
+msgid "Grid"
+msgstr "Grelha"
+
+msgid "Return to the chart grid"
+msgstr "Voltar à grelha de gráficos"
+
+msgid "Expand {} from {}"
+msgstr "Ampliar {} de {}"
+
+msgid "Interval in {}"
+msgstr "Intervalo em {}"
+
+msgid "Samples"
+msgstr "Amostras"
+
+msgid "Share"
+msgstr "Proporção"
+
+msgid "Select a position or use − and + to inspect it."
+msgstr "Selecione uma posição ou utilize − e + para a inspecionar."
+
+msgid "Cursor readings"
+msgstr "Leituras no cursor"
+
+msgid "{} to {} inclusive"
+msgstr "{} a {} inclusive"
+
+msgid "{} to under {}"
+msgstr "{} a menos de {}"
+
+msgid "{} by ECU"
+msgstr "{} por ECU"
 
 msgid "New selection"
 msgstr "Nova seleção"
@@ -4198,42 +4312,3 @@ msgstr "Gravação interrompida · Ctrl+6"
 
 msgid "Recording limit reached · Ctrl+6"
 msgstr "Limite de gravação atingido · Ctrl+6"
-
-msgid "{} s ago"
-msgstr "há {} s"
-
-msgid "Expand"
-msgstr "Ampliar"
-
-msgid "Grid"
-msgstr "Grelha"
-
-msgid "Return to the chart grid"
-msgstr "Voltar à grelha de gráficos"
-
-msgid "Expand {} from {}"
-msgstr "Ampliar {} de {}"
-
-msgid "Interval in {}"
-msgstr "Intervalo em {}"
-
-msgid "Samples"
-msgstr "Amostras"
-
-msgid "Share"
-msgstr "Proporção"
-
-msgid "Select a position or use − and + to inspect it."
-msgstr "Selecione uma posição ou utilize − e + para a inspecionar."
-
-msgid "Cursor readings"
-msgstr "Leituras no cursor"
-
-msgid "{} to {} inclusive"
-msgstr "{} a {} inclusive"
-
-msgid "{} to under {}"
-msgstr "{} a menos de {}"
-
-msgid "{} by ECU"
-msgstr "{} por ECU"
