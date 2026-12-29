@@ -138,6 +138,14 @@ function Invoke-WorkspaceButton([string]$Label) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Assert-ActionGroup {
+    param([string]$Heading, [string]$Label, [Windows.Automation.ControlType]$Role)
+    $group = Get-TestControl $Heading ([Windows.Automation.ControlType]::Group)
+    $action = Find-StartupControl $group $Label $Role
+    if (!$action) { throw "Missing $Label under $Heading" }
+    Assert-ControlOwner $child $handle $action
+}
+
 function Assert-WorkspaceEffects {
     $text = [Windows.Automation.ControlType]::Text
     $edit = [Windows.Automation.ControlType]::Edit
@@ -153,12 +161,17 @@ function Assert-WorkspaceEffects {
     $null = Get-TestControl 'Identify the vehicle automatically after connecting' ([Windows.Automation.ControlType]::CheckBox)
 
     Select-Section 'Diagnostics'
+    Select-Section 'Go to Readiness'
+    $null = Get-TestControl 'Emissions readiness' $text
     Select-Section 'Go to Custom PID'
     $null = Get-TestControl 'Custom PID name' $edit
     Select-Section 'Go to Lookup'
     $null = Get-TestControl 'DTC to look up' $edit
+    Assert-ActionGroup 'Offline DTC lookup' 'DTC to look up' $edit
 
     Select-Section 'Read-only console'
+    $button = [Windows.Automation.ControlType]::Button
+    Assert-ActionGroup 'Read codes' 'Fill in 0100 · Protocol and supported parameters' $button
     Invoke-WorkspaceButton 'Fill in 0100 · Protocol and supported parameters'
     $null = Get-TestControl 'Connect an adapter before reading.' $text
     $field = Get-TestControl 'Read code' $edit
@@ -167,7 +180,10 @@ function Assert-WorkspaceEffects {
     }
     $null = Get-TestControl 'No console response to display.' $text
 
+    Select-Section 'Offline recordings'
+    Assert-ActionGroup 'JSON and JSON Lines recordings' 'Import request recording…' $button
     Select-Section 'Live data'
+    Assert-ActionGroup 'Work without an adapter' 'Explore demo' $button
     Invoke-WorkspaceButton 'Explore demo'
     Invoke-WorkspaceButton 'Start synthetic demo'
     Assert-Selection 'Recorded sensor' 'Select a recorded sensor'
@@ -181,7 +197,7 @@ function Assert-WorkspaceEffects {
     }
     Select-Section 'Settings'
     Assert-Selection 'Speed unit' 'mph'
-    Write-Output 'Workspace navigation, VIN and DTC sections, console prefill and synthetic demo choices verified.'
+    Write-Output 'Workspace navigation, action groups, VIN and DTC sections, console prefill and synthetic demo choices verified.'
 }
 
 function Assert-ChoiceEffects {

@@ -1,5 +1,5 @@
 import { Palette, Button, CheckBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
-import { WorkbenchLineEdit } from "workbench-theme.slint";
+import { SectionTitle, WorkbenchActionCard, WorkbenchLineEdit } from "workbench-theme.slint";
 import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
@@ -667,13 +667,6 @@ component SectionLinks inherits HorizontalLayout {
             background: root.current(index) ? WorkbenchTheme.accent : WorkbenchTheme.border;
         }
     }
-}
-
-component SectionTitle inherits Text {
-    font-size: 17px;
-    font-weight: 600;
-    color: WorkbenchTheme.foreground;
-    wrap: word-wrap;
 }
 
 export struct ConsoleOption {
@@ -3272,8 +3265,8 @@ export component PreviewWindow inherits Window {
                         if !root.live-result-present : WorkbenchEmptyState {
                             text: @tr("No live result in this session.");
                         }
-                        if !root.native-active && !root.live-result-present : WorkbenchResultCard {
-                            SectionTitle { text: @tr("Work without an adapter"); }
+                        if !root.native-active && !root.live-result-present : WorkbenchActionCard {
+                            heading: @tr("Work without an adapter");
                             WorkbenchEmptyState {
                                 text: @tr("Explore simulated readings or inspect a recording on this computer.");
                             }
@@ -3419,8 +3412,8 @@ export component PreviewWindow inherits Window {
                         padding: WorkbenchTheme.space-4;
                         spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Diagnostics"); }
-                        WorkbenchResultCard {
-                            SectionTitle { text: @tr("Offline DTC lookup"); }
+                        WorkbenchActionCard {
+                            heading: @tr("Offline DTC lookup");
                             Text {
                                 text: @tr("This search does not query the vehicle. A description alone cannot identify a faulty part.");
                                 color: WorkbenchTheme.foreground;
@@ -4252,9 +4245,16 @@ export component PreviewWindow inherits Window {
                             text: @tr("Offline recording summary");
                             font-size: 18px;
                         }
-                        WorkbenchResultCard {
-                            Text { text: root.recording-status; font-weight: 600; color: WorkbenchTheme.foreground; wrap: word-wrap; }
-                            WorkbenchEmptyState { text: root.recording-filter-label; }
+                        WorkbenchActionCard {
+                            heading: root.recording-filter-label;
+                            Text {
+                                text: root.recording-status;
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                                accessible-live-region: polite;
+                            }
                             Button {
                                 preferred-height: WorkbenchTheme.control-height;
                                 text: @tr("Import request recording…");
@@ -4954,8 +4954,8 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                         }
-                        WorkbenchResultCard {
-                            SectionTitle { text: @tr("Read codes"); }
+                        WorkbenchActionCard {
+                            heading: @tr("Read codes");
                             WorkbenchEmptyState { text: @tr("Choose a code to fill in the field. Only “Run one read” sends a request."); }
                             for row in ceil(root.console-options.length / root.code-columns) : HorizontalLayout {
                                 spacing: WorkbenchTheme.space-4;

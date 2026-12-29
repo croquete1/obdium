@@ -338,6 +338,12 @@ def _role_for_named_node(node: object, name: str) -> Atspi.Role:
         raise atspi_failure("get_role", f"name {name!r}", error) from error
 
 
+def require_action_panel(named: list[tuple[str, object]], title: str) -> None:
+    nodes = [node for name, node in named if name == title]
+    if len(nodes) != 1 or _role_for_named_node(nodes[0], title) != Atspi.Role.PANEL:
+        raise AssertionError(f"Expected a single named action group for {title!r}")
+
+
 def require_workbench_landmarks(named: list[tuple[str, object]]) -> None:
     # AccessKit maps both navigation and main to the same AT-SPI role.
     for name in ("Main navigation", "Main content"):
@@ -1004,6 +1010,7 @@ def run(executable: Path) -> int:
         if missing_names:
             raise AssertionError(f"AT-SPI tree is missing text names: {sorted(missing_names)}")
         require_workbench_landmarks(named)
+        require_action_panel(named, "Work without an adapter")
         require_absent_names(named, FORBIDDEN_STARTUP_NAMES, "startup")
         require_combo_labels(application, {"Live parameter"})
         require_combo_labels(application, REQUIRED_BOTTOM_COMBO_NAMES)
@@ -1112,6 +1119,7 @@ def run(executable: Path) -> int:
         missing = REQUIRED_RECORDING_PAGE_NAMES - {name for name, _ in named if name}
         if missing:
             raise AssertionError(f"Offline recordings page is missing {sorted(missing)}")
+        require_action_panel(named, "JSON and JSON Lines recordings")
         recording_import = require_single_button(named, RECORDING_IMPORT_NAME, enabled=True)
         require_keyboard_focusable(recording_import, RECORDING_IMPORT_NAME)
         require_single_button(named, "Compare next recorded VIN replies (0902)", enabled=False)

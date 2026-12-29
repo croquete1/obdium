@@ -92,15 +92,28 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("if root.custom-pid-result-present : WorkbenchResultCard {", self.ui)
         self.assertIn("for entry in root.custom-pid-monitor-entries : WorkbenchResultCard {", self.ui)
         self.assertIn("for trend in root.recorded-history.charts : WorkbenchResultCard {", self.ui)
-        # Two distinct synthetic observations, a disconnected start panel,
-        # local lookup and import controls share the existing card layout.
-        self.assertEqual(self.ui.count("if root.demo-active : WorkbenchResultCard {"), 3)
-        self.assertIn("if !root.native-active && !root.live-result-present : WorkbenchResultCard {", self.ui)
-        self.assertRegex(self.ui, r'WorkbenchResultCard \{\s*SectionTitle \{ text: @tr\("Offline DTC lookup"\)')
-        self.assertRegex(self.ui, r'WorkbenchResultCard \{\s*Text \{ text: root\.recording-status;')
-        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 31)
+        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 27)
         self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
         self.assertIn("@children", self.theme)
+
+    def test_action_cards_are_named_groups_and_stay_separate_from_observations(self):
+        self.assertEqual(self.ui.count("if root.demo-active : WorkbenchResultCard {"), 3)
+        self.assertEqual(self.ui.count("WorkbenchActionCard {"), 4)
+        self.assertIn("if !root.native-active && !root.live-result-present : WorkbenchActionCard {", self.ui)
+        for title in ("Work without an adapter", "Offline DTC lookup", "Read codes"):
+            self.assertRegex(self.ui, rf'WorkbenchActionCard \{{\s*heading: @tr\("{title}"\);')
+        self.assertRegex(self.ui, r'WorkbenchActionCard \{\s*heading: root\.recording-filter-label;\s*Text \{\s*text: root\.recording-status;')
+        group = self.theme.split("export component WorkbenchActionCard inherits WorkbenchResultCard {", 1)[1]
+        group = group.split("\n}", 1)[0]
+        self.assertIn("accessible-role: groupbox;", group)
+        self.assertIn("accessible-label: root.heading;", group)
+        self.assertRegex(group, r"Text \{\s*text: root.heading;\s*accessible-role: none;")
+        title = self.theme.split("export component SectionTitle inherits Text {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("accessible-role: none;", title)
+        for token in ("WorkbenchTheme.section-title-size", "WorkbenchTheme.section-title-weight"):
+            self.assertIn(token, group)
+            self.assertIn(token, title)
+        self.assertIn("@children", group)
 
     def test_historical_rows_expose_their_age_and_never_dispatch_a_request(self):
         card = self.ui.split("if root.native-frame-rows.length > 0 : WorkbenchResultCard {", 1)[1]

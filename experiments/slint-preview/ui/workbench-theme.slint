@@ -24,6 +24,8 @@ export global WorkbenchTheme {
     out property <length> connection-width: 310px;
     out property <length> compact-connection-width: 270px;
     out property <length> compact-breakpoint: 1200px;
+    out property <length> section-title-size: 17px;
+    out property <int> section-title-weight: 600;
     out property <brush> header: #173B46;
     out property <brush> header-text: #F1F8FA;
     out property <brush> header-secondary: #D1E6EB;
@@ -72,6 +74,32 @@ export component WorkbenchResultCard inherits Rectangle {
         spacing: WorkbenchTheme.space-2;
         @children
     }
+}
+
+export component SectionTitle inherits Text {
+    font-size: WorkbenchTheme.section-title-size;
+    font-weight: WorkbenchTheme.section-title-weight;
+    color: WorkbenchTheme.foreground;
+    wrap: word-wrap;
+}
+
+// Give actions a stable name while their prompts, results and enabled
+// states change. Expose the heading once through its containing group.
+export component WorkbenchActionCard inherits WorkbenchResultCard {
+    in property <string> heading;
+    accessible-role: groupbox;
+    accessible-label: root.heading;
+    // Set the role on the Text itself. Inheriting a Text component
+    // also exposes its implicit text label as an unknown AT-SPI node.
+    Text {
+        text: root.heading;
+        accessible-role: none;
+        font-size: WorkbenchTheme.section-title-size;
+        font-weight: WorkbenchTheme.section-title-weight;
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+    }
+    @children
 }
 
 // Keep alert severity separate from its localized, explicit message.
