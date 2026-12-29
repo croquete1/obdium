@@ -88,11 +88,12 @@ impl From<Error> for FieldProblem {
 }
 
 type Reading = Result<CatalogueValue, FieldProblem>;
+type Readings = [(VehicleField, Reading); 41];
 
 /// The field fixes the unit. This profile contains neither the VIN nor any database handles.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VehicleProfile {
-    pub readings: [(VehicleField, Reading); 41],
+    pub readings: Readings,
 }
 
 fn text(result: Result<String, Error>) -> Reading {
@@ -128,6 +129,53 @@ fn decimal(result: Result<f64, Error>) -> Reading {
 }
 
 pub(super) fn read_fields(vin: &VIN) -> VehicleProfile {
+    VehicleProfile {
+        readings: collect_readings(vin, text, integer, decimal),
+    }
+}
+
+impl VIN {
+    /// Read the legacy bridge's raw catalogue values, including its original
+    /// whitespace and numeric ranges. This does not verify the installed file.
+    /// Native clients should use `lookup_vehicle_profile` instead.
+    pub fn into_legacy_readings(self) -> Result<Readings, FieldProblem> {
+        let snapshot = self.into_read_snapshot()?;
+        let readings = collect_readings(
+            &snapshot,
+            |value| Ok(CatalogueValue::Text(value?)),
+            |value| Ok(CatalogueValue::Integer(value?)),
+            |value| Ok(CatalogueValue::Decimal(value?)),
+        );
+        // Closing this single-use reader rolls back the read transaction
+        // before any presentation work or event dispatch.
+        drop(snapshot);
+        Ok(readings)
+    }
+
+    fn into_read_snapshot(self) -> Result<Self, FieldProblem> {
+        if self.vin.get().is_none() {
+            return Err(FieldProblem::Invalid);
+        }
+        // BEGIN DEFERRED alone does not pin a snapshot. Fail the whole
+        // catalogue read if a writer blocks the first access.
+        self.vpic_connection()?
+            .execute("BEGIN DEFERRED; SELECT 1 FROM sqlite_master LIMIT 1;")
+            .map_err(|_| FieldProblem::Unavailable)?;
+        // Earlier getters may have cached IDs from another revision.
+        Ok(Self {
+            vin: self.vin,
+            vpic_db_con: self.vpic_db_con,
+            ..Self::default()
+        })
+    }
+}
+
+fn collect_readings(
+    vin: &VIN,
+    text: fn(Result<String, Error>) -> Reading,
+    integer: fn(Result<i64, Error>) -> Reading,
+    decimal: fn(Result<f64, Error>) -> Reading,
+) -> Readings {
     use VehicleField::*;
 
     // Cache a failed specification resolution only for this read transaction.
@@ -135,7 +183,7 @@ pub(super) fn read_fields(vin: &VIN) -> VehicleProfile {
     let spec = vin.get_vspec_pattern_id().map_err(FieldProblem::from);
     let spec_text = |read: fn(&VIN) -> Result<String, Error>| spec.and_then(|_| text(read(vin)));
     let spec_integer = |read: fn(&VIN) -> Result<i64, Error>| spec.and_then(|_| integer(read(vin)));
-    let readings = [
+    [
         (Make, text(vin.get_vehicle_make())),
         (Model, text(vin.get_vehicle_model())),
         (ModelYear, integer(vin.get_model_year().map(i64::from))),
@@ -195,8 +243,7 @@ pub(super) fn read_fields(vin: &VIN) -> VehicleProfile {
             text(vin.get_attribute_id_from_pattern(super::ElementId::PlantState)),
         ),
         (PlantCity, text(vin.get_plant_city())),
-    ];
-    VehicleProfile { readings }
+    ]
 }
 
 #[cfg(test)]
