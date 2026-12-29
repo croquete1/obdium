@@ -49,6 +49,15 @@ impl State {
         self.present(ui, inherited, choices, status);
     }
 
+    pub(super) fn present_preview(ui: &PreviewWindow) {
+        Self::default().present(
+            ui,
+            UnitPreferences::default(),
+            Some(DisplayUnits::default()),
+            UnitStatus::Loaded,
+        );
+    }
+
     fn present(
         &self,
         ui: &PreviewWindow,

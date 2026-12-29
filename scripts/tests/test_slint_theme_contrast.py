@@ -98,6 +98,18 @@ class SlintThemeContrastTests(unittest.TestCase):
                         f"{scheme} {foreground} on {background} must reach 3:1",
                     )
 
+    def test_enabled_choices_keep_contrast_on_both_sides_of_their_border(self):
+        colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
+        for index, scheme in enumerate(("dark", "light")):
+            for edge in ("control-border", "accent"):
+                for fill in ("plot", "panel", "surface"):
+                    with self.subTest(scheme=scheme, edge=edge, fill=fill):
+                        self.assertIn(edge, colors)
+                        self.assertGreaterEqual(
+                            contrast_ratio(colors[edge][index], colors[fill][index]),
+                            3.0,
+                        )
+
     def test_contrast_calculation_uses_wcag_relative_luminance(self):
         self.assertAlmostEqual(contrast_ratio("#000000", "#FFFFFF"), 21.0)
         self.assertAlmostEqual(contrast_ratio("#777777", "#777777"), 1.0)

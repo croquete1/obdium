@@ -134,23 +134,20 @@ msgstr "Rotação do motor"
 msgid "Recorded sensor"
 msgstr "Sensor registado"
 
-msgid "Recorded diagnostic trouble codes"
-msgstr "Códigos de avaria registados"
-
 msgid "Select a DTC category"
-msgstr "Selecionar categoria de avaria"
+msgstr "Escolher categoria"
 
 msgid "Recorded DTC category"
 msgstr "Categoria dos códigos de avaria registados"
 
 msgid "End synthetic demo"
-msgstr "Terminar demonstração sintética"
+msgstr "Terminar simulação"
 
 msgid "Start synthetic demo"
-msgstr "Iniciar demonstração sintética"
+msgstr "Iniciar simulação"
 
 msgid "Read synthetic sample again"
-msgstr "Ler novamente a amostra sintética"
+msgstr "Repetir amostra"
 
 msgid "List serial ports"
 msgstr "Listar portas série"
@@ -860,7 +857,7 @@ msgid "Select a reported-supported measurement"
 msgstr "Selecionar uma medição indicada como suportada"
 
 msgid "Select a recorded sensor"
-msgstr "Selecionar um sensor registado"
+msgstr "Escolher sensor"
 
 msgid "Engine load"
 msgstr "Carga do motor"
@@ -941,7 +938,7 @@ msgid "Connection"
 msgstr "Ligação"
 
 msgid "Live data"
-msgstr "Dados em tempo real"
+msgstr "Tempo real"
 
 msgid "Diagnostics"
 msgstr "Diagnóstico"
@@ -950,10 +947,88 @@ msgid "Vehicle and ECUs"
 msgstr "Veículo e ECU"
 
 msgid "Synthetic demo"
-msgstr "Demonstração sintética"
+msgstr "Demonstração"
 
 msgid "Offline recordings"
 msgstr "Gravações offline"
+
+msgid "Go to {}"
+msgstr "Ir para {}"
+
+msgid "Fill in {} · {}"
+msgstr "Preencher {} · {}"
+
+msgid "No port selected"
+msgstr "Nenhuma porta selecionada"
+
+msgid "Work without an adapter"
+msgstr "Trabalhar sem adaptador"
+
+msgid "Explore simulated readings or inspect a recording on this computer."
+msgstr "Explore leituras simuladas ou consulte uma gravação neste computador."
+
+msgid "Explore demo"
+msgstr "Abrir demonstração"
+
+msgid "Return to demo"
+msgstr "Voltar à demonstração"
+
+msgid "View recordings"
+msgstr "Ver gravações"
+
+msgid "Start with a simulated engine speed. Then inspect the stored sensor readings and fault codes. No adapter is needed."
+msgstr "Comece por simular a rotação do motor. Pode depois consultar sensores e códigos de avaria gravados, sem ligar um adaptador."
+
+msgid "Lookup"
+msgstr "Pesquisa"
+
+msgid "DTCs"
+msgstr "DTC"
+
+msgid "Readiness"
+msgstr "Prontidão"
+
+msgid "Frame 00"
+msgstr "Quadro 00"
+
+msgid "Custom PID"
+msgstr "PID próprio"
+
+msgid "Identification"
+msgstr "Identificação"
+
+msgid "ECU support"
+msgstr "Suporte ECU"
+
+msgid "Read VIN"
+msgstr "Ler VIN"
+
+msgid "Local VIN"
+msgstr "VIN local"
+
+msgid "Overview"
+msgstr "Geral"
+
+msgid "Migration"
+msgstr "Migração"
+
+msgid "Read codes"
+msgstr "Códigos de leitura"
+
+msgid "Choose a code to fill in the field. Only “Run one read” sends a request."
+msgstr "Selecione um código para preencher o campo. Só «Efetuar uma leitura» envia o pedido."
+
+msgid "Protocol and supported parameters"
+msgstr "Protocolo e parâmetros suportados"
+
+msgid "Adapter identification"
+msgstr "Identificação do adaptador"
+
+msgid "Recorded codes"
+msgstr "Códigos gravados"
+
+msgid "e.g. P0300"
+msgstr "Ex. P0300"
 
 msgid "Settings"
 msgstr "Definições"
@@ -1202,7 +1277,7 @@ msgid "Samples are in read order; elapsed span from oldest to newest: {} {}."
 msgstr "Amostras por ordem de leitura; duração entre a mais antiga e a mais recente: {} {}."
 
 msgid "Navigation shortcuts: Ctrl+1 to Ctrl+7"
-msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+7"
+msgstr "Atalhos Ctrl+1 a Ctrl+7"
 
 msgid "Offline OEM profiles"
 msgstr "Perfis OEM offline"
@@ -1754,17 +1829,11 @@ msgstr "Código de leitura"
 msgid "Run one read"
 msgstr "Efetuar uma leitura"
 
-msgid "Readiness · 0101    VIN · 0902"
-msgstr "Prontidão · 0101    VIN · 0902"
-
-msgid "DTCs · 03 confirmed, 07 pending, 0A permanent"
-msgstr "DTC · 03 confirmados, 07 pendentes, 0A permanentes"
-
 msgid "{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3)."
 msgstr "{} devolveu um VIN. Consulte-o em Veículo e ECU (Ctrl+3)."
 
-msgid "Use imported setting or default"
-msgstr "Usar a definição importada ou predefinida"
+msgid "Auto"
+msgstr "Automática"
 
 msgid "Current units · {} and {}"
 msgstr "Unidades em uso · {} e {}"
@@ -1793,8 +1862,8 @@ msgstr "Unidades guardadas neste computador."
 msgid "Display units"
 msgstr "Unidades de apresentação"
 
-msgid "Choose display units. Custom PID results keep their original values and show equivalents where available."
-msgstr "Escolha as unidades de apresentação. Os resultados dos PID personalizados mantêm os valores originais e mostram os equivalentes disponíveis."
+msgid "Auto uses imported units or defaults. Custom PIDs keep the original value alongside any conversion."
+msgstr "A opção automática usa a unidade importada ou predefinida. Os PID personalizados mostram também o valor original."
 
 msgid "Speed unit"
 msgstr "Unidade de velocidade"
@@ -1897,9 +1966,6 @@ msgstr "Identificação do adaptador recebida. Execute 0100 antes de ler dados d
 
 msgid "Adapter reported {}"
 msgstr "O adaptador indicou {}"
-
-msgid "Adapter identification · ATI"
-msgstr "Identificação do adaptador · ATI"
 
 msgid "This reply does not verify firmware authenticity or communication with the vehicle."
 msgstr "Esta resposta não confirma a autenticidade do firmware nem a comunicação com o veículo."

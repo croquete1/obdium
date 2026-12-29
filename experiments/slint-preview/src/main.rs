@@ -144,6 +144,17 @@ fn localized_live_pid_name(ui: &PreviewWindow, pid: LivePid) -> SharedString {
     }
 }
 
+fn refresh_workspace_choices(
+    ui: &PreviewWindow,
+    choices: &[diagnostic_view::SensorChoice],
+    supported: &[LivePid],
+) {
+    refresh_demo_sensor_names(ui, choices);
+    refresh_live_pid_names(ui, supported);
+    refresh_recording_replay_names(ui);
+    vehicle_frame::refresh_choices(ui);
+}
+
 fn refresh_demo_sensor_names(ui: &PreviewWindow, choices: &[diagnostic_view::SensorChoice]) {
     let mut names = vec![ui.get_demo_sensor_select_label()];
     names.extend(
@@ -2050,7 +2061,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         || ui.get_sensor_support_row_zero().as_str() != "CAN 7E8: suportado"
         || ui.get_live_pid_select_label().as_str()
             != "Selecionar uma medição indicada como suportada"
-        || ui.get_demo_sensor_select_label().as_str() != "Selecionar um sensor registado"
+        || ui.get_demo_sensor_select_label().as_str() != "Escolher sensor"
         || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Rotação do motor · 010C")
         || model_string_at(&ui.get_live_names(), 3).as_deref()
             != Some("Temperatura do ar de admissão · 010F")
@@ -2557,7 +2568,7 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
     verify_dtc_categories(
         ui,
         [
-            "Selecionar categoria de avaria",
+            "Escolher categoria",
             "Confirmados",
             "Pendentes",
             "Permanentes",
@@ -6046,10 +6057,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let replay_worker = Rc::new(RefCell::new(None::<ReplayWorker>));
     let choices = diagnostic_view::synthetic_sensor_choices();
-    refresh_demo_sensor_names(&ui, &choices);
-    refresh_live_pid_names(&ui, &[]);
-    refresh_recording_replay_names(&ui);
-    vehicle_frame::refresh_choices(&ui);
+    refresh_workspace_choices(&ui, &choices, &[]);
     let language_choices = choices.clone();
     let weak = ui.as_weak();
     let callback_active_language = Rc::clone(&active_language);
@@ -6069,15 +6077,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if callback_active_language.replace(language) != language {
                     callback_scan_refresh.invalidate();
                 }
-                refresh_demo_sensor_names(&ui, &language_choices);
                 let supported = callback_session
                     .borrow()
                     .capabilities()
                     .map(diagnostic_view::supported_live_pids)
                     .unwrap_or_default();
-                refresh_live_pid_names(&ui, &supported);
-                refresh_recording_replay_names(&ui);
-                vehicle_frame::refresh_choices(&ui);
+                refresh_workspace_choices(&ui, &language_choices, &supported);
                 let saved = callback_preferences_store
                     .as_ref()
                     .as_ref()

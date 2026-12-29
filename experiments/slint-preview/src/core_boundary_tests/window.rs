@@ -126,3 +126,150 @@ fn the_startup_probe_never_labels_an_active_session_as_disconnected() {
     assert_eq!(ui.get_core_status(), "Core: initialized, disconnected");
     assert_eq!(state.borrow().submitted_requests, 4);
 }
+
+#[test]
+fn enabled_choice_has_a_distinct_edge_at_rest_on_hover_and_on_focus() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::ComponentHandle;
+
+    fn luminance(rgba: &[u8]) -> f64 {
+        let linear = |v: u8| {
+            let channel = f64::from(v) / 255.0;
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(rgba[0]) + 0.7152 * linear(rgba[1]) + 0.0722 * linear(rgba[2])
+    }
+
+    let ui = headless_window();
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    for (scheme, field, panel) in [
+        (1, [255, 255, 255, 255], [231, 238, 240, 255]),
+        (2, [22, 29, 33, 255], [36, 46, 52, 255]),
+    ] {
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        ui.invoke_prepare_visual_evidence(6, scheme, false, false, false);
+        let snapshot = || {
+            slint::platform::update_timers_and_animations();
+            ui.window().take_snapshot().unwrap()
+        };
+        let idle = snapshot();
+        let stride = idle.width() as usize * 4;
+        // Locate the top of the enabled appearance selector by its fill.
+        // Leave room for translated labels, other fields and native scroll bars.
+        let top = idle
+            .as_bytes()
+            .chunks_exact(stride)
+            .enumerate()
+            .skip(100)
+            .find_map(|(y, row)| {
+                row[4 * 60..4 * 240]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|&pixel| pixel == field)
+                    .then_some(y)
+            })
+            .expect("appearance selector");
+        let x = 172;
+        let edge = |pixels: &[u8], expected: [u8; 4], thickness: usize| {
+            let at = |y: usize| &pixels[y * stride + 4 * x..][..4];
+            let line = at(top - 1);
+            assert_eq!(at(top + 2), expected, "selector background at {top}");
+            if thickness == 2 {
+                assert_eq!(at(top), line, "focus ring must be two pixels thick");
+            } else {
+                assert_eq!(at(top), expected);
+            }
+            for bg in [at(top - 2), at(top + 2)] {
+                let (a, b) = (luminance(line), luminance(bg));
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(
+                    contrast >= 3.,
+                    "theme {scheme}, {line:?} against {bg:?} = {contrast:.3}:1"
+                );
+            }
+        };
+        let position = slint::LogicalPosition::new(x as f32, top as f32 + 13.);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        let hovered = snapshot();
+        edge(hovered.as_bytes(), panel, 1);
+        edge(idle.as_bytes(), field, 1);
+        let button = PointerEventButton::Left;
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        for event in [
+            WindowEvent::KeyPressed {
+                text: slint::platform::Key::Escape.into(),
+            },
+            WindowEvent::KeyReleased {
+                text: slint::platform::Key::Escape.into(),
+            },
+        ] {
+            ui.window().dispatch_event(event);
+        }
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        edge(snapshot().as_bytes(), field, 2);
+    }
+}
+
+#[test]
+fn console_shortcuts_only_edit_the_current_field_and_keep_the_real_gate() {
+    use super::{
+        console, new_failure_session, queue_session_result, ConsoleGate, DiagnosticResult,
+    };
+    use slint::{ComponentHandle, Model};
+    let ui = headless_window();
+    let (mut session, worker, target) = new_failure_session();
+    session.connect(target).unwrap();
+    queue_session_result(&worker, DiagnosticResult::Connect(Ok(())));
+    assert!(session.poll());
+    let weak = ui.as_weak();
+    ui.on_edit_console(move |code| console::edit(&weak.upgrade().unwrap(), &session, code));
+    ui.on_submit_console(|| panic!("a shortcut must never dispatch a read"));
+    ui.invoke_prepare_visual_evidence(7, 1, true, true, false);
+    let options = ui.get_console_options();
+    let codes = [
+        "0100", "ATI", "0104", "0105", "010C", "010D", "010F", "0111", "0101", "0902", "03", "07",
+        "0A",
+    ];
+    assert_eq!(options.row_count(), codes.len());
+    for (option, code) in options.iter().zip(codes) {
+        assert_eq!(option.code, code);
+        assert!(!option.label.is_empty());
+        ui.invoke_choose_console_code(option.code);
+        assert_eq!(ui.get_console_code(), code);
+        assert_eq!(
+            ui.get_console_available(),
+            matches!(code, "0100" | "ATI"),
+            "{code}"
+        );
+        assert_ne!(ui.get_console_gate(), ConsoleGate::Invalid);
+    }
+    ui.invoke_choose_console_code("04".into());
+    assert_eq!(ui.get_console_gate(), ConsoleGate::Invalid);
+    assert!(!ui.get_console_available());
+    ui.invoke_choose_console_code("0100 04".into());
+    assert!(ui.get_console_code().is_empty());
+    ui.set_demo_active(true);
+    ui.invoke_choose_console_code("ATI".into());
+    assert!(ui.get_console_code().is_empty());
+    ui.set_demo_active(false);
+    ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+    ui.invoke_choose_console_code("0100".into());
+    assert!(ui.get_console_code().is_empty());
+    assert_eq!(
+        worker.borrow().submitted_requests,
+        1,
+        "only the synthetic connection"
+    );
+}

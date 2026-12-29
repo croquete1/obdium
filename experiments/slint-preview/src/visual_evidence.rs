@@ -546,6 +546,16 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Recorded chart outside the expected viewport",
         ));
     }
+    if !ui.get_navigation_fits() {
+        return Err(io::Error::other(
+            "Navigation does not fit the visible panel",
+        ));
+    }
+    if !ui.get_page_fits() {
+        return Err(io::Error::other(
+            "Page controls require horizontal scrolling",
+        ));
+    }
     if !ui.window().is_visible() {
         return Err(io::Error::other("visual evidence window is not visible"));
     }
@@ -575,6 +585,34 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
         size.height,
         ui.window().scale_factor()
     );
+    Ok(())
+}
+
+// Mirror disconnected startup without opening preferences, ports or a worker.
+fn prepare_workspace(ui: &PreviewWindow) {
+    let sensors = super::diagnostic_view::synthetic_sensor_choices();
+    super::refresh_workspace_choices(ui, &sensors, &[]);
+    super::display_preferences::State::present_preview(ui);
+    ui.set_demo_available(true);
+    ui.set_demo_status_key(super::UiStatus::DemoStopped);
+    ui.set_port_scan_available(true);
+    ui.set_recording_import_available(true);
+}
+
+fn populate_demo(ui: &PreviewWindow) -> io::Result<()> {
+    let mut demo = super::PreviewSession::default();
+    let now = Instant::now();
+    if !demo.start() {
+        return Err(io::Error::other("Synthetic session did not start"));
+    }
+    let ticket = demo
+        .request(now)
+        .ok_or_else(|| io::Error::other("Synthetic sample unavailable"))?;
+    if !demo.complete(ticket, super::session::Observation::Rpm(1726.0), now) {
+        return Err(io::Error::other("Synthetic sample was not accepted"));
+    }
+    ui.set_demo_status_key(super::UiStatus::None);
+    super::render_session(ui, &demo);
     Ok(())
 }
 
@@ -777,21 +815,13 @@ pub(super) fn run(
     super::configure_measurements(&ui);
     super::imported_connection::configure(&ui);
     apply_ui_language(&ui, language)?;
-    super::vehicle_frame::refresh_choices(&ui);
-    ui.set_demo_available(true);
-    ui.set_demo_status_key(super::UiStatus::DemoStopped);
+    prepare_workspace(&ui);
     let open = panels == "open";
     let chart_fixture = matches!(fixture.as_str(), "chart" | "recorded-chart");
     ui.invoke_prepare_visual_evidence(page, appearance, open, open, chart_fixture);
     // Show an explicitly identified synthetic sample only on the demo page.
     if page == 4 {
-        ui.set_demo_status_key(super::UiStatus::None);
-        ui.set_demo_active(true);
-        super::render_demo_reading(
-            &ui,
-            super::SampleDisplay::Observed(super::session::Observation::Rpm(1726.0)),
-            None,
-        );
+        populate_demo(&ui)?;
     }
     if fixture == "chart" {
         populate_chart(&ui)?;
@@ -806,6 +836,7 @@ pub(super) fn run(
     }
     if fixture.starts_with("capture-") {
         ui.set_visual_evidence_capture(true);
+        ui.set_port_scan_available(fixture == "capture-unsaved");
         ui.set_native_active(true);
         ui.set_native_status_key(super::UiStatus::NativeConnectedNeedsProbe);
         ui.set_capture_start_available(fixture == "capture-consent");
@@ -888,4 +919,71 @@ pub(super) fn run(
         .ok_or_else(|| io::Error::other("visual evidence capture did not complete"))?;
     captured?;
     Ok(())
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn captures_show_the_localized_choices_and_accepted_demo_without_an_adapter() {
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    for (lang, expected) in [
+        (UiLanguage::English, "1726 rpm (synthetic)"),
+        (UiLanguage::PortuguesePortugal, "1726 rpm (simulação)"),
+    ] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        assert!(ui.get_port_scan_available() && ui.get_recording_import_available());
+        assert_eq!(ui.get_live_names().row_count(), 1);
+        assert_eq!(
+            ui.get_live_names().row_data(0).unwrap(),
+            ui.get_live_pid_select_label()
+        );
+        assert_eq!(
+            ui.get_recording_replay_names().row_count(),
+            super::REPLAY_LIVE_PIDS.len() + 1
+        );
+        assert!(ui.get_sensor_names().row_count() > 1);
+        assert_eq!(
+            ui.get_sensor_names().row_data(0).unwrap(),
+            ui.get_demo_sensor_select_label()
+        );
+        assert!(ui.get_unit_editable() && !ui.get_units_dirty());
+        populate_demo(&ui).unwrap();
+        assert!(ui.get_demo_active() && ui.get_sample_available());
+        assert_eq!(ui.get_rpm_text(), expected);
+        assert!(!ui.get_sample_identity().is_empty());
+        assert!(ui.get_demo_live_rows().row_count() >= 2);
+        assert_eq!(ui.get_demo_capability_rows().row_count(), 20);
+        assert!(!ui.get_native_active() && !ui.get_live_read_available());
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn compact_navigation_and_each_workspace_fit_with_both_panels_open() {
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    for lang in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        for page in 1..=7 {
+            ui.invoke_prepare_visual_evidence(page, 1, true, true, false);
+            slint::platform::update_timers_and_animations();
+            ui.window().take_snapshot().unwrap();
+            assert!(
+                ui.get_navigation_fits(),
+                "menu, {lang:?}, page {page}, extra width {} px, extra height {} px",
+                ui.get_navigation_extra_width(),
+                ui.get_navigation_extra_height()
+            );
+            assert!(ui.get_page_fits(), "content, {lang:?}, page {page}");
+            assert!(
+                ui.get_imported_panel_fits(),
+                "connection, {lang:?}, page {page}"
+            );
+        }
+    }
+    ui.hide().unwrap();
 }

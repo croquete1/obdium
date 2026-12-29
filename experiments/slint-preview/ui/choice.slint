@@ -9,6 +9,7 @@ export global ChoiceLookup {
 // Use the same selection path for the keyboard, pointer and accessibility API.
 export component ComboBox inherits FocusScope {
     in property <[string]> model;
+    in property <string> placeholder;
     in-out property <int> current-index: 0;
     out property <string> current-value: root.current-index >= 0 && root.current-index < root.model.length
         ? root.model[root.current-index] : "";
@@ -95,14 +96,15 @@ export component ComboBox inherits FocusScope {
     Rectangle {
         background: !root.available || trigger.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
         border-width: root.highlighted ? 2px : 1px;
-        border-color: root.highlighted ? WorkbenchTheme.accent : root.available ? WorkbenchTheme.chart-grid : WorkbenchTheme.border;
+        border-color: !root.available ? WorkbenchTheme.border
+            : root.highlighted || trigger.has-hover ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
         border-radius: WorkbenchTheme.radius-sm;
         HorizontalLayout {
             padding-left: WorkbenchTheme.space-3;
             padding-right: WorkbenchTheme.space-3;
             spacing: WorkbenchTheme.space-2;
             Text {
-                text: root.current-value;
+                text: root.current-value == "" ? root.placeholder : root.current-value;
                 color: WorkbenchTheme.foreground;
                 font-size: WorkbenchTheme.body-font-size;
                 overflow: elide;

@@ -20,7 +20,9 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
         self.assertIn("navigation-toggle.focus();", self.source)
         self.assertIn("connection-toggle.focus();", self.source)
         self.assertEqual(self.source.count("enabled: root.workbench-navigation-open;"), 8)
-        self.assertEqual(self.source.count("accessible-checkable: true;"), 7)
+        # Seven destinations and the shared section link expose their state.
+        self.assertEqual(self.source.count("accessible-checkable: true;"), 8)
+        self.assertIn("accessible-checked: root.current(index);", self.source)
         for page in range(1, 8):
             self.assertIn(f"accessible-checked: root.workbench-page == {page};", self.source)
 

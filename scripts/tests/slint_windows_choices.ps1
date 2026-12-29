@@ -133,6 +133,57 @@ function Assert-ExpansionEffects {
     Assert-Selection 'Language' 'English'
 }
 
+function Invoke-WorkspaceButton([string]$Label) {
+    $button = Get-TestControl $Label ([Windows.Automation.ControlType]::Button)
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Assert-WorkspaceEffects {
+    $text = [Windows.Automation.ControlType]::Text
+    $edit = [Windows.Automation.ControlType]::Edit
+    Select-Section 'Go to Migration'
+    $null = Get-TestControl 'Preference migration' $text
+    Select-Section 'Go to Overview'
+    Assert-Selection 'Speed unit' 'mph'
+
+    Select-Section 'Vehicle and ECUs'
+    Select-Section 'Go to Local VIN'
+    $null = Get-TestControl 'Manual VIN (17 characters)' $edit
+    Select-Section 'Go to Identification'
+    $null = Get-TestControl 'Identify the vehicle automatically after connecting' ([Windows.Automation.ControlType]::CheckBox)
+
+    Select-Section 'Diagnostics'
+    Select-Section 'Go to Custom PID'
+    $null = Get-TestControl 'Custom PID name' $edit
+    Select-Section 'Go to Lookup'
+    $null = Get-TestControl 'DTC to look up' $edit
+
+    Select-Section 'Read-only console'
+    Invoke-WorkspaceButton 'Fill in 0100 · Protocol and supported parameters'
+    $null = Get-TestControl 'Connect an adapter before reading.' $text
+    $field = Get-TestControl 'Read code' $edit
+    if ($field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '0100') {
+        throw 'The preset did not fill the console input'
+    }
+    $null = Get-TestControl 'No console response to display.' $text
+
+    Select-Section 'Live data'
+    Invoke-WorkspaceButton 'Explore demo'
+    Invoke-WorkspaceButton 'Start synthetic demo'
+    Assert-Selection 'Recorded sensor' 'Select a recorded sensor'
+    Assert-Selection 'Recorded DTC category' 'Select a DTC category'
+    Invoke-WorkspaceButton 'End synthetic demo'
+    $null = Get-TestControl 'Start synthetic demo' ([Windows.Automation.ControlType]::Button)
+    Select-Section 'Read-only console'
+    $field = Get-TestControl 'Read code' $edit
+    if ($field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '') {
+        throw 'The console retained a code across a page transition'
+    }
+    Select-Section 'Settings'
+    Assert-Selection 'Speed unit' 'mph'
+    Write-Output 'Workspace navigation, VIN and DTC sections, console prefill and synthetic demo choices verified.'
+}
+
 function Assert-ChoiceEffects {
     Assert-DisabledPort
     Assert-ExpansionEffects
@@ -194,6 +245,7 @@ function Assert-ChoiceEffects {
     Assert-Selection 'Speed unit' 'mph'
     $saved = Get-Content -LiteralPath $languagePath -Raw | ConvertFrom-Json
     if ($saved.language -cne 'english') { throw 'English selection was not saved' }
+    Assert-WorkspaceEffects
     if (Test-Path -LiteralPath (Join-Path $homeDir 'obdium/preferences.json')) {
         throw 'An unsaved unit edit was committed'
     }

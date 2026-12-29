@@ -21,7 +21,13 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
         self.assertEqual(len(columns), len(aligned))
         self.assertEqual(self.source.count("WorkbenchColumn {"), 9)
         self.assertIn("export component WorkbenchColumn inherits VerticalBox {\n    alignment: start;", self.theme)
-        self.assertEqual(len(re.findall(r"visible: root\.workbench-page == [1-7];", self.source)), 7)
+        pages = re.findall(r"visible: root\.workbench-page == ([1-7]);", self.source)
+        self.assertCountEqual(pages, list("1234567") + list("236"))
+        for name, page in (("diagnostics", 2), ("vehicle", 3), ("settings", 6)):
+            self.assertRegex(
+                self.source,
+                rf"{name}-links := SectionLinks \{{\s*visible: root\.workbench-page == {page};\s*active: self.visible;",
+            )
 
     def test_navigation_rows_use_shared_preferred_height(self):
         self.assertEqual(self.source.count("WorkbenchNavigation {"), 7)

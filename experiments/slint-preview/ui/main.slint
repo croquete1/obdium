@@ -615,6 +615,93 @@ export struct ReplayRow {
     nrc: string,
 }
 
+// Sections remain mounted. Moving through a long form must not clear edits,
+// reset a selection, grant consent or issue a vehicle request.
+component SectionLinks inherits HorizontalLayout {
+    in property <[string]> titles;
+    in property <[length]> offsets;
+    in property <bool> active;
+    in property <length> position;
+    in property <length> limit;
+    callback jump(int, length);
+    private property <int> last-request: -1;
+    spacing: WorkbenchTheme.space-1;
+    padding-left: WorkbenchTheme.space-4;
+    padding-right: WorkbenchTheme.space-4;
+    padding-top: WorkbenchTheme.space-2;
+
+    pure function destination(index: int) -> length {
+        return clamp(root.offsets[index] - WorkbenchTheme.space-2, 0px, max(0px, root.limit));
+    }
+
+    // Two sections near the end can have the same maximum scroll offset.
+    // Keep the requested one selected until the user moves away from it.
+    pure function current(index: int) -> bool {
+        if root.last-request >= 0 && root.last-request < root.offsets.length
+            && abs(root.position - root.destination(root.last-request)) <= 1px {
+            return index == root.last-request;
+        }
+        return (index == 0 || root.position >= root.offsets[index] - WorkbenchTheme.space-2)
+            && (index + 1 == root.offsets.length || root.position < root.offsets[index + 1] - WorkbenchTheme.space-2);
+    }
+
+    for title[index] in root.titles : VerticalLayout {
+        spacing: WorkbenchTheme.space-1;
+        Button {
+            preferred-height: WorkbenchTheme.toolbar-height;
+            text: title;
+            min-width: 0px;
+            horizontal-stretch: 1;
+            enabled: root.active;
+            accessible-label: @tr("Go to {}", title);
+            accessible-checkable: true;
+            accessible-checked: root.current(index);
+            clicked => {
+                root.last-request = index;
+                root.jump(index, root.destination(index));
+            }
+        }
+        Rectangle {
+            height: 2px;
+            background: root.current(index) ? WorkbenchTheme.accent : WorkbenchTheme.border;
+        }
+    }
+}
+
+component SectionTitle inherits Text {
+    font-size: 17px;
+    font-weight: 600;
+    color: WorkbenchTheme.foreground;
+    wrap: word-wrap;
+}
+
+export struct ConsoleOption {
+    code: string,
+    label: string,
+}
+
+component ConsoleChoice inherits HorizontalLayout {
+    in property <string> code;
+    in property <string> description;
+    in property <bool> active;
+    callback choose(string);
+    spacing: WorkbenchTheme.space-3;
+    Button {
+        preferred-height: WorkbenchTheme.toolbar-height;
+        width: 84px;
+        text: root.code;
+        enabled: root.active;
+        accessible-label: @tr("Fill in {} · {}", root.code, root.description);
+        clicked => { root.choose(root.code); }
+    }
+    Text {
+        text: root.description;
+        color: WorkbenchTheme.foreground;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
 component UnitChoiceField inherits WorkbenchFormField {
     in property <[string]> choices;
     in property <bool> active;
@@ -634,6 +721,7 @@ component UnitChoiceField inherits WorkbenchFormField {
 component ReadCodeField inherits VerticalLayout {
     in property <string> caption;
     in property <string> error-message: "";
+    forward-focus: value-input;
     in property <bool> active;
     in-out property <string> code;
     callback select-code(string);
@@ -641,7 +729,7 @@ component ReadCodeField inherits VerticalLayout {
     spacing: WorkbenchTheme.space-1;
     WorkbenchFormField {
         label: root.caption;
-        LineEdit {
+        value-input := LineEdit {
             preferred-height: WorkbenchTheme.control-height;
             enabled: root.active;
             text <=> root.code;
@@ -734,7 +822,7 @@ export component PreviewWindow inherits Window {
         root.unit-status = UnitStatus.loaded;
     }
     out property <string> extra-units: @tr("Distance {} · Torque {} · Pressure {} · Fuel flow {}", root.display-distance-unit, root.unit-text(root.display-torque-unit), root.display-pressure-unit, root.flow-unit-text(root.display-flow-rate-unit));
-    out property <string> inherited-unit: @tr("Use imported setting or default");
+    out property <string> inherited-unit: @tr("Auto");
     out property <string> active-units: @tr("Current units · {} and {}", root.recorded-speed-unit == "" ? "km/h" : root.recorded-speed-unit, root.recorded-temperature-unit == "" ? "°C" : root.recorded-temperature-unit);
     out property <string> unit-message:
         root.unit-status == UnitStatus.unavailable ? @tr("Unit settings are unavailable.")
@@ -2483,6 +2571,29 @@ export component PreviewWindow inherits Window {
     callback prepare-connection(int, int, int);
     callback invalidate-connection-selection();
     callback connect-adapter();
+    private property <int> code-columns: console-scroll.visible-width >= 720px ? 2 : 1;
+    out property <[ConsoleOption]> console-options: [
+        { code: "0100", label: @tr("Protocol and supported parameters") },
+        { code: "ATI", label: @tr("Adapter identification") },
+        { code: "0104", label: root.engine-load-label },
+        { code: "0105", label: root.coolant-temperature-label },
+        { code: "010C", label: root.engine-speed-label },
+        { code: "010D", label: root.vehicle-speed-label },
+        { code: "010F", label: root.intake-air-temperature-label },
+        { code: "0111", label: root.throttle-position-label },
+        { code: "0101", label: @tr("Emissions readiness") },
+        { code: "0902", label: @tr("VIN") },
+        { code: "03", label: "DTC · " + root.dtc-categories[1] },
+        { code: "07", label: "DTC · " + root.dtc-categories[2] },
+        { code: "0A", label: "DTC · " + root.dtc-categories[3] },
+    ];
+    public function choose-console-code(code: string) {
+        if root.workbench-page == 7 && !root.demo-active {
+            root.edit-console(code);
+            console-scroll.content-y = 0px;
+            console-field.focus();
+        }
+    }
     in-out property <string> console-code;
     in-out property <ConsoleGate> console-gate: ConsoleGate.idle;
     in property <string> console-reply-code;
@@ -2623,6 +2734,21 @@ export component PreviewWindow inherits Window {
     }
 
     in property <bool> visual-evidence-capture;
+    // Validate the actual, translated scroll extents after layout. Hidden pages
+    // are mounted to preserve edits and may not have a viewport until selected.
+    out property <length> navigation-extra-width: menu-scroll.content-width - menu-scroll.visible-width;
+    out property <length> navigation-extra-height: menu-scroll.content-height - menu-scroll.visible-height;
+    out property <bool> navigation-fits: !root.workbench-navigation-open
+        || (root.navigation-extra-width <= 0px && root.navigation-extra-height <= 0px);
+    out property <bool> page-fits: (!root.workbench-connection-open || !connection-scroll.visible || root.imported-panel-fits)
+        && (!live-scroll.visible || live-scroll.content-width <= live-scroll.visible-width)
+        && (!diagnostics-scroll.visible || diagnostics-scroll.content-width <= diagnostics-scroll.visible-width)
+        && (!vehicle-scroll.visible || vehicle-scroll.content-width <= vehicle-scroll.visible-width)
+        && (!demo-scroll.visible || demo-scroll.content-width <= demo-scroll.visible-width)
+        && (!recordings-scroll.visible || recordings-scroll.content-width <= recordings-scroll.visible-width)
+        && (!settings-scroll.visible || settings-scroll.content-width <= settings-scroll.visible-width)
+        && (!console-scroll.visible || console-scroll.content-width <= console-scroll.visible-width);
+
     out property <bool> capture-panel-fits: settings-scroll.content-width <= settings-scroll.visible-width;
     in property <bool> visual-evidence-frame;
     out property <bool> frame-results-fit: diagnostics-scroll.content-width <= diagnostics-scroll.visible-width
@@ -2793,13 +2919,16 @@ export component PreviewWindow inherits Window {
                 accessible-role: navigation;
                 accessible-label: @tr("Main navigation");
                 accessible-id: "workbench-navigation";
-                ScrollView {
+                menu-scroll := ScrollView {
                     enabled: root.workbench-navigation-open;
                     width: parent.width;
                     height: parent.height;
                     WorkbenchColumn {
                         padding: WorkbenchTheme.space-2;
                         spacing: WorkbenchTheme.space-2;
+                        // All seven destinations fit at minimum height. The normal
+                        // right inset leaves room for the narrow overlay thumb.
+                        padding-right: self.padding;
                         WorkbenchEmptyState { text: @tr("Navigation shortcuts: Ctrl+1 to Ctrl+7"); }
                         WorkbenchNavigation {
                             selected: root.workbench-page == 1;
@@ -2926,11 +3055,6 @@ export component PreviewWindow inherits Window {
                         spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Connection"); }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
-                        Text {
-                            text: root.localization-probe;
-                            font-size: 14px;
-                            wrap: word-wrap;
-                        }
                         if root.demo-active || !root.native-active : Text {
                             text: root.demo-active ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
                             wrap: word-wrap;
@@ -2944,6 +3068,7 @@ export component PreviewWindow inherits Window {
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("List serial ports");
+                            primary: root.port-scan-available && !root.selection-available;
                             enabled: (root.workbench-connection-open) && (root.port-scan-available);
                             accessible-role: button;
                             accessible-label: self.text;
@@ -2962,6 +3087,7 @@ export component PreviewWindow inherits Window {
                             ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 model: root.port-names;
+                                placeholder: @tr("No port selected");
                                 current-index <=> root.port-index;
                                 enabled: (root.workbench-connection-open) && (root.selection-available);
                                 accessible-role: combobox;
@@ -3124,6 +3250,27 @@ export component PreviewWindow inherits Window {
                         if !root.live-result-present : WorkbenchEmptyState {
                             text: @tr("No live result in this session.");
                         }
+                        if !root.native-active && !root.live-result-present : WorkbenchResultCard {
+                            SectionTitle { text: @tr("Work without an adapter"); }
+                            WorkbenchEmptyState {
+                                text: @tr("Explore simulated readings or inspect a recording on this computer.");
+                            }
+                            HorizontalLayout {
+                                spacing: WorkbenchTheme.space-2;
+                                Button {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    text: root.demo-active ? @tr("Return to demo") : @tr("Explore demo");
+                                    enabled: live-scroll.visible;
+                                    clicked => { root.select-workbench-page(4); }
+                                }
+                                Button {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    text: @tr("View recordings");
+                                    enabled: live-scroll.visible;
+                                    clicked => { root.select-workbench-page(5); }
+                                }
+                            }
+                        }
                         if root.live-result-present : WorkbenchResultCard {
                             Text {
                                 text: root.live-result-safety-heading;
@@ -3224,23 +3371,85 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                diagnostics-scroll := ScrollView {
+                diagnostics-links := SectionLinks {
                     visible: root.workbench-page == 2;
+                    active: self.visible;
                     x: 0px;
                     y: 0px;
                     width: parent.width;
-                    height: parent.height;
+                    height: self.preferred-height;
+                    position: -diagnostics-scroll.content-y;
+                    limit: diagnostics-scroll.content-height - diagnostics-scroll.visible-height;
+                    titles: [@tr("Lookup"), @tr("DTCs"), @tr("Readiness"), @tr("Frame 00"), @tr("Custom PID")];
+                    offsets: [0px, fault-reads.y, readiness.y, history.y, custom-reads.y];
+                    jump(index, offset) => {
+                        diagnostics-scroll.content-y = -offset;
+                        if index == 0 { lookup-input.focus(); }
+                    }
+                }
+                diagnostics-scroll := ScrollView {
+                    visible: root.workbench-page == 2;
+                    x: 0px;
+                    y: diagnostics-links.height;
+                    width: parent.width;
+                    height: parent.height - self.y;
                     WorkbenchColumn {
                         padding: WorkbenchTheme.space-4;
                         spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Diagnostics"); }
-                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
+                        WorkbenchResultCard {
+                            SectionTitle { text: @tr("Offline DTC lookup"); }
+                            Text {
+                                text: @tr("This search does not query the vehicle. A description alone cannot identify a faulty part.");
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                            }
+                            WorkbenchFormField {
+                                label: @tr("DTC to look up");
+                                HorizontalLayout {
+                                    spacing: WorkbenchTheme.space-2;
+                                    lookup-input := LineEdit {
+                                        preferred-height: WorkbenchTheme.control-height;
+                                        enabled: root.workbench-page == 2;
+                                        placeholder-text: @tr("e.g. P0300");
+                                        text <=> root.dtc-search-input;
+                                        accessible-label: @tr("DTC to look up");
+                                        edited(value) => { root.edit-dtc-search(value); }
+                                        accepted(value) => { if lookup.enabled { root.find-dtc(); } }
+                                    }
+                                    lookup := Button {
+                                        preferred-height: WorkbenchTheme.control-height;
+                                        primary: self.enabled;
+                                        text: @tr("Look up DTC");
+                                        enabled: root.workbench-page == 2 && root.dtc-search-input != "" && root.dtc-lookup-status != DtcLookupStatus.loading;
+                                        accessible-role: button;
+                                        accessible-label: self.text;
+                                        clicked => { root.find-dtc(); }
+                                    }
+                                }
+                            }
+                            if root.dtc-reference-text != "" : Text {
+                                text: root.dtc-reference-text;
+                                accessible-live-region: polite;
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.dtc-lookup-status == DtcLookupStatus.found : Text {
+                                text: root.dtc-reference-description;
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
+                        fault-reads := SectionTitle { text: @tr("Diagnostic trouble codes"); }
                         if !root.native-active : Text {
                             text: @tr("Vehicle reads require a connected diagnostic session.");
                             color: WorkbenchTheme.foreground;
                             wrap: word-wrap;
                         }
-                        Text { text: @tr("Diagnostic trouble codes"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
                         if root.legacy-protocol && root.dtc-read-available : Text {
                             text: root.legacy-dtc-guidance + " " + @tr("07 reads pending codes. 0A requires CAN.");
                             color: WorkbenchTheme.foreground;
@@ -3261,7 +3470,7 @@ export component PreviewWindow inherits Window {
                                 accessible-label: @tr("DTC category");
                                 selected(value) => { root.dtc-code = ""; }
                             }
-                            ReadCodeField {
+                            if root.native-active || root.dtc-code != "" : ReadCodeField {
                                 caption: @tr("Select DTC service (03, 07, 0A)");
                                 active: root.workbench-page == 2 && root.dtc-read-available;
                                 code <=> root.dtc-code;
@@ -3317,42 +3526,7 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
-                        Text { text: @tr("Offline DTC lookup"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
-                        Text {
-                            text: @tr("This search does not query the vehicle. A description alone cannot identify a faulty part.");
-                            color: WorkbenchTheme.foreground;
-                            wrap: word-wrap;
-                        }
-                        ReadCodeField {
-                            caption: @tr("DTC to look up");
-                            active: root.workbench-page == 2;
-                            code <=> root.dtc-search-input;
-                            select-code(value) => { root.edit-dtc-search(value); }
-                        }
-                        Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Look up DTC");
-                            enabled: root.workbench-page == 2 && root.dtc-search-input != "" && root.dtc-lookup-status != DtcLookupStatus.loading;
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.find-dtc(); }
-                        }
-                        if root.dtc-reference-text != "" : Text {
-                            text: root.dtc-reference-text;
-                            color: WorkbenchTheme.foreground;
-                            wrap: word-wrap;
-                            accessible-role: text;
-                            accessible-label: self.text;
-                        }
-                        if root.dtc-lookup-status == DtcLookupStatus.found : Text {
-                            text: root.dtc-reference-description;
-                            color: WorkbenchTheme.foreground;
-                            wrap: word-wrap;
-                            accessible-role: text;
-                            accessible-label: self.text;
-                        }
-                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
-                        Text { text: @tr("Emissions readiness"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
+                        readiness := SectionTitle { text: @tr("Emissions readiness"); }
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("Read readiness once");
@@ -3397,7 +3571,7 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
-                        WorkbenchHeading { text: @tr("Freeze frame 00 (Mode 02)"); }
+                        history := SectionTitle { text: @tr("Freeze frame 00 (Mode 02)"); }
                         Text {
                             text: @tr("Run 0100 on classic CAN first. A single query checks Mode 02 support, then requests the stored DTC and, if available, one measurement.");
                             color: WorkbenchTheme.foreground;
@@ -3452,7 +3626,7 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
-                        WorkbenchHeading { text: @tr("User-defined PID — source and scaling are unverified"); }
+                        custom-reads := SectionTitle { text: @tr("User-defined PID — source and scaling are unverified"); }
                         WorkbenchAlert {
                             text: @tr("A single read is sent only after you press the button. The app does not verify that the source and formula describe this vehicle's data.");
                         }
@@ -3665,12 +3839,28 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                vehicle-scroll := ScrollView {
+                vehicle-links := SectionLinks {
                     visible: root.workbench-page == 3;
+                    active: self.visible;
                     x: 0px;
                     y: 0px;
                     width: parent.width;
-                    height: parent.height;
+                    height: self.preferred-height;
+                    position: -vehicle-scroll.content-y;
+                    limit: vehicle-scroll.content-height - vehicle-scroll.visible-height;
+                    titles: [@tr("Identification"), @tr("ECU support"), @tr("Read VIN"), @tr("Local VIN")];
+                    offsets: [0px, capabilities.y, identify-vin.y, manual-section.y];
+                    jump(index, offset) => {
+                        vehicle-scroll.content-y = -offset;
+                        if index == 3 { manual-vin.focus(); }
+                    }
+                }
+                vehicle-scroll := ScrollView {
+                    visible: root.workbench-page == 3;
+                    x: 0px;
+                    y: vehicle-links.height;
+                    width: parent.width;
+                    height: parent.height - self.y;
                     WorkbenchColumn {
                         padding: WorkbenchTheme.space-4;
                         spacing: WorkbenchTheme.space-2;
@@ -3693,7 +3883,7 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.scan-vehicle(); }
                         }
-                        Text {
+                        if root.vehicle-scan-status-text(root.vehicle-scan-status-key) != "" : Text {
                             text: root.vehicle-scan-status-text(root.vehicle-scan-status-key);
                             wrap: word-wrap;
                         }
@@ -3745,7 +3935,7 @@ export component PreviewWindow inherits Window {
                             text: root.scan-age-description;
                             wrap: word-wrap;
                         }
-                        Text { text: @tr("ECU capabilities"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
+                        capabilities := SectionTitle { text: @tr("ECU capabilities"); }
                         Text {
                             text: @tr("Checks PID 00 and only the continuation blocks advertised by each ECU. A support bit does not verify a sensor or its scale.");
                             wrap: word-wrap;
@@ -3791,10 +3981,7 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                         }
-                        Text {
-                            text: @tr("Vehicle identification");
-                            font-size: 18px;
-                        }
+                        identify-vin := SectionTitle { text: @tr("Vehicle identification"); }
                         Text {
                             text: @tr("VIN reads are explicit and remain only in this session.");
                             wrap: word-wrap;
@@ -3839,12 +4026,7 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
-                        Text {
-                            text: @tr("Offline VIN inspection");
-                            color: WorkbenchTheme.foreground;
-                            font-weight: 600;
-                            wrap: word-wrap;
-                        }
+                        manual-section := SectionTitle { text: @tr("Offline VIN inspection"); }
                         Text {
                             text: @tr("Check the VIN segments without a vehicle or database. The check digit depends on the market and cannot confirm the vehicle’s identity.");
                             wrap: word-wrap;
@@ -3913,7 +4095,7 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                ScrollView {
+                demo-scroll := ScrollView {
                     visible: root.workbench-page == 4;
                     x: 0px;
                     y: 0px;
@@ -3924,9 +4106,33 @@ export component PreviewWindow inherits Window {
                         spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Synthetic demo"); }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
-                        Text {
+                        if root.demo-status != "" : Text {
                             text: root.demo-status;
                             wrap: word-wrap;
+                        }
+                        if !root.demo-active : WorkbenchEmptyState {
+                            text: @tr("Start with a simulated engine speed. Then inspect the stored sensor readings and fault codes. No adapter is needed.");
+                        }
+                        HorizontalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                primary: self.enabled && !root.demo-active;
+                                text: root.demo-active ? @tr("End synthetic demo") : @tr("Start synthetic demo");
+                                enabled: (root.workbench-page == 4) && (root.demo-available && !root.native-active);
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.toggle-demo(); }
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                primary: self.enabled;
+                                text: @tr("Read synthetic sample again");
+                                enabled: (root.workbench-page == 4) && (root.demo-available && root.sample-available);
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.request-sample(); }
+                            }
                         }
                         if root.demo-active : WorkbenchAlert {
                             text: root.synthetic-preview-heading;
@@ -3938,34 +4144,40 @@ export component PreviewWindow inherits Window {
                             Text {
                                 text: root.rpm-text;
                                 font-size: 24px;
+                                color: WorkbenchTheme.foreground;
+                                font-weight: 600;
                                 wrap: word-wrap;
                             }
                             if root.sample-identity != "" : Text {
                                 text: root.sample-identity;
                             }
-                            Text {
-                                text: root.demo-live-heading;
-                                wrap: word-wrap;
-                            }
-                            for row in root.demo-live-rows : Text {
-                                text: root.live-result-row-text(row);
-                                wrap: word-wrap;
-                            }
                         }
-                        if root.demo-active : WorkbenchResultCard {
-                            for row in root.demo-capability-rows : Text {
-                                text: root.capability-detail-row-text(row);
-                                wrap: word-wrap;
+                        if root.demo-active : HorizontalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            WorkbenchFormField {
+                                label: @tr("Recorded sensor");
+                                ComboBox {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    enabled: root.workbench-page == 4;
+                                    model: root.sensor-names;
+                                    current-index: 0;
+                                    accessible-role: combobox;
+                                    accessible-label: @tr("Recorded sensor");
+                                    selected(value) => { root.inspect-sensor(self.current-index - 1); }
+                                }
                             }
-                        }
-                        if root.demo-active : ComboBox {
-                            preferred-height: WorkbenchTheme.control-height;
-                            enabled: root.workbench-page == 4;
-                            model: root.sensor-names;
-                            current-index: 0;
-                            accessible-role: combobox;
-                            accessible-label: @tr("Recorded sensor");
-                            selected(value) => { root.inspect-sensor(self.current-index - 1); }
+                            WorkbenchFormField {
+                                label: @tr("Recorded codes");
+                                ComboBox {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    enabled: root.workbench-page == 4;
+                                    model: root.dtc-categories;
+                                    current-index: 0;
+                                    accessible-role: combobox;
+                                    accessible-label: @tr("Recorded DTC category");
+                                    selected(value) => { root.inspect-dtc(self.current-index - 1); }
+                                }
+                            }
                         }
                         if root.demo-active && root.sensor-index >= 0 : WorkbenchResultCard {
                             Text {
@@ -3976,19 +4188,6 @@ export component PreviewWindow inherits Window {
                                 text: root.sensor-support-row-text(row);
                                 wrap: word-wrap;
                             }
-                        }
-                        if root.demo-active : Text {
-                            text: @tr("Recorded diagnostic trouble codes");
-                            font-size: 18px;
-                        }
-                        if root.demo-active : ComboBox {
-                            preferred-height: WorkbenchTheme.control-height;
-                            enabled: root.workbench-page == 4;
-                            model: root.dtc-categories;
-                            current-index: 0;
-                            accessible-role: combobox;
-                            accessible-label: @tr("Recorded DTC category");
-                            selected(value) => { root.inspect-dtc(self.current-index - 1); }
                         }
                         if root.demo-active && root.dtc-service-index >= 0 : WorkbenchResultCard {
                             Text {
@@ -4004,21 +4203,21 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                         }
-                        Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: root.demo-active ? @tr("End synthetic demo") : @tr("Start synthetic demo");
-                            enabled: (root.workbench-page == 4) && (root.demo-available && !root.native-active);
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.toggle-demo(); }
+                        if root.demo-active : WorkbenchResultCard {
+                            Text {
+                                text: root.demo-live-heading;
+                                wrap: word-wrap;
+                            }
+                            for row in root.demo-live-rows : Text {
+                                text: root.live-result-row-text(row);
+                                wrap: word-wrap;
+                            }
                         }
-                        Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Read synthetic sample again");
-                            enabled: (root.workbench-page == 4) && (root.demo-available && root.sample-available);
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.request-sample(); }
+                        if root.demo-active : WorkbenchResultCard {
+                            for row in root.demo-capability-rows : Text {
+                                text: root.capability-detail-row-text(row);
+                                wrap: word-wrap;
+                            }
                         }
                     }
                 }
@@ -4037,37 +4236,38 @@ export component PreviewWindow inherits Window {
                             text: @tr("Offline recording summary");
                             font-size: 18px;
                         }
-                        Text {
-                            text: root.recording-safety-note;
-                            wrap: word-wrap;
-                        }
-                        Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Import request recording…");
-                            enabled: (root.workbench-page == 5) && (root.recording-import-available);
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.import-recording(); }
-                        }
-                        if root.empty-import == ImportPicker.recording : WorkbenchAlert {
-                            text: root.import-notice;
-                            accessible-role: text;
-                            accessible-label: self.text;
-                        }
-                        if root.recording-summary-present : Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Close recording");
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.close-recording(); }
-                        }
-                        Text {
-                            text: @tr("Complete recordings stay in memory until closed, replaced or the application exits. Closing does not delete the file.");
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            text: root.recording-status;
-                            wrap: word-wrap;
+                        WorkbenchResultCard {
+                            Text { text: root.recording-status; font-weight: 600; color: WorkbenchTheme.foreground; wrap: word-wrap; }
+                            WorkbenchEmptyState { text: root.recording-filter-label; }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Import request recording…");
+                                primary: self.enabled;
+                                enabled: (root.workbench-page == 5) && (root.recording-import-available);
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.import-recording(); }
+                            }
+                            if root.empty-import == ImportPicker.recording : WorkbenchAlert {
+                                text: root.import-notice;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.recording-safety-note;
+                                wrap: word-wrap;
+                            }
+                            if root.recording-summary-present : Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Close recording");
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.close-recording(); }
+                            }
+                            if root.recording-summary-present : Text {
+                                text: @tr("Complete recordings stay in memory until closed, replaced or the application exits. Closing does not delete the file.");
+                                wrap: word-wrap;
+                            }
                         }
                         if root.recording-summary-present : WorkbenchResultCard {
                             Text { text: root.recording-entry-summary; wrap: word-wrap; }
@@ -4168,6 +4368,7 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         recorded-charts := VerticalLayout {
+                            height: self.visible ? self.preferred-height : 0px;
                             visible: root.recording-replay-available && root.recorded-history.charts.length > 0;
                             alignment: start;
                             spacing: WorkbenchTheme.space-2;
@@ -4394,30 +4595,30 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                         }
-                        Text {
-                            text: @tr("Offline OEM profiles");
-                            font-size: 18px;
-                        }
-                        Text {
-                            text: @tr("Select a folder with definition files. A registry.json there replaces the built-in registry. Loaded profiles also identify ECUs during vehicle scans. Applying profiles sends no vehicle request.");
-                            wrap: word-wrap;
-                        }
-                        Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Apply OEM profiles…");
-                            enabled: (root.workbench-page == 5) && root.recording-import-available && root.recording-summary-present && !root.recording-incomplete;
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.apply-oem-profiles(); }
-                        }
-                        if root.empty-import == ImportPicker.profiles : WorkbenchAlert {
-                            text: root.import-notice;
-                            accessible-role: text;
-                            accessible-label: self.text;
-                        }
-                        Text {
-                            text: root.oem-status-text(root.oem-status-key);
-                            wrap: word-wrap;
+                        if root.recording-summary-present || root.oem-status-key != OemStatus.none || root.empty-import == ImportPicker.profiles : VerticalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            SectionTitle { text: @tr("Offline OEM profiles"); }
+                            Text {
+                                text: @tr("Select a folder with definition files. A registry.json there replaces the built-in registry. Loaded profiles also identify ECUs during vehicle scans. Applying profiles sends no vehicle request.");
+                                wrap: word-wrap;
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Apply OEM profiles…");
+                                enabled: (root.workbench-page == 5) && root.recording-import-available && root.recording-summary-present && !root.recording-incomplete;
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.apply-oem-profiles(); }
+                            }
+                            if root.empty-import == ImportPicker.profiles : WorkbenchAlert {
+                                text: root.import-notice;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.oem-status-text(root.oem-status-key);
+                                wrap: word-wrap;
+                            }
                         }
                         if root.offline-coverage-text != "" : WorkbenchResultCard {
                             Text {
@@ -4435,12 +4636,27 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                settings-scroll := ScrollView {
+                settings-links := SectionLinks {
                     visible: root.workbench-page == 6;
+                    active: self.visible;
                     x: 0px;
                     y: 0px;
                     width: parent.width;
-                    height: parent.height;
+                    height: self.preferred-height;
+                    position: -settings-scroll.content-y;
+                    limit: settings-scroll.content-height - settings-scroll.visible-height;
+                    titles: [@tr("Overview"), @tr("Display units"), @tr("Migration")];
+                    offsets: [0px, unit-settings.y, migration.y];
+                    jump(index, offset) => {
+                        settings-scroll.content-y = -offset;
+                    }
+                }
+                settings-scroll := ScrollView {
+                    visible: root.workbench-page == 6;
+                    x: 0px;
+                    y: settings-links.height;
+                    width: parent.width;
+                    height: parent.height - self.y;
                     WorkbenchColumn {
                         padding: WorkbenchTheme.space-4;
                         spacing: WorkbenchTheme.space-2;
@@ -4459,30 +4675,33 @@ export component PreviewWindow inherits Window {
                             action(command) => { root.control-capture(command); }
                         }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
-                        WorkbenchFormField {
-                            label: @tr("Appearance");
-                            appearance-choice := ComboBox {
-                                preferred-height: WorkbenchTheme.control-height;
-                                enabled: root.workbench-page == 6;
-                                model: [@tr("System"), @tr("Light"), @tr("Dark")];
-                                current-index: 0;
-                                accessible-role: combobox;
-                                accessible-label: @tr("Appearance");
-                                selected(value) => {
-                                    Palette.color-scheme = self.current-index == 1 ? ColorScheme.light : self.current-index == 2 ? ColorScheme.dark : ColorScheme.unknown;
+                        HorizontalLayout {
+                            spacing: WorkbenchTheme.space-3;
+                            WorkbenchFormField {
+                                label: @tr("Appearance");
+                                appearance-choice := ComboBox {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    enabled: root.workbench-page == 6;
+                                    model: [@tr("System"), @tr("Light"), @tr("Dark")];
+                                    current-index: 0;
+                                    accessible-role: combobox;
+                                    accessible-label: @tr("Appearance");
+                                    selected(value) => {
+                                        Palette.color-scheme = self.current-index == 1 ? ColorScheme.light : self.current-index == 2 ? ColorScheme.dark : ColorScheme.unknown;
+                                    }
                                 }
                             }
-                        }
-                        WorkbenchFormField {
-                            label: root.language-label;
-                            ComboBox {
-                                preferred-height: WorkbenchTheme.control-height;
-                                enabled: root.workbench-page == 6;
-                                model: ["English", "Português (Portugal)"];
-                                current-index <=> root.language-index;
-                                accessible-role: combobox;
-                                accessible-label: root.language-label;
-                                selected(value) => { root.select-language(self.current-index); }
+                            WorkbenchFormField {
+                                label: root.language-label;
+                                ComboBox {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    enabled: root.workbench-page == 6;
+                                    model: ["English", "Português (Portugal)"];
+                                    current-index <=> root.language-index;
+                                    accessible-role: combobox;
+                                    accessible-label: root.language-label;
+                                    selected(value) => { root.select-language(self.current-index); }
+                                }
                             }
                         }
                         if root.language-status != "" : Text {
@@ -4490,52 +4709,61 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
-                        Text { text: @tr("Display units"); font-size: 18px; wrap: word-wrap; }
+                        unit-settings := SectionTitle { text: @tr("Display units"); }
                         Text {
-                            text: @tr("Choose display units. Custom PID results keep their original values and show equivalents where available.");
+                            text: @tr("Auto uses imported units or defaults. Custom PIDs keep the original value alongside any conversion.");
                             wrap: word-wrap;
                         }
-                        UnitChoiceField {
-                            label: @tr("Speed unit");
-                            active: root.unit-controls-enabled;
-                            choices: [root.inherited-unit, "km/h", "mph"];
-                            selection <=> root.speed-choice;
-                            edited => { root.unit-status = UnitStatus.loaded; }
+                        HorizontalLayout {
+                            spacing: WorkbenchTheme.space-3;
+                            UnitChoiceField {
+                                label: @tr("Speed unit");
+                                active: root.unit-controls-enabled;
+                                choices: [root.inherited-unit, "km/h", "mph"];
+                                selection <=> root.speed-choice;
+                                edited => { root.unit-status = UnitStatus.loaded; }
+                            }
+                            UnitChoiceField {
+                                label: @tr("Temperature unit");
+                                active: root.unit-controls-enabled;
+                                choices: [root.inherited-unit, "°C", "°F"];
+                                selection <=> root.temperature-choice;
+                                edited => { root.unit-status = UnitStatus.loaded; }
+                            }
                         }
-                        UnitChoiceField {
-                            label: @tr("Temperature unit");
-                            active: root.unit-controls-enabled;
-                            choices: [root.inherited-unit, "°C", "°F"];
-                            selection <=> root.temperature-choice;
-                            edited => { root.unit-status = UnitStatus.loaded; }
+                        HorizontalLayout {
+                            spacing: WorkbenchTheme.space-3;
+                            UnitChoiceField {
+                                label: @tr("Distance unit");
+                                active: root.unit-controls-enabled;
+                                choices: [root.inherited-unit, "km", "m", "mi", "ft"];
+                                selection <=> root.distance-choice;
+                                edited => { root.unit-status = UnitStatus.loaded; }
+                            }
+                            UnitChoiceField {
+                                label: @tr("Torque unit");
+                                active: root.unit-controls-enabled;
+                                choices: [root.inherited-unit, "N·m", "ft·lbf"];
+                                selection <=> root.torque-choice;
+                                edited => { root.unit-status = UnitStatus.loaded; }
+                            }
                         }
-                        UnitChoiceField {
-                            label: @tr("Distance unit");
-                            active: root.unit-controls-enabled;
-                            choices: [root.inherited-unit, "km", "m", "mi", "ft"];
-                            selection <=> root.distance-choice;
-                            edited => { root.unit-status = UnitStatus.loaded; }
-                        }
-                        UnitChoiceField {
-                            label: @tr("Torque unit");
-                            active: root.unit-controls-enabled;
-                            choices: [root.inherited-unit, "N·m", "ft·lbf"];
-                            selection <=> root.torque-choice;
-                            edited => { root.unit-status = UnitStatus.loaded; }
-                        }
-                        UnitChoiceField {
-                            label: @tr("Pressure unit");
-                            active: root.unit-controls-enabled;
-                            choices: [root.inherited-unit, "kPa", "Pa", "PSI"];
-                            selection <=> root.pressure-choice;
-                            edited => { root.unit-status = UnitStatus.loaded; }
-                        }
-                        UnitChoiceField {
-                            label: @tr("Fuel flow unit");
-                            active: root.unit-controls-enabled;
-                            choices: [root.inherited-unit, "L/h", root.flow-unit-text("gal/h")];
-                            selection <=> root.flow-rate-choice;
-                            edited => { root.unit-status = UnitStatus.loaded; }
+                        HorizontalLayout {
+                            spacing: WorkbenchTheme.space-3;
+                            UnitChoiceField {
+                                label: @tr("Pressure unit");
+                                active: root.unit-controls-enabled;
+                                choices: [root.inherited-unit, "kPa", "Pa", "PSI"];
+                                selection <=> root.pressure-choice;
+                                edited => { root.unit-status = UnitStatus.loaded; }
+                            }
+                            UnitChoiceField {
+                                label: @tr("Fuel flow unit");
+                                active: root.unit-controls-enabled;
+                                choices: [root.inherited-unit, "L/h", root.flow-unit-text("gal/h")];
+                                selection <=> root.flow-rate-choice;
+                                edited => { root.unit-status = UnitStatus.loaded; }
+                            }
                         }
                         Text { text: root.active-units; wrap: word-wrap; }
                         Text { text: root.extra-units; wrap: word-wrap; }
@@ -4562,10 +4790,7 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                         }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
-                        Text {
-                            text: @tr("Preference migration");
-                            font-size: 18px;
-                        }
+                        migration := SectionTitle { text: @tr("Preference migration"); }
                         Text {
                             text: @tr("Select a settings file exported by the previous version. Importing or restoring it keeps your display choices and never connects an adapter.");
                             wrap: word-wrap;
@@ -4611,7 +4836,7 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                ScrollView {
+                console-scroll := ScrollView {
                     visible: root.workbench-page == 7;
                     x: 0px;
                     y: 0px;
@@ -4625,7 +4850,7 @@ export component PreviewWindow inherits Window {
                             text: @tr("0100 checks the protocol and supported parameters. Repeat this check before each standard read.");
                             wrap: word-wrap;
                         }
-                        ReadCodeField {
+                        console-field := ReadCodeField {
                             caption: @tr("Read code");
                             active: root.workbench-page == 7 && !root.demo-active;
                             code <=> root.console-code;
@@ -4644,19 +4869,6 @@ export component PreviewWindow inherits Window {
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.submit-console(); }
-                        }
-                        WorkbenchResultCard {
-                            Text { text: "0104 · " + root.engine-load-label + "    0105 · " + root.coolant-temperature-label; wrap: word-wrap; }
-                            Text { text: "010C · " + root.engine-speed-label + "    010D · " + root.vehicle-speed-label; wrap: word-wrap; }
-                            Text { text: "010F · " + root.intake-air-temperature-label + "    0111 · " + root.throttle-position-label; wrap: word-wrap; }
-                            Text {
-                                text: @tr("Adapter identification · ATI");
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
-                            }
-                            Text { text: @tr("Readiness · 0101    VIN · 0902"); wrap: word-wrap; }
-                            Text { text: @tr("DTCs · 03 confirmed, 07 pending, 0A permanent"); wrap: word-wrap; }
                         }
                         Text { text: root.console-reply-heading; font-weight: 600; wrap: word-wrap; }
                         if root.console-adapter-result != "" : WorkbenchResultCard {
@@ -4727,6 +4939,23 @@ export component PreviewWindow inherits Window {
                             for source in root.vin-missing-sources : Text {
                                 text: root.vin-missing-text(source);
                                 wrap: word-wrap;
+                            }
+                        }
+                        WorkbenchResultCard {
+                            SectionTitle { text: @tr("Read codes"); }
+                            WorkbenchEmptyState { text: @tr("Choose a code to fill in the field. Only “Run one read” sends a request."); }
+                            for row in ceil(root.console-options.length / root.code-columns) : HorizontalLayout {
+                                spacing: WorkbenchTheme.space-4;
+                                for column in min(root.code-columns, root.console-options.length - row * root.code-columns) : ConsoleChoice {
+                                    private property <ConsoleOption> option: root.console-options[row * root.code-columns + column];
+                                    min-width: 0px;
+                                    preferred-width: 0px;
+                                    horizontal-stretch: 1;
+                                    code: self.option.code;
+                                    description: self.option.label;
+                                    active: root.workbench-page == 7 && !root.demo-active;
+                                    choose(code) => { root.choose-console-code(code); }
+                                }
                             }
                         }
                     }

@@ -92,7 +92,13 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("if root.custom-pid-result-present : WorkbenchResultCard {", self.ui)
         self.assertIn("for entry in root.custom-pid-monitor-entries : WorkbenchResultCard {", self.ui)
         self.assertIn("for trend in root.recorded-history.charts : WorkbenchResultCard {", self.ui)
-        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 27)
+        # Two distinct synthetic observations, a disconnected start panel,
+        # local lookup and import controls share the existing card layout.
+        self.assertEqual(self.ui.count("if root.demo-active : WorkbenchResultCard {"), 3)
+        self.assertIn("if !root.native-active && !root.live-result-present : WorkbenchResultCard {", self.ui)
+        self.assertRegex(self.ui, r'WorkbenchResultCard \{\s*SectionTitle \{ text: @tr\("Offline DTC lookup"\)')
+        self.assertRegex(self.ui, r'WorkbenchResultCard \{\s*Text \{ text: root\.recording-status;')
+        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 31)
         self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
         self.assertIn("@children", self.theme)
 
