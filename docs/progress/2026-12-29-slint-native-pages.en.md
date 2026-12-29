@@ -87,8 +87,21 @@ Rust 1.100.0 formatting, strict Clippy and tests with and without `test-support`
 - Windows x64 · SHA-256 `5112481d74bb2fc808f6d13980f52f07ae7de775f2649a07f8ac1ef9e729fc0e`
 - Linux x64 · SHA-256 `0639a95ff5b3bb4917980d1a26fe5bc86b72b3cb7b6cfac22baaa586d32c2ea1`
 
+## Focus between sections
+
+In [99c2b156](https://github.com/croquete1/obdium/commit/99c2b1562a912d3daf6af8088ffdfd7fe2c19812), section links on Diagnostics, Vehicle and ECU, and Settings move focus away from the previous editor. Previously scrolling to a new section could leave a hidden field accepting keystrokes. Clicking Read VIN and typing added a letter to the local VIN. On Diagnostics the first letter of a custom PID name missed the visible field. On Units the arrow key missed the speed selector.
+
+The link takes focus first, then transfers it to a suitable editor or an available selector with options. Otherwise focus stays on the link. Existing drafts survive. Switching sections does not submit requests, start imports or recordings, confirm consent or save preferences.
+
+On Windows, `diagnostic_links_move_typing_between_the_lookup_and_the_custom_pid`, `vehicle_links_never_type_in_the_manual_vin_after_leaving_it` and `settings_links_preserve_drafts_and_move_arrows_away_from_inactive_fields` failed before the change and passed afterwards using pointer and key events on the Slint window. Two more cases cover enabled and unavailable selectors and the extra recording section without granting consent. To repeat the five cases, run `cargo test --locked --offline --features test-support core_boundary_tests::window::sections::` in `experiments/slint-preview`.
+
+Repeated the local checks with Rust 1.100.0. Formatting, strict Clippy in both configurations, Rust tests, release builds, accessibility and packaging checks described above passed. Windows passed 169 default tests and 230 with test support, plus 144 Slint script tests. Linux passed 174 and 235, plus all 419 script tests. The 197 native captures on each system passed. All 192 Windows images at rest across two languages, two themes and three sizes were byte-identical to the previous revision.
+
+- Windows x64 · SHA-256 `6b88906d0382d3d63324611d549100026b7576d1d4b209870f09995b17c7e39d`
+- Linux x64 · SHA-256 `6240058a45983f35dffa8042119200889a0dd7894db45cdc3f0d91f2a1545e73`
+
 ## Limits and rollback
 
-This PR covers Slint, verification and documentation. Storage, transport and authorization are unchanged. Revert `9f709799`, `2a806725`, `0d4e05f1` and `83da0dcf` in this order, to restore the previous presentation. The adaptive pane and chart changes are tested together in a separate temporary tree.
+This PR covers Slint, verification and documentation. Storage, transport and authorization are unchanged. Revert `99c2b156`, `9f709799`, `2a806725`, `0d4e05f1` and `83da0dcf` in this order, to restore the previous presentation. The adaptive pane and chart changes are tested together in a separate temporary tree.
 
 Actions remain disabled. Independent review, human accessibility and system palette evaluation, physical DPI checks, Windows installers, applicable CI and integration remain open. No vehicle test or release approval.

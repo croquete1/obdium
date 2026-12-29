@@ -87,8 +87,21 @@ Com Rust 1.100.0 passaram a formatação, Clippy com avisos tratados como erros 
 - Windows x64 · SHA-256 `5112481d74bb2fc808f6d13980f52f07ae7de775f2649a07f8ac1ef9e729fc0e`
 - Linux x64 · SHA-256 `0639a95ff5b3bb4917980d1a26fe5bc86b72b3cb7b6cfac22baaa586d32c2ea1`
 
+## Foco entre secções
+
+Em [99c2b156](https://github.com/croquete1/obdium/commit/99c2b1562a912d3daf6af8088ffdfd7fe2c19812), os atalhos de secção do Diagnóstico, Veículo e ECU e Definições passam a retirar o foco ao editor anterior. Antes, a página deslocava-se enquanto o campo escondido continuava a receber teclas. Um clique em Ler VIN seguido de uma tecla acrescentava uma letra ao VIN local. No Diagnóstico a primeira letra do nome de um PID não chegava ao campo visível. Em Unidades a seta não chegava ao seletor de velocidade.
+
+O botão de navegação recebe o foco primeiro. Se o destino tiver um campo de edição adequado ou um seletor disponível com opções, o foco segue para esse controlo. Caso contrário fica no botão. Mantêm-se os rascunhos existentes. Mudar de secção não inicia pedidos, importações ou gravações, nem confirma ou guarda opções.
+
+No Windows falharam antes da correção `diagnostic_links_move_typing_between_the_lookup_and_the_custom_pid`, `vehicle_links_never_type_in_the_manual_vin_after_leaving_it` e `settings_links_preserve_drafts_and_move_arrows_away_from_inactive_fields`. Passaram depois com eventos de rato e teclado na janela Slint. Dois casos adicionais cobrem seletores ativos e indisponíveis e a secção extra de gravação sem aceitar o consentimento. Para repetir os cinco casos, executar `cargo test --locked --offline --features test-support core_boundary_tests::window::sections::` em `experiments/slint-preview`.
+
+Repetiram-se as verificações locais com Rust 1.100.0. Passaram formatação, Clippy estrito nas duas configurações, testes Rust, compilação de distribuição, verificações de acessibilidade e empacotamento descritas acima. Windows passou 169 testes normais e 230 com suporte de teste, mais 144 de scripts Slint. Linux passou 174 e 235, mais os 419 de scripts. As 197 capturas nativas por sistema passaram. No Windows, as 192 imagens em repouso nos dois idiomas, dois temas e três tamanhos mantiveram-se idênticas à revisão anterior.
+
+- Windows x64 · SHA-256 `6b88906d0382d3d63324611d549100026b7576d1d4b209870f09995b17c7e39d`
+- Linux x64 · SHA-256 `6240058a45983f35dffa8042119200889a0dd7894db45cdc3f0d91f2a1545e73`
+
 ## Limites e reversão
 
-As alterações desta PR abrangem o Slint, a validação e a documentação. Mantêm os dados, o transporte e a autorização. Para reverter a apresentação, reverter `9f709799`, `2a806725`, `0d4e05f1` e `83da0dcf` por esta ordem. O painel adaptável e os gráficos completos são validados em conjunto numa árvore temporária separada.
+As alterações desta PR abrangem o Slint, a validação e a documentação. Mantêm os dados, o transporte e a autorização. Para reverter a apresentação, reverter `99c2b156`, `9f709799`, `2a806725`, `0d4e05f1` e `83da0dcf` por esta ordem. O painel adaptável e os gráficos completos são validados em conjunto numa árvore temporária separada.
 
 As Actions permanecem desativadas. A revisão independente, a avaliação humana da acessibilidade e da paleta do sistema, a validação de DPI físico, os instaladores Windows, a CI aplicável e a integração continuam pendentes. Não houve ensaio em veículo nem aprovação de lançamento.
