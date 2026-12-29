@@ -658,6 +658,9 @@ component SectionLinks inherits HorizontalLayout {
             accessible-checkable: true;
             accessible-checked: root.current(index);
             clicked => {
+                // A pointer click on a native button can leave the old editor
+                // focused. Keep focus here until the section offers a safe field.
+                self.focus();
                 root.last-request = index;
                 root.jump(index, root.destination(index));
             }
@@ -701,7 +704,8 @@ component UnitChoiceField inherits WorkbenchFormField {
     in property <bool> active;
     in-out property <int> selection;
     callback edited();
-    ComboBox {
+    forward-focus: choice;
+    choice := ComboBox {
         preferred-height: WorkbenchTheme.control-height;
         enabled: root.active;
         model: root.choices;
@@ -3404,6 +3408,9 @@ export component PreviewWindow inherits Window {
                     jump(index, offset) => {
                         diagnostics-scroll.content-y = -offset;
                         if index == 0 { lookup-input.focus(); }
+                        else if index == 1 && dtc-choice.enabled && dtc-choice.model.length > 0 { dtc-choice.focus(); }
+                        else if index == 3 && frame-choice.enabled && frame-choice.model.length > 0 { frame-choice.focus(); }
+                        else if index == 4 { custom-name.focus(); }
                     }
                 }
                 diagnostics-scroll := ScrollView {
@@ -3598,7 +3605,7 @@ export component PreviewWindow inherits Window {
                         }
                         WorkbenchFormField {
                             label: @tr("Historical data");
-                            ComboBox {
+                            frame-choice := ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 model: root.native-frame-names;
                                 current-index <=> root.native-frame-index;
@@ -3660,7 +3667,7 @@ export component PreviewWindow inherits Window {
                             spacing: WorkbenchTheme.space-2;
                             WorkbenchFormField {
                                 label: @tr("Name");
-                                WorkbenchLineEdit {
+                                custom-name := WorkbenchLineEdit {
                                     preferred-height: WorkbenchTheme.control-height;
                                     text <=> root.custom-pid-name;
                                     label: @tr("Custom PID name");
@@ -4669,6 +4676,9 @@ export component PreviewWindow inherits Window {
                         : [0px, unit-settings.y, migration.y];
                     jump(index, offset) => {
                         settings-scroll.content-y = -offset;
+                        let overview = root.capture-visible ? 1 : 0;
+                        if index == overview { appearance-choice.focus(); }
+                        else if index == overview + 1 && root.unit-controls-enabled { speed-unit.focus(); }
                     }
                 }
                 settings-scroll := ScrollView {
@@ -4739,7 +4749,7 @@ export component PreviewWindow inherits Window {
                         }
                         HorizontalLayout {
                             spacing: WorkbenchTheme.space-3;
-                            UnitChoiceField {
+                            speed-unit := UnitChoiceField {
                                 label: @tr("Speed unit");
                                 active: root.unit-controls-enabled;
                                 choices: [root.inherited-unit, "km/h", "mph"];

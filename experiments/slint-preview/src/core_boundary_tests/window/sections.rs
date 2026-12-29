@@ -1,0 +1,183 @@
+use super::headless_window;
+use crate::PreviewWindow;
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, SharedString};
+
+fn open(page: i32) -> PreviewWindow {
+    let ui = headless_window();
+    ui.invoke_prepare_visual_evidence(page, 1, false, false, false);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    ui
+}
+
+fn press(ui: &PreviewWindow, text: SharedString) {
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    slint::platform::update_timers_and_animations();
+}
+
+fn jump(ui: &PreviewWindow, x: usize) {
+    // Locate the active underline below the buttons, independently of
+    // the height of the connection banner or the current scroll position.
+    let snapshot = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap()
+    };
+    let before = snapshot();
+    let ink = [0x16, 0x66, 0x75, 0xff];
+    let width = before.width() as usize;
+    let y = before
+        .as_bytes()
+        .chunks_exact(width * 4)
+        .position(|row| {
+            row.as_chunks::<4>()
+                .0
+                .split(|p| *p != ink)
+                .any(|run| run.len() >= 80)
+        })
+        .expect("visible section underline");
+    assert!(y > 20);
+    let position = slint::LogicalPosition::new(x as f32, (y - 18) as f32);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    assert_eq!(
+        snapshot().as_bytes().as_chunks::<4>().0[y * width + x],
+        ink,
+        "wrong destination at {x},{y}"
+    );
+}
+
+#[test]
+fn diagnostic_links_move_typing_between_the_lookup_and_the_custom_pid() {
+    let ui = open(2);
+    ui.on_read_custom_pid(|_, _, _, _, _, _, _| panic!("navigation must not submit a PID"));
+    ui.on_read_readiness(|| panic!("navigation must not issue a readiness request"));
+    jump(&ui, 91);
+    press(&ui, "P".into());
+    assert_eq!(ui.get_dtc_search_input(), "P");
+    jump(&ui, 854);
+    press(&ui, "R".into());
+    assert_eq!(ui.get_custom_pid_name(), "R");
+    assert_eq!(ui.get_dtc_search_input(), "P");
+    jump(&ui, 466);
+    press(&ui, "X".into());
+    assert_eq!(ui.get_custom_pid_name(), "R");
+    jump(&ui, 91);
+    assert_eq!(ui.get_dtc_search_input(), "P");
+    ui.hide().unwrap();
+}
+
+#[test]
+fn vehicle_links_never_type_in_the_manual_vin_after_leaving_it() {
+    let ui = open(3);
+    ui.on_probe_adapter(|| panic!("navigation must not start identification"));
+    ui.on_read_vin(|| panic!("navigation must not read the VIN"));
+    jump(&ui, 858);
+    press(&ui, "A".into());
+    assert_eq!(ui.get_offline_vin_input(), "A");
+    for x in [589, 354, 96] {
+        jump(&ui, x);
+        press(&ui, "B".into());
+        assert_eq!(ui.get_offline_vin_input(), "A");
+        assert!(!ui.get_identify_after_connect());
+        assert!(!ui.get_remember_capabilities());
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
+fn settings_links_preserve_drafts_and_move_arrows_away_from_inactive_fields() {
+    let ui = open(6);
+    ui.set_unit_editable(true);
+    ui.on_save_units(|| panic!("navigation must not save the draft"));
+    ui.on_import_preferences(|| panic!("navigation must not open the picker"));
+    jump(&ui, 477);
+    assert_eq!(ui.get_speed_choice(), 0);
+    press(&ui, Key::DownArrow.into());
+    assert_eq!(ui.get_speed_choice(), 1);
+    assert!(ui.get_units_dirty());
+    jump(&ui, 852);
+    press(&ui, Key::DownArrow.into());
+    assert_eq!(ui.get_speed_choice(), 1);
+    jump(&ui, 92);
+    jump(&ui, 477);
+    press(&ui, Key::End.into());
+    assert_eq!(ui.get_speed_choice(), 2);
+    ui.set_unit_editable(false);
+    jump(&ui, 477);
+    press(&ui, Key::Home.into());
+    assert_eq!(ui.get_speed_choice(), 2);
+    assert!(!ui.get_units_save_available());
+    ui.hide().unwrap();
+}
+
+#[test]
+fn enabled_selectors_accept_keys_without_starting_a_read_or_reusing_a_stale_target() {
+    let ui = open(2);
+    ui.on_read_dtcs(|_| panic!("section navigation must not request DTCs"));
+    ui.on_read_frame(|| panic!("section navigation must not request a frame"));
+    ui.on_read_readiness(|| panic!("section navigation must not request readiness"));
+    crate::vehicle_frame::refresh_choices(&ui);
+    ui.set_dtc_read_available(true);
+    ui.set_frame_read_available(true);
+    ui.set_readiness_read_available(true);
+    jump(&ui, 286);
+    press(&ui, Key::DownArrow.into());
+    assert_eq!(ui.get_dtc_selection(), 1);
+    jump(&ui, 656);
+    press(&ui, Key::DownArrow.into());
+    assert_eq!(ui.get_native_frame_index(), 1);
+    assert_eq!(ui.get_dtc_selection(), 1);
+    jump(&ui, 466);
+    // Re-activating a section that has only a command must be harmless.
+    press(&ui, " ".into());
+    press(&ui, Key::DownArrow.into());
+    assert_eq!(ui.get_native_frame_index(), 1);
+    ui.set_dtc_read_available(false);
+    jump(&ui, 286);
+    press(&ui, Key::Home.into());
+    assert_eq!(ui.get_dtc_selection(), 1);
+    ui.hide().unwrap();
+}
+
+#[test]
+fn recording_adds_a_destination_without_capturing_unit_edits_or_consent() {
+    let ui = open(6);
+    ui.on_control_capture(|_| panic!("navigation must not record, save or discard"));
+    ui.on_save_units(|| panic!("navigation must not commit unit choices"));
+    ui.set_native_active(true);
+    ui.set_capture_start_available(true);
+    ui.set_unit_editable(true);
+    jump(&ui, 589);
+    press(&ui, Key::End.into());
+    assert_eq!(ui.get_speed_choice(), 2);
+    jump(&ui, 94);
+    press(&ui, " ".into());
+    press(&ui, Key::Home.into());
+    assert!(!ui.get_capture_consent());
+    assert!(!ui.get_capture_confirm_discard());
+    assert_eq!(ui.get_speed_choice(), 2);
+    // The newly visible section changes the ordinal of Overview.
+    jump(&ui, 334);
+    assert!(ui.get_appearance_top() > 0. && ui.get_appearance_top() < 465.);
+    press(&ui, Key::Tab.into());
+    let initial = ui.get_language_index();
+    let seen = std::rc::Rc::new(std::cell::Cell::new(None));
+    let observed = seen.clone();
+    ui.on_select_language(move |index| observed.set(Some(index)));
+    press(&ui, Key::DownArrow.into());
+    assert_eq!(seen.get(), Some(initial + 1));
+    assert_eq!(ui.get_speed_choice(), 2);
+    ui.hide().unwrap();
+}

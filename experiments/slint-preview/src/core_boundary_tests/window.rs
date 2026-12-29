@@ -365,3 +365,5 @@ fn navigation_centres_icons_and_accepts_the_whole_row_at_both_sizes() {
         assert!(ui.get_native_frame_panel_active());
     }
 }
+
+mod sections;
