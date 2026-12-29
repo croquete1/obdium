@@ -138,6 +138,10 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
         2: (bytes.fromhex("161d21"), bytes.fromhex("f2bf75"), bytes.fromhex("79cad2")),
     }[appearance]
     grid = bytes.fromhex("82939b" if appearance == 1 else "61747d")
+    # A one-pixel centre guide between scanlines covers half of each
+    # adjoining pixel. Only accept that exact blend on the chart surface.
+    # The software renderer premultiplies both channels before adding.
+    half_grid = bytes(ink * 127 // 255 + bg * 128 // 255 for ink, bg in zip(grid, plot))
     # Connected windows have narrow cards. Count all four line colors
     # and the bands denoting missing samples on the plotting surface.
     green, red, gap = (
@@ -176,7 +180,9 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
             # rows in a narrow chart. It can coincide with a grid line.
             painted = row.count(plot)
             if connected and width >= 1400:
-                painted += sum(row.count(color) for color in (caption, grid, cursor, green, red, gap))
+                painted += sum(
+                    row.count(color) for color in (caption, grid, half_grid, cursor, green, red, gap)
+                )
             if painted < width // 4:
                 continue
             # A sloping amber series can cross every row. Only a cursor
