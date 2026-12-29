@@ -5,8 +5,8 @@ import { ChartMarks } from "workbench-theme.slint";
 export { ChartMarks }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
-import { LiveWorkbench, MonitorTabs, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, ChartLayouts } from "live-workbench.slint";
-export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, ChartLayouts }
+import { LiveWorkbench, MonitorTabs, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, ChartLayouts, ChartPair } from "live-workbench.slint";
+export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, ChartLayouts, ChartPair }
 
 import { TimedPlayback, PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback } from "timed-playback.slint";
 export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
@@ -670,6 +670,32 @@ component ReadCodeField inherits VerticalLayout {
     }
 }
 
+// The label and reading must enter and leave the viewport together.
+component LabeledReading inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> text;
+    in property <length> font-size;
+    in property <int> font-weight: 600;
+    in property <brush> color: WorkbenchTheme.foreground;
+    in property <TextWrap> wrap;
+    spacing: 8px;
+    Text {
+        text: root.label;
+        color: WorkbenchTheme.foreground;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.color;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        wrap: root.wrap;
+    }
+}
+
 export component PreviewWindow inherits Window {
     title: @tr("OBDium | Slint preview");
     preferred-width: 1440px;
@@ -1104,11 +1130,23 @@ export component PreviewWindow inherits Window {
     // Never hide a pending operation, error, session or shutdown for an offline view.
     private property <bool> disconnected-idle: !root.native-active && !root.capture-visible && !root.disconnect-available && !root.cancel-available
         && root.native-status-key == UiStatus.native-disconnected
+        && root.core-status-key == UiStatus.core-disconnected && !root.capture-exit-notice
         && root.cleanup-phase == CleanupPhase.none;
     out property <bool> offline-monitor: root.monitor-visible && root.demo-active && root.disconnected-idle;
     private property <bool> offline-recordings: root.workbench-page == 5 && root.disconnected-idle && !root.demo-active;
     out property <bool> offline-playback: root.timeline-visible && root.offline-recordings;
-    private property <bool> offline-header: root.offline-monitor || root.offline-recordings;
+    // Local tools can start without the adapter form. Live data, the monitor
+    // and the player retain their own choices. Any operational state keeps
+    // the full session toolbar, including cancellation and failure details.
+    out property <bool> local-workspace: root.disconnected-idle
+        && !root.monitor-visible && !root.timeline-visible;
+    private property <bool> local-page: root.local-workspace && root.workbench-page != 1 && !root.offline-recordings;
+    in-out property <bool> local-connection-requested: false;
+    private property <bool> offline-header: root.offline-monitor || root.offline-recordings || root.local-workspace;
+    private property <string> offline-status: root.demo-active
+        ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
+    private property <bool> synthetic-content: root.demo-active || root.visual-evidence-monitor || root.visual-evidence-chart
+        || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture;
     // Keep adapter status, disconnect and capture controls in their own
     // toolbar. Identify the data shown below even during a live session.
     private property <bool> playback-header: root.timeline-visible && !root.demo-active;
@@ -1127,6 +1165,8 @@ export component PreviewWindow inherits Window {
     public function toggle-connection-panel() {
         if (root.timeline-session) {
             PlaybackPanel.connection-details = !PlaybackPanel.connection-details;
+        } else if (root.local-page) {
+            root.local-connection-requested = !root.local-connection-requested;
         } else {
             root.connection-requested = !root.connection-requested;
         }
@@ -1157,12 +1197,15 @@ export component PreviewWindow inherits Window {
         : root.native-status-key == UiStatus.native-reading ? @tr("Adapter · Waiting for reply…")
         : root.native-status-key == UiStatus.native-probe-complete ? @tr("Adapter · Capabilities observed")
         : @tr("Adapter · Response observed");
-    private property <bool> show-access-note: !root.offline-header && !root.session-monitor && !(root.timeline-visible && root.native-active);
+    out property <bool> show-access-note: root.local-workspace
+        ? !root.demo-active && (root.workbench-connection-open || root.workbench-page == 3)
+        : !root.offline-header && !root.session-monitor && !(root.timeline-visible && root.native-active);
     out property <bool> show-monitor-summary: (root.offline-monitor && WatchPanel.has-run && WatchPanel.synthetic)
         || (root.session-readings && !root.monitor-connection-details);
     out property <bool> offline-selection: root.offline-monitor && WatchPanel.synthetic && !WatchPanel.has-run;
     out property <bool> workbench-connection-open: root.timeline-session
         ? PlaybackPanel.connection-details
+        : root.local-page ? root.local-connection-requested
         : root.connection-requested && !root.monitor-selecting && !root.offline-recordings;
     out property <bool> monitor-sidebar-fits: !root.session-readings || !root.workbench-connection-open
         || (monitor-selector.y >= -1px && monitor-selector.height >= WorkbenchTheme.control-height
@@ -2715,7 +2758,7 @@ export component PreviewWindow inherits Window {
     callback select-language(int);
 
     // Workbench navigation is presentation-only; native session gates remain authoritative.
-    private property <int> workbench-page: 1;
+    out property <int> workbench-page: 1;
     private property <bool> connection-requested: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
@@ -2788,6 +2831,7 @@ export component PreviewWindow inherits Window {
         root.visual-evidence-chart = chart-fixture;
         root.select-workbench-page(page);
         root.connection-requested = connection-open;
+        root.local-connection-requested = connection-open;
         root.workbench-navigation-open = navigation-open;
         if !navigation-open { navigation-toggle.focus(); }
         appearance-choice.current-index = appearance;
@@ -2824,8 +2868,7 @@ export component PreviewWindow inherits Window {
                 Text {
                     text: root.session-monitor ? (root.visual-evidence-monitor ? @tr("SIMULATED · Offline samples only") : @tr("Read-only measurements"))
                         : root.playback-header ? PlaybackPanel.origin
-                        : root.demo-active || root.visual-evidence-monitor || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture
-                            ? root.synthetic-preview-heading : @tr("Diagnostic workspace");
+                        : root.synthetic-content ? root.synthetic-preview-heading : @tr("Diagnostic workspace");
                     accessible-role: text;
                     accessible-label: self.text;
                     color: WorkbenchTheme.header-secondary;
@@ -2900,10 +2943,22 @@ export component PreviewWindow inherits Window {
                     if root.offline-header : Text {
                         text: root.offline-playback ? PlaybackPanel.origin
                             : root.offline-recordings ? @tr("Offline · Read-only")
-                            : root.synthetic-preview-heading;
+                            : root.local-workspace ? root.offline-status : root.synthetic-preview-heading;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                        accessible-id: "offline-session-status";
+                        accessible-live-region: polite;
+                        color: WorkbenchTheme.header-secondary;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if root.local-workspace && root.synthetic-content : Text {
+                        text: root.synthetic-preview-heading;
                         accessible-role: text;
                         accessible-label: self.text;
                         color: WorkbenchTheme.header-secondary;
+                        wrap: word-wrap;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
@@ -3149,7 +3204,9 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         if root.demo-active || !root.native-active : Text {
-                            text: root.demo-active ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
+                            visible: !root.local-workspace;
+                            height: self.visible ? self.preferred-height : 0px;
+                            text: root.offline-status;
                             wrap: word-wrap;
                         }
                         if root.core-status != "" : Text {
@@ -3164,7 +3221,11 @@ export component PreviewWindow inherits Window {
                             enabled: (root.workbench-connection-open) && (root.port-scan-available);
                             accessible-role: button;
                             accessible-label: self.text;
-                            clicked => { root.scan-ports(); }
+                            clicked => {
+                                // Keep an explicitly started scan visible on another local page.
+                                root.local-connection-requested = true;
+                                root.scan-ports();
+                            }
                         }
                         Text {
                             text: root.port-status;
@@ -4181,13 +4242,13 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         if root.demo-active : WorkbenchAlert {
+                            visible: !root.local-workspace;
+                            height: self.visible ? self.preferred-height : 0px;
                             text: root.synthetic-preview-heading;
                         }
                         if root.demo-active : WorkbenchResultCard {
-                            Text {
-                                text: @tr("Engine speed");
-                            }
-                            Text {
+                            LabeledReading {
+                                label: @tr("Engine speed");
                                 text: root.rpm-text;
                                 font-size: 24px;
                                 wrap: word-wrap;

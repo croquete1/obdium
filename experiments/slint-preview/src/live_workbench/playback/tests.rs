@@ -818,3 +818,87 @@ fn comparing_the_same_parameter_in_a_recording_keeps_the_file_clock_and_original
         .all(|t| t.source == "CAN 7E8"));
     assert_eq!(f.ui.global::<WatchPanel>().get_traces().row_count(), 0);
 }
+
+#[test]
+fn switching_panel_shapes_in_playback_preserves_the_observation_time_and_playhead() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    f.step(14);
+    panel.invoke_navigate(WatchAction::Detail, 3);
+    panel.invoke_navigate(WatchAction::SampleAt, 2);
+    let row = || panel.get_plot().traces.row_data(2).unwrap();
+    for mode in [2, 0] {
+        panel.invoke_navigate(WatchAction::Mode, mode);
+        assert_eq!(panel.get_isolated(), 3);
+        assert_eq!(panel.get_plot().cursor, 2);
+        assert_eq!(row().cursor, "39");
+        assert_eq!(row().cursor_file_time, "10");
+        assert_eq!(panel.get_elapsed(), "00:14.000");
+        assert!(!panel.get_playing());
+    }
+    panel.invoke_navigate(WatchAction::Filter, 2);
+    assert_eq!(panel.get_isolated(), 0);
+    assert_eq!(panel.get_plot().cursor, 0);
+}
+
+#[test]
+fn paired_difference_in_a_recording_uses_the_cursor_and_never_the_playhead_as_a_substitute() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    panel.invoke_navigate(WatchAction::CompareSources, 13);
+    assert!(!panel.get_plot().pair.applicable);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    let pair = panel.get_plot().pair;
+    assert!(pair.applicable);
+    assert_eq!(pair.difference, "2");
+    assert_eq!(pair.unit, "km/h");
+    panel.invoke_navigate(WatchAction::CursorAt, 16);
+    assert_eq!(panel.get_plot().cursor_time, "12");
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    assert!(panel.get_plot().pair.difference.is_empty());
+    assert!(panel.get_plot().pair.applicable);
+    panel.invoke_navigate(WatchAction::Cursor, 0);
+    assert!(!panel.get_plot().pair.applicable);
+}
+
+#[test]
+fn keyboard_follows_the_example_into_playback_without_retraversing_the_sidebar() {
+    use crate::core_boundary_tests::press_key;
+    use slint::platform::{Key, WindowEvent};
+
+    let f = Fixture::new();
+    let ui = &f.ui;
+    let panel = ui.global::<PlaybackPanel>();
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let render = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+    };
+    render();
+    let press = |key| {
+        press_key(ui, key);
+        render();
+    };
+    // From Recordings, skip the file picker and choose the offline example.
+    press(Key::Tab.into());
+    press(Key::Tab.into());
+    press(" ".into());
+    assert_eq!(panel.get_kind(), RecordingKind::Example);
+    assert!(!panel.get_playing());
+    press(" ".into());
+    assert!(panel.get_playing());
+    press(" ".into());
+    assert!(!panel.get_playing());
+    press(Key::Tab.into());
+    press(" ".into());
+    assert_eq!(panel.get_instant(), 2);
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
+}

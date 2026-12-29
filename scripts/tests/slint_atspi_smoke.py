@@ -881,11 +881,16 @@ def tab_until_focused(
     deadline: float,
     *,
     reader: TransitionSnapshots,
+    backwards: bool = False,
 ) -> object:
-    """Move keyboard focus with Tab only (never activation) to one button."""
+    """Move focus to one button using Tab or Shift+Tab without activating it."""
+    # The settled snapshot from the previous key is the next baseline.
+    # Only keep the names, never a proxy to an old button.
+    before = focused_names(read_names(application, deadline, reader))
     for _ in range(TAB_TRAVERSAL_LIMIT):
-        before = focused_names(read_names(application, deadline, reader))
-        send_key("Tab")
+        if time.monotonic() >= deadline:
+            break
+        send_key("shift+Tab" if backwards else "Tab")
         settle = min(deadline, time.monotonic() + TAB_FOCUS_SETTLE_SECONDS)
         while True:
             named = read_names(application, deadline, reader)
@@ -898,11 +903,11 @@ def tab_until_focused(
                 raise DuplicateButtonError(f"AT-SPI exposed duplicate buttons named {name!r}")
             if matches and matches[0].get_state_set().contains(Atspi.StateType.FOCUSED):
                 return matches[0]
-            if focused_names(named) != before or time.monotonic() >= settle:
+            after = focused_names(named)
+            if after != before or time.monotonic() >= settle:
+                before = after
                 break
             time.sleep(0.03)
-        if time.monotonic() >= deadline:
-            break
     raise TimeoutError(
         f"keyboard focus did not reach {name!r} within {TAB_TRAVERSAL_LIMIT} Tab presses"
     )
@@ -932,20 +937,26 @@ def require_single_button(
     return buttons[0]
 
 
+def activate_workspace_button(
+    window_id: str, reader: TransitionSnapshots, deadline: float, name: str, *, backwards: bool = False,
+) -> None:
+    button = wait_for_button(reader.application, name, deadline, enabled=True, reader=reader)
+    require_keyboard_focusable(button, name)
+    if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
+        tab_until_focused(reader.application, name, deadline, reader=reader, backwards=backwards)
+    # Re-read the current focus before issuing Space. A stale focus must
+    # never activate a different target, in particular a native picker.
+    button = require_single_button(read_names(reader.application, deadline, reader), name, enabled=True)
+    if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
+        raise AssertionError(f"Keyboard focus left {name!r} before activation")
+    focus_window(window_id)
+    send_space_key()
+
+
 def exercise_timeline(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
     """Keyboard-only navigation on the private X11 display, with no file picker or adapter."""
     def activate(name: str) -> None:
-        button = wait_for_button(reader.application, name, deadline, enabled=True, reader=reader)
-        require_keyboard_focusable(button, name)
-        if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
-            tab_until_focused(reader.application, name, deadline, reader=reader)
-        # Re-read the current focus before issuing Space. A stale focus must
-        # never activate a different target, in particular a native picker.
-        button = require_single_button(read_names(reader.application, deadline, reader), name, enabled=True)
-        if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
-            raise AssertionError(f"Keyboard focus left {name!r} before activation")
-        focus_window(window_id)
-        send_space_key()
+        activate_workspace_button(window_id, reader, deadline, name)
 
     activate("Monitor timeline…")
     activate("Try an example")
@@ -1172,6 +1183,17 @@ def run(executable: Path) -> int:
             application, 6, page_deadline, desktop=desktop, process=process,
         )
         application = reader.application
+        stage = "open the connection form on the local Settings page with Shift+Tab and Space"
+        require_absent_names(
+            read_names(application, page_deadline, reader),
+            REQUIRED_BOTTOM_COMBO_NAMES | {"Disconnect adapter", "Cancel operation and close session"},
+            "idle Settings before expanding the form",
+        )
+        activate_workspace_button(window_id, reader, page_deadline, "Show connection panel", backwards=True)
+        application = wait_for_accessible_name(
+            reader.application, "Hide connection panel", page_deadline, reader=reader,
+        )
+        require_combo_labels(application, REQUIRED_BOTTOM_COMBO_NAMES, reader=reader, deadline=page_deadline)
         stage = "verify language selector accessibility"
         language_nodes = wait_for_visible_name(
             application, window_id, "Language", page_deadline, down=True, reader=reader,
@@ -1186,11 +1208,19 @@ def run(executable: Path) -> int:
         stage = "open and dismiss the language selector without changing the selection"
         verify_language_popup(language_combos[0], reader, page_deadline)
         application = reader.application
-        stage = "verify connection combo boxes stay exposed across pages"
+        stage = "verify connection combo boxes stay exposed after dismissing the language popup"
         require_combo_labels(
             application, REQUIRED_BOTTOM_COMBO_NAMES, reader=reader, deadline=page_deadline,
         )
 
+        stage = "collapse the form without changing the selected language or adapter"
+        activate_workspace_button(window_id, reader, page_deadline, "Hide connection panel", backwards=True)
+        application = wait_for_accessible_name(
+            reader.application, "Show connection panel", page_deadline, reader=reader,
+        )
+        require_absent_names(
+            read_names(application, page_deadline, reader), REQUIRED_BOTTOM_COMBO_NAMES, "collapsed Settings",
+        )
         stage = "verify display unit selectors and unchanged settings"
         for label in (
             "Speed unit", "Temperature unit", "Distance unit", "Torque unit",

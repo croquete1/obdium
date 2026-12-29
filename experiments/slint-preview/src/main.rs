@@ -7662,7 +7662,9 @@ mod core_boundary_tests {
     mod session_recording;
     mod vehicle_frame;
     mod window;
+    mod workspace;
     pub(super) use window::headless_window;
+    pub(super) use workspace::press_key;
 
     use super::*;
     use crate::session::Observation;

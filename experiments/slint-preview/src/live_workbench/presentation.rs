@@ -174,6 +174,7 @@ impl Board {
             panel.set_layouts(crate::ChartLayouts::default());
             panel.set_layout_index(0);
             panel.set_common_ticks(ModelRc::default());
+            panel.set_pair(Default::default());
             panel.set_legend(ModelRc::default());
             panel.set_isolated(0);
             panel.set_cursor(0);
@@ -221,6 +222,7 @@ impl Board {
             row.source = source_text(ui, lane.source);
         }
         panel.set_common_ticks(common_ticks(&rows));
+        panel.set_pair(span.pair);
         self.view.update_limit(span.steps);
         panel.set_max_cursor(self.view.max_cursor as i32);
         if self.view.mode == 1 {

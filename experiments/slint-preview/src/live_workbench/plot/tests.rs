@@ -683,3 +683,66 @@ fn six_interleaved_sources_expose_all_360_observations_without_counting_breaks()
         }
     }
 }
+
+#[test]
+fn paired_difference_requires_unambiguous_contemporaneous_peers_in_display_units() {
+    let earlier = Instant::now();
+    let now = earlier + Duration::from_millis(1);
+    let primary = lane(now);
+    let secondary = Lane {
+        source: EcuSource::Can11(0x7e9),
+        ..lane(now)
+    };
+    let view = View {
+        mode: 1,
+        cursor: 1,
+        compare_pid: Some(LivePid::VehicleSpeed),
+        ..Default::default()
+    };
+    let sample = |observed_at, value, unit| {
+        Some(LiveHistorySample {
+            observed_at,
+            value,
+            unit,
+        })
+    };
+    let speed = |value| sample(now, value, Unit::KilometersPerHour);
+    let pair = |lanes: &[Lane], left: Vec<Sample>, right: Vec<Sample>| {
+        project_windows(
+            lanes,
+            vec![Some(left), Some(right)],
+            &view,
+            now,
+            false,
+            None,
+        )
+        .1
+        .pair
+    };
+    let lanes = [primary, secondary];
+    let actual = pair(&lanes, vec![speed(10.25)], vec![speed(11.5)]);
+    assert!(actual.applicable);
+    assert_eq!(actual.difference, "-1.25");
+    assert_eq!(actual.unit, "km/h");
+    let unequal = pair(
+        &lanes,
+        vec![speed(10.)],
+        vec![sample(earlier, 10., Unit::KilometersPerHour)],
+    );
+    assert!(unequal.applicable);
+    assert!(unequal.difference.is_empty());
+    assert!(pair(&lanes, vec![speed(1.), speed(2.)], vec![speed(0.)])
+        .difference
+        .is_empty());
+    assert!(pair(&lanes, vec![speed(f32::NAN)], vec![speed(0.)])
+        .difference
+        .is_empty());
+    assert!(!pair(&lanes, vec![speed(0.)], vec![sample(now, 1., Unit::RPM)]).applicable);
+    assert!(!pair(&[lane(now), lane(now)], vec![speed(0.)], vec![speed(0.)]).applicable);
+    let different = Lane {
+        pid: LivePid::EngineSpeed,
+        source: EcuSource::Can11(0x7e9),
+        ..lane(now)
+    };
+    assert!(!pair(&[lane(now), different], vec![speed(0.)], vec![speed(0.)]).applicable);
+}

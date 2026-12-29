@@ -36,6 +36,23 @@ def cases():
             yield 3, appearance, language, *size, "open", 1.0, "catalogue-install"
 
 
+def local_workspace_cases():
+    # Live opens the adapter form and recordings already own their layout.
+    # Capture the other destinations without forcing a manual expansion.
+    for page, appearance, language, size in itertools.product(
+        (2, 3, 4, 6, 7), (1, 2), ("en", "pt_PT"), SIZES
+    ):
+        yield page, appearance, language, *size, "automatic", 1.0, "default"
+
+
+def expanded_sidebar_cases():
+    # The wide layout otherwise only exercises the card with the menu closed.
+    for appearance, language, fixture in itertools.product(
+        (1, 2), ("en", "pt_PT"), ("monitor-detail", "monitor-distribution")
+    ):
+        yield 1, appearance, language, 1440, 880, "open", 1.0, fixture
+
+
 def monitor_cases():
     # Keep the existing desktop matrix intact. The small screen stresses
     # the open sidebar, the larger window shows the four-panel comparison.
@@ -125,6 +142,37 @@ def png_chunk(kind, data):
     )
 
 
+def validate_expanded_viewport(pixels, width, height, appearance, distribution=False):
+    """Both rounded frame edges must be visible around the expanded graph."""
+    if len(pixels) != width * height * 3:
+        raise ValueError("invalid expanded image size")
+    # Bars may use the same ink. Require a single continuous run through
+    # the centre of the card, beyond the legend and wider than any bin.
+    accent = bytes.fromhex({1: "166675", 2: "79cad2"}[appearance])
+    edge = accent * (width // 3)
+    stride = width * 3
+    rows = []
+    for y in range(height):
+        row = pixels[y * stride + width // 2 * 3:(y + 1) * stride]
+        start = row.find(edge)
+        if start >= 0 and start % 3 == 0:
+            rows.append(y)
+    if len(rows) != 2 or rows[1] - rows[0] < 190:
+        raise ValueError(f"clipped expanded chart: {width}x{height}, edges {rows[:3]}")
+    if distribution:
+        # The selected interval has eight samples with decimal endpoints.
+        # A taller row means the final digits spilled onto a separate line.
+        # At 1440 px the first bar and both frame rules start before the
+        # screen midpoint. Only search to the left of the actual frame.
+        top = pixels[rows[0] * stride:(rows[0] + 1) * stride]
+        end = min(width // 2 * 3, top.find(edge))
+        rule = accent * 128
+        bounds = [y for y in range(height // 4, height)
+                  if rule in pixels[y * stride:y * stride + end]]
+        if len(bounds) != 2 or not 22 <= bounds[1] - bounds[0] <= 29:
+            raise ValueError(f"missing or wrapped interval limits: {bounds[:3]}")
+
+
 def validate_monitor_viewport(pixels, width, height, appearance, *, connected=False, menu_open=None):
     """Check the rendered paused panels, independent of OS font metrics.
 
@@ -161,8 +209,10 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
         # when closing the 196 / 220 px navigation column.
         columns = ((0.295 if menu_open is False else 0.495, 0.98),)
     elif connected:
-        # Navigation and adapter panels stay open beside both columns.
-        columns = ((0.355, 0.665), (0.68, 0.98))
+        # Read the entire first card up to the gutter, including the
+        # extra width used when the navigation has icons. The columns
+        # remain disjoint. Both must still contain two separate cursors.
+        columns = ((0.355, 0.68), (0.68, 0.98))
     elif menu_open:
         # Only the main menu precedes the two columns in an idle session.
         columns = ((0.16, 0.555), (0.585, 0.98))
@@ -321,7 +371,7 @@ def validate_comparison_viewport(pixels, width, height, appearance, fixture, men
 
 
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, connected=False,
-                menu_open=None, comparison=None):
+                menu_open=None, comparison=None, expanded=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -342,6 +392,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         )
     if comparison is not None:
         validate_comparison_viewport(pixels, width, height, *comparison)
+    if expanded is not None:
+        validate_expanded_viewport(pixels, width, height, *expanded)
     first = pixels[:3]
     if pixels == first * (width * height):
         raise ValueError("uniform snapshot: no visible rendered content")
@@ -378,7 +430,8 @@ def capture_matrix(binary, directory):
     manifest = []
     for page, appearance, language, width, height, panels, scale, fixture in itertools.chain(
         cases(), monitor_cases(), session_monitor_cases(), playback_cases(), comparison_cases(),
-        timeline_session_cases(), compact_timeline_cases(), monitor_key_cases(),
+        timeline_session_cases(), compact_timeline_cases(), monitor_key_cases(), local_workspace_cases(),
+        expanded_sidebar_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -404,6 +457,8 @@ def capture_matrix(binary, directory):
             connected=fixture in ("playback-connected", "playback-session-pending")
             or fixture.startswith("monitor-session-"),
             menu_open=panels == "open",
+            expanded=(appearance, fixture == "monitor-distribution") if panels == "open"
+            and fixture in ("monitor-detail", "monitor-distribution") else None,
             comparison=(appearance, fixture, panels == "open") if (width, height, scale) == (960, 540, 1.0)
             and fixture in (*COMPARISON_FIXTURES, *MONITOR_KEYS, "playback-compare", "playback-session-compare",
                             "playback-session-cursor")

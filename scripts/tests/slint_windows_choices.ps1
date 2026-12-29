@@ -139,6 +139,14 @@ function Assert-ExpansionEffects {
 }
 
 function Assert-ChoiceEffects {
+    $buttonRole = [Windows.Automation.ControlType]::Button
+    $null = Get-TestControl 'Show connection panel' $buttonRole
+    foreach ($label in @('List serial ports', 'Disconnect adapter', 'Cancel operation and close session')) {
+        if (Find-StartupControl (Get-TestWindow) $label $buttonRole) {
+            throw "Unexpected adapter action on the idle Settings page: $label"
+        }
+    }
+    Set-Expansion 'Show connection panel' 'Hide connection panel' $buttonRole 'List serial ports' $buttonRole $true
     Assert-DisabledPort
     Assert-ExpansionEffects
     (Get-ChoiceValue 'Language').SetValue('Português')
@@ -300,6 +308,16 @@ function Assert-OfflineMonitor {
     $null = Get-TestControl 'Interval in RPM' $textRole
     $null = Get-TestControl 'Share' $textRole
     $null = Get-TestControl 'Return to the chart grid' $buttonRole
+    (Get-ChoiceValue 'Chart layout').SetValue('Panels')
+    Assert-Selection 'Chart layout' 'Panels'
+    $null = Get-TestControl 'Minimum' $textRole
+    $null = Get-TestControl 'Mean' $textRole
+    $null = Get-TestControl 'Maximum' $textRole
+    $null = Get-TestControl 'Return to the chart grid' $buttonRole
+    (Get-ChoiceValue 'Chart layout').SetValue('Histograms')
+    Assert-Selection 'Chart layout' 'Histograms'
+    $null = Get-TestControl 'Interval in RPM' $textRole
+    $null = Get-TestControl 'Return to the chart grid' $buttonRole
     Assert-Selection 'Monitor export format' 'CSV'
     $null = Get-TestControl 'Current chart only' ([Windows.Automation.ControlType]::CheckBox)
     foreach ($format in @('JSON', 'TXT', 'PNG', 'CSV')) {
@@ -361,6 +379,13 @@ function Assert-OfflineTimeline {
     $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
     Invoke-MonitorButton 'Expand Engine speed from CAN 7E8'
     $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+    foreach ($shape in @('Histograms', 'Panels')) {
+        Select-ListItem 'Chart layout' $shape
+        Assert-Selection 'Chart layout' $shape
+        $null = Get-TestControl 'Return to the chart grid' $buttonRole
+        $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+        $null = Get-TestControl 'Instant 15 of 29' $textRole
+    }
     Invoke-MonitorButton 'Return to the chart grid'
     $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
     $null = Get-TestControl 'Instant 15 of 29' $textRole
@@ -370,6 +395,9 @@ function Assert-OfflineTimeline {
     Assert-Selection 'Filter displayed ECUs' 'All ECUs'
     Invoke-MonitorButton 'Inspect readings'
     $null = Get-TestControl 'Cursor · 28 s' $textRole
+    $null = Get-TestControl 'Difference at cursor' $textRole
+    $null = Get-TestControl 'CAN 7E8 minus CAN 7E9' $textRole
+    $null = Get-TestControl '2 km/h' $textRole
     $null = Get-TestControl 'Instant 15 of 29' $textRole
     Invoke-MonitorButton 'Close cursor'
     Select-ListItem 'Chart layout' 'Panels'

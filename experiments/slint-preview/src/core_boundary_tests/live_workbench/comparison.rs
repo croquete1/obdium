@@ -461,3 +461,33 @@ fn comparing_sources_matches_the_pid_before_paging_and_preserves_a_missing_reply
     assert_eq!(f.worker.borrow().submitted_requests, 0);
     fs::remove_dir(root).unwrap();
 }
+
+#[test]
+fn paired_difference_in_the_monitor_distinguishes_a_missing_speed_from_zero() {
+    let f = Fixture::simulated(29);
+    let panel = f.ui.global::<WatchPanel>();
+    let action = |kind, value| panel.invoke_control(kind, value, 0);
+    action(WatchAction::CompareSources, 13);
+    assert!(!panel.get_pair().applicable);
+    action(WatchAction::Cursor, 1);
+    action(WatchAction::CursorAt, 8);
+    assert_eq!(panel.get_cursor_time(), "42");
+    let pair = panel.get_pair();
+    assert!(pair.applicable);
+    assert_eq!(pair.difference, "2");
+    assert_eq!(pair.unit, "km/h");
+    action(WatchAction::CursorAt, 23);
+    assert_eq!(panel.get_cursor_time(), "12");
+    assert!(panel.get_pair().applicable);
+    assert!(panel.get_pair().difference.is_empty());
+    action(WatchAction::CursorAt, 29);
+    assert_eq!(panel.get_cursor_time(), "0");
+    assert_eq!(panel.get_pair().difference, "0");
+    action(WatchAction::Isolate, 1);
+    assert!(!panel.get_pair().applicable);
+    action(WatchAction::Cursor, 1);
+    assert!(!panel.get_pair().applicable);
+    action(WatchAction::Mode, 1);
+    assert!(!panel.get_pair().applicable);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+}

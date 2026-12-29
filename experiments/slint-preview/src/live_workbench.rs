@@ -198,9 +198,13 @@ impl View {
             Mode if (0..=2).contains(&value)
                 && (self.mode != value || self.compare_pid.is_some()) =>
             {
+                // Panels and histograms use identical lanes and offsets.
+                // A time comparison changes both the axis and the page size.
+                if self.mode == 1 || value == 1 || self.compare_pid.is_some() {
+                    self.select_page(0);
+                }
                 self.compare_pid = None;
                 self.mode = value;
-                self.select_page(0);
             }
             Window
                 if (0..WINDOWS.len() as i32).contains(&value) && self.window != value as usize =>

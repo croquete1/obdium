@@ -39,15 +39,6 @@ impl Fixture {
     }
 }
 
-fn press_key(ui: &PreviewWindow, text: SharedString) {
-    use slint::platform::WindowEvent;
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-    ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text });
-    slint::platform::update_timers_and_animations();
-}
-
 fn setup(session: DiagnosticSession) -> Inputs {
     Inputs {
         session: Rc::new(RefCell::new(session)),

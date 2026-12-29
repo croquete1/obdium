@@ -350,6 +350,7 @@ impl Bounds {
 
 #[derive(Default)]
 pub(super) struct TimeAxis {
+    pub pair: crate::ChartPair,
     pub span: String,
     pub ticks: ModelRc<slint::SharedString>,
     pub steps: usize,
@@ -418,9 +419,52 @@ fn comparison_scales<S>(
         .collect()
 }
 
+// Compare the two explicitly selected sources only. A shared chart tick
+// or a rounded timestamp does not imply simultaneous observations.
+fn cursor_pair<S: PartialEq>(
+    lanes: &[Lane<S>],
+    windows: &[Option<Vec<Sample>>],
+    view: &View,
+    at: Option<Instant>,
+) -> crate::ChartPair {
+    let ([first, second], [Some(left), Some(right)], Some(at)) = (lanes, windows, at) else {
+        return Default::default();
+    };
+    if view.mode != 1
+        || view.isolated != 0
+        || view.compare_pid != Some(first.pid)
+        || second.pid != first.pid
+        || first.source == second.source
+    {
+        return Default::default();
+    }
+    let unique = |points: &[Sample]| {
+        let mut matches = points
+            .iter()
+            .flatten()
+            .filter(|point| point.observed_at == at);
+        let point = matches.next()?;
+        matches.next().is_none().then_some(*point)
+    };
+    let mut pair = crate::ChartPair {
+        applicable: true,
+        ..Default::default()
+    };
+    if let (Some(a), Some(b)) = (unique(left), unique(right)) {
+        if a.unit != b.unit {
+            return Default::default();
+        }
+        // Subtract before display rounding. Keep a true zero distinct from
+        // a missing or ambiguous observation on either ECU.
+        pair.difference = number(f64::from(a.value) - f64::from(b.value)).into();
+        pair.unit = a.unit.as_str().into();
+    }
+    pair
+}
+
 // The file player supplies already displayed values on its own time base.
 // It cannot construct a live history, even for an imported MAP/MAF value.
-pub(super) fn project_windows<S>(
+pub(super) fn project_windows<S: PartialEq>(
     lanes: &[Lane<S>],
     mut windows: Vec<Option<Vec<Sample>>>,
     view: &View,
@@ -443,7 +487,8 @@ pub(super) fn project_windows<S>(
             }
         }
     }
-    let axis = TimeAxis::new(&windows, view, epoch);
+    let mut axis = TimeAxis::new(&windows, view, epoch);
+    axis.pair = cursor_pair(lanes, &windows, view, axis.bounds.and_then(|b| b.selected));
     // An expanded trace may have fewer slots than the previous grid.
     // Keep an in-range position and close an out-of-range inspection before
     // building any labels or markers for the new viewport.

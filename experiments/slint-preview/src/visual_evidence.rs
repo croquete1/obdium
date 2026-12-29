@@ -753,6 +753,10 @@ pub(super) fn run(
     let height = number(&mut args)?;
     let panels = argument(&mut args)?;
     let fixture = argument(&mut args)?;
+    let automatic = panels == "automatic" && fixture == "default";
+    // Automatic evidence opens navigation and lets the workspace decide
+    // whether the secondary form belongs on the selected page.
+    let panels = if automatic { "open".to_owned() } else { panels };
     if !(1..=7).contains(&page)
         || !(0..=2).contains(&appearance)
         || !matches!((width, height), (960, 540) | (1440, 880))
@@ -819,6 +823,9 @@ pub(super) fn run(
     let open = panels == "open";
     let chart_fixture = matches!(fixture.as_str(), "chart" | "recorded-chart");
     ui.invoke_prepare_visual_evidence(page, appearance, open, open, chart_fixture);
+    if automatic {
+        ui.set_local_connection_requested(false);
+    }
     if fixture.starts_with("monitor-") {
         super::live_workbench::visual_fixture(&ui, &fixture)?;
     }

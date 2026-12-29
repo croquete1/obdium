@@ -100,6 +100,7 @@ impl TimeAxis {
         let offset = start.saturating_duration_since(origin);
         Self {
             span: seconds(duration),
+            pair: Default::default(),
             ticks: ticks(offset, duration),
             steps,
             positions,

@@ -202,6 +202,7 @@ impl Player {
         };
         ChartData {
             common_ticks: presentation::common_ticks(&rows),
+            pair: axis.pair,
             layouts,
             traces: ModelRc::new(VecModel::from(rows)),
             legend,

@@ -630,9 +630,36 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
         reader = smoke.TransitionSnapshots(
             workbench.application, _Desktop([]), _Process(), recoveries=0,
         )
-        smoke.tab_until_focused(
-            workbench.application, "Start synthetic demo", time.monotonic() + 2, reader=reader,
+        with patch.object(smoke, "read_names", wraps=smoke.read_names) as reads:
+            smoke.tab_until_focused(
+                workbench.application, "Start synthetic demo", time.monotonic() + 2, reader=reader,
+            )
+        self.assertEqual(workbench.keys, ["Tab", "Tab"])
+        # One initial snapshot and one per settled key, even for large charts.
+        self.assertEqual(reads.call_count, 3)
+
+    def test_workspace_activation_rechecks_focus_after_tab(self):
+        target = "Try an example"
+        workbench = self._use(_FakeWorkbench([target, "Open monitor JSON…"]))
+        reader = smoke.TransitionSnapshots(
+            workbench.application, _Desktop([]), _Process(), recoveries=0,
         )
+        traverse = smoke.tab_until_focused
+
+        def focus_then_move(*args, **kwargs):
+            button = traverse(*args, **kwargs)
+            workbench.send_key("Tab")
+            return button
+
+        with (
+            patch.object(smoke, "tab_until_focused", side_effect=focus_then_move),
+            patch.object(smoke, "focus_window") as focus,
+            patch.object(smoke, "send_space_key") as activate,
+        ):
+            with self.assertRaisesRegex(AssertionError, "focus left"):
+                smoke.activate_workspace_button("id", reader, time.monotonic() + 2, target)
+            activate.assert_not_called()
+            focus.assert_not_called()
         self.assertEqual(workbench.keys, ["Tab", "Tab"])
 
     def test_tab_traversal_is_bounded(self):

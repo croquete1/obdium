@@ -69,6 +69,11 @@ component PlaybackButton inherits Button {
 component Controls inherits VerticalLayout {
     in property <bool> compact;
     in property <bool> enabled;
+    // Opening a recording removes the focused launcher. Keep keyboard
+    // navigation in the transport without starting playback.
+    init => {
+        if play-button.enabled { play-button.focus(); }
+    }
     private property <string> state-label: PlaybackPanel.total == 1 ? @tr("Single instant")
         : PlaybackPanel.playing ? @tr("Playing")
         : PlaybackPanel.last ? @tr("End of recording") : @tr("Paused");
@@ -126,7 +131,7 @@ component Controls inherits VerticalLayout {
             enabled: root.enabled && !PlaybackPanel.first;
             clicked => { PlaybackPanel.request(PlaybackAction.previous, 0); }
         }
-        PlaybackButton {
+        play-button := PlaybackButton {
             text: PlaybackPanel.playing ? @tr("Pause")
                 : PlaybackPanel.last && PlaybackPanel.total > 1 ? @tr("Replay") : @tr("Play");
             enabled: root.enabled && PlaybackPanel.total > 1;
@@ -198,7 +203,10 @@ export component TimedPlayback inherits VerticalLayout {
         if PlaybackPanel.loaded && !PlaybackPanel.preparing : PlaybackButton {
             text: PlaybackPanel.kind == RecordingKind.example ? @tr("Close example") : @tr("Close file");
             enabled: !root.busy;
-            clicked => { PlaybackPanel.request(PlaybackAction.unload, 0); }
+            clicked => {
+                PlaybackPanel.request(PlaybackAction.unload, 0);
+                if !PlaybackPanel.loaded { back-button.focus(); }
+            }
         }
         back-button := PlaybackButton {
             text: @tr("Recordings");
@@ -228,6 +236,7 @@ export component TimedPlayback inherits VerticalLayout {
             traces: PlaybackPanel.plot.traces;
             mode: PlaybackPanel.mode;
             cursor-time: PlaybackPanel.plot.cursor-time;
+            pair: PlaybackPanel.plot.pair;
             cursor: PlaybackPanel.plot.cursor;
             isolated: PlaybackPanel.isolated;
         }

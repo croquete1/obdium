@@ -74,7 +74,19 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertIn("root.vin-unsupported-text(source)", result)
 
     def test_synthetic_values_follow_visible_warning_and_active_session(self):
-        self.assertRegex(self.ui, r'if root\.demo-active : WorkbenchAlert \{\s*text: root\.synthetic-preview-heading;\s*\}\s*if root\.demo-active : WorkbenchResultCard \{\s*Text \{\s*text: @tr\("Engine speed"\);')
+        self.assertIn("private property <bool> synthetic-content: root.demo-active ||", self.ui)
+        self.assertRegex(
+            self.ui,
+            r'if root\.local-workspace && root\.synthetic-content : Text \{\s*'
+            r'text: root\.synthetic-preview-heading;\s*accessible-role: text;\s*accessible-label: self\.text;',
+        )
+        self.assertRegex(
+            self.ui,
+            r'if root\.demo-active : WorkbenchAlert \{\s*visible: !root\.local-workspace;[^{}]*'
+            r'text: root\.synthetic-preview-heading;\s*\}\s*'
+            r'if root\.demo-active : WorkbenchResultCard \{\s*LabeledReading \{\s*'
+            r'label: @tr\("Engine speed"\);\s*text: root\.rpm-text;',
+        )
         self.assertIn("if root.demo-active && root.sensor-index >= 0 : WorkbenchResultCard {", self.ui)
         self.assertIn("if root.demo-active && root.dtc-service-index >= 0 : WorkbenchResultCard {", self.ui)
         self.assertEqual(self.ui.count("text: root.rpm-text;"), 1)

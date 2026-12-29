@@ -14,6 +14,21 @@ SPEC.loader.exec_module(CAPTURE)
 
 
 class SlintVisualEvidenceTests(unittest.TestCase):
+    def test_local_pages_keep_the_default_and_the_expanded_connection_views(self):
+        default = list(CAPTURE.local_workspace_cases())
+        expanded = set(CAPTURE.cases())
+        expected = {
+            (page, appearance, language, *size, "automatic", 1.0, "default")
+            for page in (2, 3, 4, 6, 7)
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+        }
+        self.assertEqual(len(default), len(expected))
+        self.assertEqual(set(default), expected)
+        for case in default:
+            self.assertIn((*case[:5], "open", *case[6:]), expanded)
+
     def test_matrix_has_every_page_language_theme_and_size(self):
         cases = list(CAPTURE.cases())
         self.assertEqual(len(cases), 133)
@@ -40,6 +55,17 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for appearance in (1, 2)
             for language in ("en", "pt_PT")
             for size in CAPTURE.SIZES
+        })
+
+    def test_expanded_sidebar_ranges_also_fit_the_largest_window(self):
+        actual = list(CAPTURE.expanded_sidebar_cases())
+        self.assertEqual(len(actual), 8)
+        self.assertTrue(set(actual).isdisjoint(CAPTURE.monitor_cases()))
+        self.assertEqual(set(actual), {
+            (1, theme, language, 1440, 880, "open", 1.0, fixture)
+            for theme in (1, 2)
+            for language in ("en", "pt_PT")
+            for fixture in ("monitor-detail", "monitor-distribution")
         })
 
     def test_offline_monitor_covers_both_languages_themes_and_each_native_layout(self):
@@ -318,6 +344,31 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             pixels[start:start + 900] = bytes.fromhex("61747d") * 300
         CAPTURE.validate_monitor_viewport(pixels, width, height, 2, connected=True)
 
+    def test_connected_first_chart_reaches_the_actual_gutter_after_the_wide_menu(self):
+        # The left card spans x=546..973 with the icon menu. The y labels
+        # and a marker cover 55 pixels on three rows across the cursor.
+        width, height = 1440, 880
+        pixels = bytearray(width * height * 3)
+
+        def paint(x, y, count, colour):
+            start = (y * width + x) * 3
+            pixels[start:start + count * 3] = bytes.fromhex(colour) * count
+
+        for top in (314, 575):
+            for x, cursor in ((547, 916), (985, 1354)):
+                for y in range(top, top + 86):
+                    paint(x, y, 426, "ffffff")
+                    paint(cursor, y, 2, "87551d")
+                for y in range(top + 118, top + 127):
+                    paint(x + 10, y, 12, "166675")
+        for y in range(353, 356):
+            paint(555, y, 55, "25323a")
+        CAPTURE.validate_monitor_viewport(pixels, width, height, 1, connected=True)
+        for y in range(353, 356):
+            paint(916, y, 2, "ffffff")
+        with self.assertRaisesRegex(ValueError, "missing monitor chart"):
+            CAPTURE.validate_monitor_viewport(pixels, width, height, 1, connected=True)
+
     def test_connected_playback_requires_a_cursor_across_the_antialiased_grid(self):
         # A horizontal temperature segment touching the half-pixel centre
         # guide on Linux covers four rows. Only the cursor crosses all four.
@@ -396,6 +447,60 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         CAPTURE.validate_monitor_viewport(pixels, width, height, 2, menu_open=False)
         with self.assertRaisesRegex(ValueError, "clipped cursor caption"):
             CAPTURE.validate_monitor_viewport(pixels, width, height, 2, menu_open=True)
+
+    def test_expanded_plot_needs_a_complete_frame_beyond_the_sidebar(self):
+        for theme, accent in ((1, "166675"), (2, "79cad2")):
+            width, height = 960, 540
+            pixels = bytearray(width * height * 3)
+
+            def paint(x, y, length):
+                start = (width * y + x) * 3
+                pixels[start:start + length * 3] = bytes.fromhex(accent) * length
+
+            paint(510, 286, 400)
+            paint(35, 505, 400)  # Sidebar content cannot close the card.
+            for x in range(510, 901, 65):
+                paint(x, 480, 60)  # Separate bars must not pass as an edge.
+            with self.assertRaisesRegex(ValueError, "clipped expanded chart"):
+                CAPTURE.validate_expanded_viewport(pixels, width, height, theme)
+            paint(510, 524, 400)
+            CAPTURE.validate_expanded_viewport(pixels, width, height, theme)
+
+    def test_wide_histogram_edges_and_bars_cannot_substitute_for_table_rows(self):
+        width, height = 1440, 880
+        for theme, accent in ((1, "166675"), (2, "79cad2")):
+            pixels = bytearray(width * height * 3)
+
+            def paint(x, y, length):
+                start = (width * y + x) * 3
+                pixels[start:start + length * 3] = bytes.fromhex(accent) * length
+
+            for y in (297, 841):
+                paint(530, y, 874)
+            for y in range(489, 810):
+                paint(565, y, 131)
+            with self.assertRaisesRegex(ValueError, "missing or wrapped interval limits"):
+                CAPTURE.validate_expanded_viewport(pixels, width, height, theme, True)
+            for y in (376, 401):
+                paint(206, y, 278)
+            CAPTURE.validate_expanded_viewport(pixels, width, height, theme, True)
+            paint(206, 437, 278)
+            with self.assertRaisesRegex(ValueError, "missing or wrapped interval limits"):
+                CAPTURE.validate_expanded_viewport(pixels, width, height, theme, True)
+
+    def test_interval_cells_do_not_split_the_last_decimal_in_a_selected_bin(self):
+        for size in (0, 25, 36):
+            width, height = 960, 540
+            pixels = bytearray(width * height * 3)
+            for x, row, count in ((510, 300, 400), (510, 510, 400),
+                                  (210, 398, 218), (210, 398 + size, 218)):
+                start = (width * row + x) * 3
+                pixels[start:start + count * 3] = bytes.fromhex("166675") * count
+            if size == 25:
+                CAPTURE.validate_expanded_viewport(pixels, width, height, 1, True)
+            else:
+                with self.assertRaisesRegex(ValueError, "missing or wrapped interval limits"):
+                    CAPTURE.validate_expanded_viewport(pixels, width, height, 1, True)
 
     def test_monitor_export_requires_the_actual_plot_and_its_caption(self):
         # A nonuniform image and even an intact graph can hide the reading.

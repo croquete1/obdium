@@ -958,6 +958,42 @@ msgstr "Outra operação interrompeu a monitorização."
 msgid "Cannot start this selection. Check support or select fewer parameters."
 msgstr "Não é possível iniciar com esta seleção. Verifique o suporte ou selecione menos parâmetros."
 
+msgid "From"
+msgstr "De"
+
+msgid "To"
+msgstr "Até"
+
+msgid "Minimum"
+msgstr "Mínimo"
+
+msgid "Mean"
+msgstr "Média"
+
+msgid "Maximum"
+msgstr "Máximo"
+
+msgid "Gaps"
+msgstr "Lacunas"
+
+msgid "Span"
+msgstr "Duração"
+
+msgid "Target interval"
+msgstr "Intervalo previsto"
+
+msgid "Last read duration"
+msgstr "Tempo da última leitura"
+
+msgid "Difference at cursor"
+msgstr "Diferença no cursor"
+
+msgid "{} minus {}"
+msgstr "{} menos {}"
+
+msgid "No unique pair at this instant"
+msgstr "Sem par único neste instante"
+
 msgid "Chart layout"
 msgstr "Vista dos gráficos"
 
@@ -1063,8 +1099,8 @@ msgstr "Cursor · 1 posição atrás"
 msgid "Cursor · {} positions back"
 msgstr "Cursor · {} posições atrás"
 
-msgid "Each bar includes the lower limit. Only the last includes the upper limit. Brackets mark the cursor count."
-msgstr "Cada barra inclui o limite inferior. Só a última inclui o superior. Os parênteses retos identificam a barra do cursor."
+msgid "Lower limits included. Only the last upper limit counts. [n] marks the cursor."
+msgstr "Inclui o limite inferior. Só o último inclui o superior. [n] indica o cursor."
 
 msgid "Elapsed time · Same PID and unit share a scale. Select a trace to inspect overlaps."
 msgstr "Tempo decorrido · Escala por PID e unidade. Selecione uma série para ver as sobreposições."

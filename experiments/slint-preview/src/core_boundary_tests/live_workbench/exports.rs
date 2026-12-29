@@ -509,3 +509,51 @@ fn offline_summary_releases_the_sidebar_on_every_real_session_or_cleanup_state()
     assert!(!ui.get_show_monitor_summary());
     assert_eq!(f.worker.borrow().submitted_requests, 0);
 }
+
+#[test]
+fn switching_panel_shapes_keeps_the_expanded_source_and_the_missing_reply() {
+    let f = Fixture::simulated(29);
+    let panel = f.ui.global::<WatchPanel>();
+    let action = |kind, value| panel.invoke_control(kind, value, 0);
+    let third = || panel.get_traces().row_data(2).unwrap();
+
+    action(WatchAction::Detail, 3);
+    action(WatchAction::SampleAt, 22);
+    assert!(third().cursor.is_empty());
+    action(WatchAction::Mode, 2);
+    assert_eq!(panel.get_isolated(), 3);
+    assert_eq!(panel.get_cursor(), 22);
+    assert!(third().cursor.is_empty());
+    assert_eq!(third().cursor_bin, 0);
+    action(WatchAction::Cursor, 1);
+    assert_eq!(third().cursor, "39");
+    assert_ne!(third().cursor_bin, 0);
+    action(WatchAction::Mode, 0);
+    assert_eq!(panel.get_cursor(), 23);
+    assert_eq!(third().cursor, "39");
+    assert!(third().marks.cursor_present);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    action(WatchAction::Next, 0);
+    action(WatchAction::Detail, 1);
+    action(WatchAction::Cursor, 1);
+    let row = || panel.get_traces().row_data(0).unwrap();
+    let before = row();
+    action(WatchAction::Mode, 2);
+    assert_eq!(panel.get_page(), 1);
+    assert_eq!(panel.get_cursor(), 1);
+    assert_eq!(panel.get_isolated(), 1);
+    assert_eq!(row().source, before.source);
+    assert_eq!(row().code, before.code);
+    assert_eq!(row().cursor, before.cursor);
+
+    // Time comparison has a different axis and a different page size.
+    action(WatchAction::Mode, 1);
+    assert_eq!(panel.get_page(), 0);
+    assert_eq!(panel.get_isolated(), 0);
+    assert_eq!(panel.get_cursor(), 0);
+    action(WatchAction::Cursor, 1);
+    assert_ne!(panel.get_cursor(), 0);
+    action(WatchAction::Mode, 2);
+    assert_eq!(panel.get_cursor(), 0);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+}
