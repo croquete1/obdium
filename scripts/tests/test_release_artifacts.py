@@ -50,9 +50,16 @@ class ReleaseArtifactTests(unittest.TestCase):
         return self.invoke("verify", "--sha", sha, "--input", self.input,
                            "--output", self.output)
 
-    def assert_rejected(self, result):
+    def assert_rejected(self, result, *, stage_platform=None):
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertFalse(self.output.exists(), "Invalid release exposed an output directory")
+        self.assertFalse(self.output.exists() or self.output.is_symlink(),
+                         "Invalid release exposed an output directory")
+        self.assert_no_temporary_outputs(self.output.parent)
+        if stage_platform is not None:
+            stage_output = self.input / f"artifacts-{stage_platform}"
+            self.assertFalse(stage_output.exists() or stage_output.is_symlink(),
+                             "Rejected stage exposed an output directory")
+            self.assert_no_temporary_outputs(self.input)
 
     def test_complete_installers_and_manifests_are_verified(self):
         self.stage_all()
@@ -66,14 +73,14 @@ class ReleaseArtifactTests(unittest.TestCase):
     def test_missing_and_duplicate_bundle_are_rejected(self):
         path = self.root / "linux/deb/obdium.deb"
         path.unlink()
-        self.assert_rejected(self.stage("linux"))
+        self.assert_rejected(self.stage("linux"), stage_platform="linux")
         path.write_bytes(b"fixture")
         (path.parent / "duplicate.deb").write_bytes(b"fixture")
-        self.assert_rejected(self.stage("linux"))
+        self.assert_rejected(self.stage("linux"), stage_platform="linux")
 
     def test_empty_bundle_is_rejected(self):
         (self.root / "windows/msi/obdium.msi").write_bytes(b"")
-        self.assert_rejected(self.stage("windows"))
+        self.assert_rejected(self.stage("windows"), stage_platform="windows")
 
     def test_missing_platform_is_rejected(self):
         self.assertEqual(self.stage("linux").returncode, 0)
