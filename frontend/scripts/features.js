@@ -22,7 +22,7 @@ export async function exportDtcs(autoSave) {
 
   const rows = [];
   const children = dtcList.childNodes;
-  for (let i = 0; i < children.length; i++) {
+  for (let i = 0, count = children.length; i < count; i++) {
     const child = children[i];
     if (child.nodeType === 1) rows.push(child);
   }
@@ -30,7 +30,7 @@ export async function exportDtcs(autoSave) {
     if (!window.connected) return false;
     const nodes = dtcList.childNodes;
     let index = 0;
-    for (let i = 0; i < nodes.length; i++) {
+    for (let i = 0, count = nodes.length; i < count; i++) {
       const node = nodes[i];
       if (node.nodeType !== 1) continue;
       if (node !== rows[index]) return false;
