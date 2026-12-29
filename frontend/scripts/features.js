@@ -339,12 +339,13 @@ function terminalTimestamp(now) {
   const second = Math.floor(now.getTime() / 1000);
   const offset = now.getTimezoneOffset();
   if (second !== terminalSecond || offset !== terminalOffset) {
-    if (!terminalFormatter || offset !== terminalOffset) {
+    if (!terminalFormatter) {
       terminalFormatter = new Intl.DateTimeFormat("en-US", {
-        hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit",
+        timeZone: "UTC", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit",
       });
     }
-    terminalClock = terminalFormatter.format(now);
+    // Apply the current local offset even after switching zones with identical offsets.
+    terminalClock = terminalFormatter.format(now.getTime() - offset * 60000);
     terminalSecond = second;
     terminalOffset = offset;
   }
