@@ -76,8 +76,19 @@ Voltaram a passar a formatação, Clippy com e sem suporte de teste, a compilaç
 - Windows x64 · SHA-256 `c5f743768a7e1ce4aab8fbc5f2edd2b80475f1c25406417e2a2eb5c522ace274`
 - Linux x64 · SHA-256 `272c7cb0161add4dcd2071e701e3ac941246053791e6f7ebe978cff08ca3b31a`
 
+## Gravar, guardar ou eliminar
+
+Em [9f709799](https://github.com/croquete1/obdium/commit/9f709799e2ce1c46b5495c5590e20c434f47e55f), a secção Gravação fica disponível no topo das Definições quando existe uma decisão de gravação. Os avisos sobre autorização, dados pessoais, limites e perda da cópia em memória ficam com as ações correspondentes. A quantidade de pedidos concluídos e o tamanho em bytes usam números inteiros com grupos de três algarismos. A alteração é de apresentação. O ficheiro JSON Lines, os limites, o consentimento e o pedido de confirmação para eliminar mantêm o comportamento anterior.
+
+A 960 × 540, o botão para iniciar ficava parcialmente fora da área visível. O teste `the_complete_recording_panel_and_its_confirmation_fit_the_short_settings_view` falhou antes da correção. A verificação mede agora os dois eixos nos quatro estados, em inglês e português e nos dois temas. O teste de interação também revelou que o clique numa caixa de seleção não lhe passava o foco. A sequência clique, Tab e Espaço ativa agora a ação certa apenas depois de confirmar. O teste usa uma sessão simulada e verifica o número exato de pedidos e a ausência de diálogos inesperados.
+
+Com Rust 1.100.0 passaram a formatação, Clippy com avisos tratados como erros e os testes com e sem `test-support`. Windows executou 169 e 225 testes, Linux 174 e 230, respetivamente sem e com suporte. Passaram ainda 144 testes de scripts Slint em Windows, os 419 testes de scripts em Linux, as compilações de distribuição e 197 capturas nativas por sistema. A validação local incluiu UI Automation e o pacote portátil em Windows, AT-SPI, X11, Weston e o ciclo de instalação, atualização, recuperação e remoção do DEB numa raiz privada em Linux. Na comparação das 48 capturas Windows em português no tema claro, mudaram apenas as nove da gravação.
+
+- Windows x64 · SHA-256 `5112481d74bb2fc808f6d13980f52f07ae7de775f2649a07f8ac1ef9e729fc0e`
+- Linux x64 · SHA-256 `0639a95ff5b3bb4917980d1a26fe5bc86b72b3cb7b6cfac22baaa586d32c2ea1`
+
 ## Limites e reversão
 
-As alterações desta PR abrangem o Slint, a validação e a documentação. Mantêm os dados, o transporte e a autorização. Para reverter a apresentação, reverter `2a806725`, `0d4e05f1` e `83da0dcf` por esta ordem. O painel adaptável e os gráficos completos são validados em conjunto numa árvore temporária separada.
+As alterações desta PR abrangem o Slint, a validação e a documentação. Mantêm os dados, o transporte e a autorização. Para reverter a apresentação, reverter `9f709799`, `2a806725`, `0d4e05f1` e `83da0dcf` por esta ordem. O painel adaptável e os gráficos completos são validados em conjunto numa árvore temporária separada.
 
 As Actions permanecem desativadas. A revisão independente, a avaliação humana da acessibilidade e da paleta do sistema, a validação de DPI físico, os instaladores Windows, a CI aplicável e a integração continuam pendentes. Não houve ensaio em veículo nem aprovação de lançamento.

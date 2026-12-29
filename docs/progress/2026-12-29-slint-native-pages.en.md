@@ -76,8 +76,19 @@ Formatting, strict Clippy with and without test support, release builds and 197 
 - Windows x64 · SHA-256 `c5f743768a7e1ce4aab8fbc5f2edd2b80475f1c25406417e2a2eb5c522ace274`
 - Linux x64 · SHA-256 `272c7cb0161add4dcd2071e701e3ac941246053791e6f7ebe978cff08ca3b31a`
 
+## Record, save or discard
+
+In [9f709799](https://github.com/croquete1/obdium/commit/9f709799e2ce1c46b5495c5590e20c434f47e55f), the Recording section stays at the top of Settings while a recording decision is available. Information about authorization, personal data, limits and possible loss of the in-memory copy sits with the relevant actions. Completed requests and bytes use exact integers with grouped digits. The JSON Lines format, capture limits, consent and separate discard confirmation are unchanged.
+
+At 960 × 540 the start button extended below the visible area. The new `the_complete_recording_panel_and_its_confirmation_fit_the_short_settings_view` regression failed before the fix. It now checks both axes for all four states in English and Portuguese and both themes. The interaction test also exposed lost focus after clicking a native checkbox. Click, Tab and Space now activate the expected action only after confirmation. The test uses a simulated session and verifies the exact request count and absence of unexpected dialogs.
+
+Rust 1.100.0 formatting, strict Clippy and tests with and without `test-support` passed. Windows ran 169 default and 225 extended tests, Linux 174 and 230 respectively. The 144 Windows Slint script tests, all 419 Linux script tests, release builds and 197 native captures on each system passed. Local verification included UI Automation and the portable package on Windows, AT-SPI, X11, Weston and private-root DEB install, upgrade, recovery and removal on Linux. Only the nine recording images changed across the 48 Portuguese light-theme Windows comparisons.
+
+- Windows x64 · SHA-256 `5112481d74bb2fc808f6d13980f52f07ae7de775f2649a07f8ac1ef9e729fc0e`
+- Linux x64 · SHA-256 `0639a95ff5b3bb4917980d1a26fe5bc86b72b3cb7b6cfac22baaa586d32c2ea1`
+
 ## Limits and rollback
 
-This PR covers Slint, verification and documentation. Storage, transport and authorization are unchanged. Revert `2a806725`, `0d4e05f1` and `83da0dcf` in this order, to restore the previous presentation. The adaptive pane and chart changes are tested together in a separate temporary tree.
+This PR covers Slint, verification and documentation. Storage, transport and authorization are unchanged. Revert `9f709799`, `2a806725`, `0d4e05f1` and `83da0dcf` in this order, to restore the previous presentation. The adaptive pane and chart changes are tested together in a separate temporary tree.
 
 Actions remain disabled. Independent review, human accessibility and system palette evaluation, physical DPI checks, Windows installers, applicable CI and integration remain open. No vehicle test or release approval.
