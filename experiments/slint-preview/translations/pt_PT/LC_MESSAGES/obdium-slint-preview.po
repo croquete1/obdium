@@ -1096,6 +1096,12 @@ msgstr "Fora desta janela"
 msgid "Cursor · #{} of {}"
 msgstr "Cursor · n.º {} de {}"
 
+msgid "Repeat a bar or row to step back. Rows use ↑ ↓."
+msgstr "Use ↑ ↓ na tabela. Repita a seleção para recuar."
+
+msgid "Interval table for {} from {}"
+msgstr "Intervalos de {} · {}"
+
 msgid "Chart layout"
 msgstr "Vista dos gráficos"
 

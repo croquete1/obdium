@@ -3261,8 +3261,7 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height - self.y;
                     if root.show-monitor-summary : MonitorSummary {
-                        select-trace(position) => { WatchPanel.control(WatchAction.detail, position, 0); }
-                        select-instant(position) => { WatchPanel.control(WatchAction.cursor-at, position, 0); }
+                        control(action, value) => { WatchPanel.control(action, value, 0); }
                         width: parent.width;
                         height: parent.height;
                         compact: root.session-readings && root.height < 640px;

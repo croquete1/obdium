@@ -99,28 +99,39 @@ function Set-Expansion {
     $expectChild = if ($HideChildOnExpansion) { !$Expanded } else { $Expanded }
     if ($Expanded) { $action.Expand() } else { $action.Collapse() }
 
+    # Only the postcondition is repeatable. Never resend the actual transition.
     $deadline = $clock.Elapsed.TotalSeconds + 5
+    $redundancyChecked = $false
     do {
         $window = Get-TestWindow
-        $after = Find-StartupControl $window $Next $Role
-        $content = Find-StartupControl $window $ChildLabel $ChildRole
-        if ($after -and [bool]$content -eq $expectChild) {
-            Assert-ControlOwner $child $handle $after
-            if ($content) { Assert-ControlOwner $child $handle $content }
-            $updated = $after.GetCurrentPattern($pattern)
-            if ($updated.Current.ExpandCollapseState -eq $state) {
-                # This provider rejects a redundant request. It must never invert the state.
-                try {
-                    if ($Expanded) { $updated.Expand() } else { $updated.Collapse() }
-                } catch [InvalidOperationException] {
-                    if ($updated.Current.ExpandCollapseState -ne $state) { throw }
+        try {
+            $after = Find-StartupControl $window $Next $Role
+            $content = Find-StartupControl $window $ChildLabel $ChildRole
+            if ($after -and [bool]$content -eq $expectChild) {
+                Assert-ControlOwner $child $handle $after
+                if ($content) { Assert-ControlOwner $child $handle $content }
+                $updated = $null
+                if ($after.TryGetCurrentPattern($pattern, [ref]$updated) -and
+                    $updated.Current.ExpandCollapseState -eq $state) {
+                    if ($redundancyChecked) { return }
+                    # The provider rejects an already satisfied request. Check
+                    # both state and visible content again on a fresh snapshot.
+                    try {
+                        if ($Expanded) { $updated.Expand() } else { $updated.Collapse() }
+                    } catch [InvalidOperationException] {
+                        if ($updated.Current.ExpandCollapseState -ne $state) { throw }
+                    }
+                    $redundancyChecked = $true
                 }
-                return
             }
+        } catch [Windows.Automation.ElementNotAvailableException] {
+            # A live refresh can withdraw the selected node between lookups.
+            # A stale node cannot establish the state or complete the probe.
+            Write-Verbose "Discarding stale expansion snapshot for $Label"
         }
         Start-Sleep -Milliseconds 25
     } while ($clock.Elapsed.TotalSeconds -lt $deadline)
-    throw "Expansion state or visible content did not change: $Label"
+    throw "Expansion state, child visibility or redundant request not verified: $Label"
 }
 
 function Assert-ExpansionEffects {
@@ -321,6 +332,9 @@ function Assert-OfflineMonitor {
     (Get-ChoiceValue 'Maximum samples per trace').SetValue('15 samples')
     Assert-Selection 'Maximum samples per trace' '15 samples'
     Invoke-MonitorButton 'Pause monitoring'
+    # The pause replaces the live grid. Resolve the chart link only
+    # after the paused controls have been published by the provider.
+    $null = Get-TestControl 'Resume monitoring' $buttonRole
     Invoke-MonitorButton 'Open chart for Engine speed from CAN 7E8'
     $null = Get-TestControl 'Interval in RPM' $textRole
     Invoke-MonitorButton 'Return to the chart grid'
@@ -443,8 +457,15 @@ function Assert-OfflineTimeline {
                 $intervals.Current.Minimum -ne 0 -or $intervals.Current.Maximum -ne 6) {
                 throw 'Unexpected RPM interval selection or bounds'
             }
+            $table = Get-TestControl 'Interval table for Engine speed from CAN 7E8' ([Windows.Automation.ControlType]::Slider)
+            $rows = $table.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+            if ($rows.Current.IsReadOnly -or $rows.Current.Value -ne 2 -or
+                $rows.Current.Minimum -ne 0 -or $rows.Current.Maximum -ne 6) {
+                throw 'Unexpected RPM table selection or bounds'
+            }
             $intervals.SetValue(1)
             $null = Get-TestControl 'Cursor at 28 s · 1120.25 RPM' $textRole
+            if ($rows.Current.Value -ne 1) { throw 'Bar selection did not reach the interval table' }
             $null = Get-TestControl 'Engine speed · CAN 7E8 · Selected reading · 1120.25 RPM' $textRole
             $intervals.SetValue(1)
             $null = Get-TestControl 'Cursor at 2 s · 920.25 RPM' $textRole
@@ -454,6 +475,18 @@ function Assert-OfflineTimeline {
             $null = Get-TestControl 'Cursor at 0 s · 810.25 RPM' $textRole
             $intervals.SetValue(2)
             $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+            $null = Get-TestControl 'Instant 15 of 29' $textRole
+            $rows.SetValue(1)
+            $null = Get-TestControl 'Cursor at 28 s · 1120.25 RPM' $textRole
+            $rows.SetValue(1)
+            $null = Get-TestControl 'Cursor at 2 s · 920.25 RPM' $textRole
+            $null = Get-TestControl 'Engine speed · CAN 7E8 · Selected reading · 920.25 RPM' $textRole
+            $null = Get-TestControl 'Engine speed · CAN 7E8 · Latest · 1120.25 RPM · Read at 28 s' $textRole
+            $intervals.SetValue(1)
+            $null = Get-TestControl 'Cursor at 0 s · 810.25 RPM' $textRole
+            $rows.SetValue(2)
+            $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+            if ($intervals.Current.Value -ne 2) { throw 'Interval selection did not reach the bars' }
             $null = Get-TestControl 'Instant 15 of 29' $textRole
         }
     }
@@ -580,4 +613,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, expanded histograms, wide chart and timeline controls, cursor retention across grid changes, live comparison stepping, same-PID differences and unpaired instants, recording observation times, timed playback, comparison at distinct observation times and copy confirmation.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, bar and table navigation in expanded histograms, wide chart and timeline controls, cursor retention across grid changes, live comparison stepping, same-PID differences and unpaired instants, recording observation times, timed playback, comparison at distinct observation times and copy confirmation.'

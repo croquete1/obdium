@@ -43,24 +43,20 @@ export component TraceLink inherits Rectangle {
     }
 }
 
-// One stop per histogram. The range is over non-empty bars, not samples.
-// Zero means no bar is selected (including a gap in a different trace).
-export component IntervalPicker inherits FocusScope {
+// One focus stop for the bars and one for the full table. Both share
+// the same ordered set of non-empty intervals. Zero means no selection.
+export component IntervalNavigation inherits FocusScope {
     in property <[int]> occupied;
     in property <int> rank;
-    in property <int> total;
+    in property <[int]> targets;
+    in property <bool> table;
     in property <string> name;
     callback choose(int);
     callback close-cursor();
-    // The parent also holds the axis labels below the baseline. Slint
-    // centres a shorter child unless its origin is explicit.
-    x: 0px;
-    y: 0px;
-    private property <length> step-width: self.width / max(1, root.total);
     accessible-role: slider;
     accessible-label: root.name;
     accessible-enabled: root.enabled;
-    accessible-orientation: horizontal;
+    accessible-orientation: root.table ? vertical : horizontal;
     accessible-value: root.rank;
     accessible-value-minimum: 0;
     accessible-value-maximum: root.occupied.length;
@@ -74,10 +70,16 @@ export component IntervalPicker inherits FocusScope {
         }
     }
 
+    public function pick(index: int) {
+        if root.enabled && index >= 0 && index < root.targets.length && root.targets[index] >= 0 {
+            root.choose(root.targets[index]);
+        }
+    }
     function select(position: int) {
+        if !root.enabled { return; }
         if position == 0 { root.close-cursor(); }
         if position > 0 && position <= root.occupied.length {
-            root.choose(root.occupied[position - 1]);
+            root.pick(root.occupied[position - 1]);
         }
     }
     function step(direction: int) {
@@ -85,9 +87,9 @@ export component IntervalPicker inherits FocusScope {
         if next >= 1 && next <= root.occupied.length { root.select(next); }
     }
     key-pressed(event) => {
-        if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
-        if event.text == Key.LeftArrow { root.step(-1); }
-        else if event.text == Key.RightArrow { root.step(1); }
+        if !root.enabled || event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
+        if event.text == (root.table ? Key.UpArrow : Key.LeftArrow) { root.step(-1); }
+        else if event.text == (root.table ? Key.DownArrow : Key.RightArrow) { root.step(1); }
         else if event.text == Key.Home { root.select(1); }
         else if event.text == Key.End { root.select(root.occupied.length); }
         else if event.text == Key.Escape { root.close-cursor(); }
@@ -95,6 +97,14 @@ export component IntervalPicker inherits FocusScope {
         else { return reject; }
         return accept;
     }
+}
+
+export component IntervalPicker inherits IntervalNavigation {
+    // The parent also holds the axis labels below the baseline. Slint
+    // centres a shorter child unless its origin is explicit.
+    x: 0px;
+    y: 0px;
+    private property <length> step-width: self.width / max(1, root.targets.length);
     Rectangle {
         x: -3px;
         y: -3px;
@@ -115,7 +125,7 @@ export component IntervalPicker inherits FocusScope {
             mouse-cursor: pointer;
             clicked => {
                 root.focus();
-                root.choose(index);
+                root.pick(index);
             }
         }
     }

@@ -648,6 +648,11 @@ fn compact_histogram_keeps_the_hit_target_in_place_with_both_sidebars() {
     check_histogram_at(960., 540., true);
 }
 
+#[test]
+fn compact_histogram_keeps_the_table_beside_the_bars_without_the_readings_pane() {
+    check_histogram_at(960., 540., false);
+}
+
 fn check_histogram_at(w: f32, h: f32, sidebars: bool) {
     use slint::platform::{Key, WindowEvent};
     let f = Fixture::simulated(29);
@@ -727,12 +732,50 @@ fn check_histogram_at(w: f32, h: f32, sidebars: bool) {
     assert_eq!(rpm().cursor_bin, 6);
     assert_eq!(rpm().cursor, "2770.25");
     assert_eq!(panel.get_cursor(), 5);
+    if !sidebars {
+        // The entire last interval must already be on screen, before
+        // moving focus to it can scroll the chart heading out of view.
+        let (row_x, row_y, _) = selected_interval(ui, false);
+        assert!(row_x > x as f32 && row_y < h - 12.);
+    }
     press_key(ui, Key::Home.into());
     assert_eq!(rpm().cursor_bin, 1);
     assert_eq!(panel.get_cursor(), 11);
     press_key(ui, Key::RightArrow.into());
     assert_eq!(rpm().cursor_bin, 2);
     assert_eq!(rpm().cursor, "1340.25");
+    if sidebars {
+        let (row_x, row_y, _) = selected_interval(ui, true);
+        let previous = rpm().bin_targets.row_data(1).unwrap();
+        assert_ne!(previous, panel.get_cursor());
+        click_at(ui, row_x, row_y);
+        assert_eq!(
+            panel.get_cursor(),
+            previous,
+            "repeating a row steps back in that interval"
+        );
+        assert_eq!(rpm().cursor_bin, 2);
+        let next = rpm().bin_targets.row_data(1).unwrap();
+        assert_ne!(next, previous);
+        press_key(ui, " ".into());
+        assert_eq!(panel.get_cursor(), next);
+        press_key(ui, Key::UpArrow.into());
+        assert_eq!(rpm().cursor_bin, 1);
+        assert_eq!(rpm().cursor, "920.25");
+    } else {
+        press_key(ui, Key::Tab.into());
+        press_key(ui, Key::DownArrow.into());
+        assert_eq!(
+            rpm().cursor_bin,
+            3,
+            "Tab must move from the bars to the table"
+        );
+        let (row_x, row_y, _) = selected_interval(ui, false);
+        let previous = rpm().bin_targets.row_data(2).unwrap();
+        assert_ne!(previous, panel.get_cursor());
+        click_at(ui, row_x, row_y);
+        assert_eq!(panel.get_cursor(), previous);
+    }
     press_key(ui, Key::Escape.into());
     assert_eq!(rpm().cursor_bin, 0);
     assert_eq!(panel.get_state(), WatchState::Paused);
@@ -799,4 +842,82 @@ fn histogram_export_marks_the_selected_bar_and_keeps_the_latest_selection_visibl
     }
     assert_eq!(f.worker.borrow().submitted_requests, 0);
     fs::remove_dir(root).unwrap();
+}
+
+// Find the two horizontal edges of the selected interval. The screen also
+// contains chart axes, separators and key outlines, none of which should
+// be mistaken for this row.
+fn selected_interval(ui: &PreviewWindow, in_sidebar: bool) -> (f32, f32, f32) {
+    slint::platform::update_timers_and_animations();
+    let snapshot = ui.window().take_snapshot().unwrap();
+    let width = snapshot.width() as usize;
+    let accent = [0x16, 0x66, 0x75, 0xff];
+    let mut edges = Vec::new();
+    for (y, row) in snapshot.as_bytes().chunks_exact(width * 4).enumerate() {
+        // A wide bar or its focus outline may share the same horizontal
+        // line and colour as the selected row. Inspect only the table.
+        let range = if in_sidebar {
+            0..width / 2
+        } else {
+            width * 3 / 4..width
+        };
+        let start = range.start;
+        let row = &row.as_chunks::<4>().0[range];
+        if let Some(run) = row.split(|p| *p != accent).find(|run| run.len() > 124) {
+            let x = row
+                .windows(run.len())
+                .position(|slice| slice == run)
+                .unwrap();
+            edges.push((start + x + run.len() / 2, y));
+        }
+    }
+    let minimum = if in_sidebar { 24 } else { 23 };
+    let edges = edges
+        .windows(2)
+        .find(|pair| pair[0].0 == pair[1].0 && (minimum..=29).contains(&(pair[1].1 - pair[0].1)))
+        .expect("both horizontal edges of the selected interval must be on screen");
+    (
+        edges[0].0 as f32,
+        (edges[1].1 + edges[0].1) as f32 / 2.,
+        (edges[1].1 - edges[0].1) as f32 + 3.,
+    )
+}
+
+#[test]
+fn the_interval_table_visits_real_samples_and_skips_empty_rows() {
+    use slint::platform::{Key, WindowEvent};
+    let f = Fixture::simulated(2);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    let rpm = || panel.get_traces().row_data(0).unwrap();
+    panel.invoke_control(WatchAction::Mode, 2, 0);
+    panel.invoke_control(WatchAction::Detail, 1, 0);
+    panel.invoke_control(WatchAction::BinAt, 0, 0);
+    assert_eq!(rpm().occupied_bins.iter().collect::<Vec<_>>(), [0, 5]);
+    let first = rpm().cursor_bin;
+    let (x, y, pitch) = selected_interval(ui, true);
+    let direction = if first == 1 { 1. } else { -1. };
+    click_at(ui, x, y + 2. * direction * pitch);
+    assert_eq!(panel.get_cursor(), 0, "an empty row cannot move the cursor");
+    click_at(ui, x, y + 5. * direction * pitch);
+    assert_eq!(panel.get_cursor(), 1);
+    assert_eq!(rpm().cursor_bin, 7 - first);
+    press_key(ui, Key::Home.into());
+    assert_eq!(rpm().cursor_bin, 1);
+    press_key(ui, Key::DownArrow.into());
+    assert_eq!(rpm().cursor_bin, 6);
+    press_key(ui, Key::UpArrow.into());
+    assert_eq!(rpm().cursor_bin, 1);
+    press_key(ui, Key::End.into());
+    assert_eq!(rpm().cursor_bin, 6);
+    press_key(ui, Key::Escape.into());
+    assert_eq!(rpm().cursor_bin, 0);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
 }

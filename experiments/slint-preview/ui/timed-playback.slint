@@ -250,12 +250,11 @@ export component TimedPlayback inherits VerticalLayout {
         // when the adapter toolbar and recording controls are both visible.
         if root.show-summary : MonitorSummary {
             actions-available: !root.busy;
-            select-trace(position) => { PlaybackPanel.navigate(WatchAction.detail, position); }
+            control(action, value) => { PlaybackPanel.navigate(action, value); }
             width: WorkbenchTheme.compact-connection-width;
             compact: true;
             timed: true;
             data: PlaybackPanel.plot;
-            select-instant(position) => { PlaybackPanel.navigate(WatchAction.cursor-at, position); }
             mode: PlaybackPanel.mode;
             isolated: PlaybackPanel.isolated;
         }
@@ -333,6 +332,7 @@ export component TimedPlayback inherits VerticalLayout {
                         timed: true;
                         moving: PlaybackPanel.playing;
                         has-summary: root.show-summary;
+                        viewport-width: charts-scroll.visible-width - parent.padding - parent.padding-right;
                         viewport-height: charts-scroll.visible-height;
                         short-window: root.height < 630px;
                         filter <=> PlaybackPanel.filter;
