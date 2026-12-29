@@ -550,3 +550,17 @@ test("bursts preserve independent snapshots and invalidate stale values", () => 
   assert.equal(sampler.take(), null);
   assert.equal(sampler.take(), null);
 });
+
+test("rejected readings clear pending data without consuming a timestamp", () => {
+  let reads = 0;
+  const sampler = createGraphSampler(() => ++reads);
+  for (const bad of [null, { unit: " no data ", value: 1 }, { unit: "V", value: NaN }]) {
+    sampler.push({ unit: " rpm ", value: 123 });
+    const before = reads;
+    sampler.push(bad);
+    assert.equal(sampler.take(), null);
+    assert.equal(reads, before);
+  }
+  sampler.push({ unit: " rpm ", value: 0 });
+  assert.deepEqual(sampler.take(), { unit: "RPM", value: 0 });
+});
