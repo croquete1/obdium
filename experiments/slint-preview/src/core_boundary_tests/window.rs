@@ -127,11 +127,7 @@ fn the_startup_probe_never_labels_an_active_session_as_disconnected() {
     assert_eq!(state.borrow().submitted_requests, 4);
 }
 
-#[test]
-fn enabled_choice_has_a_distinct_edge_at_rest_on_hover_and_on_focus() {
-    use slint::platform::{PointerEventButton, WindowEvent};
-    use slint::ComponentHandle;
-
+fn assert_edge_contrast(line: &[u8], outside: &[u8], inside: &[u8], scheme: i32) {
     fn luminance(rgba: &[u8]) -> f64 {
         let linear = |v: u8| {
             let channel = f64::from(v) / 255.0;
@@ -143,6 +139,73 @@ fn enabled_choice_has_a_distinct_edge_at_rest_on_hover_and_on_focus() {
         };
         0.2126 * linear(rgba[0]) + 0.7152 * linear(rgba[1]) + 0.0722 * linear(rgba[2])
     }
+    for bg in [outside, inside] {
+        let (a, b) = (luminance(line), luminance(bg));
+        let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        assert!(
+            contrast >= 3.,
+            "theme {scheme}, {line:?} against {bg:?} = {contrast:.3}:1"
+        );
+    }
+}
+
+#[test]
+fn editable_fields_keep_an_outline_without_losing_native_text_entry() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::ComponentHandle;
+
+    let ui = headless_window();
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    for scheme in [1, 2] {
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        ui.set_dtc_search_input("".into());
+        ui.invoke_prepare_visual_evidence(2, scheme, false, false, false);
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+        let top = ui.get_lookup_top().round() as usize;
+        let x = ui.get_lookup_center_x().round() as usize;
+        assert!(top > 1 && top + 18 < 540 && x > 0 && x < 960);
+        let edge = |focused: bool| {
+            slint::platform::update_timers_and_animations();
+            let image = ui.window().take_snapshot().unwrap();
+            let row = |y: usize| &image.as_bytes()[4 * (y * image.width() as usize + x)..][..4];
+            let line = row(top);
+            assert_edge_contrast(line, row(top - 1), row(top + 3), scheme);
+            assert_eq!(
+                row(top + 1) == line,
+                focused,
+                "only the focus ring is two pixels"
+            );
+        };
+        edge(false);
+        let position = slint::LogicalPosition::new(x as f32, top as f32 + 15.);
+        let button = PointerEventButton::Left;
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        edge(false);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        edge(true);
+        for c in "P0300".chars() {
+            let text = slint::SharedString::from(c.to_string());
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        assert_eq!(ui.get_dtc_search_input(), "P0300");
+    }
+}
+
+#[test]
+fn enabled_choice_has_a_distinct_edge_at_rest_on_hover_and_on_focus() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::ComponentHandle;
 
     let ui = headless_window();
     ui.window().set_size(slint::LogicalSize::new(960., 540.));
@@ -161,23 +224,12 @@ fn enabled_choice_has_a_distinct_edge_at_rest_on_hover_and_on_focus() {
         };
         let idle = snapshot();
         let stride = idle.width() as usize * 4;
-        // Locate the top of the enabled appearance selector by its fill.
-        // Leave room for translated labels, other fields and native scroll bars.
-        let top = idle
-            .as_bytes()
-            .chunks_exact(stride)
-            .enumerate()
-            .skip(100)
-            .find_map(|(y, row)| {
-                row[4 * 60..4 * 240]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .all(|&pixel| pixel == field)
-                    .then_some(y)
-            })
-            .expect("appearance selector");
-        let x = 172;
+        // Use the rendered control. In a combined build the monitor toolbar
+        // also contains white rectangles, including a disabled action.
+        let top = ui.get_appearance_top().round() as usize + 1;
+        let x = ui.get_appearance_center_x().round() as usize;
+        assert!(top >= 2 && top + 16 < idle.height() as usize);
+        assert!(x > 0 && x < idle.width() as usize);
         let edge = |pixels: &[u8], expected: [u8; 4], thickness: usize| {
             let at = |y: usize| &pixels[y * stride + 4 * x..][..4];
             let line = at(top - 1);
@@ -187,14 +239,7 @@ fn enabled_choice_has_a_distinct_edge_at_rest_on_hover_and_on_focus() {
             } else {
                 assert_eq!(at(top), expected);
             }
-            for bg in [at(top - 2), at(top + 2)] {
-                let (a, b) = (luminance(line), luminance(bg));
-                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-                assert!(
-                    contrast >= 3.,
-                    "theme {scheme}, {line:?} against {bg:?} = {contrast:.3}:1"
-                );
-            }
+            assert_edge_contrast(line, at(top - 2), at(top + 2), scheme);
         };
         let position = slint::LogicalPosition::new(x as f32, top as f32 + 13.);
         ui.window()
@@ -272,4 +317,51 @@ fn console_shortcuts_only_edit_the_current_field_and_keep_the_real_gate() {
         1,
         "only the synthetic connection"
     );
+}
+
+#[test]
+fn navigation_centres_icons_and_accepts_the_whole_row_at_both_sizes() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::ComponentHandle;
+
+    let ui = headless_window();
+    ui.show().unwrap();
+    for (width, height) in [(960., 540.), (1440., 880.)] {
+        ui.window().set_size(slint::LogicalSize::new(width, height));
+        ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+        slint::platform::update_timers_and_animations();
+        let image = ui.window().take_snapshot().unwrap();
+        let stride = image.width() as usize * 4;
+        let pixel = |x: usize, y: usize| &image.as_bytes()[y * stride + 4 * x..][..3];
+        let rows: Vec<_> = (0..image.height() as usize)
+            .filter(|&y| pixel(9, y) == [22, 102, 117])
+            .collect();
+        assert!(rows.len() >= 32);
+        let top = rows[0];
+        let bottom = *rows.last().unwrap();
+        assert_eq!(rows.len(), bottom - top + 1);
+        let ink: Vec<_> = (top..=bottom)
+            .filter(|&y| (19..39).any(|x| pixel(x, y)[0] < 145))
+            .collect();
+        assert!(ink.len() >= 10);
+        assert!(
+            (ink[0] + ink.last().unwrap()).abs_diff(top + bottom) <= 4,
+            "gauge at {ink:?}, selected row {top}..{bottom}"
+        );
+        if height > 540. {
+            assert_eq!(rows.len(), 46, "use the full target height on tall windows");
+        }
+        // Click the warning icon in the next row, outside the label button.
+        let position = slint::LogicalPosition::new(29., (bottom + 8 + rows.len() / 2) as f32);
+        let button = PointerEventButton::Left;
+        assert!(!ui.get_native_frame_panel_active());
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed { position, button },
+            WindowEvent::PointerReleased { position, button },
+        ] {
+            ui.window().dispatch_event(event);
+        }
+        assert!(ui.get_native_frame_panel_active());
+    }
 }

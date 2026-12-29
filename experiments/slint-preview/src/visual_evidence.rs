@@ -979,10 +979,19 @@ fn compact_navigation_and_each_workspace_fit_with_both_panels_open() {
                 ui.get_navigation_extra_height()
             );
             assert!(ui.get_page_fits(), "content, {lang:?}, page {page}");
+            // The offline timeline hides the adapter form until a session
+            // requires it. Exercise both layouts, including the actual form.
+            if page == 5 {
+                ui.set_native_active(true);
+                slint::platform::update_timers_and_animations();
+                ui.window().take_snapshot().unwrap();
+                assert!(ui.get_page_fits(), "connected recordings, {lang:?}");
+            }
             assert!(
                 ui.get_imported_panel_fits(),
                 "connection, {lang:?}, page {page}"
             );
+            ui.set_native_active(false);
         }
     }
     ui.hide().unwrap();

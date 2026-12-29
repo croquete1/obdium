@@ -1,6 +1,6 @@
 // OBDium workbench presentation tokens. Native widgets keep their Slint style.
 // Unknown schemes fall back to the native palette rather than guessing contrast.
-import { Palette, VerticalBox } from "std-widgets.slint";
+import { LineEdit, Palette, VerticalBox } from "std-widgets.slint";
 
 export global WorkbenchTheme {
     private property <bool> known-scheme: Palette.color-scheme != ColorScheme.unknown;
@@ -87,6 +87,39 @@ export component WorkbenchEmptyState inherits Text {
     wrap: word-wrap;
 }
 
+// Preserve native editing, validation, accessibility and focus transfer.
+// The translucent system edge alone blends into both workbench surfaces.
+export component WorkbenchLineEdit inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <string> placeholder-text;
+    in-out property <string> text <=> editor.text;
+    callback edited(string);
+    callback accepted(string);
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    min-width: editor.min-width;
+    min-height: editor.min-height;
+    forward-focus: editor;
+    editor := LineEdit {
+        width: root.width;
+        height: root.height;
+        enabled: root.enabled;
+        placeholder-text: root.placeholder-text;
+        accessible-label: root.label;
+        edited(value) => { root.edited(value); }
+        accepted(value) => { root.accepted(value); }
+    }
+    if root.enabled : Rectangle {
+        width: root.width;
+        height: root.height;
+        border-width: editor.has-focus ? 2 * WorkbenchTheme.border-width : WorkbenchTheme.border-width;
+        border-radius: WorkbenchTheme.radius-sm;
+        border-color: editor.has-focus ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+        accessible-role: none;
+    }
+}
+
 export component WorkbenchFieldLabel inherits Text {
     color: WorkbenchTheme.foreground;
     font-weight: 600;
@@ -98,14 +131,25 @@ export component WorkbenchNavigation inherits HorizontalLayout {
     in property <bool> selected: false;
     in property <image> icon;
     preferred-height: WorkbenchTheme.navigation-height;
-    spacing: WorkbenchTheme.space-2;
-    Rectangle { width: 3px; background: root.selected ? WorkbenchTheme.accent : transparent; }
-    Image {
-        width: 20px;
-        height: 20px;
-        source: root.icon;
-        colorize: WorkbenchTheme.foreground;
-        accessible-role: none;
+    callback activated();
+    spacing: WorkbenchTheme.space-0;
+    Rectangle {
+        width: 20px + 2 * WorkbenchTheme.space-2 + 3px;
+        Rectangle { width: 3px; x: 0px; background: root.selected ? WorkbenchTheme.accent : transparent; }
+        Image {
+            x: WorkbenchTheme.space-2 + 3px;
+            y: (parent.height - self.height) / 2;
+            width: 20px;
+            height: 20px;
+            source: root.icon;
+            colorize: root.selected || hit.has-hover ? WorkbenchTheme.accent : WorkbenchTheme.foreground;
+            accessible-role: none;
+        }
+        // Extend the same native button, with one accessible name and focus stop.
+        hit := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.activated(); }
+        }
     }
     @children
 }
