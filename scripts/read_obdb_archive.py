@@ -7,26 +7,45 @@ import json
 import re
 import sys
 import tarfile
+import tempfile
 
 MAX_COMPRESSED = 32 * 1024 * 1024
 MAX_ARCHIVE = 64 * 1024 * 1024
 MAX_MEMBERS = 20000
 MAX_FILE = 8 * 1024 * 1024
+EXPANSION_CHUNK = 128 * 1024
+EXPANSION_MEMORY = 1024 * 1024
 DEFINITION = "signalsets/v3/default.json"
 
 
-def read_inputs(stream):
-    compressed = stream.read(MAX_COMPRESSED + 1)
-    if len(compressed) > MAX_COMPRESSED:
-        raise ValueError("archive exceeds download limit")
-    with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as source:
-        data = source.read(MAX_ARCHIVE + 1)
-    if len(data) > MAX_ARCHIVE:
-        raise ValueError("archive exceeds expansion limit")
+def copy_bounded(source, destination, limit, error):
+    total = 0
+    while chunk := source.read(min(EXPANSION_CHUNK, limit - total + 1)):
+        total += len(chunk)
+        if total > limit:
+            raise ValueError(error)
+        if destination.write(chunk) != len(chunk):
+            raise OSError("cannot write complete temporary archive")
+    destination.seek(0)
 
+
+def read_inputs(stream):
+    # Validate the complete compressed input before decoding it, then the
+    # complete gzip stream before inspecting tar metadata, as before.
+    # Spool large expansions instead of retaining up to 64 MiB in RAM.
+    # Random access avoids a linear skip through attacker-declared tar sizes.
+    with tempfile.SpooledTemporaryFile(max_size=EXPANSION_MEMORY, mode="w+b") as expanded:
+        with io.BytesIO() as compressed:
+            copy_bounded(stream, compressed, MAX_COMPRESSED, "archive exceeds download limit")
+            with gzip.GzipFile(fileobj=compressed) as source:
+                copy_bounded(source, expanded, MAX_ARCHIVE, "archive exceeds expansion limit")
+        return read_archive(expanded)
+
+
+def read_archive(expanded):
     root = None
     files = {}
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+    with tarfile.open(fileobj=expanded, mode="r:") as archive:
         for index, member in enumerate(archive):
             if index >= MAX_MEMBERS:
                 raise ValueError("too many entries")
