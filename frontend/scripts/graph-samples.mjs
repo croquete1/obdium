@@ -8,25 +8,28 @@ export function createGraphSampler(now = () => performance.now()) {
   let pendingValue;
   let pendingUnit;
   let previousUnit = null;
-  let normalizedUnit;
+  let normalizedUnit = null;
+  function discard() {
+    receivedAt = null;
+    pendingUnit = undefined;
+  }
   return {
     push(payload) {
-      const rawUnit = typeof payload?.unit === "string" ? payload.unit : null;
-      if (rawUnit !== previousUnit) {
-        previousUnit = rawUnit;
-        normalizedUnit = typeof rawUnit === "string" ? rawUnit.trim().toUpperCase() : null;
-      }
-      const unit = normalizedUnit ?? null;
+      const rawUnit = payload?.unit;
       const timestamp = now();
       const value = payload?.value;
-      if (unit === null || unit === "NO DATA" ||
-          !Number.isFinite(value) || !Number.isFinite(timestamp)) {
-        receivedAt = null;
-        pendingUnit = undefined;
-        return;
+      if (typeof rawUnit !== "string" || !Number.isFinite(value) || !Number.isFinite(timestamp)) {
+        return discard();
+      }
+      if (rawUnit !== previousUnit) {
+        previousUnit = rawUnit;
+        normalizedUnit = rawUnit.trim().toUpperCase();
+      }
+      if (normalizedUnit === "NO DATA") {
+        return discard();
       }
       pendingValue = value;
-      pendingUnit = unit;
+      pendingUnit = normalizedUnit;
       receivedAt = timestamp;
     },
     take() {
@@ -34,8 +37,7 @@ export function createGraphSampler(now = () => performance.now()) {
       const timestamp = receivedAt;
       const value = pendingValue;
       const unit = pendingUnit;
-      pendingUnit = undefined;
-      receivedAt = null;
+      discard();
       const age = now() - timestamp;
       return Number.isFinite(age) && age >= 0 && age < MAX_PENDING_AGE_MS
         ? { value, unit }
