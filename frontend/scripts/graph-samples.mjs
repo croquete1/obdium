@@ -7,11 +7,16 @@ export function createGraphSampler(now = () => performance.now()) {
   let receivedAt = null;
   let pendingValue;
   let pendingUnit;
+  let previousUnit = null;
+  let normalizedUnit;
   return {
     push(payload) {
-      const unit = typeof payload?.unit === "string"
-        ? payload.unit.trim().toUpperCase()
-        : null;
+      const rawUnit = typeof payload?.unit === "string" ? payload.unit : null;
+      if (rawUnit !== previousUnit) {
+        previousUnit = rawUnit;
+        normalizedUnit = typeof rawUnit === "string" ? rawUnit.trim().toUpperCase() : null;
+      }
+      const unit = normalizedUnit ?? null;
       const timestamp = now();
       const value = payload?.value;
       if (unit === null || unit === "NO DATA" ||
