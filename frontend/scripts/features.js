@@ -334,11 +334,17 @@ export async function trackGraph(graphId, name, unit) {
 let terminalSecond;
 let terminalOffset;
 let terminalClock;
+let terminalFormatter;
 function terminalTimestamp(now) {
   const second = Math.floor(now.getTime() / 1000);
   const offset = now.getTimezoneOffset();
   if (second !== terminalSecond || offset !== terminalOffset) {
-    terminalClock = now.toLocaleTimeString("en-US", { hour12: false });
+    if (!terminalFormatter || offset !== terminalOffset) {
+      terminalFormatter = new Intl.DateTimeFormat("en-US", {
+        hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit",
+      });
+    }
+    terminalClock = terminalFormatter.format(now);
     terminalSecond = second;
     terminalOffset = offset;
   }
