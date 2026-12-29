@@ -80,10 +80,16 @@ def usage(start: float, first: Snapshot, last: Snapshot, legacy: bool) -> dict:
         raise RuntimeError("process set changed within idle interval")
     if legacy and (first.helpers != WEBKIT or last.helpers != WEBKIT):
         raise RuntimeError("missing WebKit helpers")
+    if not legacy and (first.helpers or last.helpers):
+        raise RuntimeError("unexpected WebKit helpers in native session")
     if not start < first.at < last.at:
         raise RuntimeError("invalid sampling interval")
     if any(last.members[key] < ticks for key, ticks in first.members.items()):
         raise RuntimeError("process counters moved backwards")
+    # The observed live application cannot provide a useful zero aggregate RSS.
+    # Individual processes may have zero pages, and zero idle CPU is legitimate.
+    if last.pages <= 0:
+        raise RuntimeError("missing resident memory counters")
     hz = os.sysconf("SC_CLK_TCK")
     page_size = os.sysconf("SC_PAGE_SIZE")
     cpu = sum(first.members.values())

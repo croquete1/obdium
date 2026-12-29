@@ -43,6 +43,62 @@ class SessionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "identity"):
                 counters.session_snapshot(11, 800, root)
 
+    @staticmethod
+    def write_proc(root, rows):
+        for pid, row in rows.items():
+            directory = root / str(pid)
+            directory.mkdir(exist_ok=True)
+            (directory / "stat").write_bytes(row)
+
+    def test_native_webkit_helpers_rejected_in_either_sample(self):
+        units = {"SC_CLK_TCK": 100, "SC_PAGE_SIZE": 4096}
+        native = stat_line(12, started=885)
+        for name in (b"WebKitNetworkPr", b"WebKitWebProces"):
+            helper = native.replace(b"with ) an\nodd name", name)
+            for first_row, last_row in ((helper, native), (native, helper), (helper, helper)):
+                with (self.subTest(name=name, first=first_row, last=last_row),
+                      tempfile.TemporaryDirectory() as tmp):
+                    root = Path(tmp)
+                    with patch.object(counters.time, "monotonic", side_effect=[22, 27]):
+                        self.write_proc(root, {11: stat_line(), 12: first_row})
+                        first = counters.session_snapshot(11, 800, root)
+                        self.write_proc(root, {11: stat_line(), 12: last_row})
+                        last = counters.session_snapshot(11, 800, root)
+                    with patch.object(os, "sysconf", create=True, side_effect=units.__getitem__):
+                        with self.assertRaisesRegex(RuntimeError, "unexpected WebKit helpers"):
+                            counters.usage(7, first, last, False)
+
+    def test_aggregate_rss_must_be_positive_but_zero_idle_cpu_is_valid(self):
+        units = {"SC_CLK_TCK": 100, "SC_PAGE_SIZE": 4096}
+        for legacy in (False, True):
+            def rows(pages):
+                result = {11: stat_line(pages=pages)}
+                if legacy:
+                    for pid, name in enumerate((b"WebKitNetworkPr", b"WebKitWebProces"), 12):
+                        result[pid] = stat_line(pid, pages=0).replace(b"with ) an\nodd name", name)
+                else:
+                    # An unrelated session must not contaminate the native measurement.
+                    result[12] = stat_line(12, session=99).replace(
+                        b"with ) an\nodd name", b"WebKitWebProces",
+                    )
+                return result
+
+            with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with patch.object(counters.time, "monotonic", side_effect=[22, 27, 27]):
+                    self.write_proc(root, rows(125))
+                    first = counters.session_snapshot(11, 800, root)
+                    last = counters.session_snapshot(11, 800, root)
+                    self.write_proc(root, rows(0))
+                    empty = counters.session_snapshot(11, 800, root)
+                with patch.object(os, "sysconf", create=True, side_effect=units.__getitem__):
+                    good = counters.usage(7, first, last, legacy)
+                    self.assertEqual(good["processes"], 3 if legacy else 1)
+                    self.assertEqual(good["idle_rss_bytes"], 125 * units["SC_PAGE_SIZE"])
+                    self.assertEqual(good["idle_one_core_pct"], 0)
+                    with self.assertRaisesRegex(RuntimeError, "missing resident memory counters"):
+                        counters.usage(7, first, empty, legacy)
+
     def test_truncation_and_invalid_counters_are_not_zero(self):
         for raw in (b"", b"xyz", b"12 (a) R 1", stat_line(user=-1), stat_line(pages=-1)):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
