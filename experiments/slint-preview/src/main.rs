@@ -322,6 +322,10 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
 }
 
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_grouped_count(|value| match u64::try_from(value) {
+        Ok(number) => diagnostic_view::grouped_count(number).into(),
+        Err(_) => "—".into(),
+    });
     ui.on_source_label(|source, prefix| {
         if let Some(address) = source.strip_prefix(diagnostic_view::LEGACY_PREFIX) {
             if address.len() == 2 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) {

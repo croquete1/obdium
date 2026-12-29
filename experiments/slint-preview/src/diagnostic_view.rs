@@ -69,6 +69,19 @@ pub(crate) fn can_source(id: CanId) -> EcuSource {
 
 pub(crate) const LEGACY_PREFIX: &str = "Legacy ";
 
+/// Keep exact totals in groups of three without splitting them at a line break.
+pub(crate) fn grouped_count(value: u64) -> String {
+    let digits = value.to_string();
+    let mut grouped = String::with_capacity(digits.len() + (digits.len() - 1) / 3 * 2);
+    for (index, digit) in digits.chars().enumerate() {
+        if index != 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push('\u{a0}');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
 pub(crate) fn source_text(source: EcuSource) -> String {
     match source {
         EcuSource::Can11(id) => format!("CAN {id:03X}"),

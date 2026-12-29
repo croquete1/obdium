@@ -1,5 +1,8 @@
 use super::*;
+use crate::session_recording as controls;
+use crate::{CaptureAction, CapturePhase};
 use obdium::diagnostic_session::recording::RecordingPhase;
+use std::fs;
 
 const PROBE_RESPONSE: &str = "7E8 06 41 00 00 18 00 00\r";
 const PROTOCOL: &str = "A6\r";
@@ -34,9 +37,163 @@ fn a_simulated_probe_reaches_the_recording_only_after_opt_in() {
     assert_eq!(session.recording_summary().phase, RecordingPhase::Recording);
 }
 
-use crate::session_recording as controls;
-use crate::{CaptureAction, CapturePhase};
-use std::fs;
+#[test]
+fn the_complete_recording_panel_and_its_confirmation_fit_the_short_settings_view() {
+    let ui = headless_window();
+    crate::configure_measurements(&ui);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.set_visual_evidence_capture(true);
+    for language in [UiLanguage::PortuguesePortugal, UiLanguage::English] {
+        apply_ui_language(&ui, language).unwrap();
+        for phase in [
+            CapturePhase::Idle,
+            CapturePhase::Recording,
+            CapturePhase::Interrupted,
+            CapturePhase::LimitReached,
+        ] {
+            let unsaved = matches!(
+                phase,
+                CapturePhase::Interrupted | CapturePhase::LimitReached
+            );
+            ui.set_capture_phase(phase);
+            ui.set_native_active(!unsaved);
+            ui.set_native_status_key(if unsaved {
+                crate::UiStatus::NativeOperationFailed
+            } else {
+                crate::UiStatus::NativeConnectedNeedsProbe
+            });
+            ui.set_capture_start_available(phase == CapturePhase::Idle);
+            ui.set_capture_count(if phase == CapturePhase::Idle {
+                0
+            } else {
+                100_000
+            });
+            ui.set_capture_bytes(if phase == CapturePhase::Idle {
+                0
+            } else {
+                12_000_000
+            });
+            ui.set_capture_exit_notice(unsaved);
+            for theme in [1, 2] {
+                ui.invoke_prepare_visual_evidence(6, theme, true, true, false);
+                slint::platform::update_timers_and_animations();
+                ui.window().take_snapshot().unwrap();
+                assert!(
+                    ui.get_capture_panel_fits(),
+                    "{phase:?}, {language:?}, {theme}"
+                );
+                assert!(ui.get_page_fits());
+            }
+        }
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
+fn long_recording_totals_keep_the_exact_number_of_complete_exchanges_and_bytes() {
+    let ui = headless_window();
+    crate::configure_measurements(&ui);
+    ui.set_capture_phase(CapturePhase::Recording);
+    for language in [UiLanguage::PortuguesePortugal, UiLanguage::English] {
+        apply_ui_language(&ui, language).unwrap();
+        for (count, bytes, requests, size) in [
+            (0, 0, "0", "0"),
+            (999, 123_456, "999", "123\u{a0}456"),
+            (1000, 1_000_000, "1\u{a0}000", "1\u{a0}000\u{a0}000"),
+            (100_000, 12_000_000, "100\u{a0}000", "12\u{a0}000\u{a0}000"),
+        ] {
+            ui.set_capture_count(count);
+            ui.set_capture_bytes(bytes);
+            let summary = ui.get_capture_summary();
+            assert!(ui.get_capture_heading().contains(requests));
+            assert!(
+                summary.contains(requests) && summary.contains(size),
+                "{summary}"
+            );
+            assert!(summary.contains("bytes"));
+        }
+    }
+}
+
+#[test]
+fn recording_actions_require_their_own_confirmation_and_keyboard_activation() {
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+
+    let ui = headless_window();
+    crate::configure_measurements(&ui);
+    apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+    let (session, state) = connected();
+    let session = Rc::new(RefCell::new(session));
+    let export = Rc::new(RefCell::new(report_export::Export::default()));
+    controls::attach_with_picker(&ui, session.clone(), export.clone(), |_| {
+        || panic!("the confirmation row must never open the picker")
+    });
+    controls::update(&ui, &session.borrow());
+    ui.set_native_active(true);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.invoke_prepare_visual_evidence(6, 1, true, true, false);
+    let press = |text: slint::SharedString| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+        slint::platform::update_timers_and_animations();
+    };
+    let click = |x: f32| {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+        assert!(ui.get_capture_panel_fits());
+        // Both confirmation rows end with a 32 px control and 12 px padding.
+        let position = slint::LogicalPosition::new(x, ui.get_capture_bottom() - 28.);
+        let button = PointerEventButton::Left;
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+    };
+    click(830.);
+    assert_eq!(
+        session.borrow().recording_summary().phase,
+        RecordingPhase::Idle
+    );
+    assert!(!ui.get_capture_denied());
+    click(530.);
+    assert!(ui.get_capture_consent());
+    assert_eq!(
+        session.borrow().recording_summary().phase,
+        RecordingPhase::Idle
+    );
+    press(Key::Tab.into());
+    press(" ".into());
+    assert_eq!(
+        session.borrow().recording_summary().phase,
+        RecordingPhase::Recording
+    );
+    assert!(!ui.get_capture_consent());
+    assert_eq!(state.borrow().submitted_requests, 1); // The simulated connection only.
+    deliver_probe(&mut session.borrow_mut(), &state);
+    assert_eq!(state.borrow().submitted_requests, 2);
+    assert!(controls::hold_close(
+        &ui,
+        &mut session.borrow_mut(),
+        &export.borrow()
+    ));
+    assert!(ui.get_capture_exit_notice());
+    click(830.);
+    assert!(!ui.get_capture_denied());
+    click(530.);
+    assert!(ui.get_capture_confirm_discard());
+    assert_eq!(session.borrow().recording_summary().entries, 2);
+    press(Key::Tab.into());
+    press(" ".into());
+    assert!(!ui.get_capture_confirm_discard());
+    assert_eq!(session.borrow().recording_summary().entries, 0);
+    assert_eq!(state.borrow().submitted_requests, 2);
+    ui.hide().unwrap();
+}
 
 fn start(ui: &PreviewWindow, session: &Rc<RefCell<DiagnosticSession>>) {
     controls::update(ui, &session.borrow());
@@ -54,6 +211,7 @@ fn start(ui: &PreviewWindow, session: &Rc<RefCell<DiagnosticSession>>) {
 #[test]
 fn the_window_requires_new_consent_and_explicit_discard_and_keeps_unsaved_data_on_close() {
     let ui = headless_window();
+    crate::configure_measurements(&ui);
     let (session, state) = connected();
     let session = Rc::new(RefCell::new(session));
     let export = Rc::new(RefCell::new(report_export::Export::default()));

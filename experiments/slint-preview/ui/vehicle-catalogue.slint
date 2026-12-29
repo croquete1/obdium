@@ -1,5 +1,5 @@
-import { Button, CheckBox } from "std-widgets.slint";
-import { ComboBox } from "choice.slint";
+import { Button } from "std-widgets.slint";
+import { ComboBox, WorkbenchCheckBox } from "choice.slint";
 import { CatalogueClassifications } from "catalogue-classifications.slint";
 import { WorkbenchTheme, WorkbenchResultCard, WorkbenchFormField } from "workbench-theme.slint";
 
@@ -410,7 +410,7 @@ export component VehicleCatalogue inherits VerticalLayout {
                 accessible-label: @tr("Catalogue section");
             }
         }
-        CheckBox {
+        WorkbenchCheckBox {
             text: @tr("Show original catalogue values");
             checked <=> root.original;
             enabled: root.active;

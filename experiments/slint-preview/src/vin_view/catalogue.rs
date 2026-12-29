@@ -94,16 +94,7 @@ pub(crate) fn identify(ui: &PreviewWindow) {
     let [a, b, c, d, e, f, ..] = VPIC_DATABASE_SHA256;
     let code = format!("{a:02x}{b:02x}{c:02x}{d:02x}{e:02x}{f:02x}");
     ui.set_catalogue_identity(code.into());
-    // Non-breaking groups keep the exact decimal byte count readable in both locales.
-    let digits = VPIC_DATABASE_BYTES.to_string();
-    let mut grouped = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index != 0 && (digits.len() - index).is_multiple_of(3) {
-            grouped.push('\u{a0}');
-        }
-        grouped.push(digit);
-    }
-    ui.set_catalogue_bytes(grouped.into());
+    ui.set_catalogue_bytes(crate::diagnostic_view::grouped_count(VPIC_DATABASE_BYTES).into());
 }
 
 pub(super) fn configure(ui: &PreviewWindow, paths: Option<RuntimePaths>) -> Catalogue {

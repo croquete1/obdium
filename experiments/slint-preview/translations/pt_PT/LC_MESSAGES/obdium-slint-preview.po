@@ -1030,6 +1030,21 @@ msgstr "Códigos gravados"
 msgid "e.g. P0300"
 msgstr "Ex. P0300"
 
+msgid "Recording"
+msgstr "Gravação"
+
+msgid "Units"
+msgstr "Unidades"
+
+msgid "Complete exchanges"
+msgstr "Pedidos completos"
+
+msgid "JSON Lines size"
+msgstr "Tamanho em JSON Lines"
+
+msgid "{} bytes"
+msgstr "{} bytes"
+
 msgid "Settings"
 msgstr "Definições"
 

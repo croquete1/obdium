@@ -529,9 +529,10 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
         ));
     }
     if ui.get_visual_evidence_capture() && !ui.get_capture_panel_fits() {
-        return Err(io::Error::other(
-            "Session recording requires horizontal scrolling",
-        ));
+        return Err(io::Error::other(format!(
+            "Session recording exceeds the settings viewport (bottom at {} px)",
+            ui.get_capture_bottom()
+        )));
     }
     if ui.get_visual_evidence_frame() && !ui.get_frame_results_fit() {
         return Err(io::Error::other(

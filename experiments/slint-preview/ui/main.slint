@@ -1,6 +1,6 @@
-import { Palette, Button, CheckBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Palette, Button, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
 import { SectionTitle, WorkbenchActionCard, WorkbenchLineEdit } from "workbench-theme.slint";
-import { ChoiceLookup, ComboBox } from "choice.slint";
+import { ChoiceLookup, ComboBox, WorkbenchCheckBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
@@ -2622,6 +2622,9 @@ export component PreviewWindow inherits Window {
     in property <CapturePhase> capture-phase: CapturePhase.idle;
     in property <int> capture-count;
     in property <int> capture-bytes;
+    pure callback grouped-count(int) -> string;
+    private property <string> capture-requests: root.grouped-count(root.capture-count);
+    private property <string> capture-size: root.grouped-count(root.capture-bytes);
     in property <bool> capture-start-available;
     in property <ReportStatus> capture-save-status: ReportStatus.idle;
     in property <bool> capture-exit-notice;
@@ -2636,21 +2639,19 @@ export component PreviewWindow inherits Window {
         || root.capture-save-status == ReportStatus.choosing;
     out property <string> capture-picker-title: @tr("Save a request recording");
     out property <string> capture-heading: root.capture-phase == CapturePhase.recording
-        ? @tr("Recording · {} · Ctrl+6", root.capture-count)
+        ? @tr("Recording · {} · Ctrl+6", root.capture-requests)
         : root.capture-phase == CapturePhase.interrupted ? @tr("Recording interrupted · Ctrl+6")
         : root.capture-phase == CapturePhase.limit-reached ? @tr("Recording limit reached · Ctrl+6")
         : root.capture-count > 0 ? @tr("Unsaved recording · Ctrl+6") : @tr("Record requests…");
     out property <string> capture-warning: root.capture-exit-notice
         ? @tr("Save or discard this recording before closing the application.")
         : root.capture-denied ? @tr("Recording action unavailable. Check the connection and the confirmation.") : "";
-    out property <string> capture-summary: {
-        if root.capture-phase == CapturePhase.idle { return ""; }
-        let state = root.capture-phase == CapturePhase.recording ? @tr("Recording in memory")
-            : root.capture-phase == CapturePhase.interrupted ? @tr("Recording interrupted")
-            : root.capture-phase == CapturePhase.limit-reached ? @tr("Recording limit reached")
-            : @tr("Recording stopped");
-        return @tr("{} · Complete exchanges {} · {} bytes", state, root.capture-count, root.capture-bytes);
-    }
+    private property <string> capture-state: root.capture-phase == CapturePhase.recording ? @tr("Recording in memory")
+        : root.capture-phase == CapturePhase.interrupted ? @tr("Recording interrupted")
+        : root.capture-phase == CapturePhase.limit-reached ? @tr("Recording limit reached")
+        : root.capture-phase == CapturePhase.stopped ? @tr("Recording stopped") : "";
+    out property <string> capture-summary: root.capture-state == "" ? ""
+        : @tr("{} · Complete exchanges {} · {} bytes", root.capture-state, root.capture-requests, root.capture-size);
     out property <string> capture-feedback: {
         if root.capture-save-status == ReportStatus.choosing { return @tr("Choose a new .jsonl file within five minutes. Existing files are preserved."); }
         if root.capture-save-status == ReportStatus.saved { return @tr("Recording saved as JSON Lines. The copy in memory was cleared."); }
@@ -2751,7 +2752,10 @@ export component PreviewWindow inherits Window {
         && (!settings-scroll.visible || settings-scroll.content-width <= settings-scroll.visible-width)
         && (!console-scroll.visible || console-scroll.content-width <= console-scroll.visible-width);
 
-    out property <bool> capture-panel-fits: settings-scroll.content-width <= settings-scroll.visible-width;
+    out property <length> capture-bottom: general-settings.absolute-position.y - WorkbenchTheme.space-2;
+    out property <bool> capture-panel-fits: settings-scroll.content-width <= settings-scroll.visible-width
+        && (!root.capture-visible || (settings-scroll.content-y >= -1px
+            && root.capture-bottom <= settings-scroll.absolute-position.y + settings-scroll.visible-height + 1px));
     in property <bool> visual-evidence-frame;
     out property <bool> frame-results-fit: diagnostics-scroll.content-width <= diagnostics-scroll.visible-width
         && frame-results.y + diagnostics-scroll.content-y >= -1px
@@ -3897,13 +3901,13 @@ export component PreviewWindow inherits Window {
                             text: root.vehicle-scan-status-text(root.vehicle-scan-status-key);
                             wrap: word-wrap;
                         }
-                        CheckBox {
+                        WorkbenchCheckBox {
                             text: @tr("Identify the vehicle automatically after connecting");
                             checked <=> root.identify-after-connect;
                             enabled: root.workbench-page == 3;
                             accessible-label: self.text;
                         }
-                        CheckBox {
+                        WorkbenchCheckBox {
                             text: @tr("Remember standard capabilities on this computer");
                             checked <=> root.remember-capabilities;
                             enabled: root.workbench-page == 3;
@@ -4658,8 +4662,11 @@ export component PreviewWindow inherits Window {
                     height: self.preferred-height;
                     position: -settings-scroll.content-y;
                     limit: settings-scroll.content-height - settings-scroll.visible-height;
-                    titles: [@tr("Overview"), @tr("Display units"), @tr("Migration")];
-                    offsets: [0px, unit-settings.y, migration.y];
+                    titles: root.capture-visible
+                        ? [@tr("Recording"), @tr("Overview"), @tr("Units"), @tr("Migration")]
+                        : [@tr("Overview"), @tr("Display units"), @tr("Migration")];
+                    offsets: root.capture-visible ? [0px, general-settings.y, unit-settings.y, migration.y]
+                        : [0px, unit-settings.y, migration.y];
                     jump(index, offset) => {
                         settings-scroll.content-y = -offset;
                     }
@@ -4673,7 +4680,6 @@ export component PreviewWindow inherits Window {
                     WorkbenchColumn {
                         padding: WorkbenchTheme.space-4;
                         spacing: WorkbenchTheme.space-2;
-                        WorkbenchHeading { text: @tr("Settings"); }
                         if root.capture-visible : SessionRecording {
                             phase: root.capture-phase;
                             start-available: root.capture-start-available;
@@ -4681,12 +4687,16 @@ export component PreviewWindow inherits Window {
                             busy: root.exporting;
                             page-active: root.workbench-page == 6;
                             summary: root.capture-summary;
+                            status: root.capture-state;
+                            requests: root.capture-requests;
+                            bytes: root.capture-size;
                             feedback: root.capture-feedback;
                             warning: root.capture-warning;
                             consent <=> root.capture-consent;
                             confirm-discard <=> root.capture-confirm-discard;
                             action(command) => { root.control-capture(command); }
                         }
+                        general-settings := WorkbenchHeading { text: @tr("Settings"); }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         HorizontalLayout {
                             spacing: WorkbenchTheme.space-3;
@@ -4824,7 +4834,7 @@ export component PreviewWindow inherits Window {
                         WorkbenchAlert {
                             text: @tr("Restoring replaces the current preference snapshot.");
                         }
-                        CheckBox {
+                        WorkbenchCheckBox {
                             text: @tr("Confirm restore");
                             checked <=> root.restore-preferences-confirmed;
                             enabled: (root.workbench-page == 6) && (root.preferences-backup-available);

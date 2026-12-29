@@ -1,5 +1,11 @@
-import { ScrollView } from "std-widgets.slint";
+import { CheckBox, ScrollView } from "std-widgets.slint";
 import { WorkbenchTheme } from "workbench-theme.slint";
+
+// The native checkbox toggles on a pointer click, but its zero-width
+// focus scope stays behind. The next Tab must follow this control.
+export component WorkbenchCheckBox inherits CheckBox {
+    toggled => { self.focus(); }
+}
 
 export global ChoiceLookup {
     // One-based so an unbound callback cannot select the first item.

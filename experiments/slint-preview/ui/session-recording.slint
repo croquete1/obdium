@@ -1,8 +1,30 @@
-import { Button, CheckBox } from "std-widgets.slint";
+import { Button } from "std-widgets.slint";
+import { WorkbenchCheckBox } from "choice.slint";
 import { WorkbenchAlert, WorkbenchResultCard, WorkbenchTheme } from "workbench-theme.slint";
 
 export enum CapturePhase { idle, recording, stopped, interrupted, limit-reached }
 export enum CaptureAction { start, stop, save, discard }
+
+// The heading announces the state and both totals together. Keep the
+// two visual columns out of the assistive tree to avoid repeated updates.
+component RecordingTotal inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    horizontal-stretch: 1;
+    Text {
+        text: root.label;
+        color: WorkbenchTheme.foreground;
+        accessible-role: none;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.value;
+        color: WorkbenchTheme.accent;
+        font-size: WorkbenchTheme.section-title-size;
+        font-weight: WorkbenchTheme.section-title-weight;
+        accessible-role: none;
+    }
+}
 
 export component SessionRecording inherits WorkbenchResultCard {
     in property <CapturePhase> phase;
@@ -10,7 +32,10 @@ export component SessionRecording inherits WorkbenchResultCard {
     in property <bool> has-data;
     in property <bool> busy;
     in property <bool> page-active;
+    in property <string> status;
     in property <string> summary;
+    in property <string> requests;
+    in property <string> bytes;
     in property <string> feedback;
     in property <string> warning;
     in-out property <bool> consent;
@@ -20,10 +45,14 @@ export component SessionRecording inherits WorkbenchResultCard {
     private property <bool> finished: !root.recording && root.has-data;
 
     Text {
-        text: @tr("Session recording");
-        font-size: 18px;
-        font-weight: 600;
-        color: WorkbenchTheme.foreground;
+        text: root.status == "" ? @tr("Session recording") : root.status;
+        font-size: WorkbenchTheme.section-title-size;
+        font-weight: WorkbenchTheme.section-title-weight;
+        color: root.phase == CapturePhase.interrupted || root.phase == CapturePhase.limit-reached
+            ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        accessible-role: text;
+        accessible-live-region: polite;
+        accessible-label: root.summary == "" ? self.text : root.summary;
         wrap: word-wrap;
     }
     if root.warning != "" : WorkbenchAlert {
@@ -33,14 +62,10 @@ export component SessionRecording inherits WorkbenchResultCard {
         accessible-live-region: assertive;
         accessible-label: self.text;
     }
-    if root.summary != "" : Text {
-        text: root.summary;
-        color: root.phase == CapturePhase.interrupted || root.phase == CapturePhase.limit-reached
-            ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
-        wrap: word-wrap;
-        accessible-role: text;
-        accessible-live-region: polite;
-        accessible-label: self.text;
+    if root.summary != "" : HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        RecordingTotal { label: @tr("Complete exchanges"); value: root.requests; }
+        RecordingTotal { label: @tr("JSON Lines size"); value: @tr("{} bytes", root.bytes); }
     }
     if root.feedback != "" : Text {
         text: root.feedback;
@@ -80,18 +105,21 @@ export component SessionRecording inherits WorkbenchResultCard {
             text: @tr("Connect an adapter and wait for the current operation to finish.");
             wrap: word-wrap;
         }
-        CheckBox {
-            text: @tr("I have permission to record");
-            enabled: root.page-active && root.start-available && !root.busy;
-            checked <=> root.consent;
-            accessible-label: self.text;
-        }
-        Button {
-            preferred-height: WorkbenchTheme.control-height;
-            text: @tr("Start recording");
-            enabled: root.page-active && root.start-available && root.consent && !root.busy;
-            accessible-label: self.text;
-            clicked => { root.action(CaptureAction.start); }
+        HorizontalLayout {
+            spacing: WorkbenchTheme.space-2;
+            WorkbenchCheckBox {
+                text: @tr("I have permission to record");
+                enabled: root.page-active && root.start-available && !root.busy;
+                checked <=> root.consent;
+                accessible-label: self.text;
+            }
+            Button {
+                preferred-height: WorkbenchTheme.control-height;
+                text: @tr("Start recording");
+                enabled: root.page-active && root.start-available && root.consent && !root.busy;
+                accessible-label: self.text;
+                clicked => { root.action(CaptureAction.start); }
+            }
         }
     }
     if root.finished : VerticalLayout {
@@ -107,18 +135,21 @@ export component SessionRecording inherits WorkbenchResultCard {
             accessible-label: self.text;
             clicked => { root.action(CaptureAction.save); }
         }
-        CheckBox {
-            text: @tr("Discard the copy in memory");
-            enabled: root.page-active && !root.busy;
-            checked <=> root.confirm-discard;
-            accessible-label: self.text;
-        }
-        Button {
-            preferred-height: WorkbenchTheme.control-height;
-            text: @tr("Confirm discard");
-            enabled: root.page-active && root.confirm-discard && !root.busy;
-            accessible-label: self.text;
-            clicked => { root.action(CaptureAction.discard); }
+        HorizontalLayout {
+            spacing: WorkbenchTheme.space-2;
+            WorkbenchCheckBox {
+                text: @tr("Discard the copy in memory");
+                enabled: root.page-active && !root.busy;
+                checked <=> root.confirm-discard;
+                accessible-label: self.text;
+            }
+            Button {
+                preferred-height: WorkbenchTheme.control-height;
+                text: @tr("Confirm discard");
+                enabled: root.page-active && root.confirm-discard && !root.busy;
+                accessible-label: self.text;
+                clicked => { root.action(CaptureAction.discard); }
+            }
         }
     }
 }
