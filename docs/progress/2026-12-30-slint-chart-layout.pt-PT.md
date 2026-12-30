@@ -232,3 +232,9 @@ A vista expandida representa os valores observados, separa 25 e 30 km/h no mesmo
 O histograma destaca o par de leituras consecutivas com a maior variação absoluta. O botão alterna entre os dois pontos, mantendo o sinal e a unidade. As lacunas interrompem a comparação. Nos empates vence o par mais recente. O teste compacto percorre os extremos de uma subida de 870 RPM em 2 s.
 
 c641708c01c477b6029c68059becc3324939a6c2 · cargo test --locked --offline --features test-support · Windows 405 · Linux 410. O teste de arranque com --verify-upgrade preservou cinco ficheiros sintéticos e rejeitou uma cópia inconsistente nos dois sistemas. Compilação de desenvolvimento, sem instalação. A aceitação F22.09 continua pendente.
+
+### Variações consecutivas · #514 · #531 · F08/F22 · IN_PROGRESS
+
+A vista Ver variações mostra diferenças entre leituras consecutivas. O eixo zero separa aumentos e descidas. O cursor distingue zero real de ausência de par e indica o tempo entre amostras. O teste compacto verifica as barras negativas e a preservação da seleção.
+
+c4431fc1d672f7c54b10787b8dc324487886cda5 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411. Compilações locais de desenvolvimento. O ZIP portátil Windows preservou o perfil sintético. Em Linux, check_debian comparou com 27754595a4df5c2b27800ee27d4da56f270873b2, rejeitou uma atualização inválida e verificou instalação, atualização, recuperação por reinstalação e remoção. Faltam os pacotes de produção e a aceitação F22.09.

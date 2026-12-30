@@ -232,3 +232,9 @@ The expanded view plots observed values, separates 25 and 30 km/h in the same bi
 The histogram highlights the largest absolute change between consecutive readings. A button alternates between endpoints, retaining sign and unit. Gaps break adjacency and the latest pair wins ties. The compact test visits both ends of a rise of 870 RPM in 2 s.
 
 c641708c01c477b6029c68059becc3324939a6c2 · cargo test --locked --offline --features test-support · Windows 405 · Linux 410. The startup test with --verify-upgrade preserved five synthetic files and rejected an inconsistent backup on both systems. Development builds without installation. F22.09 acceptance remains pending.
+
+### Signed changes · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Show changes plots adjacent differences around zero. The cursor distinguishes unchanged values from absent pairs and shows elapsed time. The compact test checks negative bars and selection retention.
+
+c4431fc1d672f7c54b10787b8dc324487886cda5 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411. Local development builds. The portable Windows ZIP preserved the synthetic profile. On Linux, check_debian compared against 27754595a4df5c2b27800ee27d4da56f270873b2, rejected an invalid update and verified installation, upgrade, recovery by reinstall and removal. Production packages and F22.09 acceptance remain pending.

@@ -920,8 +920,24 @@ fn compact_histogram_inspects_reading_order_without_losing_the_selection() {
     ui.window().take_snapshot().unwrap();
     click_at(ui, 575., 382.);
     assert_eq!(panel.get_cursor(), trace.change_start - 1);
+    ui.window().take_snapshot().unwrap();
+    click_at(ui, 575., 356.);
+    let changes = ui.window().take_snapshot().unwrap();
+    // Negative changes form filled violet columns below the zero axis.
+    let falling = changes
+        .as_bytes()
+        .chunks_exact(changes.width() as usize * 4)
+        .skip(425)
+        .take(43)
+        .flat_map(|row| row[657 * 4..925 * 4].as_chunks::<4>().0.iter())
+        .filter(|&&px| px == [0x51, 0x45, 0xac, 255])
+        .count();
+    assert!(falling > 80, "negative bars: {falling}");
+    assert_eq!(panel.get_cursor(), trace.change_start - 1);
     // The middle of 29 chronological slots is 14 positions back.
     click_at(ui, 793., 399.);
+    assert_eq!(panel.get_cursor(), 14);
+    click_at(ui, 575., 356.);
     assert_eq!(panel.get_cursor(), 14);
     click_at(ui, 900., 499.);
     assert_eq!(panel.get_cursor(), 14);

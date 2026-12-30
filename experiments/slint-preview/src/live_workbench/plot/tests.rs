@@ -1150,6 +1150,34 @@ fn isolated_extremes_use_distinct_times_and_reject_ambiguous_points() {
 }
 
 #[test]
+fn signed_history_preserves_zero_gaps_and_both_directions() {
+    let start = Instant::now();
+    let at = start + Duration::from_secs(6);
+    let data = history(
+        start,
+        &[Some(10.), Some(30.), None, Some(10.), Some(10.), Some(5.)],
+    );
+    for (cursor, expected) in ["-5", "0", "", "", "20", ""].into_iter().enumerate() {
+        let view = View {
+            mode: 2,
+            isolated: 1,
+            cursor,
+            ..Default::default()
+        };
+        let (rows, _) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+        assert_eq!(
+            rows[0].change_levels.iter().collect::<Vec<_>>(),
+            [-0.25, 0., 0., 0., 1., 0.]
+        );
+        assert_eq!(rows[0].cursor_change, expected);
+        assert_eq!(
+            rows[0].cursor_elapsed,
+            if expected.is_empty() { "" } else { "1" }
+        );
+    }
+}
+
+#[test]
 fn histogram_step_uses_adjacent_values_and_prefers_recent_ties() {
     let start = Instant::now();
     for (values, offset, change) in [

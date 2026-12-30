@@ -161,11 +161,22 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
     // Same reverse offsets as the cursor. Zero denotes a missing reply.
     // Reverse iteration gives the newest pair precedence on equal changes.
     let mut largest = 0.;
+    let mut changes = vec![0.; points.len()];
     for (back, pair) in points.windows(2).rev().enumerate() {
         let [Some(before), Some(after)] = pair else {
             continue;
         };
         let change = f64::from(after.value) - f64::from(before.value);
+        changes[back] = change;
+        if back == cursor {
+            trace.cursor_change = number(change).into();
+            trace.cursor_elapsed = seconds(
+                after
+                    .observed_at
+                    .saturating_duration_since(before.observed_at),
+            )
+            .into();
+        }
         if change.abs() > largest {
             largest = change.abs();
             trace.change_start = back as i32 + 1;
@@ -178,6 +189,20 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
             .into();
         }
     }
+    // Adjacent valid bins determine availability. The numeric level alone
+    // must never turn a gap or the first observation into a zero change.
+    trace.change_levels = ModelRc::new(VecModel::from(
+        changes
+            .into_iter()
+            .map(|value| {
+                if largest > 0. {
+                    (value / largest) as f32
+                } else {
+                    0.
+                }
+            })
+            .collect::<Vec<_>>(),
+    ));
     let mut order = vec![0; points.len()];
     let mut levels = vec![0_f32; points.len()];
     let mut path = String::new();
