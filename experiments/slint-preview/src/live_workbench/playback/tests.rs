@@ -861,6 +861,11 @@ fn paired_difference_in_a_recording_uses_the_cursor_and_never_the_playhead_as_a_
         (22, 21, 4)
     );
     assert_eq!((pair.earlier, pair.later), (16, 0));
+    assert_eq!((pair.peak, pair.positive), (20, 17));
+    panel.invoke_navigate(WatchAction::CursorAt, pair.peak);
+    assert_eq!(panel.get_plot().cursor_time, "4");
+    assert_eq!(panel.get_plot().pair.difference, "2");
+    assert_eq!(panel.get_elapsed(), "00:42.000");
     panel.invoke_navigate(WatchAction::CursorAt, pair.earlier);
     assert_eq!(panel.get_plot().cursor_time, "12");
     assert_eq!(panel.get_elapsed(), "00:42.000");

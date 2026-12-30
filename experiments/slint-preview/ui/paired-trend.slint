@@ -14,6 +14,11 @@ export struct ChartPair {
     unit: string,
     points: [PairPoint],
     matched: int,
+    positive: int,
+    peak: int,
+    peak-value: string,
+    previous-difference: int,
+    next-difference: int,
     equal: int,
     extent: string,
     earlier: int,
@@ -37,6 +42,9 @@ export component PairTrend inherits VerticalLayout {
     in property <[float]> positions;
     in property <int> cursor;
     in property <string> extent;
+    in property <string> peak-label;
+    in property <string> selected-value;
+    private property <int> negative: root.pair.matched - root.pair.equal - root.pair.positive;
     in property <string> first;
     in property <string> last;
     callback select(int);
@@ -47,10 +55,33 @@ export component PairTrend inherits VerticalLayout {
     private property <int> current: root.positions.length - root.cursor;
     spacing: WorkbenchTheme.space-1;
     vertical-stretch: 0;
-    Caption {
-        text: @tr("Pairs {} / {} · Equal {}", root.pair.matched, root.pair.points.length, root.pair.equal)
-            + (root.pair.unit == "" ? "" : " · " + root.pair.unit);
-        font-weight: 600;
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        Caption {
+            horizontal-stretch: 1;
+            text: @tr("Pairs {} / {}", root.pair.matched, root.pair.points.length)
+                + (root.pair.unit == "" ? "" : " · " + root.pair.unit);
+            accessible-label: @tr("Pairs {} / {} · Equal {}", root.pair.matched, root.pair.points.length, root.pair.equal)
+                + " · " + root.pair.unit;
+            font-weight: 600;
+        }
+        Caption {
+            text: "↑ " + root.pair.positive;
+            accessible-label: @tr("Positive differences: {}", root.pair.positive);
+            color: WorkbenchTheme.accent;
+            font-weight: 700;
+        }
+        Caption {
+            text: "= " + root.pair.equal;
+            accessible-label: @tr("Equal readings: {}", root.pair.equal);
+            font-weight: 600;
+        }
+        Caption {
+            text: "↓ " + root.negative;
+            accessible-label: @tr("Negative differences: {}", root.negative);
+            color: WorkbenchTheme.warning;
+            font-weight: 700;
+        }
     }
     if root.pair.matched > 0 : Rectangle {
         height: root.graph-height;
@@ -83,8 +114,10 @@ export component PairTrend inherits VerticalLayout {
                 height: 1px;
                 background: WorkbenchTheme.chart-grid;
             }
-            if root.current >= 0 && root.current < root.positions.length : Rectangle {
-                x: field.width * root.positions[root.current] / 100 - 1px;
+            private property <bool> valid: root.current >= 0 && root.current < root.positions.length;
+            private property <length> cursor-x: self.valid ? field.width * root.positions[root.current] / 100 : 0px;
+            if field.valid : Rectangle {
+                x: field.cursor-x - 1px;
                 y: 3px;
                 width: 2px;
                 height: root.graph-height - 27px;
@@ -99,7 +132,17 @@ export component PairTrend inherits VerticalLayout {
                     height: max(1px, abs(point.level) * field.amplitude);
                     x: -self.width / 2;
                     y: field.baseline - (point.level > 0 ? self.height : 0px);
-                    background: WorkbenchTheme.accent;
+                    background: point.level > 0 ? WorkbenchTheme.accent : WorkbenchTheme.warning;
+                    if root.pair.peak == root.positions.length - i : Rectangle {
+                        width: 9px;
+                        height: 9px;
+                        x: (parent.width - self.width) / 2;
+                        y: (point.level > 0 ? 0px : parent.height) - self.height / 2;
+                        border-width: 2px;
+                        border-radius: 1px;
+                        border-color: WorkbenchTheme.foreground;
+                        background: WorkbenchTheme.plot;
+                    }
                 }
                 if point.equal : Rectangle {
                     x: -3px;
@@ -125,7 +168,34 @@ export component PairTrend inherits VerticalLayout {
                     accessible-role: none;
                 }
             }
+            if field.valid && root.missing == 0 && root.selected-value != "" : Rectangle {
+                height: 19px;
+                width: min(field.width, value.preferred-width + 10px);
+                x: clamp(field.cursor-x - self.width / 2, 0px, field.width - self.width);
+                y: root.graph-height - 21px;
+                border-radius: WorkbenchTheme.radius-sm;
+                background: WorkbenchTheme.foreground;
+                value := Text {
+                    text: root.selected-value;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    color: WorkbenchTheme.plot;
+                    font-size: 12px;
+                    font-weight: 700;
+                    accessible-role: none;
+                }
+            }
+            if field.valid && root.missing > 0 && root.selected-value != "" : Rectangle {
+                x: field.cursor-x - 4px;
+                y: root.graph-height - 18px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: WorkbenchTheme.foreground;
+            }
             TimeInspector {
+                jump-back: root.pair.previous-difference;
+                jump-forward: root.pair.next-difference;
                 span: field.width;
                 count: root.positions.length;
                 back: root.cursor;
@@ -150,16 +220,22 @@ export component PairTrend inherits VerticalLayout {
             horizontal-alignment: right;
         }
     }
-    if root.missing > 0 : HorizontalLayout {
+    if root.missing > 0 || root.pair.peak > 0 : HorizontalLayout {
         spacing: WorkbenchTheme.space-1;
-        Button {
+        if root.missing > 0 : Button {
             text: @tr("‹ Unpaired");
             accessible-label: @tr("Earlier instant without a unique pair");
             height: WorkbenchTheme.control-height;
             enabled: root.pair.earlier > 0;
             clicked => { root.select(root.pair.earlier); }
         }
-        Button {
+        if root.pair.peak > 0 : Button {
+            text: @tr("Peak");
+            accessible-label: @tr("Largest absolute difference") + " · " + root.peak-label;
+            height: WorkbenchTheme.control-height;
+            clicked => { root.select(root.pair.peak); }
+        }
+        if root.missing > 0 : Button {
             text: @tr("Unpaired ›");
             accessible-label: @tr("Later instant without a unique pair");
             height: WorkbenchTheme.control-height;

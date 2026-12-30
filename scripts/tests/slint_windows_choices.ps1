@@ -513,6 +513,10 @@ function Assert-OfflineTimeline {
     Invoke-MonitorButton 'Later comparison time'
     $null = Get-TestControl 'Cursor · 14 s' $textRole
     $null = Get-TestControl 'Instant 15 of 29' $textRole
+    Invoke-MonitorButton 'Largest absolute difference · 2 km/h'
+    $null = Get-TestControl 'Cursor · 4 s' $textRole
+    $null = Get-TestControl 'Instant 15 of 29' $textRole
+    $null = Get-TestControl '2 km/h' $textRole
     Invoke-MonitorButton 'Close cursor'
     Select-ListItem 'Chart layout' 'Panels'
     Assert-Selection 'Chart layout' 'Panels'

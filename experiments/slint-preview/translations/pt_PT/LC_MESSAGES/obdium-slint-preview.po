@@ -1039,6 +1039,24 @@ msgstr "Voltar às gravações"
 msgid "Multiple readings"
 msgstr "Várias leituras"
 
+msgid "Pairs {} / {}"
+msgstr "Pares {} / {}"
+
+msgid "Positive differences: {}"
+msgstr "Diferenças positivas: {}"
+
+msgid "Negative differences: {}"
+msgstr "Diferenças negativas: {}"
+
+msgid "Equal readings: {}"
+msgstr "Leituras iguais: {}"
+
+msgid "Peak"
+msgstr "Pico"
+
+msgid "Largest absolute difference"
+msgstr "Maior diferença absoluta"
+
 msgid "Pairs {} / {} · Equal {}"
 msgstr "Pares {} / {} · Iguais {}"
 

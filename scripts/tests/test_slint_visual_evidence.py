@@ -632,6 +632,23 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             self.assertIsNone(check("monitor-ecu-wide", "open", theme))
             self.assertIsNone(check("playback-compare", "closed", theme))
 
+    def test_recorded_peak_marks_the_first_tie_at_four_seconds_instead_of_the_cursor(self):
+        for theme, color in ((1, "166675"), (2, "79cad2")):
+            pixels = bytearray(960 * 540 * 3)
+            ink = bytes.fromhex(color)
+
+            def mark(x):
+                for top in range(321, 490, 9):
+                    for y in range(top, top + 4):
+                        offset = 3 * (960 * y + x)
+                        pixels[offset:offset + 6] = ink * 2
+
+            mark(669)  # 12 s cursor, no unique pair
+            with self.assertRaisesRegex(ValueError, "missing peak"):
+                CAPTURE.validate_file_peak(pixels, theme)
+            mark(605)
+            CAPTURE.validate_file_peak(pixels, theme)
+
     def test_difference_plot_leaves_room_for_the_jump_controls_in_both_themes(self):
         for theme, border in ((1, "82939b"), (2, "61747d")):
             width, height = 960, 540

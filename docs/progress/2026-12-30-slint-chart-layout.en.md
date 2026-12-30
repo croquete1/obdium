@@ -53,3 +53,9 @@ dragging_the_recorded_curve_visits_a_gap_and_a_real_zero failed before the chang
 On manual and recorded traces, pin A and move the cursor in either direction. The selected range includes both positions. The arithmetic mean uses that ECU’s observed samples, including zero, without interpolation or time weighting. Ties use the first occurrence in response order. The summary retains the positions of both extremes when there is too little space for labels beside the markers. Page Up and Page Down visit gaps without issuing requests.
 
 The interval_follows_the_cursor_in_both_directions_and_keeps_real_zero regression uses 0, 42, gap, 31 and 50 km/h, averaging 30.75 km/h. Reference captures also require the interior minimum at response four between A at response two and the cursor at response five. The negative control failed without the marker check. Local synthetic Windows evidence only. Linux and independent review remain pending.
+
+### 30 December · ECU differences · #514 / #531
+
+Closely overlapping lines obscured the largest deviation. For the same PID and unit, signed bars, equality rings and missing-pair crosses distinguish three cases. Peak selects the earliest nonzero absolute maximum before rounding. Page Up and Page Down visit unequal valid pairs. Playback stays in place.
+
+Windows UI Automation confirmed selection at 4 s without seeking the recording. The test_recorded_peak_marks_the_first_tie_at_four_seconds_instead_of_the_cursor regression checks the dashed guide separately from the cursor at 12 s. All 453 Linux script tests passed. F08/F22 remains in progress pending Linux GUI checks and independent review.

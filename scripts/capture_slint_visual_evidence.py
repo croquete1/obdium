@@ -197,6 +197,20 @@ def expanded_checks(fixture, panels, appearance):
     return None
 
 
+def validate_file_peak(pixels, appearance):
+    """The compact playback example has a 42 s domain and a first peak at 4 s."""
+    ink = bytes.fromhex("166675" if appearance == 1 else "79cad2")
+    # At 960 x 540 with both panels visible the plot runs from 563 to 926.
+    # Count separate dashes to exclude strokes of the data series or text.
+    expected = round(563 + (926 - 563) * (0.02 + 0.96 * 4 / 42))
+    for x in range(expected - 8, expected + 9):
+        hits = [y for y in range(310, 500)
+                if pixels[3 * (960 * y + x):3 * (960 * y + x + 1)] == ink]
+        if sum(b - a >= 4 for a, b in zip(hits, hits[1:])) >= 12:
+            return
+    raise ValueError("missing peak at the first maximum difference")
+
+
 def validate_pair_viewport(pixels, width, height, appearance):
     """Keep the difference plot, time labels and both jump controls in view."""
     if len(pixels) != width * height * 3:
@@ -562,7 +576,7 @@ def validate_trend_cursor(pixels, width, height, appearance, recorded, reference
 
 
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
-                menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None):
+                menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -588,6 +602,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         validate_expanded_viewport(pixels, width, height, *expanded)
     if pair_theme is not None:
         validate_pair_viewport(pixels, width, height, pair_theme)
+        if file_peak:
+            validate_file_peak(pixels, pair_theme)
     if trend is not None:
         validate_trend_cursor(pixels, width, height, *trend)
     first = pixels[:3]
@@ -658,6 +674,7 @@ def capture_matrix(binary, directory):
                 "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference",
             ) else None,
             expanded=expanded_checks(fixture, panels, appearance),
+            file_peak=fixture == "playback-ecu" and panels == "open" and (width, height, scale) == (960, 540, 1.0),
             pair_theme=appearance if fixture == "playback-ecu" or (
                 fixture in ("monitor-ecu", "monitor-ecu-wide") and panels == "open"
             ) else None,

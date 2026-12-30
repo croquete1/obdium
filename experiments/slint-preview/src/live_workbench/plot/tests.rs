@@ -849,6 +849,13 @@ fn the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_i
     assert_eq!(pair.matched, 3);
     assert_eq!(pair.equal, 1);
     assert_eq!(pair.extent, "4");
+    assert_eq!(pair.positive, 1);
+    assert_eq!((pair.peak, pair.peak_value.as_str()), (4, "-4"));
+    assert_eq!((pair.previous_difference, pair.next_difference), (0, 4));
+    let peak = project(pair.peak as usize).1.pair;
+    assert_eq!(peak.difference, "-4");
+    assert_eq!((peak.previous_difference, peak.next_difference), (5, 0));
+    assert_eq!(project(6).1.pair.next_difference, 5);
     assert_eq!(pair.difference, "2");
     assert_eq!((pair.earlier, pair.later), (6, 3));
     assert_eq!(pair.points.row_count(), 7);
@@ -906,6 +913,12 @@ fn equal_values_have_a_flat_difference_but_absent_pairs_have_no_zero() {
         );
         let point = axis.pair.points.row_data(0).unwrap();
         assert!(axis.pair.extent.is_empty());
+        assert_eq!(axis.pair.peak, 0);
+        assert!(axis.pair.peak_value.is_empty());
+        assert_eq!(
+            (axis.pair.previous_difference, axis.pair.next_difference),
+            (0, 0)
+        );
         assert_eq!(point.paired, other.is_some());
         assert_eq!(point.equal, other.is_some());
         assert_eq!(axis.pair.difference, if other.is_some() { "0" } else { "" });

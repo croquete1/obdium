@@ -593,6 +593,8 @@ component DifferencePlot inherits PairTrend {
     positions: root.data.cursor-positions;
     cursor: root.data.cursor;
     extent: WatchPanel.number(root.pair.extent);
+    peak-label: WatchPanel.number(root.pair.peak-value) + " " + root.pair.unit;
+    selected-value: root.pair.difference == "" ? "" : WatchPanel.number(root.pair.difference) + " " + root.pair.unit;
     first: root.data.time-ticks.length > 0 ? WatchPanel.number(root.data.time-ticks[0]) + " s" : "";
     last: root.data.time-ticks.length > 1 ? WatchPanel.number(root.data.time-ticks[root.data.time-ticks.length - 1]) + " s" : "";
     time-label: @tr("Difference at cursor") + " · " + WatchPanel.number(root.data.cursor-time) + " s";
@@ -1435,6 +1437,16 @@ component Overlay inherits VerticalLayout {
             private property <length> inset: self.levels.length == 3 ? max(52px, measure.preferred-width + 12px) : 8px;
             private property <length> graph-width: max(1px, self.width - self.inset - 8px);
             private property <length> cursor-left: self.inset + self.graph-width * root.data.cursor-x / 100;
+            private property <bool> paired: root.inspecting && !root.print-mode && root.data.pair.applicable
+                && root.data.traces.length == 2 && root.isolated == 0;
+            private property <bool> has-peak: self.paired && root.data.pair.peak > 0
+                && root.data.pair.peak <= root.data.cursor-positions.length;
+            private property <length> peak-x: self.has-peak ? self.inset + self.graph-width
+                * root.data.cursor-positions[root.data.cursor-positions.length - root.data.pair.peak] / 100 : 0px;
+            private property <string> peak-text: self.has-peak ? @tr("Peak") + " Δ "
+                + WatchPanel.number(root.data.pair.peak-value) + " " + root.data.pair.unit : "";
+            private property <bool> close-readings: self.paired && root.data.pair.difference != ""
+                && abs(root.data.traces[0].cursor-y - root.data.traces[1].cursor-y) * (self.height - 16px) / 100 < 6px;
             pure function tick-position(i: int) -> length {
                 return self.inset + self.graph-width * (root.data.time-ticks.length <= 1
                     ? 0.5 : 0.02 + 0.96 * i / max(1, root.data.time-ticks.length - 1));
@@ -1489,6 +1501,21 @@ component Overlay inherits VerticalLayout {
                 anchor: canvas.inset / 2;
                 label: canvas.observed ? WatchPanel.number(root.data.traces[canvas.single].cursor) : "";
                 y: clamp(canvas.ordinate - self.height / 2, 2px, canvas.height - self.height - 2px);
+            }
+            // The same instant as the signed extremum in the difference plot.
+            // Draw behind the traces and never cover the inspection cursor.
+            if canvas.has-peak && abs(canvas.peak-x - canvas.cursor-left) > 4px : Rectangle {
+                x: canvas.peak-x - 1px;
+                y: 8px;
+                height: parent.height - 16px;
+                width: 2px;
+                private property <int> steps: max(1, floor(self.height / 9px));
+                for j in self.steps : Rectangle {
+                    y: j * 9px;
+                    width: 2px;
+                    height: 4px;
+                    background: WorkbenchTheme.accent;
+                }
             }
             for trace[i] in root.data.traces : Path {
                 x: canvas.inset;
@@ -1547,14 +1574,16 @@ component Overlay inherits VerticalLayout {
                 visible: root.inspecting && trace.cursor != "" && (root.isolated == 0 || root.isolated == i + 1);
                 x: canvas.cursor-left - self.width / 2;
                 y: 8px + (parent.height - 16px) * trace.cursor-y / 100 - self.height / 2;
-                width: 10px;
-                height: 10px;
-                border-radius: 5px;
+                width: canvas.close-readings ? (i == 0 ? 17px : 8px) : 10px;
+                height: self.width;
+                border-radius: self.width / 2;
                 background: WorkbenchTheme.plot;
-                border-width: 3px;
+                border-width: canvas.close-readings ? 2px : 3px;
                 border-color: root.ink(i);
             }
             if root.inspecting && !root.print-mode : TimeInspector {
+                jump-back: root.data.pair.previous-difference;
+                jump-forward: root.data.pair.next-difference;
                 inset: canvas.inset;
                 span: canvas.graph-width;
                 count: root.data.cursor-positions.length;
@@ -1571,11 +1600,26 @@ component Overlay inherits VerticalLayout {
                 visible: root.inspecting;
                 available: parent.width;
                 anchor: canvas.cursor-left;
-                label: WatchPanel.number(root.data.cursor-time) + " s";
+                label: WatchPanel.number(root.data.cursor-time) + " s"
+                    + (canvas.has-peak && root.data.cursor == root.data.pair.peak ? " · " + canvas.peak-text : "");
+                y: 0px;
+            }
+            peak-pin := AxisSelection {
+                // Shift the badge away from the cursor only while the
+                // dashed guide still meets its lower-axis label.
+                visible: canvas.has-peak && time-pin.clear-of(self.x, self.width)
+                    && self.width < parent.width / 2 && canvas.peak-x >= self.x + 4px
+                    && canvas.peak-x <= self.x + self.width - 4px;
+                anchor: canvas.peak-x < canvas.cursor-left
+                    ? min(canvas.peak-x, time-pin.x - self.width / 2 - 6px)
+                    : max(canvas.peak-x, time-pin.x + time-pin.width + self.width / 2 + 6px);
+                available: parent.width;
+                label: canvas.peak-text;
+                background: WorkbenchTheme.accent;
                 y: 0px;
             }
             for tick[i] in root.data.time-ticks : MetricLabel {
-                visible: time-pin.clear-of(self.x, self.width);
+                visible: time-pin.clear-of(self.x, self.width) && peak-pin.clear-of(self.x, self.width);
                 x: max(0px, min(parent.width - self.width, canvas.tick-position(i) - self.width / 2));
                 y: 0px;
                 width: self.preferred-width;

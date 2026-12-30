@@ -83,28 +83,40 @@ pub(super) fn project<S: PartialEq>(
         unit: unit.as_str().into(),
         ..ChartPair::default()
     };
-    let extent = slots
-        .iter()
-        .copied()
-        .filter_map(difference)
-        .map(f64::abs)
-        .fold(0., f64::max);
+    // Choose the earliest absolute maximum, before rounding. Keep the
+    // sign for the annotation and the chronological index for navigation.
+    let values = slots.into_iter().map(difference).collect::<Vec<_>>();
+    let mut extent = 0.;
+    for (index, value) in values.iter().enumerate() {
+        let Some(value) = value else { continue };
+        if value.abs() > extent {
+            extent = value.abs();
+            pair.peak = (instants.len() - index) as i32;
+            pair.peak_value = super::number(*value).into();
+        }
+    }
     if extent > 0. {
         pair.extent = super::number(extent).into();
     }
     let mut marks = Vec::with_capacity(instants.len());
-    for (index, observations) in slots.into_iter().enumerate() {
+    for (index, value) in values.into_iter().enumerate() {
         // Cursor 1 is the newest instant. Zero means no target.
         let cursor = instants.len() - index;
         let mut point = PairPoint::default();
-        if let Some(value) = difference(observations) {
+        if let Some(value) = value {
             pair.matched += 1;
             point.paired = true;
             point.equal = value == 0.;
             if point.equal {
                 pair.equal += 1;
             } else {
+                pair.positive += i32::from(value > 0.);
                 point.level = (value / extent) as f32;
+                if cursor > view.cursor {
+                    pair.previous_difference = cursor as i32;
+                } else if cursor < view.cursor && pair.next_difference == 0 {
+                    pair.next_difference = cursor as i32;
+                }
             }
             if cursor == view.cursor {
                 pair.difference = super::number(value).into();

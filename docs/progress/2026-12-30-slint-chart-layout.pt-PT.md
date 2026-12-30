@@ -53,3 +53,9 @@ dragging_the_recorded_curve_visits_a_gap_and_a_real_zero falhou antes da altera�
 Na leitura manual e nas gravações, fixe A e desloque o cursor em qualquer direção. A faixa selecionada inclui as duas posições. A média aritmética usa as medições disponíveis dessa ECU, incluindo zero, sem interpolação nem ponderação pelo tempo. O gráfico indica as posições dos extremos. Em caso de empate, mantém a primeira ocorrência na ordem das respostas. Se não houver espaço junto aos marcadores, consulte o resumo. Page Up e Page Down percorrem as lacunas sem enviar pedidos.
 
 A regressão interval_follows_the_cursor_in_both_directions_and_keeps_real_zero verifica o exemplo 0, 42, lacuna, 31 e 50 km/h. A média é 30,75 km/h. A captura de referência também exige o marcador do mínimo interior na quarta posição entre A na segunda posição e o cursor na quinta. A verificação visual falhou sem o marcador no teste negativo. Evidência local em Windows com dados sintéticos. Linux e revisão independente pendentes.
+
+### 30 de dezembro · Diferenças entre ECU · #514 / #531
+
+Na sobreposição, duas curvas próximas escondiam o maior desvio. Para o mesmo PID e unidade, as barras com sinal, os círculos de igualdade e as cruzes de amostra sem par distinguem três situações. Pico seleciona o primeiro máximo absoluto não nulo antes do arredondamento. Page Up e Page Down percorrem diferenças não nulas entre pares válidos. A reprodução mantém a posição.
+
+Em Windows, a automação confirmou a seleção aos 4 s sem deslocar a gravação. A regressão test_recorded_peak_marks_the_first_tie_at_four_seconds_instead_of_the_cursor verifica o guia tracejado separado do cursor aos 12 s. Passaram 453 testes de scripts em Linux. F08/F22 continua em curso, com validação gráfica em Linux e revisão independente pendentes.
