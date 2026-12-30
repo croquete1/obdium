@@ -837,7 +837,9 @@ export component MonitorSummary inherits ScrollView {
             }
         }
         if root.paired : VerticalLayout {
-            spacing: root.tight-rows ? WorkbenchTheme.space-1 : 6px;
+            // Keep the summary, full 100px plot and jump controls together
+            // in the short playback pane with the source list open.
+            spacing: 1px;
             PairReading {
                 pair: root.data.pair;
                 traces: root.visible-traces;
