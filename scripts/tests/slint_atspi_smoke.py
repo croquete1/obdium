@@ -158,7 +158,12 @@ def find_registered_application(desktop: object, process_id: int) -> object | No
         child_count = application.get_child_count()
     except GLib.Error:
         return None
-    return application if child_count >= 1 else None
+    if child_count < 1:
+        return None
+    # Page changes replace descendants while the application stays registered.
+    # Ask the provider for current children even on a rediscovered proxy.
+    application.set_cache_mask(Atspi.Cache(Atspi.Cache.DEFAULT & ~Atspi.Cache.CHILDREN))
+    return application
 
 
 def accessible_registration_status(

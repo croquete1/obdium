@@ -223,3 +223,9 @@ Os botões indisponíveis usam texto com contraste de 5,60:1 em tema claro e 7,2
 Os seletores e campos bloqueados partilham a marca, o fundo e o contorno dos botões indisponíveis. O editor nativo mantém o valor e a semântica. O teste `locked_connection_choices_keep_their_values_and_change_surface_in_both_themes` compara os estados com opções preenchidas.
 
 O leitor AT-SPI agora lê cada ramo antes de pedir o elemento seguinte. Mantém a ordem do resultado e os limites de tentativas, nós, profundidade e tempo. O teste `test_reads_each_child_before_a_sibling_can_invalidate_it` falhou antes e passou depois. Passaram 420 testes de scripts Linux e 145 testes Slint em Windows. A execução Linux combinada com a #531 passou nos sete ecrãs em isolamento. Houve um timeout na cronologia sob carga. A estabilidade continua por demonstrar.
+
+### Gravidade dos avisos e contraste dos resultados · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Os cartões têm contornos com contraste mínimo de 3,75:1 sobre o painel. O triângulo de aviso e o octógono de erro acompanham o texto. No painel claro, o contraste do texto é 5,34:1 e 5,59:1, respetivamente. `live_chart_alerts_render_separate_warning_and_error_marks` verifica os quatro estados no ecrã.
+
+O teste Linux perdeu um descendente ao abrir Definições. A leitura da lista de filhos agora consulta o fornecedor AT-SPI sem reutilizar a lista em cache. `test_registered_app_reads_current_children_after_a_page_change` falhou antes e passou depois. As três sessões isoladas com a #531 passaram nos sete ecrãs sem aumentar prazos nem tentativas. Ainda houve recuperações de elementos substituídos. Faltam a aceitação Windows e a revisão independente.

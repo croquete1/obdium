@@ -894,3 +894,31 @@ fn locked_connection_choices_keep_their_values_and_change_surface_in_both_themes
     }
     ui.hide().unwrap();
 }
+
+#[test]
+fn live_chart_alerts_render_separate_warning_and_error_marks() {
+    let ui = open(1);
+    ui.window().set_size(slint::LogicalSize::new(1024., 900.));
+    ui.invoke_prepare_visual_evidence(1, 1, false, false, true);
+    let marks = |capacity, conversion| {
+        ui.set_live_chart_capacity_reached(capacity);
+        ui.set_live_chart_conversion_failed(conversion);
+        slint::platform::update_timers_and_animations();
+        let image = ui.window().take_snapshot().unwrap();
+        // The solid base of each mark spans at least eight pixels.
+        let has_mark = |ink: [u8; 4]| {
+            image
+                .as_bytes()
+                .as_chunks::<4>()
+                .0
+                .windows(8)
+                .any(|run| run.iter().all(|pixel| *pixel == ink))
+        };
+        (has_mark([135, 85, 29, 255]), has_mark([164, 56, 56, 255]))
+    };
+    assert_eq!(marks(false, false), (false, false));
+    assert_eq!(marks(true, false), (true, false));
+    assert_eq!(marks(false, true), (false, true));
+    assert_eq!(marks(true, true), (true, true));
+    ui.hide().unwrap();
+}

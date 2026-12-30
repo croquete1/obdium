@@ -63,7 +63,7 @@ export component WorkbenchColumn inherits VerticalBox {
 // Result content keeps its original observation/source/age conditions.
 export component WorkbenchResultCard inherits Rectangle {
     background: WorkbenchTheme.panel;
-    border-color: WorkbenchTheme.border;
+    border-color: WorkbenchTheme.control-border;
     border-width: WorkbenchTheme.border-width;
     border-radius: WorkbenchTheme.radius-md;
     vertical-stretch: 0;
@@ -76,6 +76,32 @@ export component WorkbenchResultCard inherits Rectangle {
         padding: WorkbenchTheme.space-3;
         spacing: WorkbenchTheme.space-2;
         @children
+    }
+}
+
+// Keep severity visible without relying on colour or a platform icon font.
+component SeverityMark inherits Rectangle {
+    in property <bool> error;
+    width: 16px;
+    height: 16px;
+    accessible-role: none;
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.error ? "M5 0 H11 L16 5 V11 L11 16 H5 L0 11 V5 Z"
+            : "M8 0 L16 15 H0 Z";
+        fill: root.error ? WorkbenchTheme.error : WorkbenchTheme.warning;
+    }
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.error ? "M5 5 L11 11 M11 5 L5 11" : "M8 5 V10 M8 11 V13";
+        stroke: WorkbenchTheme.plot;
+        stroke-width: 2px;
     }
 }
 
@@ -99,9 +125,12 @@ export component ResponseRow inherits Rectangle {
         border-radius: WorkbenchTheme.radius-sm;
         accessible-role: none;
     }
-    body := VerticalLayout {
+    body := HorizontalLayout {
         padding: WorkbenchTheme.space-2;
+        spacing: WorkbenchTheme.space-2;
+        if root.caution : SeverityMark { error: root.invalid; }
         Text {
+            horizontal-stretch: 1;
             text: root.text;
             color: root.caution ? root.ink : WorkbenchTheme.foreground;
             font-size: WorkbenchTheme.body-font-size;
@@ -139,11 +168,23 @@ export component WorkbenchActionCard inherits WorkbenchResultCard {
 }
 
 // Keep alert severity separate from its localized, explicit message.
-export component WorkbenchAlert inherits Text {
+export component WorkbenchAlert inherits HorizontalLayout {
     in property <bool> error: false;
-    color: root.error ? WorkbenchTheme.error : WorkbenchTheme.warning;
-    font-weight: 600;
-    wrap: char-wrap;
+    in property <string> text;
+    in property <TextWrap> wrap: char-wrap;
+    spacing: WorkbenchTheme.space-2;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    if root.text != "" : SeverityMark { error: root.error; }
+    Text {
+        text: root.text;
+        horizontal-stretch: 1;
+        color: root.error ? WorkbenchTheme.error : WorkbenchTheme.warning;
+        font-weight: 600;
+        wrap: root.wrap;
+        accessible-role: none;
+    }
 }
 
 export component WorkbenchEmptyState inherits Text {

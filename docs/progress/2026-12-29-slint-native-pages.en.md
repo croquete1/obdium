@@ -223,3 +223,9 @@ Unavailable buttons use text contrast of 5.60:1 in light mode and 7.23:1 in dark
 Locked choices and inputs share the unavailable button mark, fill and edge. The native editor retains its value and semantics. `locked_connection_choices_keep_their_values_and_change_surface_in_both_themes` compares states with populated options.
 
 The AT-SPI reader resolves each subtree before requesting its next sibling. Result order, retries, node count, depth and deadlines are preserved. `test_reads_each_child_before_a_sibling_can_invalidate_it` failed before and passed after the change. Linux passed 420 script tests and Windows passed 145 Slint script tests. The combined Linux run with #531 passed all seven pages in isolation. Timeline inspection timed out under load. Stability remains unproven.
+
+### Alert severity and result contrast · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Card edges reach at least 3.75:1 against the panel. Warning triangles and error octagons accompany the text. Text contrast on the light panel is 5.34:1 and 5.59:1 respectively. `live_chart_alerts_render_separate_warning_and_error_marks` checks all four rendered states.
+
+The Linux smoke lost a descendant while opening Settings. The harness now queries the AT-SPI provider for children instead of reusing cached child lists. `test_registered_app_reads_current_children_after_a_page_change` failed before and passed after the change. Three isolated sessions with #531 passed all seven pages without changing deadlines or retries. Recovery from replaced elements was still observed. Windows acceptance and independent review remain pending.

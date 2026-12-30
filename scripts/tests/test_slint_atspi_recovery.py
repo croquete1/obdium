@@ -7,6 +7,7 @@ the governance job without graphical dependencies.
 
 from __future__ import annotations
 
+from enum import IntFlag
 import importlib.util
 import inspect
 import sys
@@ -27,12 +28,18 @@ class _GLibError(Exception):
         self.message = message
 
 
+class _Cache(IntFlag):
+    CHILDREN = 2
+    DEFAULT = 127
+
+
 def _load_smoke_module() -> types.ModuleType:
     gi = types.ModuleType("gi")
     gi.require_version = lambda *_args: None
     repository = types.ModuleType("gi.repository")
     repository.GLib = types.SimpleNamespace(Error=_GLibError)
     repository.Atspi = types.SimpleNamespace(
+        Cache=_Cache,
         Role=types.SimpleNamespace(
             PUSH_BUTTON="push-button", TOGGLE_BUTTON="toggle-button",
             LABEL="label", COMBO_BOX="combo-box", LANDMARK="landmark", LIST_ITEM="list-item",
@@ -76,6 +83,9 @@ class _Node:
 
     def get_name(self) -> str:
         return self.name
+
+    def set_cache_mask(self, mask):
+        self.cache_mask = mask
 
     def clear_cache(self) -> None:
         pass
@@ -271,6 +281,21 @@ class ComboScrollSearchTests(unittest.TestCase):
 
 
 class RegistrationReadinessTests(unittest.TestCase):
+    def test_registered_app_reads_current_children_after_a_page_change(self):
+        class Page(_Node):
+            cache_mask = _Cache.DEFAULT
+
+            def get_child_at_index(self, index):
+                if self.cache_mask & _Cache.CHILDREN:
+                    return _Node("previous page")
+                return super().get_child_at_index(index)
+
+        app = Page("app", [_Node("settings")])
+        observed = smoke.find_registered_application(_Desktop([app]), _Process.pid)
+        self.assertEqual([name for name, _ in smoke.named_nodes(observed)], ["app", "settings"])
+        self.assertEqual(app.cache_mask, 125)
+
+
     def test_application_without_window_is_not_registered(self):
         desktop = _Desktop([_Node("app", [])])
         self.assertIsNone(smoke.find_registered_application(desktop, _Process.pid))

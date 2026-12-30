@@ -32,9 +32,12 @@ TEXT_PAIRS = (
     ("warning", "plot"),
     ("error", "surface"),
     ("error", "panel"),
+    ("error", "plot"),
 )
 GRAPHIC_PAIRS = (
     ("chart-grid", "plot"),
+    ("plot", "error"),
+    ("plot", "warning"),
     ("accent", "section-fill"),
     ("control-border", "section-fill"),
     ("control-border", "inactive-fill"),
