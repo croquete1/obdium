@@ -229,3 +229,9 @@ O leitor AT-SPI agora lê cada ramo antes de pedir o elemento seguinte. Mantém 
 Os cartões têm contornos com contraste mínimo de 3,75:1 sobre o painel. O triângulo de aviso e o octógono de erro acompanham o texto. No painel claro, o contraste do texto é 5,34:1 e 5,59:1, respetivamente. `live_chart_alerts_render_separate_warning_and_error_marks` verifica os quatro estados no ecrã.
 
 O teste Linux perdeu um descendente ao abrir Definições. A leitura da lista de filhos agora consulta o fornecedor AT-SPI sem reutilizar a lista em cache. `test_registered_app_reads_current_children_after_a_page_change` falhou antes e passou depois. As três sessões isoladas com a #531 passaram nos sete ecrãs sem aumentar prazos nem tentativas. Ainda houve recuperações de elementos substituídos. Faltam a aceitação Windows e a revisão independente.
+
+### Seleção na consola · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+O código e a descrição formam um único botão. O visto indica a correspondência com o campo de edição. Nos temas explícitos, o contraste mínimo é 8,62:1 no código, 6,58:1 na descrição selecionada e 5,60:1 quando indisponível.
+
+O teste `console_description_fills_the_draft_without_submitting` clica na descrição, verifica 0100 e edita o campo pelo teclado sem enviar pedidos. A primeira execução detetou uma ligação em falta na janela de teste. A versão corrigida usa o editor Rust. Com a #531 passaram 396 testes Rust e 457 testes de scripts em Linux. Em Windows passaram 146 testes de scripts. Faltam a validação nativa em Windows e a revisão independente.

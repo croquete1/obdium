@@ -229,3 +229,9 @@ The AT-SPI reader resolves each subtree before requesting its next sibling. Resu
 Card edges reach at least 3.75:1 against the panel. Warning triangles and error octagons accompany the text. Text contrast on the light panel is 5.34:1 and 5.59:1 respectively. `live_chart_alerts_render_separate_warning_and_error_marks` checks all four rendered states.
 
 The Linux smoke lost a descendant while opening Settings. The harness now queries the AT-SPI provider for children instead of reusing cached child lists. `test_registered_app_reads_current_children_after_a_page_change` failed before and passed after the change. Three isolated sessions with #531 passed all seven pages without changing deadlines or retries. Recovery from replaced elements was still observed. Windows acceptance and independent review remain pending.
+
+### Console selection · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Code and description share one button. A tick identifies the current draft. Minimum contrast across both explicit themes is 8.62:1 for the code, 6.58:1 for the selected description and 5.60:1 when unavailable.
+
+`console_description_fills_the_draft_without_submitting` clicks the description, verifies 0100 and edits the field by keyboard without submitting. Its first run exposed a missing callback in the test window. The corrected test uses the Rust editor. With #531, Linux passed 396 Rust and 457 script tests. Windows passed 146 script tests. Native Windows acceptance and independent review remain open.

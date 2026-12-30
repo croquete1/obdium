@@ -55,6 +55,15 @@ fn jump(ui: &PreviewWindow, x: usize) {
         .expect("visible section underline");
     assert!(y > 20);
     let position = slint::LogicalPosition::new(x as f32, (y - 18) as f32);
+    click(ui, position);
+    assert_eq!(
+        snapshot().as_bytes().as_chunks::<4>().0[y * width + x],
+        ink,
+        "wrong destination at {x},{y}"
+    );
+}
+
+fn click(ui: &PreviewWindow, position: slint::LogicalPosition) {
     let button = PointerEventButton::Left;
     for event in [
         WindowEvent::PointerMoved { position },
@@ -63,11 +72,6 @@ fn jump(ui: &PreviewWindow, x: usize) {
     ] {
         ui.window().dispatch_event(event);
     }
-    assert_eq!(
-        snapshot().as_bytes().as_chunks::<4>().0[y * width + x],
-        ink,
-        "wrong destination at {x},{y}"
-    );
 }
 
 #[test]
@@ -920,5 +924,48 @@ fn live_chart_alerts_render_separate_warning_and_error_marks() {
     assert_eq!(marks(true, false), (true, false));
     assert_eq!(marks(false, true), (false, true));
     assert_eq!(marks(true, true), (true, true));
+    ui.hide().unwrap();
+}
+
+#[test]
+fn console_description_fills_the_draft_without_submitting() {
+    let ui = open(7);
+    let (session, _worker, _) = super::super::new_failure_session();
+    let weak = ui.as_weak();
+    ui.on_edit_console(move |code| {
+        super::super::console::edit(&weak.upgrade().unwrap(), &session, code)
+    });
+    ui.on_submit_console(|| panic!("choosing a suggestion must not send a command"));
+    jump(&ui, 803);
+    slint::platform::update_timers_and_animations();
+    let frame = ui.window().take_snapshot().unwrap();
+    // Identify the first 64px code chip and click well inside its description.
+    let (x, y) = frame
+        .as_bytes()
+        .chunks_exact(frame.width() as usize * 4)
+        .enumerate()
+        .find_map(|(y, row)| {
+            let pixels = &row.as_chunks::<4>().0[..400];
+            pixels
+                .windows(60)
+                .position(|run| run.iter().all(|p| *p == [0xca, 0xe7, 0xec, 0xff]))
+                .filter(|&x| {
+                    pixels[x..]
+                        .iter()
+                        .take_while(|p| **p == [0xca, 0xe7, 0xec, 0xff])
+                        .count()
+                        <= 64
+                })
+                .map(|x| (x, y))
+        })
+        .expect("visible first read code");
+    click(
+        &ui,
+        slint::LogicalPosition::new((x + 146) as f32, (y + 10) as f32),
+    );
+    assert_eq!(ui.get_console_code(), "0100");
+    press(&ui, Key::End.into());
+    press(&ui, Key::Backspace.into());
+    assert_eq!(ui.get_console_code(), "010");
     ui.hide().unwrap();
 }

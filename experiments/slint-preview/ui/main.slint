@@ -952,25 +952,56 @@ component ReadinessList inherits VerticalLayout {
     }
 }
 
-component ConsoleChoice inherits HorizontalLayout {
+component ConsoleChoice inherits Rectangle {
     in property <string> code;
     in property <string> description;
     in property <bool> active;
+    in property <bool> selected;
     callback choose(string);
-    spacing: WorkbenchTheme.space-3;
+    min-height: max(WorkbenchTheme.control-height, body.preferred-height);
+    preferred-height: self.min-height;
     Button {
-        preferred-height: WorkbenchTheme.toolbar-height;
-        width: 84px;
-        text: root.code;
+        preferred-height: WorkbenchTheme.control-height;
+        width: parent.width;
+        height: parent.height;
         enabled: root.active;
+        primary: root.selected;
         accessible-label: @tr("Fill in {} · {}", root.code, root.description);
         clicked => { root.choose(root.code); }
     }
-    Text {
-        text: root.description;
-        color: WorkbenchTheme.foreground;
-        vertical-alignment: center;
-        wrap: word-wrap;
+    body := HorizontalLayout {
+        padding: WorkbenchTheme.space-2;
+        padding-left: root.active ? WorkbenchTheme.space-2 : 26px;
+        spacing: WorkbenchTheme.space-2;
+        Rectangle {
+            width: 64px;
+            border-radius: WorkbenchTheme.radius-sm;
+            background: !root.active ? WorkbenchTheme.inactive-fill
+                : root.selected ? WorkbenchTheme.plot : WorkbenchTheme.section-fill;
+            Text {
+                text: root.code;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: root.active ? WorkbenchTheme.foreground : WorkbenchTheme.inactive-ink;
+                accessible-role: none;
+            }
+        }
+        Text {
+            text: root.description;
+            horizontal-stretch: 1;
+            color: !root.active ? WorkbenchTheme.inactive-ink
+                : root.selected ? WorkbenchTheme.plot : WorkbenchTheme.foreground;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+        if root.selected : Text {
+            text: "✓";
+            color: root.active ? WorkbenchTheme.plot : WorkbenchTheme.inactive-ink;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
     }
 }
 
@@ -5635,6 +5666,7 @@ export component PreviewWindow inherits Window {
                                     horizontal-stretch: 1;
                                     code: self.option.code;
                                     description: self.option.label;
+                                    selected: root.console-code == self.option.code;
                                     active: root.workbench-page == 7 && !root.demo-active;
                                     choose(code) => { root.choose-console-code(code); }
                                 }
