@@ -17,12 +17,12 @@ serde_json = { version = "=1.0.157", features = ["raw_value"] }
 png = "=0.18.1"
 time = { version = "=0.3.55", default-features = false, features = ["formatting", "parsing"] }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-18", "accessibility", "raw-window-handle-06"] }
-rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
+rfd = { version = "=0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }
 # Per-user space on the catalogue volume, without file locks or an async runtime.
-fs4 = { version = "=1.1.0", default-features = false }
+fs4 = { version = "=1.1.1", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.191"
+libc = "=0.2.192"
 
 [build-dependencies]
 slint-build = "=1.19.1"

@@ -3,8 +3,8 @@
 //! probes again and this only says whether the vehicle still matches.
 
 use crate::pid_support::EcuSource;
+use crate::sha256::sha256_hex;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -75,10 +75,7 @@ pub struct CapabilityCache {
 }
 
 fn vehicle_key(vin: &str) -> String {
-    Sha256::digest(vin.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    sha256_hex(vin.as_bytes())
 }
 
 fn ecu_key(source: EcuSource) -> String {

@@ -2,9 +2,10 @@
 //! This module has no transport: it cannot contact an ECU.
 
 use crate::isotp::{parse_elm_classic_can_reply, CanId, CanReply};
-use crate::oem_registry::{sha256_hex, OemRegistry, OemValue, RegistryError};
+use crate::oem_registry::{OemRegistry, OemValue, RegistryError};
 use crate::pid_support::EcuSource;
 use crate::response::is_explicit_no_data;
+use crate::sha256::sha256_hex;
 use crate::vin_transaction::decode_elm_vin_transaction;
 use std::collections::{BTreeMap, BTreeSet};
 

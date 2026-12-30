@@ -8,8 +8,8 @@ use crate::obdb_import::{
     select_reads, EcuAddress, ObdbError, ObdbMeasurement, ObdbRead, ObdbSelection, YearFilter,
 };
 use crate::odx_import::{pdx_documents, OdxDocument, OdxError, OdxSelection};
+use crate::sha256::sha256_hex;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_REGISTRY_BYTES: usize = 4 * 1024 * 1024;
@@ -281,13 +281,6 @@ fn decode_obdb(
         value: value.value,
     };
     Ok(values.into_iter().map(value).collect())
-}
-
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// Evidence read from the vehicle in the current session.

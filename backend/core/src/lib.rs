@@ -41,6 +41,7 @@ mod response;
 pub mod response_timing;
 pub mod runtime_paths;
 pub mod scalar;
+mod sha256;
 pub mod vin;
 pub mod vin_transaction;
 
