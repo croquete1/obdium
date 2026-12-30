@@ -167,7 +167,8 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
     let mut sum = 0.;
     let mut low = f32::INFINITY;
     let mut high = f32::NEG_INFINITY;
-    for (offset, &(value, _, _)) in slice.iter().enumerate() {
+    let mut y_sum = 0.;
+    for (offset, &(value, _, height)) in slice.iter().enumerate() {
         let Some(value) = value else {
             result.gaps += 1;
             continue;
@@ -182,11 +183,22 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
             result.high_at = position;
         }
         sum += f64::from(value);
+        // inspectable validates paired values and heights on the same linear axis.
+        y_sum += f64::from(height.unwrap_or_default());
         result.samples += 1;
     }
     if result.samples > 0 {
-        result.mean =
-            crate::diagnostic_view::chart_label(sum / f64::from(result.samples), 0.).into();
+        let n = f64::from(result.samples);
+        let mean = sum / n;
+        result.mean_y = (y_sum / n) as f32;
+        for value in slice.iter().filter_map(|slot| slot.0) {
+            if f64::from(value) > mean {
+                result.above += 1;
+            } else if f64::from(value) < mean {
+                result.below += 1;
+            }
+        }
+        result.mean = crate::diagnostic_view::chart_label(mean, 0.).into();
         result.low = crate::recording::recorded_number(low, model.unit).into();
         result.high = crate::recording::recorded_number(high, model.unit).into();
     }

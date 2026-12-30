@@ -307,6 +307,25 @@ fn interval_follows_the_cursor_in_both_directions_and_keeps_real_zero() {
     assert_eq!(data.high, "50");
     // (0 + 42 + 31 + 50) / 4. File entry 4 has no reading.
     assert_eq!(data.mean, "30.75");
+    assert_eq!((data.below, data.above), (1, 3));
+    let expected_y = [0, 1, 3, 4]
+        .map(|i| row.marks.readings.row_data(i).unwrap().y)
+        .iter()
+        .sum::<f32>()
+        / 4.;
+    assert!((data.mean_y - expected_y).abs() < 0.001);
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    press_key(&ui, Key::UpArrow.into());
+    assert_eq!(ui.get_recorded_inspection(), 5);
+    assert_eq!(interval().samples, 1);
+    press_key(&ui, Key::Home.into());
+    press_key(&ui, Key::DownArrow.into());
+    assert_eq!(ui.get_recorded_inspection(), 1);
+    ui.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
     apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
     assert!(ui.invoke_interval_summary(data, row.unit).contains("30,75"));
     press_key(&ui, Key::Escape.into());

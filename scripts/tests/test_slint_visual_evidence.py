@@ -384,6 +384,11 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         for y in range(176, 193):
             offset = 3 * (y * width + 410)
             comparison[offset:offset + 210] = bytes.fromhex("25323a") * 70
+        with self.assertRaisesRegex(ValueError, "selection mean"):
+            CAPTURE.validate_trend_cursor(comparison, width, height, 1, True, True)
+        for x in range(221, 550, 14):
+            offset = 3 * (148 * width + x)
+            comparison[offset:offset + 21] = bytes.fromhex("24613d") * 7
         CAPTURE.validate_trend_cursor(comparison, width, height, 1, True, True)
         for pixels, recorded in (
             (image(557, False), True), (image(501, True), False),

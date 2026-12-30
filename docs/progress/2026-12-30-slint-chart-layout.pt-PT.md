@@ -87,3 +87,9 @@ O teste panel_runs_stop_at_equal_values_and_gaps_and_prefer_recent_ties cobre a 
 O painel ampliado usa um cursor acessível com foco visível e arrastamento. As setas percorrem amostras, Home e End escolhem os extremos, PgUp e PgDn procuram lacunas e Esc fecha a inspeção sem retomar a aquisição. A posição mais recente pode ser inspecionada explicitamente.
 
 the_expanded_panel_inspects_a_gap_and_a_real_zero_at_the_rendered_positions cobre o rato, o teclado e a ausência de pedidos ao adaptador. Passaram 373 testes Rust em conjunto com a #530 no Windows e 453 testes de scripts desta branch em Linux. A interface Linux continua por validar.
+
+### F08/F22 · #514 · #531 · IN_PROGRESS
+
+As curvas de leituras manuais e gravadas mostram a média entre A e o cursor e a distribuição abaixo, igual e acima da média. Os cálculos usam as observações antes de arredondar. As lacunas interrompem a curva e ficam fora da média. Shift+↑ e Shift+↓ deslocam o cursor para o máximo e mínimo da seleção. Os botões mostram as posições.
+
+A captura anterior falhou a verificação de 41 km/h entre as posições 2 e 5. A versão compacta passou a matriz de 805 capturas. O teste largest_steps_pin_only_consecutive_observations_and_keep_existing_references detetou a colisão das setas sem modificador. Após a correção passaram os 374 testes Rust com #530 em Windows e 453 testes de scripts desta branch em Linux. A interface Linux continua por validar.

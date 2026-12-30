@@ -571,6 +571,18 @@ def validate_trend_cursor(pixels, width, height, appearance, recorded, reference
             for y in range(y_min + 5, min(height, y_min + 28))
         ) < 5:
             raise ValueError("missing interval minimum at the fourth response")
+        # (42 + 31 + 50) / 3 = 41. On the padded 0–60 axis this sits
+        # 34.67% down the plot. A zero substituted for the gap moves it.
+        mean = bytes.fromhex("24613d" if appearance == 1 else "8dd4ab")
+        ordinate = round(start + 0.3467 * (end - start))
+        span = column - anchor
+        if not any(
+            pixels[y * stride + anchor * 3:y * stride + column * 3].count(mean) > span * 0.35
+            and pixels[y * stride + column * 3:(y + 1) * stride].count(mean) < span * 0.05
+            for y in range(ordinate - 4, ordinate + 5)
+        ):
+            raise ValueError("missing or unbounded selection mean")
+
     if not recorded and ring:
         raise ValueError("unexpected marker over missing live sample")
 

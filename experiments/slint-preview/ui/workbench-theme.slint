@@ -450,10 +450,10 @@ export component WorkbenchChart inherits Rectangle {
         }
     }
     if root.mean-y >= 0 && root.mean-y <= 100 : Rectangle {
-        x: root.tick-gutter;
+        x: root.anchored ? min(root.anchor-x, root.cursor-x) : root.tick-gutter;
         y: 8px + root.graph-height * root.mean-y / 100 - 1px;
         height: 2px;
-        width: root.graph-width;
+        width: root.anchored ? abs(root.anchor-x - root.cursor-x) : root.graph-width;
         private property <int> divisions: clamp(floor(self.width / 14px), 1, 96);
         for i in self.divisions : Rectangle {
             x: parent.width * i / parent.divisions;

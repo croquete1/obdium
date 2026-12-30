@@ -87,3 +87,9 @@ The panel_runs_stop_at_equal_values_and_gaps_and_prefer_recent_ties regression c
 The expanded panel uses an accessible draggable cursor with visible focus. Arrows step through observations, Home and End select the endpoints, PgUp and PgDn seek gaps and Esc leaves inspection without resuming acquisition. The newest slot can be inspected explicitly.
 
 the_expanded_panel_inspects_a_gap_and_a_real_zero_at_the_rendered_positions covers pointer and keyboard input and verifies no adapter requests. Local checks passed 373 Windows Rust tests combined with #530 and 453 Linux script tests on this branch. Linux GUI validation remains open.
+
+### F08/F22 · #514 · #531 · IN_PROGRESS
+
+Manual and recorded trends show the selection mean between A and the cursor and the distribution below, at and above it. Calculations use unrounded observations. Gaps interrupt the curve and do not enter the mean. Shift+↑ and Shift+↓ move to the maximum and minimum within the selection. Buttons identify their positions.
+
+The previous capture failed the 41 km/h guide check between positions 2 and 5. The compact layout passed the 805 capture matrix. largest_steps_pin_only_consecutive_observations_and_keep_existing_references caught a conflict with unmodified arrows. After correction all 374 Windows Rust tests with #530 and 453 Linux script tests on this branch passed. Linux GUI validation remains open.

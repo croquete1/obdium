@@ -3624,6 +3624,7 @@ export component PreviewWindow inherits Window {
                                     anchor-position: manual-controls.anchor;
                                     low-position: manual-controls.interval.low-at;
                                     high-position: manual-controls.interval.high-at;
+                                    mean-y: manual-controls.interval.samples > 1 ? manual-controls.interval.mean-y : -1;
                                     rise-at: manual-controls.changes.rise-at;
                                     fall-at: manual-controls.changes.fall-at;
                                     selected-label: self.selected-position > 0 && self.selected-position <= trend.marks.readings.length
@@ -4712,6 +4713,7 @@ export component PreviewWindow inherits Window {
                                     anchor-position: file-controls.anchor;
                                     low-position: file-controls.interval.low-at;
                                     high-position: file-controls.interval.high-at;
+                                    mean-y: file-controls.interval.samples > 1 ? file-controls.interval.mean-y : -1;
                                     rise-at: file-controls.changes.rise-at;
                                     fall-at: file-controls.changes.fall-at;
                                     selected-label: self.selected-position > 0 && self.selected-position <= trend.marks.readings.length

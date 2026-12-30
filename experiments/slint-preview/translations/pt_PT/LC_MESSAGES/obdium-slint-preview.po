@@ -988,6 +988,18 @@ msgstr "Clique ou arraste · ← → leituras · PgUp / PgDn falhas · Esc fecha
 msgid "Readings for {} from {}"
 msgstr "Leituras de {} da ECU {}"
 
+msgid "Go to minimum in selection"
+msgstr "Ir para o mínimo da seleção"
+
+msgid "Go to maximum in selection"
+msgstr "Ir para o máximo da seleção"
+
+msgid "Below {} · Equal {} · Above {}"
+msgstr "Abaixo {} · Igual {} · Acima {}"
+
+msgid "Selected readings compared with their mean"
+msgstr "Leituras selecionadas em relação à média"
+
 msgid "Mean"
 msgstr "Média"
 
