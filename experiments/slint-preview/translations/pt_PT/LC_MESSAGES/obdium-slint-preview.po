@@ -634,6 +634,12 @@ msgstr "Códigos de avaria pendentes — respostas observadas"
 msgid "Permanent DTCs — observed responses"
 msgstr "Códigos de avaria permanentes — respostas observadas"
 
+msgid "Replies with codes {} · Zero codes {} · No reply {} · Unverified {}"
+msgstr "Com códigos {} · Sem códigos {} · Sem resposta {} · Não validadas {}"
+
+msgid "Hide replies reporting zero codes"
+msgstr "Ocultar respostas com zero códigos"
+
 msgid "No validated ECU replies"
 msgstr "Não foi validada nenhuma resposta de ECU"
 

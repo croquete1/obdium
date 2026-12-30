@@ -398,3 +398,48 @@ fn readiness_focus_keeps_each_ecu_missing_reply_and_incomplete_monitor() {
     assert_eq!(ui.get_native_readiness_rows().row_count(), 0);
     ui.hide().unwrap();
 }
+
+#[test]
+fn dtc_focus_only_excludes_explicit_zero_replies() {
+    use crate::{DtcResultKind as Kind, DtcResultRow};
+    use slint::{Model, ModelRc, VecModel};
+    let ui = open(2);
+    crate::configure_measurements(&ui);
+    let rows = ModelRc::new(VecModel::from(vec![
+        DtcResultRow {
+            kind: Kind::ZeroCodes,
+            ..Default::default()
+        },
+        DtcResultRow {
+            kind: Kind::Codes,
+            source: "CAN 7E9".into(),
+            codes: "P0310".into(),
+            omitted: "2".into(),
+        },
+        DtcResultRow {
+            kind: Kind::NoReply,
+            source: "CAN 7EA".into(),
+            ..Default::default()
+        },
+        DtcResultRow {
+            kind: Kind::NoValidatedReplies,
+            ..Default::default()
+        },
+    ]));
+    let counts = ui.invoke_dtc_breakdown(rows.clone());
+    assert_eq!(
+        (
+            counts.reported,
+            counts.zero,
+            counts.missing,
+            counts.unverified
+        ),
+        (1, 1, 1, 1)
+    );
+    assert_eq!(counts.attention.row_count(), 3);
+    for index in 0..3 {
+        assert_eq!(counts.attention.row_data(index), rows.row_data(index + 1));
+    }
+    assert_eq!(rows.row_count(), 4);
+    ui.hide().unwrap();
+}

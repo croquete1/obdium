@@ -145,3 +145,7 @@ A regressão readiness_focus_keeps_each_ecu_missing_reply_and_incomplete_monitor
 No Diagnóstico e nas Gravações, a sequência de respostas dificultava a consulta de uma única ECU. A seleção usa a origem original, mantém linhas sem ECU identificada e indica quantas linhas ficam visíveis. Os dois filtros são independentes e regressam à lista completa quando chegam novos resultados. A seleção consulta apenas o modelo em memória. Os avisos usam a mesma faixa e contraste das restantes respostas. As respostas separadas podem corresponder a eventos diferentes.
 
 O teste each_frame_keeps_its_request_and_query_time_across_settings_and_navigation verifica o zero real da segunda ECU, a resposta pendente, a ausência de dados e uma seleção inválida. A verificação de apresentação falhou antes da alteração e passou com o componente partilhado. F07.01 em curso. A validação gráfica em Linux e a revisão independente continuam pendentes.
+
+### 30 de dezembro · Respostas DTC · #498 / #530
+
+A Demonstração não assinalava os avisos como o Diagnóstico. O componente comum também cobre a Consola e as Gravações. Os totais distinguem linhas com códigos, zero explícito, falta de resposta e resultados não validados. O filtro opcional oculta apenas o zero explícito e é reposto quando o modelo muda. A categoria, a origem e os códigos omitidos mantêm-se. O teste dtc_focus_only_excludes_explicit_zero_replies verifica a ordem, a preservação das linhas e o modelo original. F07.01 em curso. Validação local com dados sintéticos, sem veículo.

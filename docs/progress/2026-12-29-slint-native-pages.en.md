@@ -145,3 +145,7 @@ The readiness_focus_keeps_each_ecu_missing_reply_and_incomplete_monitor regressi
 Mixed replies made one ECU hard to follow in Diagnostics and Recordings. Each filter uses the original source key, retains rows with no identified ECU and reports the visible count. Filters are independent and reset when results change. Selection only reads the in-memory model. Warning rows share the contrast and edge treatment of other response cards. Separate replies may still describe different events.
 
 The each_frame_keeps_its_request_and_query_time_across_settings_and_navigation test covers a genuine zero from the second ECU, a pending reply, no data and an invalid selection. The presentation check failed before the change and passed with the shared component. F07.01 remains in progress pending Linux GUI checks and independent review.
+
+### 30 December · DTC replies · #498 / #530
+
+Demo lacked the warning treatment used by Diagnostics. Console and Recordings now share the same component. Counts distinguish rows with codes, explicit zero, missing replies and unverified results. The optional filter hides only explicit zero replies and resets on model replacement. Category, source and omitted code counts remain intact. The dtc_focus_only_excludes_explicit_zero_replies test checks row order, retained evidence and the original model. F07.01 remains in progress. Local synthetic checks only.

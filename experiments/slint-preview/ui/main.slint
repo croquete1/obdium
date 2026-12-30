@@ -171,11 +171,43 @@ struct RecordedNrcRow {
     pending: bool,
 }
 
-struct DtcResultRow {
+export struct DtcResultRow {
     source: string,
     codes: string,
     omitted: string,
     kind: DtcResultKind,
+}
+
+export struct DtcBreakdown {
+    reported: int, zero: int, missing: int, unverified: int,
+    attention: [DtcResultRow],
+}
+
+component DtcResponses inherits VerticalLayout {
+    in property <[DtcResultRow]> rows;
+    in property <DtcBreakdown> counts;
+    pure callback describe(DtcResultRow) -> string;
+    spacing: WorkbenchTheme.space-1;
+    changed rows => { hide.checked = false; }
+    if root.rows.length > 1 : Text {
+        text: @tr("Replies with codes {} · Zero codes {} · No reply {} · Unverified {}",
+            root.counts.reported, root.counts.zero, root.counts.missing, root.counts.unverified);
+        color: root.counts.missing + root.counts.unverified > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        font-weight: 600;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    hide := WorkbenchCheckBox {
+        visible: root.counts.zero > 0 && root.counts.attention.length > 0;
+        enabled: self.visible;
+        text: @tr("Hide replies reporting zero codes");
+        accessible-label: self.text;
+    }
+    for row in hide.visible && hide.checked ? root.counts.attention : root.rows : ResponseRow {
+        text: root.describe(row);
+        caution: row.kind != DtcResultKind.zero-codes;
+    }
 }
 
 export enum ReadinessDisplayStatus {
@@ -1611,9 +1643,7 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
-    pure function dtc-caution(row: DtcResultRow) -> bool {
-        return row.kind == DtcResultKind.codes || row.kind == DtcResultKind.no-reply;
-    }
+    pure callback dtc-breakdown([DtcResultRow]) -> DtcBreakdown;
 
     pure callback readiness-attention([ReadinessResultRow]) -> [ReadinessResultRow];
     pure function readiness-caution(row: ReadinessResultRow) -> bool {
@@ -3620,9 +3650,10 @@ export component PreviewWindow inherits Window {
                                 font-weight: 600;
                                 wrap: word-wrap;
                             }
-                            for row in root.native-dtc-rows : ResponseRow {
-                                text: root.dtc-row-text(row);
-                                caution: root.dtc-caution(row);
+                            DtcResponses {
+                                rows: root.native-dtc-rows;
+                                counts: root.dtc-breakdown(self.rows);
+                                describe(row) => { return root.dtc-row-text(row); }
                             }
                             if root.native-dtc-age-present : Text {
                                 text: root.native-dtc-age-description;
@@ -4358,7 +4389,11 @@ export component PreviewWindow inherits Window {
                                 text: root.dtc-heading;
                                 wrap: word-wrap;
                             }
-                            for row in root.dtc-rows : ResponseRow { text: root.dtc-row-text(row); }
+                            DtcResponses {
+                                rows: root.dtc-rows;
+                                counts: root.dtc-breakdown(self.rows);
+                                describe(row) => { return root.dtc-row-text(row); }
+                            }
                         }
                         if root.demo-active : WorkbenchResultCard {
                             Text {
@@ -4634,9 +4669,10 @@ export component PreviewWindow inherits Window {
                                 text: root.recorded-nrc-text(row);
                                 caution: true;
                             }
-                            for row in root.recorded-dtc-rows : ResponseRow {
-                                text: root.dtc-row-text(row);
-                                caution: root.dtc-caution(row);
+                            DtcResponses {
+                                rows: root.recorded-dtc-rows;
+                                counts: root.dtc-breakdown(self.rows);
+                                describe(row) => { return root.dtc-row-text(row); }
                             }
                         }
                         tests-title := SectionTitle {
@@ -5092,9 +5128,10 @@ export component PreviewWindow inherits Window {
                             Text { text: root.native-dtc-safety-heading; wrap: word-wrap; }
                             Text { text: root.native-dtc-heading; wrap: word-wrap; }
                             Text { text: root.native-dtc-age-description; wrap: word-wrap; }
-                            for row in root.native-dtc-rows : ResponseRow {
-                                text: root.dtc-row-text(row);
-                                caution: root.dtc-caution(row);
+                            DtcResponses {
+                                rows: root.native-dtc-rows;
+                                counts: root.dtc-breakdown(self.rows);
+                                describe(row) => { return root.dtc-row-text(row); }
                             }
                         }
                         if root.console-reply-code == "0101" : WorkbenchResultCard {

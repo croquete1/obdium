@@ -373,6 +373,20 @@ fn select_frames<T: Clone + 'static>(
 }
 
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_dtc_breakdown(|rows| {
+        use slint::ModelExt;
+        let mut counts = DtcBreakdown::default();
+        for row in rows.iter() {
+            match row.kind {
+                DtcResultKind::Codes => counts.reported += 1,
+                DtcResultKind::ZeroCodes => counts.zero += 1,
+                DtcResultKind::NoReply => counts.missing += 1,
+                DtcResultKind::NoValidatedReplies => counts.unverified += 1,
+            }
+        }
+        counts.attention = ModelRc::new(rows.filter(|r| r.kind != DtcResultKind::ZeroCodes));
+        counts
+    });
     ui.on_readiness_attention(|rows| {
         use slint::ModelExt;
         ModelRc::new(rows.filter(|row| !row.can_hide))
