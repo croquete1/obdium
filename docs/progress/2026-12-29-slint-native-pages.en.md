@@ -133,3 +133,9 @@ Diagnostic, console and recorded responses share the presentation of fault codes
 Under Vehicle and ECUs, ECU support jumps to the inventory when available. Choose a block and a PID to compare the same hexadecimal position across all ECUs. The first option restores the full block. Comparison uses the detached inventory without issuing a read. Switching blocks or disconnecting resets the selection. Unobserved blocks retain unknown status. Continuation bits stay outside the selector.
 
 The comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_the_vehicle regression covers both languages and distinguishes supported, unsupported and unknown. After language and source setup, the initial 960 × 540 snapshot failed to detect warning ink in the viewport. The section shortcut now prioritizes results and warning rows add a contrasting edge while retaining explanatory text. ECU scans, custom PID and recorded VIN, monitor, frame and OEM results share the same presentation. Synthetic Windows validation. Linux and independent review remain pending.
+
+### 30 December · Readiness by ECU · #498 / #530
+
+Long lists made incomplete monitors hard to find in Diagnostics, Console and Recordings. Each ECU now shows counts based on observed tests. The filter hides only complete and unsupported tests. It retains the malfunction indicator, code count, raw data, unknown states and missing replies. Replacing results restores the full list.
+
+The readiness_focus_keeps_each_ecu_missing_reply_and_incomplete_monitor regression reduces 26 rows to five. Side-by-side actions overflowed in Portuguese at 960 × 540 with both panels open. Compact labels retain full accessible names. Local checks passed for 235 Windows Rust tests and 419 Linux script tests. F07.01 remains in progress pending Linux GUI checks and independent review.

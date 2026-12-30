@@ -327,6 +327,18 @@ msgstr "Consulta o PID 00 e apenas os blocos seguintes anunciados por cada ECU. 
 msgid "Check PID support by ECU"
 msgstr "Verificar o suporte de PID por ECU"
 
+msgid "Read once"
+msgstr "Ler uma vez"
+
+msgid "Export JSON"
+msgstr "Exportar JSON"
+
+msgid "Hide complete and unsupported monitors"
+msgstr "Ocultar testes concluídos e não suportados"
+
+msgid "Complete {} · Incomplete {} · Unsupported {} · Unknown {}"
+msgstr "Concluídos {} · Incompletos {} · Não suportados {} · Desconhecidos {}"
+
 msgid "Compare PID across ECUs"
 msgstr "Comparar PID entre ECU"
 

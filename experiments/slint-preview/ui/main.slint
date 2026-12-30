@@ -235,6 +235,11 @@ struct RecordedVinRow {
 }
 
 struct ReadinessResultRow {
+    complete-count: int,
+    incomplete-count: int,
+    unsupported-count: int,
+    unknown-count: int,
+    can-hide: bool,
     payload: string,
     source: string,
     dtc-count: string,
@@ -676,6 +681,40 @@ export struct ConsoleOption {
     label: string,
 }
 
+component ReadinessList inherits VerticalLayout {
+    in property <[ReadinessResultRow]> rows;
+    in property <[ReadinessResultRow]> attention;
+    pure callback source-name(string) -> string;
+    pure callback describe(ReadinessResultRow) -> string;
+    pure callback caution(ReadinessResultRow) -> bool;
+    private property <bool> reducible: root.attention.length > 0 && root.attention.length < root.rows.length;
+    in-out property <bool> reduced;
+    spacing: WorkbenchTheme.space-2;
+    filter := WorkbenchCheckBox {
+        checked <=> root.reduced;
+        visible: root.reducible;
+        enabled: self.visible;
+        text: @tr("Hide complete and unsupported monitors");
+        accessible-label: self.text;
+    }
+    for row in filter.checked && root.reducible ? root.attention : root.rows : VerticalLayout {
+        spacing: WorkbenchTheme.space-1;
+        if row.kind == ReadinessDisplayKind.ecu-summary : Text {
+            text: root.source-name(row.source) + " · " + @tr("Complete {} · Incomplete {} · Unsupported {} · Unknown {}",
+                row.complete-count, row.incomplete-count, row.unsupported-count, row.unknown-count);
+            font-weight: 600;
+            color: row.incomplete-count > 0 || row.unknown-count > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        ResponseRow {
+            text: root.describe(row);
+            caution: root.caution(row);
+        }
+    }
+}
+
 component ConsoleChoice inherits HorizontalLayout {
     in property <string> code;
     in property <string> description;
@@ -970,6 +1009,8 @@ export component PreviewWindow inherits Window {
     in property <[RecordedNrcRow]> recorded-readiness-nrcs;
     out property <string> recorded-readiness-first-nrc: root.recorded-readiness-nrcs.length > 0 ? root.recorded-nrc-text(root.recorded-readiness-nrcs[0]) : "";
     in property <[ReadinessResultRow]> recorded-readiness-rows;
+    in-out property <bool> recorded-readiness-reduced;
+    changed recorded-readiness-rows => { root.recorded-readiness-reduced = false; }
     out property <string> recorded-readiness-first: root.recorded-readiness-rows.length > 0 ? root.readiness-row-text(root.recorded-readiness-rows[0]) : "";
     out property <string> recorded-readiness-message: root.recorded-readiness-text(root.recorded-readiness-status);
     pure function recorded-readiness-text(status: UiStatus) -> string {
@@ -1294,6 +1335,8 @@ export component PreviewWindow inherits Window {
 
     in property <ReadinessDisplayStatus> native-readiness-status-key: ReadinessDisplayStatus.none;
     in property <[ReadinessResultRow]> native-readiness-rows;
+    in-out property <bool> native-readiness-reduced;
+    changed native-readiness-rows => { root.native-readiness-reduced = false; }
     in property <bool> native-readiness-age-present: false;
     in property <string> native-readiness-age-value: "";
     in property <bool> native-readiness-age-singular: false;
@@ -1533,9 +1576,11 @@ export component PreviewWindow inherits Window {
         return row.kind == DtcResultKind.codes || row.kind == DtcResultKind.no-reply;
     }
 
+    pure callback readiness-attention([ReadinessResultRow]) -> [ReadinessResultRow];
     pure function readiness-caution(row: ReadinessResultRow) -> bool {
-        return row.kind == ReadinessDisplayKind.no-reply
-            || (row.kind == ReadinessDisplayKind.monitor && row.completeness == ReadinessMonitorCompleteness.incomplete);
+        return row.kind == ReadinessDisplayKind.no-reply || row.kind == ReadinessDisplayKind.no-validated-replies
+            || (row.kind == ReadinessDisplayKind.ecu-summary && row.mil-on)
+            || (row.kind == ReadinessDisplayKind.monitor && !row.can-hide);
     }
 
     pure function dtc-row-text(row: DtcResultRow) -> string {
@@ -3547,21 +3592,24 @@ export component PreviewWindow inherits Window {
                         }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         readiness := SectionTitle { text: @tr("Emissions readiness"); }
-                        Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Read readiness once");
-                            enabled: (root.workbench-page == 2) && (root.readiness-read-available);
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.read-readiness(); }
-                        }
-                        Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Export readiness to JSON");
-                            enabled: root.workbench-page == 2 && root.readiness-export-available && !root.exporting;
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.export-report(true); }
+                        HorizontalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: diagnostics-scroll.visible-width < 580px ? @tr("Read once") : @tr("Read readiness once");
+                                enabled: (root.workbench-page == 2) && (root.readiness-read-available);
+                                accessible-role: button;
+                                accessible-label: @tr("Read readiness once");
+                                clicked => { root.read-readiness(); }
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: diagnostics-scroll.visible-width < 580px ? @tr("Export JSON") : @tr("Export readiness to JSON");
+                                enabled: root.workbench-page == 2 && root.readiness-export-available && !root.exporting;
+                                accessible-role: button;
+                                accessible-label: @tr("Export readiness to JSON");
+                                clicked => { root.export-report(true); }
+                            }
                         }
                         if root.readiness-export-feedback != "" : Text {
                             text: root.readiness-export-feedback;
@@ -3580,13 +3628,17 @@ export component PreviewWindow inherits Window {
                                 font-weight: 600;
                                 wrap: word-wrap;
                             }
-                            for row in root.native-readiness-rows : ResponseRow {
-                                text: root.readiness-row-text(row);
-                                caution: root.readiness-caution(row);
-                            }
                             if root.native-readiness-age-present : Text {
                                 text: root.native-readiness-age-description;
                                 wrap: word-wrap;
+                            }
+                            if root.native-readiness-rows.length > 0 : ReadinessList {
+                                rows: root.native-readiness-rows;
+                                reduced <=> root.native-readiness-reduced;
+                                attention: root.readiness-attention(self.rows);
+                                source-name(value) => { return root.source-text(value); }
+                                describe(row) => { return root.readiness-row-text(row); }
+                                caution(row) => { return root.readiness-caution(row); }
                             }
                         }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
@@ -4578,9 +4630,13 @@ export component PreviewWindow inherits Window {
                                 text: root.recorded-nrc-text(row);
                                 caution: true;
                             }
-                            for row in root.recorded-readiness-rows : ResponseRow {
-                                text: root.readiness-row-text(row);
-                                caution: root.readiness-caution(row);
+                            if root.recorded-readiness-rows.length > 0 : ReadinessList {
+                                rows: root.recorded-readiness-rows;
+                                reduced <=> root.recorded-readiness-reduced;
+                                attention: root.readiness-attention(self.rows);
+                                source-name(value) => { return root.source-text(value); }
+                                describe(row) => { return root.readiness-row-text(row); }
+                                caution(row) => { return root.readiness-caution(row); }
                             }
                         }
                         if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
@@ -4996,9 +5052,13 @@ export component PreviewWindow inherits Window {
                         if root.console-reply-code == "0101" : WorkbenchResultCard {
                             Text { text: root.native-readiness-heading; wrap: word-wrap; }
                             Text { text: root.native-readiness-age-description; wrap: word-wrap; }
-                            for row in root.native-readiness-rows : ResponseRow {
-                                text: root.readiness-row-text(row);
-                                caution: root.readiness-caution(row);
+                            if root.native-readiness-rows.length > 0 : ReadinessList {
+                                rows: root.native-readiness-rows;
+                                reduced <=> root.native-readiness-reduced;
+                                attention: root.readiness-attention(self.rows);
+                                source-name(value) => { return root.source-text(value); }
+                                describe(row) => { return root.readiness-row-text(row); }
+                                caution(row) => { return root.readiness-caution(row); }
                             }
                         }
                         if root.console-reply-code == "0900" || root.console-reply-code == "0901" : WorkbenchAlert {

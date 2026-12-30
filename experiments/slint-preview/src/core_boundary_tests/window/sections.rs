@@ -299,3 +299,102 @@ fn comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_the_vehicle(
     assert_eq!(ui.get_inventory_codes().row_count(), 0);
     ui.hide().unwrap();
 }
+
+#[test]
+fn readiness_focus_keeps_each_ecu_missing_reply_and_incomplete_monitor() {
+    use crate::ReadinessDisplayKind as Kind;
+    use obdium::pid_support::EcuSource;
+    use obdium::readiness::{decode_can_readiness_transaction, ReadinessRead, ReadinessReadStatus};
+    use slint::Model;
+    let ui = open(2);
+    crate::configure_measurements(&ui);
+    let read = ReadinessRead {
+        status: ReadinessReadStatus::Observed,
+        replies: decode_can_readiness_transaction(
+            "7E8 06 41 01 82 01 01 00\r7E9 06 41 01 00 11 00 00",
+        )
+        .unwrap(),
+        missing_sources: vec![EcuSource::Can11(0x7EA)],
+        unsupported_sources: vec![EcuSource::Can11(0x7EB)],
+    };
+    let now = std::time::Instant::now();
+    crate::set_native_readiness_read(&ui, Some(&read), Some(now), now);
+    crate::apply_ui_language(&ui, crate::UiLanguage::PortuguesePortugal).unwrap();
+    ui.invoke_prepare_visual_evidence(2, 1, false, false, true);
+    jump(&ui, 480);
+    let full = ui.window().take_snapshot().unwrap();
+    ui.set_native_readiness_reduced(true);
+    slint::platform::update_timers_and_animations();
+    let reduced = ui.window().take_snapshot().unwrap();
+    // The amber edge for the missing ECU must be inside the compact
+    // viewport after folding. The first reply also has its MIL on.
+    let warnings = |shot: &[u8]| {
+        shot.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&px| px == [0x87, 0x55, 0x1d, 0xff])
+            .count()
+    };
+    assert!(warnings(reduced.as_bytes()) > warnings(full.as_bytes()));
+    ui.set_native_readiness_reduced(false);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(
+        warnings(ui.window().take_snapshot().unwrap().as_bytes()),
+        warnings(full.as_bytes())
+    );
+    ui.set_native_readiness_reduced(true);
+    assert!(!ui.get_recorded_readiness_reduced());
+    let all = ui.get_native_readiness_rows();
+    assert_eq!(all.row_count(), 26);
+    let visible = ui
+        .invoke_readiness_attention(all)
+        .iter()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        [
+            Kind::EcuSummary,
+            Kind::EcuSummary,
+            Kind::Monitor,
+            Kind::NoReply,
+            Kind::PidUnsupported
+        ]
+    );
+    assert!(visible[0].mil_on);
+    assert_eq!(visible[0].dtc_count, "2");
+    assert_eq!(
+        (
+            visible[0].complete_count,
+            visible[0].incomplete_count,
+            visible[0].unsupported_count
+        ),
+        (2, 0, 9)
+    );
+    assert_eq!(
+        (
+            visible[1].complete_count,
+            visible[1].incomplete_count,
+            visible[1].unsupported_count
+        ),
+        (0, 1, 10)
+    );
+    assert_eq!(visible[2].source, "CAN 7E9");
+    assert_eq!(
+        visible[2].completeness,
+        crate::ReadinessMonitorCompleteness::Incomplete
+    );
+    assert_eq!(visible[3].source, "CAN 7EA");
+    assert_eq!(visible[4].source, "CAN 7EB");
+    let mut uncertain = crate::diagnostic_view::readiness_display(&read).rows;
+    uncertain[1].availability = obdium::readiness::MonitorAvailability::Unknown;
+    uncertain[1].completeness = obdium::readiness::MonitorCompleteness::Unknown;
+    let projected = crate::slint_readiness_rows(uncertain);
+    assert_eq!(projected[0].unknown_count, 1);
+    assert!(!projected[1].can_hide);
+    assert_eq!(ui.get_native_readiness_rows().row_count(), 26);
+    crate::set_native_readiness_read(&ui, None, None, now);
+    slint::platform::update_timers_and_animations();
+    assert!(!ui.get_native_readiness_reduced());
+    assert_eq!(ui.get_native_readiness_rows().row_count(), 0);
+    ui.hide().unwrap();
+}

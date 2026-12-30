@@ -322,6 +322,10 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
 }
 
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_readiness_attention(|rows| {
+        use slint::ModelExt;
+        ModelRc::new(rows.filter(|row| !row.can_hide))
+    });
     ui.on_grouped_count(|value| match u64::try_from(value) {
         Ok(number) => diagnostic_view::grouped_count(number).into(),
         Err(_) => "—".into(),
@@ -2289,13 +2293,46 @@ fn slint_readiness_row(row: diagnostic_view::ReadinessDisplayRow) -> ReadinessRe
                 ReadinessDisplayKind::PidUnsupported
             }
         },
+        ..Default::default()
     }
 }
 
 fn slint_readiness_rows(
     rows: Vec<diagnostic_view::ReadinessDisplayRow>,
 ) -> Vec<ReadinessResultRow> {
-    rows.into_iter().map(slint_readiness_row).collect()
+    use ReadinessMonitorAvailability as Availability;
+    use ReadinessMonitorCompleteness as State;
+    let mut result: Vec<ReadinessResultRow> = Vec::with_capacity(rows.len());
+    let mut summary: Option<usize> = None;
+    for mut row in rows.into_iter().map(slint_readiness_row) {
+        if row.kind == ReadinessDisplayKind::EcuSummary {
+            summary = Some(result.len());
+        } else if row.kind == ReadinessDisplayKind::Monitor {
+            // Only a monitor belonging to this reply can be folded.
+            if let Some(header) = summary.and_then(|i| result.get_mut(i)) {
+                if header.source == row.source {
+                    match (row.availability, row.completeness) {
+                        (Availability::Supported, State::Complete) => {
+                            header.complete_count += 1;
+                            row.can_hide = true;
+                        }
+                        (Availability::Unsupported, State::NotApplicable) => {
+                            header.unsupported_count += 1;
+                            row.can_hide = true;
+                        }
+                        (Availability::Supported, State::Incomplete) => {
+                            header.incomplete_count += 1
+                        }
+                        _ => header.unknown_count += 1,
+                    }
+                }
+            }
+        } else {
+            summary = None;
+        }
+        result.push(row);
+    }
+    result
 }
 
 fn set_native_readiness_read(
