@@ -1091,3 +1091,51 @@ fn dragging_the_recorded_cursor_keeps_the_playhead_paused() {
     assert!(f.targets.borrow().is_empty());
     ui.hide().unwrap();
 }
+
+#[test]
+fn isolated_recording_jumps_to_the_extreme_values_without_seeking() {
+    use crate::core_boundary_tests::click_at;
+    use slint::platform::WindowEvent;
+    let f = Fixture::new();
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(5, 1, false, false, false);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    panel.invoke_navigate(WatchAction::Mode, 1);
+    panel.invoke_navigate(WatchAction::Isolate, 3);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    // The pair of actions immediately follows the last statistics divider.
+    let image = ui.window().take_snapshot().unwrap();
+    let divider = image
+        .as_bytes()
+        .chunks_exact(image.width() as usize * 4)
+        .enumerate()
+        .take(490)
+        .filter(|(_, row)| {
+            row.as_chunks::<4>().0[..260]
+                .iter()
+                .filter(|&&pixel| pixel == [0xca, 0xd6, 0xdb, 255])
+                .count()
+                > 200
+        })
+        .map(|(i, _)| i)
+        .next_back()
+        .expect("statistics separator");
+    for (x, expected) in [(200., "58"), (70., "0")] {
+        click_at(ui, x, divider as f32 + 19.);
+        let trace = panel.get_plot().traces.row_data(2).unwrap();
+        assert_eq!(trace.cursor, expected);
+        assert_eq!(trace.cursor_file_time, panel.get_plot().cursor_time);
+        assert_eq!(panel.get_elapsed(), "00:42.000");
+        assert!(!panel.get_playing());
+    }
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
+}

@@ -1096,8 +1096,8 @@ msgstr "Fora desta janela"
 msgid "Cursor · #{} of {}"
 msgstr "Cursor · n.º {} de {}"
 
-msgid "Repeat a bar or row to step back. Rows use ↑ ↓."
-msgstr "Use ↑ ↓ na tabela. Repita a seleção para recuar."
+msgid "Rows ↑ ↓. Select again to go back."
+msgstr "Linhas ↑ ↓. Repita para recuar."
 
 msgid "Interval table for {} from {}"
 msgstr "Intervalos de {} · {}"
@@ -1207,8 +1207,8 @@ msgstr "Cursor · 1 posição atrás"
 msgid "Cursor · {} positions back"
 msgstr "Cursor · {} posições atrás"
 
-msgid "Lower limits included. Only the last upper limit counts. [n] marks the cursor."
-msgstr "Inclui o limite inferior. Só o último inclui o superior. [n] indica o cursor."
+msgid "Includes lower bounds and the final upper bound. [n] marks the cursor."
+msgstr "Inclui os limites inferiores e o último superior. [n] indica o cursor."
 
 msgid "Elapsed time · Same PID and unit share a scale. Select a trace to inspect overlaps."
 msgstr "Tempo decorrido · Escala por PID e unidade. Selecione uma série para ver as sobreposições."
@@ -1659,6 +1659,27 @@ msgstr "Selecionada"
 
 msgid "Drag the cursor or use ← →. Home and End go to the first and last readings."
 msgstr "Arraste o cursor ou use ← →. Home e End levam à primeira e à última leitura."
+
+msgid "Go to min"
+msgstr "Ir ao mín."
+
+msgid "Go to max"
+msgstr "Ir ao máx."
+
+msgid "Go to minimum"
+msgstr "Ir ao mínimo"
+
+msgid "Go to maximum"
+msgstr "Ir ao máximo"
+
+msgid "{} · Sample {} of {}"
+msgstr "{} · Amostra {} de {}"
+
+msgid "Newest first in this interval"
+msgstr "Da mais recente para a mais antiga neste intervalo"
+
+msgid "Ticks mark observed values. The circle marks the cursor."
+msgstr "Os traços indicam valores observados. O círculo indica o cursor."
 
 msgid "Show all traces"
 msgstr "Mostrar todas as curvas"

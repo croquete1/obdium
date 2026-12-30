@@ -50,6 +50,11 @@ export struct WatchTrace {
     cursor-file-time: string,
     cursor-y: float,
     cursor-bin: int,
+    bin-visit: int,
+    bin-position: float,
+    sample-marks: string,
+    min-offset: int,
+    max-offset: int,
     marker-x: float,
     marker-y: float,
     has-marker: bool,
@@ -402,8 +407,8 @@ component TraceGuide inherits MetricLabel {
     in property <int> mode;
     in property <bool> table;
     text: root.mode == 0 ? @tr("Read order · Latest valid samples per ECU. Missing replies break the line.")
-        : (root.table ? @tr("Repeat a bar or row to step back. Rows use ↑ ↓.") : @tr("Select a bar again to step back."))
-            + " " + @tr("Lower limits included. Only the last upper limit counts. [n] marks the cursor.");
+        : (root.table ? @tr("Rows ↑ ↓. Select again to go back.") : @tr("Select a bar again to step back."))
+            + " " + @tr("Includes lower bounds and the final upper bound. [n] marks the cursor.");
 }
 
 component LimitCell inherits MetricLabel {
@@ -411,6 +416,20 @@ component LimitCell inherits MetricLabel {
     preferred-width: 0px;
     horizontal-stretch: 1;
     horizontal-alignment: right;
+}
+
+component ExtremeJumps inherits HorizontalLayout {
+    in property <WatchTrace> trace;
+    callback select(int);
+    spacing: WorkbenchTheme.space-1;
+    for offset[i] in [root.trace.min-offset, root.trace.max-offset] : Button {
+        text: i == 0 ? @tr("Go to min") : @tr("Go to max");
+        accessible-label: (i == 0 ? @tr("Go to minimum") : @tr("Go to maximum"))
+            + " · " + WatchPanel.number(i == 0 ? root.trace.minimum : root.trace.maximum) + " " + root.trace.unit;
+        preferred-height: WorkbenchTheme.control-height;
+        enabled: offset > 0;
+        clicked => { root.select(offset); }
+    }
 }
 
 // Show the exact text of every class boundary, including the final
@@ -432,7 +451,11 @@ component Distribution inherits VerticalLayout {
     Rectangle {
         height: heading.preferred-height;
         heading := MetricLabel {
-            text: @tr("Interval in {}", root.trace.unit);
+            private property <bool> visited: root.trace.bin-visit > 0 && root.trace.cursor-bin > 0
+                && root.trace.cursor-bin <= root.trace.bins.length;
+            text: self.visited ? @tr("{} · Sample {} of {}", root.trace.unit, root.trace.bin-visit,
+                root.trace.bins[root.trace.cursor-bin - 1]) : @tr("Interval in {}", root.trace.unit);
+            accessible-label: self.visited ? self.text + " · " + @tr("Newest first in this interval") : self.text;
             font-weight: 600;
         }
         limits := VerticalLayout {
@@ -498,6 +521,20 @@ component Distribution inherits VerticalLayout {
                 border-radius: 4px;
                 border-color: hit.has-hover ? WorkbenchTheme.foreground : WorkbenchTheme.accent;
                 height: max(root.compact-rows ? 24px : 26px, cells.preferred-height);
+                // Encode the fraction of all samples (not the chart's peak).
+                if count > 0 : Rectangle {
+                    width: root.share-width + root.quantity-width;
+                    x: parent.width - self.width - 3px;
+                    y: parent.height - 3px;
+                    height: 2px;
+                    background: WorkbenchTheme.border;
+                    Rectangle {
+                        x: 0px;
+                        width: max(1px, parent.width * count / max(1, root.trace.count));
+                        background: WorkbenchTheme.accent;
+                    }
+                    accessible-role: none;
+                }
                 cells := HorizontalLayout {
                     private property <bool> current: parent.current;
                     spacing: 4px;
@@ -624,7 +661,7 @@ export component MonitorSummary inherits ScrollView {
     content-width: self.visible-width;
     summary := WorkbenchColumn {
         padding: root.short-panels ? WorkbenchTheme.space-1 : root.compact || root.keyed || (root.isolated > 0 && root.mode == 2) ? 6px : 12px;
-        spacing: root.mode == 2 && root.isolated > 0 ? 6px
+        spacing: root.mode == 2 && root.isolated > 0 ? (root.height < 500px ? 2px : 6px)
             : root.short-panels ? 2px : root.tight-rows ? 3px : root.keyed ? 7px : root.compact ? 5px : 10px;
         HorizontalLayout {
             spacing: 6px;
@@ -765,6 +802,11 @@ export component MonitorSummary inherits ScrollView {
             if !root.keyed : TraceGuide { mode: root.mode; table: true; }
             if root.keyed : VerticalLayout {
                 spacing: WorkbenchTheme.space-2;
+                if root.inspecting && root.actions-available && (root.traces[root.isolated - 1].min-offset > 0
+                    || root.traces[root.isolated - 1].max-offset > 0) : ExtremeJumps {
+                    trace: root.traces[root.isolated - 1];
+                    select(offset) => { root.control(WatchAction.cursor-at, offset); }
+                }
                 if root.inspecting : MetricLabel {
                     text: @tr("Drag the cursor or use ← →. Home and End go to the first and last readings.");
                 }
@@ -982,7 +1024,9 @@ component MetricsPlot inherits Rectangle {
                 height: (root.beside-plot ? parent.height - parent.caption-space : parent.plot-height) - 8px;
                 private property <length> step: self.width / max(1, root.trace.bins.length);
                 private property <int> lines: clamp(ceil((measure.preferred-width + 8px) / self.step), 1, 3);
-                private property <length> baseline: self.height - (3px + 17px * self.lines);
+                private property <length> edge-top: self.height - (3px + 17px * self.lines);
+                private property <length> strip: self.edge-top >= 84px && (root.enlarged || root.print-mode) ? 16px : 0px;
+                private property <length> baseline: self.edge-top - self.strip;
                 private property <int> guide: floor(root.trace.peak / 2);
                 // An integer step must leave enough room for the label on
                 // the bar below it, even when the peak count is large.
@@ -1040,6 +1084,34 @@ component MetricsPlot inherits Rectangle {
                         color: WorkbenchTheme.foreground;
                     }
                 }
+                if limits.strip > 0px : Rectangle {
+                    y: limits.baseline;
+                    height: limits.strip;
+                    accessible-role: text;
+                    accessible-label: @tr("Ticks mark observed values. The circle marks the cursor.");
+                    Path {
+                        y: 3px;
+                        width: parent.width;
+                        height: 10px;
+                        viewbox-width: 100;
+                        viewbox-height: 10;
+                        fit: fill;
+                        commands: root.trace.sample-marks;
+                        stroke: root.ink;
+                        stroke-width: 1.5px;
+                        fill: transparent;
+                    }
+                    if root.trace.bin-visit > 0 : Rectangle {
+                        width: 12px;
+                        height: 12px;
+                        x: parent.width * root.trace.bin-position / 100 - self.width / 2;
+                        y: 2px;
+                        background: WorkbenchTheme.plot;
+                        border-width: 3px;
+                        border-color: WorkbenchTheme.warning;
+                        border-radius: 6px;
+                    }
+                }
                 if !root.print-mode && root.trace.occupied-bins.length > 0 : IntervalPicker {
                     width: parent.width;
                     height: limits.baseline;
@@ -1052,7 +1124,7 @@ component MetricsPlot inherits Rectangle {
                 }
                 for edge[i] in root.trace.edges : Text {
                     x: i * limits.step - self.width / 2;
-                    y: limits.baseline + 2px + Math.mod(i, limits.lines) * 17px;
+                    y: limits.edge-top + 2px + Math.mod(i, limits.lines) * 17px;
                     width: self.preferred-width;
                     font-size: 12px;
                     text: WatchPanel.number(edge);
@@ -1542,9 +1614,27 @@ component Overlay inherits VerticalLayout {
             preferred-width: 0px;
             horizontal-stretch: 1;
         }
-        for empty in root.paired-key ? 0 : max(0, (row + 1) * root.key-columns - root.legend-rows.length) : Rectangle {
+        if root.extremes && root.grid : Rectangle {
+            // Reserve exactly one key column so the value keeps its alignment.
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
+            ExtremeJumps {
+                width: parent.width;
+                height: self.preferred-height;
+                trace: root.legend-rows[0];
+                select(offset) => { root.control(WatchAction.cursor-at, offset); }
+            }
+        }
+        for empty in root.paired-key ? 0 : max(0, (row + 1) * root.key-columns - root.legend-rows.length - (root.extremes ? 1 : 0)) : Rectangle {
             horizontal-stretch: 1;
         }
+    }
+    private property <bool> extremes: !root.print-mode && root.inspecting && root.legend-rows.length == 1
+        && (root.legend-rows[0].min-offset > 0 || root.legend-rows[0].max-offset > 0);
+    if root.extremes && !root.grid : ExtremeJumps {
+        trace: root.legend-rows[0];
+        select(offset) => { root.control(WatchAction.cursor-at, offset); }
     }
     if !root.grid && root.paired-key : PairReading {
         pair: root.data.pair;

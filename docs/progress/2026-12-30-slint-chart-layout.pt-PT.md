@@ -33,3 +33,11 @@ Windows local, Rust 1.100.0, perfil de desenvolvimento sem símbolos de depuraç
 A legenda permite isolar a curva de uma ECU. O painel apresenta as estatísticas da janela e o gráfico assinala o valor observado nos dois eixos. A mudança de série redefine o cursor porque os instantes disponíveis podem mudar. Arrastar ou usar as setas percorre instantes distintos, incluindo lacunas, sem mover o relógio da gravação. Home e End saltam para os extremos. O gráfico de diferenças partilha estas ações e mantém o foco dentro da moldura.
 
 A seleção pela legenda e o avanço pelo teclado falharam antes da alteração. Na composição local com a #530 passaram 352 testes Rust e o ensaio Windows UI Automation. A regressão dragging_the_recorded_cursor_keeps_the_playhead_paused confirma que a gravação permanece em pausa aos 42 s. Ficam pendentes Linux, CI e revisão independente.
+
+## Extremos e distribuição · #514 · #531
+
+Na curva isolada em inspeção, os atalhos usam os valores antes do arredondamento e o índice dos instantes distintos. Em caso de empate prevalece o instante mais recente. Uma leitura ambígua nesse instante desativa o salto. Uma curva constante não oferece dois destinos iguais. O teste isolated_recording_jumps_to_the_extreme_values_without_seeking verifica os dois botões e a posição da gravação.
+
+Nos histogramas ampliados com altura suficiente, os traços sob as barras representam os valores observados. Leituras iguais coincidem. As barras contam repetições, a tabela calcula a fração sobre as amostras válidas e a ordem dentro do intervalo começa na leitura mais recente. A regressão histogram_visits_count_only_observations_in_the_selected_bin cobre lacunas e repetições.
+
+A sincronização com a main em 757f6fd9 preservou powerfmt para time e removeu ppv-lite86, já sem consumidor. O Cargo validou a resolução offline com --locked. A composição Windows com a #530 passou 356 testes Rust. A integração dos PRs, Linux e revisão independente continuam pendentes.

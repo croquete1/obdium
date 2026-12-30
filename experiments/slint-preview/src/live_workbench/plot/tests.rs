@@ -224,6 +224,7 @@ fn histogram_cursor_uses_the_same_inclusive_end_and_exclusive_intervals_as_count
     let (rows, _) = project(&[lane(at)], &flat, Default::default(), &view, at, false);
     assert_eq!(rows[0].cursor_bin, 1);
     assert_eq!(rows[0].cursor, "0");
+    assert_eq!(rows[0].bin_position, 50.);
 }
 
 #[test]
@@ -967,4 +968,81 @@ fn interval_navigation_skips_gaps_and_empty_bins_and_wraps_through_genuine_zeroe
     view.mode = 0;
     assert!(!choose(&mut view, &top, 1));
     assert_eq!(view.cursor, 4);
+}
+
+#[test]
+fn isolated_extremes_use_distinct_times_and_reject_ambiguous_points() {
+    let origin = Instant::now();
+    let at = |i| origin + Duration::from_secs(i);
+    let point = |second, value| {
+        Some(LiveHistorySample {
+            observed_at: at(second),
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    let view = View {
+        mode: 1,
+        isolated: 1,
+        cursor: 1,
+        ..View::default()
+    };
+    let samples = vec![
+        point(0, 0.),
+        point(1, 48.),
+        None,
+        point(3, 0.),
+        point(4, 17.),
+    ];
+    let show = |samples, cursor| {
+        project_windows(
+            &[lane(at(4))],
+            vec![Some(samples)],
+            &View { cursor, ..view },
+            at(4),
+            false,
+            Some(origin),
+        )
+    };
+    let (rows, axis) = show(samples.clone(), 1);
+    assert_eq!(axis.steps, 4);
+    let trace = &rows[0];
+    assert_eq!((trace.min_offset, trace.max_offset), (2, 3));
+    let (low, t) = show(samples.clone(), trace.min_offset as usize);
+    assert_eq!(low[0].cursor, "0");
+    assert_eq!(t.cursor_time, "3");
+    let (high, t) = show(samples, trace.max_offset as usize);
+    assert_eq!(high[0].cursor, "48");
+    assert_eq!(t.cursor_time, "1");
+    let (duplicates, _) = show(vec![point(0, 0.), point(1, 11.), point(1, 21.)], 1);
+    assert_eq!(duplicates[0].max_offset, 0);
+    assert_eq!(duplicates[0].min_offset, 2);
+    let (flat, _) = show(vec![point(0, 5.), point(1, 5.)], 1);
+    assert_eq!((flat[0].min_offset, flat[0].max_offset), (0, 0));
+}
+
+#[test]
+fn histogram_visits_count_only_observations_in_the_selected_bin() {
+    let start = Instant::now();
+    let data = history(start, &[Some(0.), Some(1.), None, Some(30.), Some(0.)]);
+    let at = start + Duration::from_secs(4);
+    for (cursor, visit) in [(0, 0), (1, 1), (2, 0), (3, 2), (4, 3)] {
+        let view = View {
+            mode: 2,
+            cursor,
+            ..Default::default()
+        };
+        let (rows, _) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+        assert_eq!(rows[0].bin_visit, visit);
+        assert_eq!(rows[0].sample_marks.matches('M').count(), 4);
+        if cursor == 1 {
+            assert_eq!(rows[0].bin_position, 100.);
+        }
+        if cursor == 3 {
+            assert!((rows[0].bin_position - 100. / 30.).abs() < 0.0001);
+        }
+        if cursor == 4 {
+            assert_eq!(rows[0].bin_position, 0.);
+        }
+    }
 }

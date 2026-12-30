@@ -33,3 +33,11 @@ Local Windows, Rust 1.100.0, development profile without debug symbols, offline 
 Select a legend row to isolate one ECU. The sidebar reports window statistics and both axes mark the observed point. Switching series resets the cursor because available instants can change. Dragging or pressing arrows visits distinct times, including gaps, without moving the playback clock. Home and End reach the endpoints. The difference plot shares these actions and keeps focus inside its frame.
 
 Legend selection and keyboard stepping failed before the change. The local composition with #530 passed 352 Rust tests and Windows UI Automation. The dragging_the_recorded_cursor_keeps_the_playhead_paused regression verifies that playback stays paused at 42 s. Linux, CI and independent review remain pending.
+
+## Extremes and distribution · #514 · #531
+
+On an isolated curve under inspection, shortcuts use unrounded values and the distinct time index. Ties prefer the latest instant. An ambiguous observation at that time disables the jump. Flat signals do not expose two identical destinations. The isolated_recording_jumps_to_the_extreme_values_without_seeking test exercises both buttons and playback position.
+
+On expanded histograms with enough height, ticks below the bars show observed values. Equal observations coincide. Bars count repetitions, table shares use valid samples and the interval position starts with the latest reading. The histogram_visits_count_only_observations_in_the_selected_bin regression covers gaps and ties.
+
+Synchronising with main at 757f6fd9 retained powerfmt for time and dropped unused ppv-lite86. Cargo verified offline resolution with --locked. The Windows composition with #530 passed 356 Rust tests. PR integration, Linux and independent review remain pending.

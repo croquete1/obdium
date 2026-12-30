@@ -57,6 +57,7 @@ impl TimeAxis {
 
         // At most six visible traces of 60 measurements each. Only compare
         // needs sorted unique times. A discontinuity has no timestamp.
+        let mut inspection_times = Vec::new();
         let mut positions = ModelRc::default();
         let mut pair = Default::default();
         let (start, end, steps, selected) = if view.mode == 1 {
@@ -70,6 +71,7 @@ impl TimeAxis {
                 .checked_sub(1)
                 .and_then(|i| instants.iter().rev().nth(i))
                 .copied();
+            let steps = instants.len();
             if selected.is_some() {
                 pair = super::paired::project(lanes, windows, &instants, view);
                 let span = end.saturating_duration_since(start);
@@ -79,8 +81,9 @@ impl TimeAxis {
                         .map(|&at| horizontal(at, start, span) as f32)
                         .collect::<Vec<_>>(),
                 ));
+                inspection_times = instants;
             }
-            (start, end, instants.len(), selected)
+            (start, end, steps, selected)
         } else {
             let (start, end) =
                 times.fold((first, first), |(min, max), at| (min.min(at), max.max(at)));
@@ -107,6 +110,7 @@ impl TimeAxis {
             ticks: ticks(offset, duration),
             steps,
             positions,
+            inspection_times,
             cursor_time: selected
                 .map(|at| label(at.saturating_duration_since(origin)))
                 .unwrap_or_default(),

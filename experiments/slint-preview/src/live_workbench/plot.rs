@@ -77,10 +77,24 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: us
     let mut bins = vec![0; count];
     let mut targets = vec![-1; count];
     let mut seek_older = trace.cursor_bin;
+    let mut marks = String::new();
     for (back, sample) in points.iter().rev().enumerate() {
         let Some(sample) = sample else { continue };
         let bin = bin_index(f64::from(sample.value), scale.low, scale.high);
         bins[bin] += 1;
+        // A rug shares the continuous horizontal scale with the bin edges.
+        // Tied measurements coincide. Only bar heights count repetitions.
+        let position = if count == 1 {
+            50.0
+        } else {
+            100.0 * (f64::from(sample.value) - scale.low) / (scale.high - scale.low)
+        };
+        let _ = write!(marks, "M {position:.3} 0 V 10 ");
+        if back == cursor && trace.cursor_bin == bin as i32 + 1 {
+            // Repeated clicks go backwards from the newest reading in this bar.
+            trace.bin_visit = bins[bin];
+            trace.bin_position = position as f32;
+        }
         // First activation (or wrap) selects the newest observation.
         // Another activation in the same interval steps back exactly once.
         if seek_older == bin as i32 + 1 && back > cursor {
@@ -111,6 +125,7 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: us
         .collect::<Vec<_>>();
     edges.push(trace.maximum.clone());
     trace.edges = ModelRc::new(VecModel::from(edges));
+    trace.sample_marks = marks.into();
     trace.peak = bins.iter().copied().max().unwrap_or_default();
     trace.bins = ModelRc::new(VecModel::from(bins));
 }
@@ -189,7 +204,31 @@ fn window(
     Some(values)
 }
 
-struct Projection {
+// Only jump to an unambiguous observation of the exact extremum. Equal
+// values prefer the newest instant, never a rounded display label.
+fn extreme_offset(points: &[Sample], times: &[Instant], value: f64) -> i32 {
+    let Some(at) = points
+        .iter()
+        .flatten()
+        .filter(|p| f64::from(p.value) == value)
+        .map(|p| p.observed_at)
+        .max()
+    else {
+        return 0;
+    };
+    if !matches!(
+        paired::Observation::at(points, at),
+        paired::Observation::Unique(_)
+    ) {
+        return 0;
+    }
+    times
+        .binary_search(&at)
+        .map_or(0, |index| (times.len() - index) as i32)
+}
+
+struct Projection<'a> {
+    times: &'a [Instant],
     bounds: Option<Bounds>,
     vertical: Option<Scale>,
     marker_slot: f64,
@@ -201,9 +240,10 @@ fn row<S>(
     view: &View,
     now: Instant,
     running: bool,
-    projection: Projection,
+    projection: Projection<'_>,
 ) -> WatchTrace {
     let Projection {
+        times,
         bounds,
         vertical,
         marker_slot,
@@ -318,6 +358,10 @@ fn row<S>(
             ..
         }) = bounds
         {
+            if selected.is_some() && measured.low < measured.high && !times.is_empty() {
+                result.min_offset = extreme_offset(points, times, measured.low);
+                result.max_offset = extreme_offset(points, times, measured.high);
+            }
             result.overlay = overlay(points, vertical, start, span).into();
             result.ticks = ModelRc::new(VecModel::from(
                 [
@@ -381,6 +425,7 @@ impl Bounds {
 
 #[derive(Default)]
 pub(super) struct TimeAxis {
+    inspection_times: Vec<Instant>,
     pub pair: crate::ChartPair,
     pub span: String,
     pub ticks: ModelRc<slint::SharedString>,
@@ -495,6 +540,11 @@ pub(super) fn project_windows<S: PartialEq>(
                 50.0
             };
             let projection = Projection {
+                times: if view.isolated != 0 || lanes.len() == 1 {
+                    &axis.inspection_times
+                } else {
+                    &[]
+                },
                 bounds: axis.bounds.filter(|_| view.displays(i)),
                 vertical: vertical.get(i).copied().flatten(),
                 marker_slot: target,
