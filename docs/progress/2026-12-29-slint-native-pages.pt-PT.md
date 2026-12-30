@@ -253,3 +253,7 @@ O diagnóstico, a demonstração, as gravações e a consola permitem consultar 
 O contraste dos separadores claros passou de 1,26 para 3,41 sobre o painel e atingiu 3,73 sobre a superfície. A secção ativa tem um traço três vezes mais espesso. A gravação distingue o número de pedidos, os bytes JSON Lines e o espaço com reserva para conversão. Os indicadores realçam os 90% sem alterar a decisão de parar, o consentimento ou os ficheiros.
 
 A regressão em `test_slint_theme_contrast.py` falhou nos dois fundos antes da correção e passou depois. Passaram os 51 testes Linux de gravação do núcleo. A transição definitiva continua dependente da ADR-001.
+
+### Legendas dos resultados · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+A faixa compacta não identificava diretamente as categorias. A grelha coloca cada quantidade ao lado da categoria e usa um quadrado vazio para zero. Diagnóstico, prontidão, suporte de PID e leituras partilham a legenda. O resumo acessível continua a anunciar os números e a barra mantém a escala do conjunto. A regressão de suporte verifica as quatro marcas e as proporções nas duas larguras.

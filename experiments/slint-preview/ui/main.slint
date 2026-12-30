@@ -192,8 +192,41 @@ export struct DtcBreakdown {
 
 export struct FrameChoices { keys: [string], labels: [string] }
 
-// Four comparable counts. In narrow panes keep the original wrapping
-// summary and use the same order for the proportional strip below it.
+// Keep each count tied to its category even when colours are indistinguishable.
+component StatusKey inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> count;
+    in property <brush> ink;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    spacing: WorkbenchTheme.space-1;
+    Rectangle {
+        width: 10px;
+        Rectangle {
+            height: 10px;
+            border-width: 1px;
+            border-color: root.ink;
+            background: root.count == 0 ? transparent : root.ink;
+        }
+    }
+    Text {
+        text: root.label;
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    Text {
+        text: root.count;
+        font-weight: 700;
+        color: root.count > 0 ? root.ink : WorkbenchTheme.foreground;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
 component StatusSummary inherits VerticalLayout {
     min-width: 0px;
     preferred-width: 0px;
@@ -207,12 +240,16 @@ component StatusSummary inherits VerticalLayout {
     spacing: WorkbenchTheme.space-1;
     accessible-role: text;
     accessible-label: root.summary;
-    if !root.wide : Text {
-        text: root.summary;
-        color: WorkbenchTheme.foreground;
-        wrap: word-wrap;
-        font-weight: 600;
-        accessible-role: none;
+    if !root.wide : VerticalLayout {
+        spacing: WorkbenchTheme.space-1;
+        for start in [0, 2] : HorizontalLayout {
+            spacing: WorkbenchTheme.space-3;
+            for offset in [0, 1] : StatusKey {
+                label: root.labels[start + offset];
+                count: root.counts[start + offset];
+                ink: root.inks[start + offset];
+            }
+        }
     }
     if !root.wide && root.total > 0 : Rectangle {
         height: 5px;
@@ -231,21 +268,10 @@ component StatusSummary inherits VerticalLayout {
             preferred-width: 0px;
             horizontal-stretch: 1;
             spacing: WorkbenchTheme.space-1;
-            HorizontalLayout {
-                spacing: WorkbenchTheme.space-1;
-                Text {
-                    text: root.labels[i];
-                    color: WorkbenchTheme.foreground;
-                    wrap: word-wrap;
-                    horizontal-stretch: 1;
-                    accessible-role: none;
-                }
-                Text {
-                    text: count;
-                    font-weight: 700;
-                    color: count > 0 ? root.inks[i] : WorkbenchTheme.foreground;
-                    accessible-role: none;
-                }
+            StatusKey {
+                label: root.labels[i];
+                count: count;
+                ink: root.inks[i];
             }
             Rectangle {
                 height: 5px;

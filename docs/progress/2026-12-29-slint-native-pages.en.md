@@ -253,3 +253,7 @@ Diagnostics, demo, recordings and console can look up reported codes in the offl
 Light separator contrast rose from 1.26 to 3.41 on panels and reached 3.73 on surfaces. The active underline is three times as thick. Recording now separates exchange count, JSON Lines bytes and storage including the conversion reserve. Indicators emphasize 90% without changing stop decisions, consent or files.
 
 The regression in `test_slint_theme_contrast.py` failed on both backgrounds before the fix and passed afterwards. All 51 Linux core recording tests passed. ADR-001 acceptance remains open.
+
+### Result legends · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+The compact strip had no direct category keys. The grid pairs each count with its category and uses an empty square for zero. Diagnostics, readiness, PID support and readings share the legend. The accessible summary retains the numbers and the bar keeps its overall scale. The support regression checks all four keys and proportions at both widths.

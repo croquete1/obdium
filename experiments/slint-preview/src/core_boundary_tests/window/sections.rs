@@ -625,6 +625,23 @@ fn capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales() {
             .expect("visible capability status tracks");
         assert!(span.iter().max().unwrap() - span.iter().min().unwrap() <= 2);
         assert_eq!(span[0] > 100, compact);
+        // The four legend swatches are independent of the width of each track.
+        for color in colors {
+            let square_rows = frame
+                .as_bytes()
+                .chunks_exact(frame.width() as usize * 4)
+                .filter(|line| {
+                    line.as_chunks::<4>()
+                        .0
+                        .split(|p| *p != color)
+                        .any(|run| run.len() == 10)
+                })
+                .count();
+            assert!(
+                square_rows >= 10,
+                "missing status key {color:?} in compact={compact}"
+            );
+        }
     }
     ui.hide().unwrap();
 }
