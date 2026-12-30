@@ -226,3 +226,9 @@ Na vista ECU, cada botão indica quantas leituras faltam e quantas são múltipl
 A vista expandida representa os valores observados, separa 25 e 30 km/h no mesmo intervalo e interrompe a linha nas lacunas. A faixa e os quadrados identificam o intervalo selecionado.
 
 64967d812ae441326c8ae83837eee4f4ee72ef80 · cargo test --locked --offline --features test-support · Windows 404 · Linux 409 · Dados simulados. A aceitação F22.09 continua pendente.
+
+### Maior variação entre leituras · #514 · #531 · F08/F22 · IN_PROGRESS
+
+O histograma destaca o par de leituras consecutivas com a maior variação absoluta. O botão alterna entre os dois pontos, mantendo o sinal e a unidade. As lacunas interrompem a comparação. Nos empates vence o par mais recente. O teste compacto percorre os extremos de uma subida de 870 RPM em 2 s.
+
+c641708c01c477b6029c68059becc3324939a6c2 · cargo test --locked --offline --features test-support · Windows 405 · Linux 410. O teste de arranque com --verify-upgrade preservou cinco ficheiros sintéticos e rejeitou uma cópia inconsistente nos dois sistemas. Compilação de desenvolvimento, sem instalação. A aceitação F22.09 continua pendente.

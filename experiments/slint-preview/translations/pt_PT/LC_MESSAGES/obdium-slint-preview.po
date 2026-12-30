@@ -4634,6 +4634,15 @@ msgstr "Limite de gravação atingido · Ctrl+6"
 msgid "Gap · {} s between readings"
 msgstr "Lacuna · {} s entre leituras"
 
+msgid "Largest Δ · {} s"
+msgstr "Maior Δ · {} s"
+
+msgid "Start of largest change"
+msgstr "Início da maior variação"
+
+msgid "End of largest change"
+msgstr "Fim da maior variação"
+
 msgid "Missing {} · Multiple {}"
 msgstr "Em falta {} · Várias {}"
 

@@ -911,6 +911,15 @@ fn compact_histogram_inspects_reading_order_without_losing_the_selection() {
     click_at(ui, 900., 499.);
     assert_eq!(panel.get_cursor(), 11);
     ui.window().take_snapshot().unwrap();
+    // The largest adjacent rise is 870 RPM. First visit its start, then its end.
+    let trace = panel.get_traces().row_data(0).unwrap();
+    assert_eq!(trace.change_value, "870");
+    assert_eq!(trace.change_seconds, "2");
+    click_at(ui, 575., 382.);
+    assert_eq!(panel.get_cursor(), trace.change_start);
+    ui.window().take_snapshot().unwrap();
+    click_at(ui, 575., 382.);
+    assert_eq!(panel.get_cursor(), trace.change_start - 1);
     // The middle of 29 chronological slots is 14 positions back.
     click_at(ui, 793., 399.);
     assert_eq!(panel.get_cursor(), 14);

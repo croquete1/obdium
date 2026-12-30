@@ -1150,6 +1150,38 @@ fn isolated_extremes_use_distinct_times_and_reject_ambiguous_points() {
 }
 
 #[test]
+fn histogram_step_uses_adjacent_values_and_prefers_recent_ties() {
+    let start = Instant::now();
+    for (values, offset, change) in [
+        (
+            vec![Some(0.), Some(5.), None, Some(40.), Some(35.), None],
+            2,
+            "-5",
+        ),
+        (vec![Some(0.), Some(8.), Some(5.)], 2, "8"),
+        (vec![Some(0.), None, Some(40.), Some(40.)], 0, ""),
+    ] {
+        let at = start + Duration::from_secs(values.len() as u64);
+        let view = View {
+            mode: 2,
+            isolated: 1,
+            ..Default::default()
+        };
+        let (rows, _) = project(
+            &[lane(at)],
+            &history(start, &values),
+            Default::default(),
+            &view,
+            at,
+            false,
+        );
+        assert_eq!(rows[0].change_start, offset);
+        assert_eq!(rows[0].change_value, change);
+        assert_eq!(rows[0].change_seconds, if offset > 0 { "1" } else { "" });
+    }
+}
+
+#[test]
 fn histogram_streak_uses_bins_breaks_at_gaps_and_prefers_the_latest_tie() {
     let start = Instant::now();
     for (values, expected) in [

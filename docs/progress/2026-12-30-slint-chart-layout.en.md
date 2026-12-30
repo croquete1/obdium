@@ -226,3 +226,9 @@ Combined tree before the final notes. Synthetic data only. Release, upgrade, rol
 The expanded view plots observed values, separates 25 and 30 km/h in the same bin and breaks the line at gaps. A band and square markers identify the selected interval.
 
 64967d812ae441326c8ae83837eee4f4ee72ef80 · cargo test --locked --offline --features test-support · Windows 404 · Linux 409 · Synthetic data. F22.09 acceptance remains pending.
+
+### Largest adjacent change · #514 · #531 · F08/F22 · IN_PROGRESS
+
+The histogram highlights the largest absolute change between consecutive readings. A button alternates between endpoints, retaining sign and unit. Gaps break adjacency and the latest pair wins ties. The compact test visits both ends of a rise of 870 RPM in 2 s.
+
+c641708c01c477b6029c68059becc3324939a6c2 · cargo test --locked --offline --features test-support · Windows 405 · Linux 410. The startup test with --verify-upgrade preserved five synthetic files and rejected an inconsistent backup on both systems. Development builds without installation. F22.09 acceptance remains pending.

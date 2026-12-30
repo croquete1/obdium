@@ -159,6 +159,25 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
         BIN_COUNT
     };
     // Same reverse offsets as the cursor. Zero denotes a missing reply.
+    // Reverse iteration gives the newest pair precedence on equal changes.
+    let mut largest = 0.;
+    for (back, pair) in points.windows(2).rev().enumerate() {
+        let [Some(before), Some(after)] = pair else {
+            continue;
+        };
+        let change = f64::from(after.value) - f64::from(before.value);
+        if change.abs() > largest {
+            largest = change.abs();
+            trace.change_start = back as i32 + 1;
+            trace.change_value = number(change).into();
+            trace.change_seconds = seconds(
+                after
+                    .observed_at
+                    .saturating_duration_since(before.observed_at),
+            )
+            .into();
+        }
+    }
     let mut order = vec![0; points.len()];
     let mut levels = vec![0_f32; points.len()];
     let mut path = String::new();
@@ -272,6 +291,18 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
     }
     // Visit each interruption once, newest to oldest, wrapping at the edge.
     trace.next_gap = older_gap.or(newest_gap).unwrap_or(-1);
+    if trace.change_start > 0 {
+        let start = trace.change_start as usize;
+        let slot = 100. / levels.len() as f64;
+        let x = 100. - (start as f64 + 0.5) * slot;
+        trace.change_path = format!(
+            "M {x:.3} {:.3} L {:.3} {:.3}",
+            100. - levels[start],
+            x + slot,
+            100. - levels[start - 1]
+        )
+        .into();
+    }
     trace.order_levels = ModelRc::new(VecModel::from(levels));
     trace.order_path = path.into();
     trace.bin_history = ModelRc::new(VecModel::from(order));

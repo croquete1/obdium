@@ -77,6 +77,10 @@ export struct WatchTrace {
     sample-marks: string,
     order-path: string,
     order-levels: [float],
+    change-start: int,
+    change-path: string,
+    change-value: string,
+    change-seconds: string,
     min-offset: int,
     max-offset: int,
     marker-x: float,
@@ -1383,13 +1387,28 @@ component MetricsPlot inherits Rectangle {
                     color: WorkbenchTheme.foreground;
                     vertical-alignment: center;
                 }
-                if root.order-view : MetricLabel {
+                if root.order-view && (root.trace.change-start == 0 || root.detail-height >= 220px) : MetricLabel {
                     text: WatchPanel.number(root.trace.minimum) + " – " + WatchPanel.number(root.trace.maximum) + " " + root.trace.unit;
                     color: WorkbenchTheme.accent;
                     font-weight: 600;
                 }
+                if root.order-view && root.trace.change-start > 0 : Button {
+                    private property <bool> at-start: root.inspecting && root.cursor == root.trace.change-start;
+                    private property <string> delta: "Δ " + WatchPanel.number(root.trace.change-value) + " " + root.trace.unit;
+                    height: 32px;
+                    min-width: 0px;
+                    text: (self.at-start || (root.inspecting && root.cursor > root.trace.change-start)
+                        ? "→ " : "← ") + self.delta;
+                    accessible-label: WatchPanel.identify(root.trace, (self.at-start
+                        ? @tr("End of largest change") : @tr("Start of largest change"))
+                        + " · " + self.delta + " · " + WatchPanel.number(root.trace.change-seconds) + " s");
+                    clicked => { root.control(WatchAction.history-at, root.trace.change-start - (self.at-start ? 1 : 0)); }
+                }
                 if root.order-view && (root.trace.gaps == 0 || root.detail-height >= 185px) : MetricLabel {
-                    text: @tr("{} intervals", root.trace.bins.length);
+                    text: root.trace.change-start > 0
+                        ? @tr("Largest Δ · {} s", WatchPanel.number(root.trace.change-seconds))
+                        : @tr("{} intervals", root.trace.bins.length);
+                    font-weight: root.trace.change-start > 0 ? 600 : 400;
                     color: WorkbenchTheme.foreground;
                 }
                 if root.order-view && root.trace.gaps == 0 : MetricLabel {
@@ -1482,6 +1501,18 @@ component MetricsPlot inherits Rectangle {
                         stroke-line-join: round;
                         fill: transparent;
                         commands: root.trace.order-path;
+                    }
+                    if root.order-view && root.trace.change-start > 0 : Path {
+                        width: parent.width;
+                        height: parent.height - 10px;
+                        y: 5px;
+                        fit: fill;
+                        viewbox-width: 100;
+                        viewbox-height: 100;
+                        stroke: WorkbenchTheme.chart-violet;
+                        stroke-width: 4px;
+                        fill: transparent;
+                        commands: root.trace.change-path;
                     }
                     for bin[back] in root.trace.bin-history : Rectangle {
                         width: parent.width / max(1, root.trace.bin-history.length);
