@@ -39,6 +39,8 @@ GRAPHIC_PAIRS = (
     ("plot", "error"),
     ("plot", "warning"),
     ("accent", "section-fill"),
+    ("error", "section-fill"),
+    ("warning", "section-fill"),
     ("control-border", "section-fill"),
     ("control-border", "inactive-fill"),
     ("control-border", "panel"),

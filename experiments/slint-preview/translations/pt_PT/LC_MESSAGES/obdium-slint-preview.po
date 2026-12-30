@@ -1384,6 +1384,18 @@ msgstr "Abaixo {} · Dentro dos limites {} · Acima {} · Sem comparação {}"
 msgid "Only out-of-range readings and warnings ({})"
 msgstr "Apenas leituras fora dos limites e avisos ({})"
 
+msgid "Valid readings"
+msgstr "Leituras válidas"
+
+msgid "Invalid readings"
+msgstr "Leituras inválidas"
+
+msgid "Complete monitors"
+msgstr "Concluídos"
+
+msgid "Incomplete monitors"
+msgstr "Incompletos"
+
 msgid "Readings {} · Invalid {} · No reply {} · Other {}"
 msgstr "Leituras {} · Inválidas {} · Sem resposta {} · Outras {}"
 

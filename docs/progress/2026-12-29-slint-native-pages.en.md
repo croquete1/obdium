@@ -235,3 +235,9 @@ The Linux smoke lost a descendant while opening Settings. The harness now querie
 Code and description share one button. A tick identifies the current draft. Minimum contrast across both explicit themes is 8.62:1 for the code, 6.58:1 for the selected description and 5.60:1 when unavailable.
 
 `console_description_fills_the_draft_without_submitting` clicks the description, verifies 0100 and edits the field by keyboard without submitting. Its first run exposed a missing callback in the test window. The corrected test uses the Rust editor. With #531, Linux passed 396 Rust and 457 script tests. Windows passed 146 script tests. Native Windows acceptance and independent review remain open.
+
+### Results by status · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Support, reading and readiness results use four columns on the same scale. In narrow panes a proportional strip accompanies the text. Reading the scroll viewport width avoids a layout cycle. Counts keep their original meaning with active filters.
+
+`capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales` checks all four proportions with the connection pane open and closed. Both explicit themes provide at least 5.34:1 text contrast on the card and 4.82:1 for bars against the track. Windows native acceptance and independent review remain open.

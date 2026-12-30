@@ -235,3 +235,9 @@ O teste Linux perdeu um descendente ao abrir Definições. A leitura da lista de
 O código e a descrição formam um único botão. O visto indica a correspondência com o campo de edição. Nos temas explícitos, o contraste mínimo é 8,62:1 no código, 6,58:1 na descrição selecionada e 5,60:1 quando indisponível.
 
 O teste `console_description_fills_the_draft_without_submitting` clica na descrição, verifica 0100 e edita o campo pelo teclado sem enviar pedidos. A primeira execução detetou uma ligação em falta na janela de teste. A versão corrigida usa o editor Rust. Com a #531 passaram 396 testes Rust e 457 testes de scripts em Linux. Em Windows passaram 146 testes de scripts. Faltam a validação nativa em Windows e a revisão independente.
+
+### Resumos por estado · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Os resultados de suporte, leituras e prontidão usam a mesma escala em quatro colunas. Em áreas estreitas, uma faixa proporcional acompanha o resumo textual. A largura vem do painel de deslocamento para evitar dependências circulares. As contagens mantêm o significado original com os filtros ativos.
+
+A regressão `capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales` verifica as quatro proporções com o painel de ligação aberto e fechado. Nos dois temas explícitos, o contraste mínimo é 5,34:1 no texto sobre o cartão e 4,82:1 nas barras sobre o fundo. A aceitação nativa Windows e a revisão independente estão pendentes.

@@ -776,7 +776,76 @@ export struct CapabilityView {
     supported: int, unsupported: int, unknown: int, unverified: int,
 }
 
+// Four comparable counts. In narrow panes keep the original wrapping
+// summary and use the same order for the proportional strip below it.
+component StatusSummary inherits VerticalLayout {
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    in property <string> summary;
+    in property <[string]> labels;
+    in property <[int]> counts;
+    in property <[brush]> inks;
+    private property <int> total: root.counts[0] + root.counts[1] + root.counts[2] + root.counts[3];
+    in property <bool> wide;
+    spacing: WorkbenchTheme.space-1;
+    accessible-role: text;
+    accessible-label: root.summary;
+    if !root.wide : Text {
+        text: root.summary;
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        font-weight: 600;
+        accessible-role: none;
+    }
+    if !root.wide && root.total > 0 : Rectangle {
+        height: 5px;
+        for count[i] in root.counts : Rectangle {
+            private property <int> before: i == 0 ? 0 : i == 1 ? root.counts[0]
+                : i == 2 ? root.counts[0] + root.counts[1] : root.total - count;
+            x: parent.width * self.before / max(1, root.total);
+            width: parent.width * count / max(1, root.total);
+            background: root.inks[i];
+        }
+    }
+    if root.wide : HorizontalLayout {
+        spacing: WorkbenchTheme.space-3;
+        for count[i] in root.counts : VerticalLayout {
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
+            spacing: WorkbenchTheme.space-1;
+            HorizontalLayout {
+                spacing: WorkbenchTheme.space-1;
+                Text {
+                    text: root.labels[i];
+                    color: WorkbenchTheme.foreground;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    accessible-role: none;
+                }
+                Text {
+                    text: count;
+                    font-weight: 700;
+                    color: count > 0 ? root.inks[i] : WorkbenchTheme.foreground;
+                    accessible-role: none;
+                }
+            }
+            Rectangle {
+                height: 5px;
+                background: WorkbenchTheme.section-fill;
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * count / max(1, root.total);
+                    background: root.inks[i];
+                }
+            }
+        }
+    }
+}
+
 component CapabilityList inherits VerticalLayout {
+    in property <bool> wide;
     in property <[CapabilityDetailRow]> rows;
     pure callback filter([CapabilityDetailRow], int) -> CapabilityView;
     pure callback describe(CapabilityDetailRow) -> string;
@@ -785,14 +854,13 @@ component CapabilityList inherits VerticalLayout {
     private property <CapabilityView> result: root.filter(root.rows, root.selection);
     private property <int> total: root.result.supported + root.result.unsupported + root.result.unknown + root.result.unverified;
     spacing: WorkbenchTheme.space-2;
-    if root.total > 0 : Text {
-        text: @tr("Supported {} · Unsupported {} · Unknown {} · Unverified scale {}", root.result.supported,
+    if root.total > 0 : StatusSummary {
+        wide: root.wide;
+        labels: [@tr("Supported"), @tr("Unsupported"), @tr("Unknown"), @tr("Unverified scale")];
+        counts: [root.result.supported, root.result.unsupported, root.result.unknown, root.result.unverified];
+        inks: [WorkbenchTheme.accent, WorkbenchTheme.foreground, WorkbenchTheme.warning, WorkbenchTheme.error];
+        summary: @tr("Supported {} · Unsupported {} · Unknown {} · Unverified scale {}", root.result.supported,
             root.result.unsupported, root.result.unknown, root.result.unverified);
-        color: WorkbenchTheme.foreground;
-        font-weight: 600;
-        wrap: word-wrap;
-        accessible-role: text;
-        accessible-label: self.text;
     }
     if root.total > 1 : ComboBox {
         preferred-height: WorkbenchTheme.control-height;
@@ -821,14 +889,17 @@ export struct ReadingSummary { counts: ReadingCounts, attention: [LiveResultRow]
 export struct CustomSummary { counts: ReadingCounts, attention: [CustomPidResultRow] }
 
 component ReadingTriage inherits VerticalLayout {
+    in property <bool> wide;
     in property <ReadingCounts> counts;
     out property <bool> filtered: focus.visible && focus.checked;
     changed counts => { focus.checked = false; }
     public function reset() { focus.checked = false; }
-    if root.counts.valid + root.counts.invalid + root.counts.missing + root.counts.unresolved > 1 : Text {
-        text: @tr("Readings {} · Invalid {} · No reply {} · Other {}", root.counts.valid, root.counts.invalid, root.counts.missing, root.counts.unresolved);
-        color: WorkbenchTheme.foreground;
-        wrap: word-wrap;
+    if root.counts.valid + root.counts.invalid + root.counts.missing + root.counts.unresolved > 1 : StatusSummary {
+        wide: root.wide;
+        labels: [@tr("Valid readings"), @tr("Invalid readings"), @tr("No reply"), @tr("Other")];
+        counts: [root.counts.valid, root.counts.invalid, root.counts.missing, root.counts.unresolved];
+        inks: [WorkbenchTheme.accent, WorkbenchTheme.error, WorkbenchTheme.warning, WorkbenchTheme.foreground];
+        summary: @tr("Readings {} · Invalid {} · No reply {} · Other {}", root.counts.valid, root.counts.invalid, root.counts.missing, root.counts.unresolved);
     }
     focus := WorkbenchCheckBox {
         visible: root.counts.valid > 0 && root.counts.invalid + root.counts.missing + root.counts.unresolved > 0;
@@ -839,13 +910,14 @@ component ReadingTriage inherits VerticalLayout {
 }
 
 component ReadingList inherits VerticalLayout {
+    in property <bool> wide;
     in property <[LiveResultRow]> rows;
     in property <bool> has-bytes;
     pure callback describe(LiveResultRow, bool) -> string;
     spacing: WorkbenchTheme.space-1;
     in property <ReadingSummary> summary;
     changed rows => { compact.checked = false; triage.reset(); }
-    triage := ReadingTriage { counts: root.summary.counts; }
+    triage := ReadingTriage { wide: root.wide; counts: root.summary.counts; }
     compact := WorkbenchCheckBox {
         visible: root.has-bytes && !triage.filtered;
         enabled: self.visible;
@@ -919,6 +991,7 @@ export struct ConsoleOption {
 }
 
 component ReadinessList inherits VerticalLayout {
+    in property <bool> wide;
     in property <[ReadinessResultRow]> rows;
     in property <[ReadinessResultRow]> attention;
     pure callback source-name(string) -> string;
@@ -936,14 +1009,24 @@ component ReadinessList inherits VerticalLayout {
     }
     for row in filter.checked && root.reducible ? root.attention : root.rows : VerticalLayout {
         spacing: WorkbenchTheme.space-1;
-        if row.kind == ReadinessDisplayKind.ecu-summary : Text {
-            text: root.source-name(row.source) + " · " + @tr("Complete {} · Incomplete {} · Unsupported {} · Unknown {}",
-                row.complete-count, row.incomplete-count, row.unsupported-count, row.unknown-count);
-            font-weight: 600;
-            color: row.incomplete-count > 0 || row.unknown-count > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
-            wrap: word-wrap;
-            accessible-role: text;
-            accessible-label: self.text;
+        if row.kind == ReadinessDisplayKind.ecu-summary : VerticalLayout {
+            spacing: WorkbenchTheme.space-1;
+            Text {
+                text: root.source-name(row.source);
+                font-weight: 700;
+                color: WorkbenchTheme.foreground;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            StatusSummary {
+                wide: root.wide;
+                labels: [@tr("Complete monitors"), @tr("Incomplete monitors"), @tr("Unsupported"), @tr("Unknown")];
+                counts: [row.complete-count, row.incomplete-count, row.unsupported-count, row.unknown-count];
+                inks: [WorkbenchTheme.accent, WorkbenchTheme.warning, WorkbenchTheme.foreground, WorkbenchTheme.error];
+                summary: @tr("Complete {} · Incomplete {} · Unsupported {} · Unknown {}",
+                    row.complete-count, row.incomplete-count, row.unsupported-count, row.unknown-count);
+            }
         }
         ResponseRow {
             text: root.describe(row);
@@ -3025,6 +3108,7 @@ export component PreviewWindow inherits Window {
     callback prepare-connection(int, int, int);
     callback invalidate-connection-selection();
     callback connect-adapter();
+    private property <length> summary-breakpoint: 748px;
     private property <int> code-columns: console-scroll.visible-width >= 720px ? 2 : 1;
     out property <[ConsoleOption]> console-options: [
         { code: "0100", label: @tr("Protocol and supported parameters") },
@@ -3729,6 +3813,7 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                             ReadingList {
+                                wide: live-scroll.visible-width >= root.summary-breakpoint;
                                 rows: root.live-result-rows;
                                 has-bytes: root.has-reading-bytes(self.rows);
                                 summary: root.reading-summary(self.rows);
@@ -4019,6 +4104,7 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                             if root.native-readiness-rows.length > 0 : ReadinessList {
+                                wide: diagnostics-scroll.visible-width >= root.summary-breakpoint;
                                 rows: root.native-readiness-rows;
                                 reduced <=> root.native-readiness-reduced;
                                 attention: root.readiness-attention(self.rows);
@@ -4281,6 +4367,7 @@ export component PreviewWindow inherits Window {
                             Text { text: root.custom-pid-result-definition; wrap: word-wrap; }
                             Text { text: root.custom-pid-result-provenance; wrap: word-wrap; }
                             custom-triage := ReadingTriage {
+                                wide: diagnostics-scroll.visible-width >= root.summary-breakpoint;
                                 counts: root.custom-review.counts;
                                 private property <[CustomPidResultRow]> responses: root.custom-pid-result-rows;
                                 changed responses => { self.reset(); }
@@ -4474,6 +4561,7 @@ export component PreviewWindow inherits Window {
                         }
                         if root.native-capability-rows.length > 0 : WorkbenchResultCard {
                             CapabilityList {
+                                wide: vehicle-scroll.visible-width >= root.summary-breakpoint;
                                 rows: root.native-capability-rows;
                                 filter(rows, selection) => { return root.filter-capabilities(rows, selection); }
                                 describe(row) => { return root.capability-detail-row-text(row); }
@@ -4747,6 +4835,7 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                             ReadingList {
+                                wide: demo-scroll.visible-width >= root.summary-breakpoint;
                                 rows: root.demo-live-rows;
                                 has-bytes: root.has-reading-bytes(self.rows);
                                 summary: root.reading-summary(self.rows);
@@ -4759,6 +4848,7 @@ export component PreviewWindow inherits Window {
                         }
                         if root.demo-active : WorkbenchResultCard {
                             CapabilityList {
+                                wide: demo-scroll.visible-width >= root.summary-breakpoint;
                                 rows: root.demo-capability-rows;
                                 filter(rows, selection) => { return root.filter-capabilities(rows, selection); }
                                 describe(row) => { return root.capability-detail-row-text(row); }
@@ -5113,6 +5203,7 @@ export component PreviewWindow inherits Window {
                                 caution: true;
                             }
                             if root.recorded-readiness-rows.length > 0 : ReadinessList {
+                                wide: recordings-scroll.visible-width >= root.summary-breakpoint;
                                 rows: root.recorded-readiness-rows;
                                 reduced <=> root.recorded-readiness-reduced;
                                 attention: root.readiness-attention(self.rows);
@@ -5591,6 +5682,7 @@ export component PreviewWindow inherits Window {
                         if root.console-reply-code == "0100" : WorkbenchResultCard {
                             Text { text: root.native-capability-age-description; wrap: word-wrap; }
                             CapabilityList {
+                                wide: console-scroll.visible-width >= root.summary-breakpoint;
                                 rows: root.native-capability-rows;
                                 filter(rows, selection) => { return root.filter-capabilities(rows, selection); }
                                 describe(row) => { return root.capability-detail-row-text(row); }
@@ -5601,6 +5693,7 @@ export component PreviewWindow inherits Window {
                             Text { text: root.live-result-heading; wrap: word-wrap; }
                             Text { text: root.live-age-description; wrap: word-wrap; }
                             ReadingList {
+                                wide: console-scroll.visible-width >= root.summary-breakpoint;
                                 rows: root.live-result-rows;
                                 has-bytes: root.has-reading-bytes(self.rows);
                                 summary: root.reading-summary(self.rows);
@@ -5623,6 +5716,7 @@ export component PreviewWindow inherits Window {
                             Text { text: root.native-readiness-heading; wrap: word-wrap; }
                             Text { text: root.native-readiness-age-description; wrap: word-wrap; }
                             if root.native-readiness-rows.length > 0 : ReadinessList {
+                                wide: console-scroll.visible-width >= root.summary-breakpoint;
                                 rows: root.native-readiness-rows;
                                 reduced <=> root.native-readiness-reduced;
                                 attention: root.readiness-attention(self.rows);

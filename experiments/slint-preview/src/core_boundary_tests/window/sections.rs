@@ -586,7 +586,43 @@ fn capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales() {
         );
         assert_eq!(view.rows.row_data(1).unwrap().status, status);
     }
-    assert_eq!(ui.invoke_filter_capabilities(rows, 0).rows.row_count(), 5);
+    assert_eq!(
+        ui.invoke_filter_capabilities(rows.clone(), 0)
+            .rows
+            .row_count(),
+        5
+    );
+    // Each status owns one quarter of the track. Changing the viewport
+    // switches between a single stacked strip and four labelled columns.
+    ui.set_native_capability_rows(rows);
+    for (compact, x) in [(false, 360), (true, 530)] {
+        ui.invoke_prepare_visual_evidence(3, 1, compact, false, false);
+        jump(&ui, x);
+        let frame = ui.window().take_snapshot().unwrap();
+        let colors = [
+            [0x16, 0x66, 0x75, 255],
+            [0x25, 0x32, 0x3a, 255],
+            [0x87, 0x55, 0x1d, 255],
+            [0xa4, 0x38, 0x38, 255],
+        ];
+        let span = frame
+            .as_bytes()
+            .chunks_exact(frame.width() as usize * 4)
+            .find_map(|line| {
+                let pixels = line.as_chunks::<4>().0;
+                let lengths = colors.map(|color| {
+                    pixels
+                        .split(|p| *p != color)
+                        .map(|s| s.len())
+                        .max()
+                        .unwrap_or_default()
+                });
+                lengths.iter().all(|n| *n > 25).then_some(lengths)
+            })
+            .expect("visible capability status tracks");
+        assert!(span.iter().max().unwrap() - span.iter().min().unwrap() <= 2);
+        assert_eq!(span[0] > 100, compact);
+    }
     ui.hide().unwrap();
 }
 
