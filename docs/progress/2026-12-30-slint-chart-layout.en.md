@@ -183,3 +183,16 @@ The expanded histogram underlines the longest run of consecutive readings in one
 ### Changes between ECU pairs · F08/F22 · #514 · #531 · IN_PROGRESS
 
 The readings pane hid the Differences button in wide view. With enough width both can stay open. The plot marks the largest absolute change in signed difference between consecutive pairs. The command alternates between the two instants. Elapsed time uses observed timestamps and missing observations break adjacency. Tests cover sign reversals, ties, irregular timing and missing pairs.
+
+### File timeline distribution · F08/F22 · #514 · #531 · IN_PROGRESS
+
+Where space permits, playback shows distinct file instants across up to 36 equal intervals. The cursor has contrasting edges over bars and empty regions. A button pauses and alternates between the endpoints of the longest interval using original timestamps. Missing observations cannot establish an ECU failure. Tests cover boundaries, ties, unloading and navigation independent of slider rounding.
+
+### Joint native validation · F22 · #530 · #531 · IN_PROGRESS
+
+Code tree `1061347760fd5f94d06a0e4c8015950b9f3dd0fd`, Rust 1.100.0. In the preview directory, `cargo test --locked --offline --features test-support` passed 400 Windows and 405 Linux tests. Local evidence used isolated profiles and no vehicle.
+
+- Windows MSVC, `cargo build --offline --locked`, SHA-256 `1ff961ed245a68a9b94ee7bc15c1d133e771c00bcd706f690e149a20c367f3f5`. Both `--smoke-test` and `scripts/tests/slint_windows_choices.ps1` passed, including histograms, cursors, playback and copy confirmation.
+- Linux development with test-support, SHA-256 `0a4866360aabc2b7aecce56126dd9ca25e53ff1dafe13adf2500b2573f3c2f12`. X11, Wayland, AT-SPI, five dialogs and the private DEB cycle passed. Navigation to Settings after cancelling the OEM folder exposed duplicate buttons on an earlier run and on the baseline. Cause unconfirmed.
+
+Release builds, disposable Windows installer validation, comparative performance, review and remaining ADR-001 acceptance criteria are pending.

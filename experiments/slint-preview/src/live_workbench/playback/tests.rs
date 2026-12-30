@@ -109,6 +109,26 @@ impl Fixture {
 }
 
 #[test]
+fn overview_visits_observation_times_and_clears_on_unload() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    assert_eq!(panel.get_density().iter().sum::<i32>(), 29);
+    assert_eq!(panel.get_longest_duration(), "00:02.000");
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    panel.invoke_request(PlaybackAction::Interval, 0);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_instant(), 2);
+    assert_eq!(panel.get_elapsed(), "00:02.000");
+    panel.invoke_request(PlaybackAction::Interval, 0);
+    assert_eq!(panel.get_instant(), 1);
+    assert_eq!(panel.get_elapsed(), "00:00.000");
+    panel.invoke_request(PlaybackAction::Unload, 0);
+    assert_eq!(panel.get_density().row_count(), 0);
+    assert!(panel.get_longest_duration().is_empty());
+}
+
+#[test]
 fn stepping_and_seeking_recompute_every_graph_without_future_measurements() {
     let f = Fixture::new();
     let ui = &f.ui;

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Player {
     pub file: Arc<Archive>,
     pub clock: Transport,
+    pub longest: Option<(u64, u64)>,
     pub view: View,
     // Only the differences are meaningful. Never compare this time base to
     // the session or use any file timestamp to refresh a live reading.
@@ -60,11 +61,47 @@ fn timestamp(ui: &PreviewWindow, ns: u64) -> SharedString {
     format!("{minutes:02}:{seconds}").into()
 }
 
+// Use the full file's ordered, unique observation times, independent of
+// PID selection. A quiet interval is not evidence of an ECU failure.
+fn density(instants: &[u64]) -> Vec<i32> {
+    let Some(&end) = instants.last().filter(|&&t| t > 0) else {
+        return Vec::new();
+    };
+    let count = instants.len().clamp(1, 36);
+    let mut bins = vec![0; count];
+    for &time in instants {
+        let index = u128::from(time) * count as u128 / u128::from(end);
+        bins[(index as usize).min(count - 1)] += 1;
+    }
+    bins
+}
+
+fn longest_interval(instants: &[u64]) -> Option<(u64, u64)> {
+    // Resolve equal durations to the first occurrence.
+    instants
+        .windows(2)
+        .rev()
+        .filter(|w| w[1] > w[0])
+        .max_by_key(|w| w[1] - w[0])
+        .map(|w| (w[0], w[1]))
+}
+
+#[test]
+fn overview_keeps_empty_periods_and_the_exact_last_instant() {
+    assert!(density(&[0]).is_empty());
+    assert_eq!(longest_interval(&[0]), None);
+    assert_eq!(density(&[0, 1, 2, 99, 100]), [3, 0, 0, 0, 2]);
+    assert_eq!(density(&[0, 1, u64::MAX]), [2, 0, 1]);
+    assert_eq!(longest_interval(&[0, 1, 2, 99, 100]), Some((2, 99)));
+    assert_eq!(longest_interval(&[0, 5, 10]), Some((0, 5)));
+}
+
 impl Player {
     pub fn new(file: Archive, now: Instant) -> Option<Self> {
         now.checked_add(Duration::from_nanos(file.end()))?;
         Some(Self {
             clock: Transport::new(file.end()),
+            longest: longest_interval(&file.instants),
             file: Arc::new(file),
             view: View::default(),
             epoch: now,
@@ -230,6 +267,11 @@ impl Player {
         }
         let position = self.clock.position();
         let instant = self.file.instants.partition_point(|&v| v <= position);
+        if self.frame.is_none() {
+            let bins = density(&self.file.instants);
+            panel.set_density_peak(bins.iter().copied().max().unwrap_or_default());
+            panel.set_density(ModelRc::new(VecModel::from(bins)));
+        }
         let language = ui.get_language_index();
         let updated = self
             .frame
@@ -238,6 +280,11 @@ impl Player {
         if updated {
             panel.set_kind(self.file.kind());
             panel.set_duration(timestamp(ui, self.file.end()));
+            panel.set_longest_duration(
+                self.longest
+                    .map(|(a, b)| timestamp(ui, b - a))
+                    .unwrap_or_default(),
+            );
             panel.set_total(self.file.instants.len() as i32);
         }
         if force
@@ -248,6 +295,7 @@ impl Player {
                 .is_none_or(|frame| frame.position != position)
         {
             panel.set_elapsed(timestamp(ui, position));
+            panel.set_interval_start(self.longest.is_some_and(|(a, _)| position == a));
             panel.set_first(position == 0);
             panel.set_last(position == self.file.end());
             panel.set_instant(instant as i32);

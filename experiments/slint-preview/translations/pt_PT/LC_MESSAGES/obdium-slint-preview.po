@@ -1438,6 +1438,21 @@ msgstr "Pausa"
 msgid "Play"
 msgstr "Reproduzir"
 
+msgid "Instants per interval"
+msgstr "Instantes por intervalo"
+
+msgid "{} equal time intervals · Maximum {} instants"
+msgstr "{} intervalos iguais · Máximo de {} instantes"
+
+msgid "Longest interval"
+msgstr "Maior intervalo"
+
+msgid "End of longest interval"
+msgstr "Fim do maior intervalo"
+
+msgid "Start of longest interval"
+msgstr "Início do maior intervalo"
+
 msgid "Playback position"
 msgstr "Posição de reprodução"
 

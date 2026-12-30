@@ -183,3 +183,16 @@ O histograma ampliado sublinha a sequência mais longa de leituras seguidas no m
 ### Variação entre pares de ECU · F08/F22 · #514 · #531 · IN_PROGRESS
 
 O painel de leituras ocultava o botão Diferenças na vista ampliada. Agora é possível comparar as curvas mantendo o painel aberto quando há largura suficiente. O gráfico assinala a maior variação absoluta da diferença com sinal entre pares consecutivos. O comando alterna entre os dois instantes. A duração usa os tempos observados e uma falha interrompe a comparação. Os testes cobrem inversões de sinal, empates, intervalos irregulares e pares ausentes.
+
+### Distribuição temporal do ficheiro · F08/F22 · #514 · #531 · IN_PROGRESS
+
+Com espaço disponível, a reprodução mostra a distribuição dos instantes distintos do ficheiro em até 36 intervalos iguais. O cursor tem contorno contrastante sobre barras e zonas vazias. O botão pausa e alterna entre os extremos do maior intervalo, com os tempos originais. A ausência de observações não identifica uma falha da ECU. Os testes cobrem limites, empates, descarga do ficheiro e navegação sem arredondamento pelo seletor.
+
+### Validação nativa conjunta · F22 · #530 · #531 · IN_PROGRESS
+
+Árvore de código `1061347760fd5f94d06a0e4c8015950b9f3dd0fd`, Rust 1.100.0. Na pasta do preview, `cargo test --locked --offline --features test-support` passou nos 400 testes Windows e nos 405 Linux. Evidência local com perfis isolados, sem veículo.
+
+- Windows MSVC, `cargo build --offline --locked`, SHA-256 `1ff961ed245a68a9b94ee7bc15c1d133e771c00bcd706f690e149a20c367f3f5`. Passaram `--smoke-test` e `scripts/tests/slint_windows_choices.ps1`, incluindo histogramas, cursores, reprodução e confirmação de cópia.
+- Linux, desenvolvimento com test-support, SHA-256 `0a4866360aabc2b7aecce56126dd9ca25e53ff1dafe13adf2500b2573f3c2f12`. Passaram X11, Wayland, AT-SPI, cinco diálogos e o ciclo DEB privado. A navegação para Definições após cancelar a pasta OEM expôs botões duplicados numa execução anterior e também na versão de referência. Causa por confirmar.
+
+Continuam pendentes a matriz de distribuição, os instaladores Windows em ambiente descartável, a comparação de desempenho, a revisão e os restantes critérios da ADR-001.

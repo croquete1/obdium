@@ -3,7 +3,7 @@ import { ComboBox } from "choice.slint";
 import { TracePage, ChartViewport, ChartData, WatchAction, MonitorSummary } from "live-workbench.slint";
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert } from "workbench-theme.slint";
 
-export enum PlaybackAction { open, example, unload, toggle, pause, previous, next, seek, rate, prepare, cancel, share }
+export enum PlaybackAction { open, example, unload, toggle, pause, previous, next, seek, rate, prepare, cancel, share, interval }
 export enum RecordingKind { none, example, simulated, recorded, shared-simulated, shared-recorded }
 export enum FileFeedback { idle, loading, cancelled, invalid, too-large, io, expired }
 
@@ -17,6 +17,10 @@ export global PlaybackPanel {
     in-out property <bool> last;
     in-out property <int> instant;
     in-out property <int> total;
+    in-out property <[int]> density;
+    in-out property <int> density-peak;
+    in-out property <string> longest-duration;
+    in-out property <bool> interval-start;
     in-out property <float> position;
     in-out property <string> elapsed;
     in-out property <string> duration;
@@ -69,7 +73,57 @@ component PlaybackButton inherits Button {
     horizontal-stretch: 0;
 }
 
+component FileOverview inherits HorizontalLayout {
+    in property <bool> enabled;
+    height: WorkbenchTheme.control-height;
+    spacing: WorkbenchTheme.space-2;
+    Caption {
+        text: @tr("Instants per interval") + " · 0–" + PlaybackPanel.density-peak;
+        vertical-alignment: center;
+        accessible-label: self.text;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        background: WorkbenchTheme.plot;
+        border-width: 1px;
+        border-color: WorkbenchTheme.chart-grid;
+        accessible-role: text;
+        accessible-label: @tr("{} equal time intervals · Maximum {} instants", PlaybackPanel.density.length, PlaybackPanel.density-peak);
+        for count[i] in PlaybackPanel.density : Rectangle {
+            private property <length> step: (parent.width - 4px) / max(1, PlaybackPanel.density.length);
+            width: max(1px, self.step - 2px);
+            x: 3px + i * self.step;
+            y: parent.height - self.height - 4px;
+            height: count == 0 ? 0px : max(2px, (parent.height - 9px) * count / max(1, PlaybackPanel.density-peak));
+            background: WorkbenchTheme.accent;
+        }
+        Rectangle {
+            // The outside stroke contrasts with filled bins and the inner
+            // line stays visible over an empty stretch of the file.
+            x: (parent.width - self.width) * clamp(PlaybackPanel.position / 10000, 0, 1);
+            width: 5px;
+            background: WorkbenchTheme.plot;
+            Rectangle { width: 3px; background: WorkbenchTheme.foreground; }
+            Rectangle {
+                height: 5px;
+                width: 5px;
+                y: 0px;
+                background: WorkbenchTheme.warning;
+            }
+        }
+    }
+    PlaybackButton {
+        text: (PlaybackPanel.interval-start ? "→ " : "← ") + @tr("Longest interval") + " · " + PlaybackPanel.longest-duration;
+        accessible-label: (PlaybackPanel.interval-start ? @tr("End of longest interval") : @tr("Start of longest interval"))
+            + " · " + PlaybackPanel.longest-duration;
+        enabled: root.enabled;
+        clicked => { PlaybackPanel.request(PlaybackAction.interval, 0); }
+    }
+}
+
 component RecordingPosition inherits VerticalLayout {
+    in property <bool> overview;
+    if root.overview && PlaybackPanel.density.length > 1 : FileOverview { enabled: root.enabled; }
     in property <bool> stacked;
     in property <bool> compact;
     in property <bool> enabled;
@@ -196,6 +250,7 @@ component Controls inherits HorizontalLayout {
 // Keep the slider mounted as the available height changes. Switching
 // between two conditional controls would drop keyboard focus on resize.
 component PlaybackColumns inherits Rectangle {
+    in property <bool> overview;
     in property <length> transport-width;
     in property <length> transport-x;
     in property <bool> side-clock;
@@ -214,6 +269,7 @@ component PlaybackColumns inherits Rectangle {
         enabled: self.visible && !root.busy;
         compact: root.transport-width < 740px;
         stacked: root.side-clock;
+        overview: root.overview;
     }
     columns := HorizontalLayout {
         spacing: WorkbenchTheme.space-2;
@@ -304,6 +360,7 @@ export component TimedPlayback inherits VerticalLayout {
         accessible-live-region: polite;
     }
     area := PlaybackColumns {
+        overview: root.height >= 585px && root.transport-width >= 700px && !root.side-clock;
         transport-x: root.transport-x;
         transport-width: root.transport-width;
         side-clock: root.side-clock;

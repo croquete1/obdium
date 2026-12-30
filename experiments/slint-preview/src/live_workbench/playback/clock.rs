@@ -100,6 +100,13 @@ impl Transport {
         }
     }
 
+    pub fn visit_interval(&mut self, (start, end): (u64, u64)) {
+        if start < end && end <= self.end {
+            self.anchor = None;
+            self.position = if self.position == start { end } else { start };
+        }
+    }
+
     pub fn seek(&mut self, tick: i32) {
         let Ok(tick) = u64::try_from(tick) else {
             return;

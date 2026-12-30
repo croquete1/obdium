@@ -81,6 +81,10 @@ impl State {
         panel.set_playing(false);
         panel.set_instant(0);
         panel.set_total(0);
+        panel.set_density(Default::default());
+        panel.set_density_peak(0);
+        panel.set_interval_start(false);
+        panel.set_longest_duration("".into());
         panel.set_position(0.);
         panel.set_elapsed("".into());
         panel.set_duration("".into());
@@ -226,6 +230,12 @@ impl Controller {
                         player
                             .clock
                             .step(&player.file.instants, action == Next, now)
+                    }
+                    Interval => {
+                        let Some(interval) = player.longest else {
+                            return;
+                        };
+                        player.clock.visit_interval(interval);
                     }
                     Seek => player.clock.seek(value),
                     _ => return,
