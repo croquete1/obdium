@@ -121,9 +121,22 @@ def children_of(node: object, path: str) -> Iterator[tuple[int, object]]:
         raise DefunctDescendantError(f"AT-SPI get_child_count returned -1 at {path}")
     if count < 0 or count > MAX_TREE_NODES:
         raise RuntimeError(f"AT-SPI child count outside limit: {count}")
+    # The window may insert a sibling while libatspi enumerates by index.
+    # Retain proxies so Python cannot reuse an identity during this traversal.
+    siblings: dict[int, tuple[int, object]] = {}
     for index in range(count):
         try:
             child = node.get_child_at_index(index)
+            if child is not None and path == "application/0":
+                previous = siblings.get(id(child))
+                if previous is not None:
+                    old_index, proxy = previous
+                    if (node.get_child_at_index(old_index) is not proxy
+                            and node.get_child_at_index(index) is proxy):
+                        raise DefunctDescendantError(
+                            f"AT-SPI window child moved from {path}/{old_index} to {path}/{index}"
+                        )
+                siblings[id(child)] = (index, child)
         except GLib.Error as error:
             raise atspi_failure(
                 "get_child_at_index",
@@ -196,6 +209,7 @@ class ControlSnapshot:
 
     def __init__(self, target: object, path: str) -> None:
         self.target = target
+        self.tree_path = path
         try:
             self._role = target.get_role()
         except GLib.Error as error:
@@ -862,7 +876,14 @@ def navigate_to_page(
         }
         duplicated = sorted(name for name, nodes in navigation.items() if len(nodes) > 1)
         if duplicated:
-            raise AssertionError(f"AT-SPI exposed duplicate navigation buttons: {duplicated}")
+            # A repeated proxy during a transition and two separate controls
+            # both fail. Preserve the paths without querying a changing tree again.
+            first, second = navigation[duplicated[0]][:2]
+            detail = ""
+            if isinstance(first, ControlSnapshot) and isinstance(second, ControlSnapshot):
+                identity = "same proxy" if first.target is second.target else "distinct proxies"
+                detail = f" ({duplicated[0]}: {first.tree_path}, {second.tree_path}, {identity})"
+            raise AssertionError(f"AT-SPI exposed duplicate navigation buttons: {duplicated}{detail}")
         missing = sorted(name for name, nodes in navigation.items() if not nodes)
         if missing:
             raise AssertionError(f"AT-SPI navigation buttons are missing: {missing}")

@@ -48,6 +48,8 @@ GRAPHIC_PAIRS = (
     ("control-border", "plot"),
     ("border", "surface"),
     ("border", "panel"),
+    ("observed", "plot"),
+    ("inactive-ink", "plot"),
 )
 
 

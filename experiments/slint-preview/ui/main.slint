@@ -495,6 +495,12 @@ export enum CapabilitySupportStatus {
     scale-unverified,
 }
 
+export struct InventoryColumn {
+    yes: int,
+    no: int,
+    unknown: int,
+}
+
 export struct InventoryRow {
     flags: [bool],
     source: string,
@@ -1703,6 +1709,15 @@ export component PreviewWindow inherits Window {
     in property <bool> readiness-read-available: false;
     in property <bool> disconnect-available: false;
     in property <bool> cancel-available: false;
+    in property <[InventoryColumn]> inventory-columns;
+    in property <[int]> inventory-mixed;
+    in property <[int]> inventory-positive;
+    pure callback next-inventory-index([int], int) -> int;
+    public pure function inventory-counts(index: int) -> string {
+        if index < 1 || index > root.inventory-columns.length || index >= root.inventory-codes.length { return ""; }
+        let item = root.inventory-columns[index - 1];
+        return @tr("PID {} · Supported {} · Unsupported {} · Unknown {}", root.inventory-codes[index], item.yes, item.no, item.unknown);
+    }
     in property <[string]> inventory-codes;
     in-out property <int> inventory-index;
     out property <bool> comparing-pid: root.inventory-index > 0 && root.inventory-index < root.inventory-codes.length;
@@ -4674,6 +4689,72 @@ export component PreviewWindow inherits Window {
                                 color: WorkbenchTheme.foreground;
                                 accessible-role: text;
                                 accessible-label: self.text;
+                            }
+                            if root.inventory-columns.length == 31 : VerticalLayout {
+                                spacing: WorkbenchTheme.space-1;
+                                HorizontalLayout {
+                                    spacing: WorkbenchTheme.space-2;
+                                    Button {
+                                        preferred-height: WorkbenchTheme.control-height;
+                                        text: @tr("Supported · {}", root.inventory-positive.length);
+                                        accessible-label: @tr("Next PID supported by at least one ECU · {}", root.inventory-positive.length);
+                                        enabled: root.workbench-page == 3 && root.inventory-positive.length > 0;
+                                        clicked => { root.inventory-index = root.next-inventory-index(root.inventory-positive, root.inventory-index); }
+                                    }
+                                    Button {
+                                        preferred-height: WorkbenchTheme.control-height;
+                                        text: @tr("Differences · {}", root.inventory-mixed.length);
+                                        accessible-label: @tr("Next PID with different ECU reports · {}", root.inventory-mixed.length);
+                                        enabled: root.workbench-page == 3 && root.inventory-mixed.length > 0;
+                                        clicked => { root.inventory-index = root.next-inventory-index(root.inventory-mixed, root.inventory-index); }
+                                    }
+                                }
+                                Rectangle {
+                                    height: 52px;
+                                    background: WorkbenchTheme.plot;
+                                    for item[i] in root.inventory-columns : Rectangle {
+                                        width: parent.width / 31;
+                                        x: self.width * i;
+                                        private property <bool> selected: root.inventory-index == i + 1;
+                                        private property <int> total: max(1, item.yes + item.no + item.unknown);
+                                        border-width: self.selected ? 2px : 0px;
+                                        border-color: WorkbenchTheme.foreground;
+                                        for count[k] in [item.yes, item.no, item.unknown] : Rectangle {
+                                            width: max(1px, parent.width - 6px);
+                                            // Use the plot background between adjacent inks.
+                                            height: (parent.height - 26px) * count / parent.total;
+                                            y: 20px + k * 1px + (parent.height - 26px) * (k == 0 ? 0 : k == 1 ? item.yes : item.yes + item.no) / parent.total;
+                                            background: k == 0 ? WorkbenchTheme.observed : k == 1 ? WorkbenchTheme.inactive-ink : WorkbenchTheme.warning;
+                                        }
+                                        Text {
+                                            y: 1px;
+                                            height: 18px;
+                                            width: parent.width;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                            font-size: 12px;
+                                            font-weight: 700;
+                                            color: WorkbenchTheme.foreground;
+                                            text: item.yes > 0 && item.no > 0 ? "±"
+                                                : item.unknown > 0 ? "?" : item.yes > 0 ? "+" : "−";
+                                            accessible-role: none;
+                                        }
+                                        TouchArea {
+                                            enabled: root.workbench-page == 3;
+                                            mouse-cursor: pointer;
+                                            clicked => { root.inventory-index = parent.selected ? 0 : i + 1; }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    color: WorkbenchTheme.foreground;
+                                    wrap: word-wrap;
+                                    text: root.comparing-pid ? root.inventory-counts(root.inventory-index)
+                                        : @tr("One PID per column. + supported, − unsupported, ± different reports, ? incomplete.");
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                    accessible-live-region: polite;
+                                }
                             }
                             for row in root.pid-inventory-rows : VerticalLayout {
                                 if root.comparing-pid : ResponseRow {

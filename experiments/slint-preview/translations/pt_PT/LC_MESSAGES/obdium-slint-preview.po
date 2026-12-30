@@ -113,6 +113,24 @@ msgstr "ECU"
 msgid "VIN"
 msgstr "VIN"
 
+msgid "PID {} · Supported {} · Unsupported {} · Unknown {}"
+msgstr "PID {} · Suportado {} · Não suportado {} · Desconhecido {}"
+
+msgid "Supported · {}"
+msgstr "Suportados · {}"
+
+msgid "Differences · {}"
+msgstr "Diferenças · {}"
+
+msgid "Next PID supported by at least one ECU · {}"
+msgstr "Próximo PID suportado por pelo menos uma ECU · {}"
+
+msgid "Next PID with different ECU reports · {}"
+msgstr "Próximo PID com respostas divergentes das ECU · {}"
+
+msgid "One PID per column. + supported, − unsupported, ± different reports, ? incomplete."
+msgstr "Um PID por coluna. + suportado, − não suportado, ± divergente, ? incompleto."
+
 msgid "VIN received"
 msgstr "VIN recebido"
 

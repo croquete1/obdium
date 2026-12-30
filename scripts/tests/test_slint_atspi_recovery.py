@@ -159,6 +159,33 @@ class ChildCountClassifierTests(unittest.TestCase):
 
 
 class TransitionRecoveryBoundTests(unittest.TestCase):
+    def test_insertion_during_window_enumeration_requires_a_fresh_snapshot(self):
+        navigation = _Node("navigation")
+        banner = _Node("banner")
+        content = _Node("content")
+
+        class MovingWindow(_Node):
+            def get_child_at_index(self, index):
+                child = super().get_child_at_index(index)
+                if index == 0 and len(self.children) == 2:
+                    self.children.insert(0, banner)
+                return child
+
+        def changing_tree():
+            return _Node("app", [MovingWindow("window", [navigation, content])])
+
+        with self.assertRaisesRegex(smoke.DefunctDescendantError, "window child moved"):
+            smoke.named_nodes(changing_tree())
+        fresh = _Node("app", [_Node("window", [banner, navigation, content])])
+        reader = smoke.TransitionSnapshots(
+            changing_tree(), _Desktop([fresh]), _Process(), recoveries=1,
+        )
+        self.assertEqual(
+            [name for name, _ in reader.read(time.monotonic() + 1)],
+            ["app", "window", "banner", "navigation", "content"],
+        )
+        self.assertEqual(reader.remaining, 0)
+
     def _reader(self, application, fresh_apps, recoveries, alive=True):
         return smoke.TransitionSnapshots(
             application, _Desktop(fresh_apps), _Process(alive), recoveries=recoveries,
@@ -662,7 +689,21 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
             )
 
         workbench._render = render_with_duplicate
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(AssertionError, r"Diagnostics: application/.*distinct proxies"):
+            self._navigate(workbench, 2, time.monotonic() + 1)
+
+    def test_repeated_navigation_proxy_still_fails_with_both_paths(self):
+        workbench = self._use(_FakeWorkbench(["Start synthetic demo"]))
+        original = workbench._render
+
+        def repeat_proxy() -> None:
+            original()
+            children = workbench.window.children
+            children.append(next(node for node in children if node.name == "Diagnostics"
+                                 and node.get_role() == smoke.Atspi.Role.TOGGLE_BUTTON))
+
+        workbench._render = repeat_proxy
+        with self.assertRaisesRegex(AssertionError, r"Diagnostics: application/.*application/.*same proxy"):
             self._navigate(workbench, 2, time.monotonic() + 1)
 
     def test_tab_moves_focus_to_the_button_without_activation(self):

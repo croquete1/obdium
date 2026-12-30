@@ -274,6 +274,39 @@ fn comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_the_vehicle(
     let verdict =
         |index| ui.invoke_inventory_verdict(ui.get_pid_inventory_rows().row_data(index).unwrap());
     assert_eq!(ui.get_inventory_codes().row_count(), 32);
+    assert_eq!(ui.get_inventory_columns().row_count(), 31);
+    // Hit the first mixed column using the supported segment, independent of font metrics.
+    let map = ui.window().take_snapshot().unwrap();
+    let (x, y) = map
+        .as_bytes()
+        .chunks_exact(960 * 4)
+        .enumerate()
+        .find_map(|(y, row)| {
+            row.as_chunks::<4>()
+                .0
+                .windows(12)
+                .position(|run| run.iter().all(|pixel| *pixel == [0x24, 0x61, 0x3d, 255]))
+                .map(|x| (x + 6, y + 3))
+        })
+        .expect("visible PID comparison map");
+    let position = slint::LogicalPosition::new(x as f32, y as f32);
+    click(&ui, position);
+    assert_eq!(ui.get_inventory_index(), 1);
+    click(&ui, position);
+    assert_eq!(ui.get_inventory_index(), 0);
+    assert_eq!(ui.get_inventory_mixed().iter().collect::<Vec<_>>(), [1]);
+    assert_eq!(
+        ui.invoke_next_inventory_index(ui.get_inventory_mixed(), 1),
+        1
+    );
+    assert_eq!(
+        ui.invoke_inventory_counts(1),
+        "PID 01 · Supported 1 · Unsupported 1 · Unknown 0"
+    );
+    assert_eq!(
+        ui.invoke_inventory_counts(31),
+        "PID 1F · Supported 0 · Unsupported 2 · Unknown 0"
+    );
     ui.set_inventory_index(1);
     assert_eq!(verdict(0), "CAN 7E8 · PID 01 · Reported as supported");
     assert_eq!(verdict(1), "CAN 7E9 · PID 01 · Reported as unsupported");
@@ -281,6 +314,12 @@ fn comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_the_vehicle(
     assert!(!ui.get_comparing_pid());
     crate::apply_ui_language(&ui, crate::UiLanguage::PortuguesePortugal).unwrap();
     ui.set_inventory_index(1);
+    assert_eq!(ui.get_inventory_mixed().row_count(), 0);
+    assert_eq!(ui.get_inventory_positive().row_count(), 1);
+    assert_eq!(
+        ui.invoke_inventory_counts(1),
+        "PID 21 · Suportado 1 · Não suportado 0 · Desconhecido 1"
+    );
     assert_eq!(verdict(0), "CAN 7E8 · PID 21 · Indicado como suportado");
     assert_eq!(
         verdict(1),
@@ -301,6 +340,9 @@ fn comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_the_vehicle(
     assert!(verdict(1).is_empty());
     crate::pid_inventory::render(&ui, &crate::DiagnosticSession::default());
     assert_eq!(ui.get_inventory_codes().row_count(), 0);
+    assert_eq!(ui.get_inventory_columns().row_count(), 0);
+    assert_eq!(ui.get_inventory_positive().row_count(), 0);
+    assert!(ui.invoke_inventory_counts(1).is_empty());
     ui.hide().unwrap();
 }
 

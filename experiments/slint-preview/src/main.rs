@@ -487,6 +487,13 @@ fn configure_measurements(ui: &PreviewWindow) {
         summary.attention = ModelRc::new(VecModel::from(attention));
         summary
     });
+    ui.on_next_inventory_index(|options, current| {
+        options
+            .iter()
+            .find(|&index| index > current)
+            .or_else(|| options.row_data(0))
+            .unwrap_or_default()
+    });
     ui.on_filter_capabilities(filter_capabilities);
     ui.on_scan_sources(|rows, all, legacy| {
         frame_sources(
