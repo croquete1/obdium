@@ -1051,6 +1051,18 @@ msgstr "{} pares consecutivos"
 msgid "Median {} · Middle 50% from {} to {}"
 msgstr "Mediana {} · 50% centrais de {} a {}"
 
+msgid "G for longest gap, Shift+Page Up or Down for gap groups"
+msgstr "G para a maior lacuna, Shift+Page Up ou Down para grupos de lacunas"
+
+msgid "Gap #{}–{}"
+msgstr "Lacuna #{}–{}"
+
+msgid "Compare #{} ↔ #{}"
+msgstr "Comparar #{} ↔ #{}"
+
+msgid "Reading #{}"
+msgstr "Leitura #{}"
+
 msgid "Mean"
 msgstr "Média"
 

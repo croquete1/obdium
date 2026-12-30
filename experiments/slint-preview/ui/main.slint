@@ -13,8 +13,8 @@ export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
 
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
-export { TrendRange, TrendChanges } from "trend-inspection.slint";
-import { TrendControls, TrendRange, TrendChanges } from "trend-inspection.slint";
+export { TrendRange, TrendChanges, GapContext } from "trend-inspection.slint";
+import { TrendControls, TrendRange, TrendChanges, GapContext } from "trend-inspection.slint";
 import { ChartAreaButton } from "chart-area.slint";
 export { ChartReading, SamplePoint } from "workbench-theme.slint";
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
@@ -1301,6 +1301,7 @@ export component PreviewWindow inherits Window {
     }
     pure callback trend-changes(ChartMarks) -> TrendChanges;
     pure callback trend-interval(ChartMarks, int, int) -> TrendRange;
+    pure callback gap-context(ChartMarks, int) -> GapContext;
     pure callback adjacent-gap(ChartMarks, int, bool) -> int;
     public pure function distribution-summary(data: TrendRange, unit: string) -> string {
         if data.median == "" { return ""; }
@@ -3630,6 +3631,8 @@ export component PreviewWindow inherits Window {
                                     interactive: manual-controls.available;
                                     selected-position: manual-controls.selection;
                                     anchor-position: manual-controls.anchor;
+                                    gap-first: manual-controls.gaps.first;
+                                    gap-last: manual-controls.gaps.last;
                                     segment-start: manual-controls.segment-start;
                                     segment-end: manual-controls.segment-end;
                                     low-position: manual-controls.interval.low-at;
@@ -3662,6 +3665,7 @@ export component PreviewWindow inherits Window {
                                     reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, false) : "";
                                     observed: self.selection > 0 && self.selection <= self.count
                                         && trend.marks.readings[self.selection - 1].value != "";
+                                    gaps: root.gap-context(trend.marks, self.selection);
                                     previous-gap: root.adjacent-gap(trend.marks, self.selection, false);
                                     next-gap: root.adjacent-gap(trend.marks, self.selection, true);
                                     interval: root.trend-interval(trend.marks, self.anchor, self.selection);
@@ -4736,6 +4740,8 @@ export component PreviewWindow inherits Window {
                                     interactive: file-controls.available;
                                     selected-position: file-controls.selection;
                                     anchor-position: file-controls.anchor;
+                                    gap-first: file-controls.gaps.first;
+                                    gap-last: file-controls.gaps.last;
                                     segment-start: file-controls.segment-start;
                                     segment-end: file-controls.segment-end;
                                     low-position: file-controls.interval.low-at;
@@ -4760,6 +4766,7 @@ export component PreviewWindow inherits Window {
                                     reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, true) : "";
                                     observed: self.selection > 0 && self.selection <= self.count
                                         && trend.marks.readings[self.selection - 1].value != "";
+                                    gaps: root.gap-context(trend.marks, self.selection);
                                     previous-gap: root.adjacent-gap(trend.marks, self.selection, false);
                                     next-gap: root.adjacent-gap(trend.marks, self.selection, true);
                                     interval: root.trend-interval(trend.marks, self.anchor, self.selection);

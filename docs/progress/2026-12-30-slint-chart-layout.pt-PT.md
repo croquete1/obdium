@@ -123,3 +123,9 @@ runs_split_on_gaps_equality_and_unrounded_reversals, navegação por teclado e r
 A partir de quatro leituras, a linha contínua marca a mediana e a faixa violeta vai do primeiro ao terceiro quartil. A média continua tracejada. A seleção de ordens interpola em (n − 1) × p. Não há interpolação temporal nem substituição de lacunas por zero. O resumo textual fica junto aos valores globais do histórico.
 
 interval_follows_the_cursor_in_both_directions_and_keeps_real_zero verifica seleção inversa, quartis, lacunas e localização. O cenário recorded-chart-distribution detetou um cartão demasiado alto a 960 × 540 antes da mudança de posição do resumo. Passaram 817 capturas após a correção e 453 testes de scripts Linux. Validação gráfica Linux pendente.
+
+### Inspeção de lacunas · F08/F22 · #514 · #531 · IN_PROGRESS
+
+No histórico manual e gravado, G visita a primeira lacuna mais longa. Shift+Page Up e Shift+Page Down percorrem grupos de posições sem medição. O marcador superior identifica o grupo. B compara os dois limites observados ou seleciona a única leitura vizinha numa extremidade. Nenhuma posição ausente se torna referência.
+
+gap_runs_keep_edge_absences_and_never_promote_missing_values_to_endpoints e trend_inspection_visits_a_live_gap_without_converting_it_to_zero passaram em Windows. Passaram 355 testes Rust isolados, 384 com #530, 817 capturas e 453 testes de scripts Linux. As provas de arranque Linux não substituem a avaliação de acessibilidade e desempenho.

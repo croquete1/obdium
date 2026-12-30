@@ -244,6 +244,74 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
     result
 }
 
+// Missing slots are ordered, zero-based indices. UI positions start at
+// one, with zero reserved for "no target". Never invent a boundary sample.
+pub(crate) fn gap_context(marks: ChartMarks, current: i32) -> crate::GapContext {
+    let mut result = crate::GapContext::default();
+    if !(1..=marks.positions).contains(&current) {
+        return result;
+    }
+    let mut missing = marks
+        .missing
+        .iter()
+        .filter(|i| (0..marks.positions).contains(i))
+        .peekable();
+    while let Some(index) = missing.next() {
+        let start = index + 1;
+        let mut end = start;
+        while missing.next_if_eq(&end).is_some() {
+            end += 1;
+        }
+        let length = end - start + 1;
+        if length > result.longest_count {
+            result.longest_count = length;
+            result.longest = start;
+        }
+        if end < current {
+            result.previous = start;
+        } else if start > current {
+            if result.next == 0 {
+                result.next = start;
+            }
+        } else {
+            result.first = start;
+            result.last = end;
+            if start > 1 {
+                result.before = start - 1;
+            }
+            if end < marks.positions {
+                result.after = end + 1;
+            }
+        }
+    }
+    result
+}
+
+#[test]
+fn gap_runs_keep_edge_absences_and_never_promote_missing_values_to_endpoints() {
+    let chart = marks(&[None, Some(0.), None, None, Some(50.), None, None], 0);
+    let middle = gap_context(chart.clone(), 4);
+    assert_eq!(
+        (middle.first, middle.last, middle.before, middle.after),
+        (3, 4, 2, 5)
+    );
+    assert_eq!(
+        (
+            middle.previous,
+            middle.next,
+            middle.longest,
+            middle.longest_count
+        ),
+        (1, 6, 3, 2)
+    );
+    let leading = gap_context(chart.clone(), 1);
+    assert_eq!((leading.before, leading.after), (0, 2));
+    let trailing = gap_context(chart.clone(), 7);
+    assert_eq!((trailing.before, trailing.after), (5, 0));
+    assert_eq!(gap_context(chart.clone(), 2).first, 0);
+    assert_eq!(gap_context(chart, 0).longest, 0);
+}
+
 pub(crate) fn adjacent_gap(marks: ChartMarks, current: i32, forward: bool) -> i32 {
     if current < 1 || current > marks.positions {
         return 0;

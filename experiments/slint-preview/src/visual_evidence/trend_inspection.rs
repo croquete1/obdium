@@ -112,6 +112,8 @@ fn trend_inspection_visits_a_live_gap_without_converting_it_to_zero() {
         has_guide(&ui, 501),
         "the selected live gap needs a vertical guide"
     );
+    press_key(&ui, "b".into());
+    assert_eq!((ui.get_live_anchor(), ui.get_live_inspection()), (2, 4));
     ui.hide().unwrap();
 }
 
