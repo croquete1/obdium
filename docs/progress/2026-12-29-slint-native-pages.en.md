@@ -285,3 +285,9 @@ After cancelling the OEM folder dialog, the same navigation proxy appeared at `a
 Search matches terms across translated field names and displayed values in all six sections. Clearing the query restores the selected section. A separate filter keeps only fields with a single value, including zero. Ambiguity and missing data remain distinct from invalid and unreadable fields. The lowest explicit result text contrast against the panel is 5.34:1 in light mode and 7.05:1 in dark mode. The test `catalogue_search_tracks_language_section_and_missing_values_without_another_lookup` checks language and original-value changes, hidden data, oversized input and offline filtering.
 
 Combined code tree `6986ea5aa43872ef7786ccb4111caea834ecbda7` before the evidence update. Windows startup smoke and UI Automation passed, including switching at the missing reading at 12 s without advancing playback. Synthetic evidence only. Release builds, clean install and upgrade, rollback, comparative performance, review and vehicle acceptance remain pending.
+
+### Read console filters · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+The console filters 13 read codes by category and search term without editing the draft or issuing requests. Explicit card fills give minimum text contrast of 5.60:1 in light mode and 7.23:1 in dark mode. Console tests cover both languages and the selected description background.
+
+Combined tree before the final notes. Synthetic data only. Release, upgrade, rollback, review and vehicle acceptance remain pending. 91376718b67baf9c982c16ff3e074fb68f5f28bb · cargo test --locked --offline --features test-support · Windows 404 · Linux 409.

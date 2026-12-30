@@ -434,6 +434,7 @@ fn review_readings<T: Clone + 'static>(
 fn filter_console_options(
     options: ModelRc<ConsoleOption>,
     query: SharedString,
+    category: i32,
 ) -> ModelRc<ConsoleOption> {
     // Limit work on pasted input without matching a silently truncated code.
     if query.len() > 256 {
@@ -442,6 +443,7 @@ fn filter_console_options(
     let query = query.to_lowercase();
     let matches = options
         .iter()
+        .filter(|item| category == 0 || item.category == category)
         .filter(|item| {
             let code = item.code.to_ascii_lowercase();
             let label = item.label.to_lowercase();

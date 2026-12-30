@@ -1176,6 +1176,17 @@ fn console_search_keeps_the_draft_and_never_issues_or_selects_a_read() {
         crate::UiLanguage::PortuguesePortugal,
     ] {
         crate::apply_ui_language(&ui, language).unwrap();
+        ui.set_console_category(1);
+        assert_eq!(codes(), ["0100", "ATI", "0902"]);
+        ui.set_console_category(2);
+        assert_eq!(codes(), ["0104", "0105", "010C", "010D", "010F", "0111"]);
+        ui.set_console_search("0a".into());
+        assert!(codes().is_empty());
+        ui.set_console_category(3);
+        assert_eq!(codes(), ["0A"]);
+        ui.invoke_clear_console_filters();
+        assert_eq!(codes().len(), 13);
+        assert!(ui.get_console_search().is_empty());
         ui.set_console_search(" dtC  0a ".into());
         assert_eq!(codes(), ["0A"]);
         let label = ui.get_console_options().row_data(1).unwrap().label;
@@ -1203,6 +1214,11 @@ fn console_description_fills_the_draft_without_submitting() {
     ui.on_submit_console(|| panic!("choosing a suggestion must not send a command"));
     jump(&ui, 803);
     slint::platform::update_timers_and_animations();
+    // Selected descriptions use a fixed contrast pair even if the native
+    // primary button would pick a different background.
+    ui.set_console_code("0100".into());
+    let selected = ui.window().take_snapshot().unwrap();
+    ui.set_console_code("".into());
     let frame = ui.window().take_snapshot().unwrap();
     // Identify the first 64px code chip and click well inside its description.
     let (x, y) = frame
@@ -1224,6 +1240,17 @@ fn console_description_fills_the_draft_without_submitting() {
                 .map(|x| (x, y))
         })
         .expect("visible first read code");
+    let description = |image: &slint::SharedPixelBuffer<slint::Rgba8Pixel>| {
+        let start = (y * image.width() as usize + x + 72) * 4;
+        image.as_bytes()[start..start + 90 * 4]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&p| p == [0x16, 0x66, 0x75, 255])
+            .count()
+    };
+    assert!(description(&selected) > 60);
+    assert_eq!(description(&frame), 0);
     click(
         &ui,
         slint::LogicalPosition::new((x + 146) as f32, (y + 10) as f32),

@@ -285,3 +285,9 @@ Após cancelar a pasta OEM, o mesmo botão surgiu em `application/0/3/2` e `appl
 A pesquisa combina palavras dos nomes e valores apresentados nas seis secções. Limpar a pesquisa repõe a secção selecionada. Um filtro permite consultar apenas campos com valor único, incluindo zero. As mensagens distinguem dados ambíguos, ausentes, inválidos e ilegíveis. O contraste mínimo explícito dos resultados sobre o painel é 5,34:1 no tema claro e 7,05:1 no escuro. O teste `catalogue_search_tracks_language_section_and_missing_values_without_another_lookup` verifica alterações de idioma e valores originais, dados ocultos, pesquisa demasiado longa e filtragem local.
 
 Árvore conjunta `6986ea5aa43872ef7786ccb4111caea834ecbda7` antes da atualização da evidência. Arranque e UI Automation passaram no Windows, incluindo a troca de vista aos 12 s sem avançar a gravação. Evidência simulada. Faltam compilações de produção, instalação limpa e atualização, reversão, desempenho comparativo, revisão e aceitação com veículo.
+
+### Filtros da consola de leitura · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+A consola cruza a categoria com a pesquisa nos 13 códigos sem alterar o rascunho nem enviar pedidos. O texto dos cartões usa fundos explícitos com contraste mínimo de 5,60:1 no tema claro e 7,23:1 no escuro. Os testes da consola verificam os dois idiomas e a mudança de fundo da descrição selecionada.
+
+Árvore conjunta antes das notas finais. Dados simulados. Faltam produção, atualização, reversão, revisão e aceitação com veículo. 91376718b67baf9c982c16ff3e074fb68f5f28bb · cargo test --locked --offline --features test-support · Windows 404 · Linux 409.

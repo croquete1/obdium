@@ -1087,6 +1087,7 @@ component SectionLinks inherits HorizontalLayout {
 }
 
 export struct ConsoleOption {
+    category: int,
     code: string,
     label: string,
 }
@@ -1152,6 +1153,14 @@ component ConsoleChoice inherits Rectangle {
         primary: root.selected;
         accessible-label: @tr("Fill in {} · {}", root.code, root.description);
         clicked => { root.choose(root.code); }
+    }
+    // Retain the native focus outline while pairing every label with a known fill.
+    Rectangle {
+        width: parent.width - 6px;
+        height: parent.height - 6px;
+        border-radius: WorkbenchTheme.radius-sm;
+        background: !root.active ? WorkbenchTheme.inactive-fill
+            : root.selected ? WorkbenchTheme.accent : WorkbenchTheme.panel;
     }
     body := HorizontalLayout {
         padding: WorkbenchTheme.space-2;
@@ -3247,24 +3256,29 @@ export component PreviewWindow inherits Window {
     private property <length> summary-breakpoint: 748px;
     private property <int> code-columns: console-scroll.visible-width >= 720px ? 2 : 1;
     out property <[ConsoleOption]> console-options: [
-        { code: "0100", label: @tr("Protocol and supported parameters") },
-        { code: "ATI", label: @tr("Adapter identification") },
-        { code: "0104", label: root.engine-load-label },
-        { code: "0105", label: root.coolant-temperature-label },
-        { code: "010C", label: root.engine-speed-label },
-        { code: "010D", label: root.vehicle-speed-label },
-        { code: "010F", label: root.intake-air-temperature-label },
-        { code: "0111", label: root.throttle-position-label },
-        { code: "0101", label: @tr("Emissions readiness") },
-        { code: "0902", label: @tr("VIN") },
-        { code: "03", label: "DTC · " + root.dtc-categories[1] },
-        { code: "07", label: "DTC · " + root.dtc-categories[2] },
-        { code: "0A", label: "DTC · " + root.dtc-categories[3] },
+        { category: 1, code: "0100", label: @tr("Protocol and supported parameters") },
+        { category: 1, code: "ATI", label: @tr("Adapter identification") },
+        { category: 2, code: "0104", label: root.engine-load-label },
+        { category: 2, code: "0105", label: root.coolant-temperature-label },
+        { category: 2, code: "010C", label: root.engine-speed-label },
+        { category: 2, code: "010D", label: root.vehicle-speed-label },
+        { category: 2, code: "010F", label: root.intake-air-temperature-label },
+        { category: 2, code: "0111", label: root.throttle-position-label },
+        { category: 3, code: "0101", label: @tr("Emissions readiness") },
+        { category: 1, code: "0902", label: @tr("VIN") },
+        { category: 3, code: "03", label: "DTC · " + root.dtc-categories[1] },
+        { category: 3, code: "07", label: "DTC · " + root.dtc-categories[2] },
+        { category: 3, code: "0A", label: "DTC · " + root.dtc-categories[3] },
     ];
     in-out property <string> console-search;
-    pure callback filter-console-options([ConsoleOption], string) -> [ConsoleOption];
-    out property <[ConsoleOption]> visible-console-options: root.console-search == ""
-        ? root.console-options : root.filter-console-options(root.console-options, root.console-search);
+    in-out property <int> console-category;
+    public function clear-console-filters() {
+        root.console-category = 0;
+        root.console-search = "";
+    }
+    pure callback filter-console-options([ConsoleOption], string, int) -> [ConsoleOption];
+    out property <[ConsoleOption]> visible-console-options: root.console-search == "" && root.console-category == 0
+        ? root.console-options : root.filter-console-options(root.console-options, root.console-search, root.console-category);
     public function choose-console-code(code: string) {
         if root.workbench-page == 7 && !root.demo-active {
             root.edit-console(code);
@@ -6044,6 +6058,14 @@ export component PreviewWindow inherits Window {
                                 accessible-live-region: polite;
                                 accessible-label: self.text;
                             }
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                enabled: root.workbench-page == 7;
+                                accessible-role: combobox;
+                                accessible-label: @tr("Read category");
+                                model: [@tr("All read codes"), @tr("Identification and support"), @tr("Live parameters"), @tr("Trouble codes and readiness")];
+                                current-index <=> root.console-category;
+                            }
                             HorizontalLayout {
                                 spacing: WorkbenchTheme.space-2;
                                 code-search := WorkbenchLineEdit {
@@ -6056,8 +6078,8 @@ export component PreviewWindow inherits Window {
                                     preferred-height: WorkbenchTheme.control-height;
                                     text: @tr("Clear search");
                                     accessible-label: self.text;
-                                    enabled: root.workbench-page == 7 && root.console-search != "";
-                                    clicked => { root.console-search = ""; code-search.focus(); }
+                                    enabled: root.workbench-page == 7 && (root.console-search != "" || root.console-category != 0);
+                                    clicked => { root.clear-console-filters(); code-search.focus(); }
                                 }
                             }
                             if root.visible-console-options.length == 0 : WorkbenchAlert {

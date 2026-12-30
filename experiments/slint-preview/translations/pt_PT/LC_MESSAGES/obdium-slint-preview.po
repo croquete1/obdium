@@ -1117,6 +1117,21 @@ msgstr "Resposta"
 msgid "Available codes"
 msgstr "Códigos disponíveis"
 
+msgid "Read category"
+msgstr "Categoria de leitura"
+
+msgid "All read codes"
+msgstr "Todos os códigos de leitura"
+
+msgid "Identification and support"
+msgstr "Identificação e suporte"
+
+msgid "Live parameters"
+msgstr "Parâmetros em tempo real"
+
+msgid "Trouble codes and readiness"
+msgstr "Avarias e prontidão"
+
 msgid "Find a code or description"
 msgstr "Procurar código ou descrição"
 
