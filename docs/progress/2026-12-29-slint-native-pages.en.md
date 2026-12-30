@@ -211,3 +211,9 @@ All six choices show the imported unit and local override. Preview stages Auto u
 245 Windows Rust tests and 419 Linux script tests passed. Combined with #531, tree 458c24708cad1af7ad326cb76638ba9c612c206e passed 384 Windows Rust tests, UI Automation and 817 captures. The development executable with staged resources and a synthetic profile passed --smoke-test --verify-upgrade, rejected an inconsistent backup and preserved the profile hashes. The offline Linux build passed --smoke-test under Xvfb (XDG settings bus unavailable warning) and the Weston smoke using the development binary path.
 
 F22.09 remains blocked. This evidence does not establish clean installation, distinct-version upgrade, rollback, comparative performance, complete data and dialog parity, independent review or physical acceptance. Keep Tauri operational.
+
+### Action and consent contrast · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Unavailable buttons use text contrast of 5.60:1 in light mode and 7.23:1 in dark mode. Focus and accessible action share one control. The restore warning stays available in both states. Only the active checkbox can change consent.
+
+`unavailable_actions_keep_their_own_readable_face_in_both_schemes`, 419 Linux script tests and Windows automation with #531 passed. X11 and Wayland started on Linux. AT-SPI lost a node during Ctrl+3 while the application remained active. A repeat passed all seven pages. Transition stability remains unproven.

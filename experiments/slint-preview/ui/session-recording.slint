@@ -1,4 +1,4 @@
-import { Button } from "std-widgets.slint";
+import { Button, UnavailableChoice } from "workbench-button.slint";
 import { WorkbenchCheckBox } from "choice.slint";
 import { WorkbenchAlert, WorkbenchResultCard, WorkbenchTheme } from "workbench-theme.slint";
 
@@ -107,11 +107,16 @@ export component SessionRecording inherits WorkbenchResultCard {
         }
         HorizontalLayout {
             spacing: WorkbenchTheme.space-2;
-            WorkbenchCheckBox {
+            record-consent := WorkbenchCheckBox {
+                visible: self.enabled;
                 text: @tr("I have permission to record");
                 enabled: root.page-active && root.start-available && !root.busy;
                 checked <=> root.consent;
                 accessible-label: self.text;
+            }
+            if !record-consent.enabled : UnavailableChoice {
+                text: record-consent.text;
+                checked: record-consent.checked;
             }
             Button {
                 preferred-height: WorkbenchTheme.control-height;
@@ -137,11 +142,16 @@ export component SessionRecording inherits WorkbenchResultCard {
         }
         HorizontalLayout {
             spacing: WorkbenchTheme.space-2;
-            WorkbenchCheckBox {
+            discard-consent := WorkbenchCheckBox {
+                visible: self.enabled;
                 text: @tr("Discard the copy in memory");
                 enabled: root.page-active && !root.busy;
                 checked <=> root.confirm-discard;
                 accessible-label: self.text;
+            }
+            if !discard-consent.enabled : UnavailableChoice {
+                text: discard-consent.text;
+                checked: discard-consent.checked;
             }
             Button {
                 preferred-height: WorkbenchTheme.control-height;

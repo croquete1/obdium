@@ -51,7 +51,8 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
     def test_restore_warning_visible_and_confirmation_required(self):
         self.assertIn('@tr("Restoring replaces the current preference snapshot.")', self.source)
         self.assertIn('text: @tr("Confirm restore");', self.source)
-        self.assertIn('accessible-label: self.text + ". " + @tr("I understand that restoring replaces the current preference snapshot");', self.source)
+        self.assertIn('private property <string> restore-description: @tr("I understand that restoring replaces the current preference snapshot");', self.source)
+        self.assertEqual(self.source.count('accessible-label: self.text + ". " + root.restore-description;'), 2)
         self.assertIn("checked <=> root.restore-preferences-confirmed;", self.source)
         self.assertIn("root.preferences-backup-available && root.restore-preferences-confirmed", self.source)
 

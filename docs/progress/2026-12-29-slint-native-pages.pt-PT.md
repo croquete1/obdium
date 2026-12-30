@@ -211,3 +211,9 @@ As seis escolhas mostram a unidade importada e a substituição local. A pré-vi
 Windows passou 245 testes Rust e Linux 419 testes de scripts. Com #531, a árvore 458c24708cad1af7ad326cb76638ba9c612c206e passou 384 testes Rust no Windows, UI Automation e 817 capturas. O executável de desenvolvimento com recursos e perfil sintético passou --smoke-test --verify-upgrade e rejeitou uma cópia inconsistente sem alterar os ficheiros. A compilação Linux offline passou --smoke-test com Xvfb (aviso de ausência de barramento de definições XDG) e o teste Weston com o caminho do binário de desenvolvimento.
 
 F22.09 continua bloqueada. Esta prova não cobre instalação limpa, atualização entre versões distintas, reversão, desempenho comparado, todos os dados e diálogos, revisão independente ou aceitação física. Manter Tauri operacional.
+
+### Contraste de ações e consentimento · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Os botões indisponíveis usam texto com contraste de 5,60:1 em tema claro e 7,23:1 em escuro. O foco e a ação acessível partilham o mesmo controlo. O aviso de restauro mantém-se nos dois estados. Só a caixa ativa permite alterar o consentimento.
+
+`unavailable_actions_keep_their_own_readable_face_in_both_schemes`, 419 testes de scripts Linux e a automação Windows com a #531 passaram. Em Linux, X11 e Wayland arrancaram. O AT-SPI perdeu um nó durante Ctrl+3 com a aplicação ainda ativa. A repetição passou nos sete ecrãs. A estabilidade da transição continua por demonstrar.

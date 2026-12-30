@@ -843,3 +843,20 @@ fn imported_units_are_a_reversible_draft_and_never_replace_an_unfinished_edit() 
     assert_eq!(ui.get_local_unit_count(), 6);
     ui.hide().unwrap();
 }
+
+#[test]
+fn unavailable_actions_keep_their_own_readable_face_in_both_schemes() {
+    let ui = open(1);
+    for (scheme, fill, ink) in [
+        (1, [225, 233, 237, 255], [73, 93, 104, 255]),
+        (2, [38, 52, 60, 255], [181, 197, 206, 255]),
+    ] {
+        ui.invoke_prepare_visual_evidence(1, scheme, true, true, false);
+        slint::platform::update_timers_and_animations();
+        let image = ui.window().take_snapshot().unwrap();
+        let pixels = image.as_bytes().as_chunks::<4>().0;
+        assert!(pixels.iter().filter(|&&p| p == fill).count() > 1500);
+        assert!(pixels.iter().filter(|&&p| p == ink).count() > 25);
+    }
+    ui.hide().unwrap();
+}

@@ -14,6 +14,7 @@ HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}(?![0-9A-Fa-f])")
 # this static check because their value belongs to the operating system.
 
 TEXT_PAIRS = (
+    ("inactive-ink", "inactive-fill"),
     ("foreground", "section-fill"),
     ("plot", "accent"),
     ("header-text", "header"),

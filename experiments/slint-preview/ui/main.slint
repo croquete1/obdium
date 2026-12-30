@@ -1,6 +1,8 @@
-import { Palette, Button, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Button, UnavailableChoice } from "workbench-button.slint";
+import { WorkbenchCheckBox } from "choice.slint";
+import { Palette, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
 import { ResponseRow, SectionButton, SectionTitle, WorkbenchActionCard, WorkbenchLineEdit } from "workbench-theme.slint";
-import { ChoiceLookup, ComboBox, WorkbenchCheckBox } from "choice.slint";
+import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
@@ -1162,6 +1164,7 @@ export component PreviewWindow inherits Window {
         @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.", root.preference-summary.speed, root.preference-summary.distance, root.preference-summary.temperature, root.unit-text(root.preference-summary.torque), root.preference-summary.pressure, root.flow-unit-text(root.preference-summary.flow-rate)) + "\n" +
         @tr("Local choices take priority over each of the six imported units. Apply the imported baud rate and protocol in Connection. Other settings are for reference only.") + "\n" +
         @tr("Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden.", root.preference-answer(root.preference-summary.auto-connect));
+    private property <string> restore-description: @tr("I understand that restoring replaces the current preference snapshot");
     in-out property <bool> restore-preferences-confirmed: false;
     in property <bool> recording-import-available: false;
     in property <UiStatus> recording-status-key: UiStatus.recording-not-imported;
@@ -5458,11 +5461,17 @@ export component PreviewWindow inherits Window {
                         WorkbenchAlert {
                             text: @tr("Restoring replaces the current preference snapshot.");
                         }
-                        WorkbenchCheckBox {
+                        restore-consent := WorkbenchCheckBox {
+                            visible: self.enabled;
                             text: @tr("Confirm restore");
                             checked <=> root.restore-preferences-confirmed;
                             enabled: (root.workbench-page == 6) && (root.preferences-backup-available);
-                            accessible-label: self.text + ". " + @tr("I understand that restoring replaces the current preference snapshot");
+                            accessible-label: self.text + ". " + root.restore-description;
+                        }
+                        if !restore-consent.enabled : UnavailableChoice {
+                            text: restore-consent.text;
+                            checked: restore-consent.checked;
+                            accessible-label: self.text + ". " + root.restore-description;
                         }
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
