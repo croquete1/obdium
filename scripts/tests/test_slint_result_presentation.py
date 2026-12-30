@@ -149,7 +149,14 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertNotIn("root.read-live", card)
 
     def test_chart_is_bounded_and_preserves_summary(self):
-        self.assertIn("height: min(root.compact ? 176px : 220px, max(144px, self.width * 0.4));", self.theme)
+        # Compact inspectable trends reserve a second line for gap navigation
+        # and range statistics. Panels retain their original height.
+        self.assertIn(
+            "height: min(root.compact ? (root.marks.readings.length > 0 ? 150px : 176px) : 220px, "
+            "max(144px, self.width * 0.4));",
+            " ".join(self.theme.split()),
+        )
+        self.assertEqual(self.ui.count("summary: root.interval-summary(self.interval, trend.unit);"), 2)
         self.assertIn("in property <bool> compact: false;", self.theme)
         self.assertIn("text: root.live-trend-summary(trend);", self.ui)
         self.assertIn('text: @tr("Oldest");', self.ui)

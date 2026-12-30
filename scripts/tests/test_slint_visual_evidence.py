@@ -379,6 +379,11 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         for y in range(100, 240):
             offset = 3 * (y * width + 221)
             comparison[offset:offset + 3] = bytes.fromhex("166675")
+        with self.assertRaisesRegex(ValueError, "missing interval minimum"):
+            CAPTURE.validate_trend_cursor(comparison, width, height, 1, True, True)
+        for y in range(176, 193):
+            offset = 3 * (y * width + 410)
+            comparison[offset:offset + 210] = bytes.fromhex("25323a") * 70
         CAPTURE.validate_trend_cursor(comparison, width, height, 1, True, True)
         for pixels, recorded in (
             (image(557, False), True), (image(501, True), False),

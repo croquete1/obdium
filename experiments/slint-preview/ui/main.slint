@@ -13,7 +13,8 @@ export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
 
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
-import { TrendControls } from "trend-inspection.slint";
+export { TrendRange } from "trend-inspection.slint";
+import { TrendControls, TrendRange } from "trend-inspection.slint";
 import { ChartAreaButton } from "chart-area.slint";
 export { ChartReading, SamplePoint } from "workbench-theme.slint";
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
@@ -1297,6 +1298,17 @@ export component PreviewWindow inherits Window {
     public function inspect-recorded(position: int) {
         if position <= 0 { root.recorded-anchor = 0; }
         root.recorded-inspection = max(0, position);
+    }
+    pure callback trend-interval(ChartMarks, int, int) -> TrendRange;
+    pure callback adjacent-gap(ChartMarks, int, bool) -> int;
+    public pure function interval-summary(data: TrendRange, unit: string) -> string {
+        if data.samples + data.gaps == 0 { return ""; }
+        let count = @tr("A ↔ cursor · Samples {} · Gaps {}", data.samples, data.gaps);
+        if data.samples == 0 { return count; }
+        return count + " · " + @tr("Min {} · Mean {} · Max {}",
+            root.measurement-text(data.low, root.language-index) + " (#" + data.low-at + ")",
+            root.measurement-text(data.mean, root.language-index),
+            root.measurement-text(data.high, root.language-index) + " (#" + data.high-at + ")") + " " + root.unit-text(unit);
     }
     pure callback trend-difference(ChartMarks, int, int) -> string;
     public pure function trend-comparison(marks: ChartMarks, anchor: int, position: int, unit: string) -> string {
@@ -3609,6 +3621,8 @@ export component PreviewWindow inherits Window {
                                     interactive: manual-controls.available;
                                     selected-position: manual-controls.selection;
                                     anchor-position: manual-controls.anchor;
+                                    low-position: manual-controls.interval.low-at;
+                                    high-position: manual-controls.interval.high-at;
                                     selected-label: self.selected-position > 0 && self.selected-position <= trend.marks.readings.length
                                         ? root.measurement-text(trend.marks.readings[self.selected-position - 1].value, root.language-index) : "";
                                     inspect(back) => { manual-controls.inspect(back); }
@@ -3631,6 +3645,10 @@ export component PreviewWindow inherits Window {
                                     reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, false) : "";
                                     observed: self.selection > 0 && self.selection <= self.count
                                         && trend.marks.readings[self.selection - 1].value != "";
+                                    previous-gap: root.adjacent-gap(trend.marks, self.selection, false);
+                                    next-gap: root.adjacent-gap(trend.marks, self.selection, true);
+                                    interval: root.trend-interval(trend.marks, self.anchor, self.selection);
+                                    summary: root.interval-summary(self.interval, trend.unit);
                                     comparison: root.trend-comparison(trend.marks, self.anchor, self.selection, trend.unit);
                                     pin(position) => { root.live-anchor = position; }
                                     count: trend.marks.readings.length;
@@ -4686,6 +4704,8 @@ export component PreviewWindow inherits Window {
                                     interactive: file-controls.available;
                                     selected-position: file-controls.selection;
                                     anchor-position: file-controls.anchor;
+                                    low-position: file-controls.interval.low-at;
+                                    high-position: file-controls.interval.high-at;
                                     selected-label: self.selected-position > 0 && self.selected-position <= trend.marks.readings.length
                                         ? root.measurement-text(trend.marks.readings[self.selected-position - 1].value, root.language-index) : "";
                                     inspect(back) => { file-controls.inspect(back); }
@@ -4700,6 +4720,10 @@ export component PreviewWindow inherits Window {
                                     reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, true) : "";
                                     observed: self.selection > 0 && self.selection <= self.count
                                         && trend.marks.readings[self.selection - 1].value != "";
+                                    previous-gap: root.adjacent-gap(trend.marks, self.selection, false);
+                                    next-gap: root.adjacent-gap(trend.marks, self.selection, true);
+                                    interval: root.trend-interval(trend.marks, self.anchor, self.selection);
+                                    summary: root.interval-summary(self.interval, trend.unit);
                                     comparison: root.trend-comparison(trend.marks, self.anchor, self.selection, trend.unit);
                                     pin(position) => { root.pin-recorded(position); }
                                     count: trend.marks.readings.length;

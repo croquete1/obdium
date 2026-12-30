@@ -275,3 +275,41 @@ fn live_reference_clears_on_escape_and_cannot_follow_a_different_ecu() {
     assert_eq!(ui.get_live_anchor(), 0);
     ui.hide().unwrap();
 }
+
+#[test]
+fn interval_follows_the_cursor_in_both_directions_and_keeps_real_zero() {
+    use slint::platform::Key;
+    let ui = trend_window(true);
+    click_at(&ui, 557., plot_middle(&ui));
+    press_key(&ui, "a".into());
+    let row = ui.get_recorded_history().charts.row_data(0).unwrap();
+    let interval = || {
+        ui.invoke_trend_interval(
+            row.marks.clone(),
+            ui.get_recorded_anchor(),
+            ui.get_recorded_inspection(),
+        )
+    };
+    press_key(&ui, Key::PageUp.into());
+    assert_eq!(ui.get_recorded_inspection(), 3);
+    assert_eq!(interval().gaps, 1);
+    press_key(&ui, Key::PageDown.into());
+    assert_eq!(ui.get_recorded_inspection(), 7);
+    press_key(&ui, Key::PageDown.into());
+    assert_eq!(ui.get_recorded_inspection(), 7);
+    press_key(&ui, Key::Home.into());
+    let data = interval();
+    assert_eq!(
+        (data.samples, data.gaps, data.low_at, data.high_at),
+        (4, 1, 1, 5)
+    );
+    assert_eq!(data.low, "0");
+    assert_eq!(data.high, "50");
+    // (0 + 42 + 31 + 50) / 4. File entry 4 has no reading.
+    assert_eq!(data.mean, "30.75");
+    apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+    assert!(ui.invoke_interval_summary(data, row.unit).contains("30,75"));
+    press_key(&ui, Key::Escape.into());
+    assert_eq!(interval().samples, 0);
+    ui.hide().unwrap();
+}

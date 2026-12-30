@@ -260,6 +260,8 @@ export component WorkbenchChart inherits Rectangle {
     in property <int> selected-position;
     in property <string> selected-label;
     in property <int> anchor-position;
+    in property <int> low-position;
+    in property <int> high-position;
     private property <bool> anchored: root.trend-selected && root.anchor-position > 0
         && root.anchor-position <= root.positions && root.anchor-position != root.selected-position
         && root.marks.readings[root.anchor-position - 1].value != "";
@@ -294,7 +296,10 @@ export component WorkbenchChart inherits Rectangle {
     private property <length> tick-gutter: max(64px, max(top-label.preferred-width, max(middle-label.preferred-width, bottom-label.preferred-width)) + 12px);
     min-width: root.tick-gutter + 80px;
     width: 100%;
-    height: min(root.compact ? 176px : 220px, max(144px, self.width * 0.4));
+    // Reserve both control rows even before the first click so opening
+    // the interval does not move the trace under the pointer.
+    height: min(root.compact ? (root.marks.readings.length > 0 ? 150px : 176px) : 220px,
+        max(144px, self.width * 0.4));
     background: WorkbenchTheme.plot;
     border-color: WorkbenchTheme.chart-grid;
     border-width: 1px;
@@ -447,6 +452,44 @@ export component WorkbenchChart inherits Rectangle {
         ink: root.ink;
         x: root.position-x(root.marks.latest-index) - self.width / 2;
         y: 8px + root.graph-height * root.marks.latest-y / 100 - self.height / 2;
+    }
+    // Keep the end handles clear. The numeric summary remains available
+    // when an interior peak or trough has no room for its own label.
+    for index in root.anchored && root.low-position != root.high-position ? 2 : 0 : Rectangle {
+        private property <int> slot: (index == 0 ? root.low-position : root.high-position) - 1;
+        private property <length> marker-x: root.position-x(self.slot);
+        private property <length> other: root.position-x((index == 0 ? root.high-position : root.low-position) - 1);
+        visible: self.slot >= 0 && self.slot < root.positions
+            && abs(self.marker-x - root.anchor-x) > tag.width / 2 + 10px
+            && abs(self.marker-x - root.cursor-x) > tag.width / 2 + 10px
+            && (index == 1 || abs(self.marker-x - self.other) > tag.width + 12px);
+        width: 10px;
+        height: 10px;
+        x: self.marker-x - self.width / 2;
+        y: 8px + root.graph-height * (self.slot >= 0 && self.slot < root.positions
+            ? root.marks.readings[self.slot].y : 0) / 100 - self.height / 2;
+        border-width: 2px;
+        border-radius: 5px;
+        border-color: WorkbenchTheme.foreground;
+        background: WorkbenchTheme.plot;
+        tag := Rectangle {
+            width: title.preferred-width + 10px;
+            height: 18px;
+            x: (parent.width - self.width) / 2;
+            y: parent.y > self.height + 5px && (index == 1 || parent.y + 35px > root.graph-height)
+                ? -self.height - 2px : parent.height + 2px;
+            border-radius: WorkbenchTheme.radius-sm;
+            background: WorkbenchTheme.foreground;
+            title := Text {
+                text: (index == 0 ? @tr("Minimum") : @tr("Maximum")) + " #" + (index == 0 ? root.low-position : root.high-position);
+                color: WorkbenchTheme.plot;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
     }
     if root.anchored : Rectangle {
         width: 2px;

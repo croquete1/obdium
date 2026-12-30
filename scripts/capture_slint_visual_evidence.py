@@ -547,6 +547,16 @@ def validate_trend_cursor(pixels, width, height, appearance, recorded, reference
             for x in range(anchor - 10, anchor + 11)
         ):
             raise ValueError("missing reference at the second recorded response")
+        # 42, gap, 31, 50. The minimum belongs to response four,
+        # not to the gap. Its badge sits just below the point.
+        x_min = round(centre - 0.96 * (width - 142) / 14)
+        y_min = round(start + 0.486 * (end - start))
+        badge = bytes.fromhex("25323a" if appearance == 1 else "e5edf0")
+        if sum(
+            pixels[y * stride + (x_min - 40) * 3:y * stride + (x_min + 40) * 3].count(badge) >= 38
+            for y in range(y_min + 5, min(height, y_min + 28))
+        ) < 5:
+            raise ValueError("missing interval minimum at the fourth response")
     if not recorded and ring:
         raise ValueError("unexpected marker over missing live sample")
 

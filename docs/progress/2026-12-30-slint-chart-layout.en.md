@@ -47,3 +47,9 @@ Synchronising with main at 757f6fd9 retained powerfmt for time and dropped unuse
 Select a valid point on a manual or recorded trend and use Pin A or the A key. Drag or use arrows to compare another reading. A square marks the reference and a circle marks the current point. The caption shows both positions and values. Horizontal spacing represents response order. Missing readings leave gaps in the curve. Each recorded ECU computes its own difference before rounding. Switching manual source, closing the cursor or replacing data clears the reference.
 
 dragging_the_recorded_curve_visits_a_gap_and_a_real_zero failed before the change and passed afterwards. Tests cover zero, missing responses, source changes and two values that round to the same display text. The recorded-chart-reference capture checks the second position against the fifth. A dotted guide keeps the grid legible when the reading falls near a horizontal rule. Local Windows validation without a vehicle. Linux and independent review remain pending.
+
+## Interval inspection · #514 · #531
+
+On manual and recorded traces, pin A and move the cursor in either direction. The selected range includes both positions. The arithmetic mean uses that ECU’s observed samples, including zero, without interpolation or time weighting. Ties use the first occurrence in response order. The summary retains the positions of both extremes when there is too little space for labels beside the markers. Page Up and Page Down visit gaps without issuing requests.
+
+The interval_follows_the_cursor_in_both_directions_and_keeps_real_zero regression uses 0, 42, gap, 31 and 50 km/h, averaging 30.75 km/h. Reference captures also require the interior minimum at response four between A at response two and the cursor at response five. The negative control failed without the marker check. Local synthetic Windows evidence only. Linux and independent review remain pending.

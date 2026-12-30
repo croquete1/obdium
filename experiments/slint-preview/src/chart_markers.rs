@@ -1,6 +1,6 @@
 //! Display-only coordinates for charts indexed by read order.
 use crate::{ChartMarks, ChartReading, SamplePoint};
-use slint::{Model, ModelExt, ModelRc, VecModel};
+use slint::{Model, ModelRc, ModelTracker, VecModel};
 
 pub(crate) fn marks(heights: &[Option<f32>], cursor: usize) -> ChartMarks {
     let Some((latest, latest_y)) = heights
@@ -82,11 +82,35 @@ pub(crate) fn inspectable(
     }
     // Keep numbers in the model. Formatting the whole history for each ECU
     // on every refresh would allocate strings for points nobody inspects.
-    result.readings = ModelRc::new(
-        VecModel::from(slots).map(move |(value, reference, height)| ChartReading {
+    result.readings = ModelRc::new(Readings { slots, unit });
+    result
+}
+
+// Immutable until the whole trace is replaced. Scan the selected slice
+// directly so dragging never formats every intermediate file entry.
+struct Readings {
+    slots: Vec<(Option<f32>, Reference, Option<f32>)>,
+    unit: obdium::scalar::Unit,
+}
+
+impl Model for Readings {
+    type Data = ChartReading;
+
+    fn row_count(&self) -> usize {
+        self.slots.len()
+    }
+    fn model_tracker(&self) -> &dyn ModelTracker {
+        &()
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn row_data(&self, index: usize) -> Option<ChartReading> {
+        let &(value, reference, height) = self.slots.get(index)?;
+        Some(ChartReading {
             numeric: value.unwrap_or_default(),
             value: value
-                .map(|v| crate::recording::recorded_number(v, unit).into())
+                .map(|v| crate::recording::recorded_number(v, self.unit).into())
                 .unwrap_or_default(),
             reference: match reference {
                 Reference::Entry(index) => index.to_string().into(),
@@ -96,9 +120,67 @@ pub(crate) fn inspectable(
                 Reference::Unknown => Default::default(),
             },
             y: height.unwrap_or_default(),
-        }),
-    );
+        })
+    }
+}
+
+pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::TrendRange {
+    let mut result = crate::TrendRange::default();
+    let start = anchor.min(current);
+    let end = anchor.max(current);
+    if start < 1 || end > marks.positions {
+        return result;
+    }
+    let Some(model) = marks.readings.as_any().downcast_ref::<Readings>() else {
+        return result;
+    };
+    let Some(slice) = model.slots.get((start - 1) as usize..end as usize) else {
+        return result;
+    };
+    let mut sum = 0.;
+    let mut low = f32::INFINITY;
+    let mut high = f32::NEG_INFINITY;
+    for (offset, &(value, _, _)) in slice.iter().enumerate() {
+        let Some(value) = value else {
+            result.gaps += 1;
+            continue;
+        };
+        let position = start + offset as i32;
+        if value < low {
+            low = value;
+            result.low_at = position;
+        }
+        if value > high {
+            high = value;
+            result.high_at = position;
+        }
+        sum += f64::from(value);
+        result.samples += 1;
+    }
+    if result.samples > 0 {
+        result.mean =
+            crate::diagnostic_view::chart_label(sum / f64::from(result.samples), 0.).into();
+        result.low = crate::recording::recorded_number(low, model.unit).into();
+        result.high = crate::recording::recorded_number(high, model.unit).into();
+    }
     result
+}
+
+pub(crate) fn adjacent_gap(marks: ChartMarks, current: i32, forward: bool) -> i32 {
+    if current < 1 || current > marks.positions {
+        return 0;
+    }
+    let mut slots = marks
+        .missing
+        .iter()
+        .filter(|&i| i >= 0 && i < marks.positions)
+        .map(|i| i + 1);
+    if forward {
+        slots.find(|&i| i > current)
+    } else {
+        slots.take_while(|&i| i < current).last()
+    }
+    .unwrap_or_default()
 }
 
 // Both endpoints come from the same ECU model and display unit. The

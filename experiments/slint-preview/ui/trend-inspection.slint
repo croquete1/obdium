@@ -3,12 +3,25 @@ import { WorkbenchTheme } from "workbench-theme.slint";
 
 // The slider represents observed positions, never interpolated measurements.
 // The value stays available to assistive technology even for a missing reading.
+export struct TrendRange {
+    samples: int, gaps: int, low: string, high: string, mean: string,
+    low-at: int, high-at: int,
+}
+
 export component TrendControls inherits FocusScope {
     in property <string> source;
     in property <string> caption;
     in property <int> count;
     in property <int> selection;
     callback select(int);
+    in property <int> previous-gap;
+    in property <int> next-gap;
+    private property <bool> has-gaps: root.previous-gap > 0 || root.next-gap > 0;
+    in property <TrendRange> interval;
+    in property <string> summary;
+    function jump(position: int) {
+        if position > 0 && position <= root.count { root.select(position); root.focus(); }
+    }
     in property <int> anchor;
     in property <bool> observed;
     in property <string> comparison;
@@ -24,9 +37,9 @@ export component TrendControls inherits FocusScope {
     out property <bool> available: root.count > 0;
     enabled: root.available;
     visible: root.available;
-    min-width: row.min-width;
-    min-height: self.visible ? row.min-height : 0px;
-    preferred-height: self.visible ? row.preferred-height : 0px;
+    min-width: stack.min-width;
+    min-height: self.visible ? stack.min-height : 0px;
+    preferred-height: self.visible ? stack.preferred-height : 0px;
     vertical-stretch: 0;
     accessible-role: slider;
     accessible-label: @tr("Cursor") + " · " + root.source;
@@ -57,6 +70,8 @@ export component TrendControls inherits FocusScope {
         if (event.text == "a" || event.text == "A") && root.inspecting { root.toggle-anchor(); }
         else if event.text == Key.LeftArrow { root.step(-1); }
         else if event.text == Key.RightArrow { root.step(1); }
+        else if event.text == Key.PageUp && root.inspecting && root.has-gaps { root.jump(root.previous-gap); }
+        else if event.text == Key.PageDown && root.inspecting && root.has-gaps { root.jump(root.next-gap); }
         else if event.text == Key.Home { root.select(1); }
         else if event.text == Key.End { root.select(root.count); }
         else if event.text == Key.Escape && root.inspecting { root.select(0); }
@@ -65,61 +80,91 @@ export component TrendControls inherits FocusScope {
         } else { return reject; }
         return accept;
     }
-    row := HorizontalLayout {
-        spacing: 6px;
-        Button {
-            text: "−";
-            width: 36px;
-            height: WorkbenchTheme.control-height;
-            enabled: root.current > 1;
-            accessible-label: @tr("Move cursor back one position") + " · " + root.source;
-            clicked => { root.step(-1); root.focus(); }
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-            min-width: 104px;
-            border-radius: 4px;
-            border-color: root.has-focus ? WorkbenchTheme.accent : transparent;
-            border-width: 2px;
-            background: root.inspecting ? WorkbenchTheme.plot : transparent;
-            min-height: max(WorkbenchTheme.control-height, reading.preferred-height + 8px);
-            reading := Text {
-                x: 6px;
-                width: parent.width - 12px;
-                height: parent.height;
-                text: root.reference == "" ? root.caption
-                    : "A " + root.reference + "   →   " + root.caption + "   ·   " + root.comparison;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                color: root.inspecting ? WorkbenchTheme.accent : WorkbenchTheme.foreground;
-                font-weight: root.inspecting ? 600 : 400;
-                wrap: word-wrap;
-                accessible-role: text;
-                accessible-label: root.source + " · " + self.text;
-                accessible-live-region: polite;
+    stack := VerticalLayout {
+        spacing: WorkbenchTheme.space-1;
+        row := HorizontalLayout {
+            spacing: 6px;
+            Button {
+                text: "−";
+                width: 36px;
+                height: WorkbenchTheme.control-height;
+                enabled: root.current > 1;
+                accessible-label: @tr("Move cursor back one position") + " · " + root.source;
+                clicked => { root.step(-1); root.focus(); }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 104px;
+                border-radius: 4px;
+                border-color: root.has-focus ? WorkbenchTheme.accent : transparent;
+                border-width: 2px;
+                background: root.inspecting ? WorkbenchTheme.plot : transparent;
+                min-height: max(WorkbenchTheme.control-height, reading.preferred-height + 8px);
+                reading := Text {
+                    x: 6px;
+                    width: parent.width - 12px;
+                    height: parent.height;
+                    text: root.reference == "" ? root.caption
+                        : "A " + root.reference + "   →   " + root.caption + "   ·   " + root.comparison;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    color: root.inspecting ? WorkbenchTheme.accent : WorkbenchTheme.foreground;
+                    font-weight: root.inspecting ? 600 : 400;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: root.source + " · " + self.text;
+                    accessible-live-region: polite;
+                }
+            }
+            Button {
+                text: "+";
+                width: 36px;
+                height: WorkbenchTheme.control-height;
+                enabled: root.current < root.count;
+                accessible-label: @tr("Move cursor towards the latest reading") + " · " + root.source;
+                clicked => { root.step(1); root.focus(); }
+            }
+            Button {
+                height: WorkbenchTheme.control-height;
+                text: root.anchor > 0 ? @tr("Clear A") : @tr("Pin A");
+                accessible-label: (root.anchor > 0 ? @tr("Clear reference") : @tr("Pin reading as reference"))
+                    + " · " + root.source + " (A)";
+                enabled: root.inspecting && (root.anchor > 0 || root.observed);
+                clicked => { root.toggle-anchor(); }
+            }
+            Button {
+                height: WorkbenchTheme.control-height;
+                text: root.inspecting ? @tr("Close cursor") : @tr("Cursor");
+                accessible-label: self.text + " · " + root.source;
+                clicked => { root.select(root.inspecting ? 0 : root.count); root.focus(); }
             }
         }
-        Button {
-            text: "+";
-            width: 36px;
-            height: WorkbenchTheme.control-height;
-            enabled: root.current < root.count;
-            accessible-label: @tr("Move cursor towards the latest reading") + " · " + root.source;
-            clicked => { root.step(1); root.focus(); }
-        }
-        Button {
-            height: WorkbenchTheme.control-height;
-            text: root.anchor > 0 ? @tr("Clear A") : @tr("Pin A");
-            accessible-label: (root.anchor > 0 ? @tr("Clear reference") : @tr("Pin reading as reference"))
-                + " · " + root.source + " (A)";
-            enabled: root.inspecting && (root.anchor > 0 || root.observed);
-            clicked => { root.toggle-anchor(); }
-        }
-        Button {
-            height: WorkbenchTheme.control-height;
-            text: root.inspecting ? @tr("Close cursor") : @tr("Cursor");
-            accessible-label: self.text + " · " + root.source;
-            clicked => { root.select(root.inspecting ? 0 : root.count); root.focus(); }
+        if root.inspecting && (root.has-gaps || root.anchor > 0) : HorizontalLayout {
+            spacing: WorkbenchTheme.space-1;
+            if root.has-gaps : Button {
+                height: WorkbenchTheme.control-height;
+                text: "‹ " + @tr("Gap");
+                accessible-label: @tr("Previous gap") + " · " + root.source + " (PgUp)";
+                enabled: root.previous-gap > 0;
+                clicked => { root.jump(root.previous-gap); }
+            }
+            if root.has-gaps : Button {
+                height: WorkbenchTheme.control-height;
+                text: @tr("Gap") + " ›";
+                accessible-label: @tr("Next gap") + " · " + root.source + " (PgDn)";
+                enabled: root.next-gap > 0;
+                clicked => { root.jump(root.next-gap); }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.summary;
+                color: WorkbenchTheme.foreground;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
         }
     }
 }
