@@ -279,3 +279,9 @@ Cada uma das 31 posições de dados do bloco distingue as ECU que indicam suport
 Árvore conjunta `bb6b6ae8d21437c554a353bb02c85c0baaa83d9d` antes das notas. No preview, `cargo test --locked --offline --features test-support` passou 403 testes no Windows e 408 no Linux. Os 457 testes Python passaram no Linux. Dados simulados. Faltam compilações de produção, instaladores, desempenho comparativo, revisão e aceitação com veículo.
 
 Após cancelar a pasta OEM, o mesmo botão surgiu em `application/0/3/2` e `application/0/4/2`. O leitor só descarta a travessia por deslocação após confirmar que a posição antiga mudou e a nova mantém o mesmo objeto. Preserva os limites e prazos. Duplicados estáveis e botões distintos repetidos continuam a falhar. O teste de inserção exercitou a recuperação. Os três ensaios finais passaram os cinco diálogos cada sem acionar a recuperação. Passaram os 459 testes dos scripts em Linux, incluindo duas novas regressões.
+
+### Pesquisa entre secções do catálogo · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+A pesquisa combina palavras dos nomes e valores apresentados nas seis secções. Limpar a pesquisa repõe a secção selecionada. Um filtro permite consultar apenas campos com valor único, incluindo zero. As mensagens distinguem dados ambíguos, ausentes, inválidos e ilegíveis. O contraste mínimo explícito dos resultados sobre o painel é 5,34:1 no tema claro e 7,05:1 no escuro. O teste `catalogue_search_tracks_language_section_and_missing_values_without_another_lookup` verifica alterações de idioma e valores originais, dados ocultos, pesquisa demasiado longa e filtragem local.
+
+Árvore conjunta `6986ea5aa43872ef7786ccb4111caea834ecbda7` antes da atualização da evidência. Arranque e UI Automation passaram no Windows, incluindo a troca de vista aos 12 s sem avançar a gravação. Evidência simulada. Faltam compilações de produção, instalação limpa e atualização, reversão, desempenho comparativo, revisão e aceitação com veículo.

@@ -1973,6 +1973,10 @@ export component PreviewWindow inherits Window {
             vehicle-scroll.content-y = min(0px, vehicle-scroll.visible-height - vehicle-scroll.content-height);
         }
     }
+    in-out property <string> catalogue-query;
+    in-out property <bool> catalogue-values-only;
+    out property <[CatalogueRow]> catalogue-results: catalogue.results;
+    pure callback filter-catalogue([CatalogueRow], string, int, bool) -> [CatalogueRow];
     out property <string> catalogue-message: catalogue.message;
     callback lookup-catalogue();
     callback install-catalogue();
@@ -4890,6 +4894,9 @@ export component PreviewWindow inherits Window {
                             bytes: root.catalogue-bytes;
                             status: root.catalogue-status;
                             rows: root.catalogue-rows;
+                            query <=> root.catalogue-query;
+                            values-only <=> root.catalogue-values-only;
+                            filter(rows, query, section, values) => { return root.filter-catalogue(rows, query, section, values); }
                             section <=> root.catalogue-section;
                             original <=> root.catalogue-original;
                             synthetic: root.visual-evidence-catalogue;

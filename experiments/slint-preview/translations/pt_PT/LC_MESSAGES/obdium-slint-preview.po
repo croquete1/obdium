@@ -2609,6 +2609,24 @@ msgstr "Não instalar"
 msgid "Confirm installation"
 msgstr "Confirmar instalação"
 
+msgid "Search all catalogue sections"
+msgstr "Pesquisar em todas as secções"
+
+msgid "Clear"
+msgstr "Limpar"
+
+msgid "Clear catalogue search"
+msgstr "Limpar pesquisa do catálogo"
+
+msgid "Only fields with a single value"
+msgstr "Apenas campos com um valor único"
+
+msgid "No fields match. Check the search and filters."
+msgstr "Sem resultados. Verifique a pesquisa e os filtros."
+
+msgid "All sections"
+msgstr "Todas as secções"
+
 msgid "Catalogue section"
 msgstr "Secção do catálogo"
 

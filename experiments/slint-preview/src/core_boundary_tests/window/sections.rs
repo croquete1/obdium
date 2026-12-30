@@ -255,6 +255,57 @@ fn recording_sections_do_not_advance_the_file_or_change_the_selected_codes() {
 }
 
 #[test]
+fn catalogue_search_tracks_language_section_and_missing_values_without_another_lookup() {
+    use crate::{CatalogueAttribute, CatalogueProblem, CatalogueRow};
+    use slint::{Model, ModelRc, VecModel};
+    let ui = open(3);
+    crate::configure_measurements(&ui);
+    ui.on_lookup_catalogue(|| panic!("filtering must remain local"));
+    crate::apply_ui_language(&ui, crate::UiLanguage::English).unwrap();
+    ui.set_catalogue_rows(ModelRc::new(VecModel::from(vec![
+        CatalogueRow {
+            attribute: CatalogueAttribute::ModelYear,
+            problem: CatalogueProblem::Ambiguous,
+            raw: "hidden".into(),
+            ..Default::default()
+        },
+        CatalogueRow {
+            attribute: CatalogueAttribute::DisplacementLitres,
+            section: 1,
+            raw: "1.65".into(),
+            decimal: true,
+            ..Default::default()
+        },
+        CatalogueRow {
+            attribute: CatalogueAttribute::Seats,
+            raw: "0".into(),
+            ..Default::default()
+        },
+    ])));
+    slint::platform::update_timers_and_animations();
+    let results = || ui.get_catalogue_results();
+    assert_eq!(results().row_count(), 2);
+    ui.set_catalogue_query("DISPLACEMENT 1.65".into());
+    assert_eq!(results().row_count(), 1);
+    assert_eq!(results().row_data(0).unwrap().section, 1);
+    crate::apply_ui_language(&ui, crate::UiLanguage::PortuguesePortugal).unwrap();
+    assert_eq!(results().row_count(), 0);
+    ui.set_catalogue_query("cilindrada 1,65".into());
+    assert_eq!(results().row_count(), 1);
+    ui.set_catalogue_original(true);
+    assert_eq!(results().row_count(), 0);
+    ui.set_catalogue_query("hidden".into());
+    assert_eq!(results().row_count(), 0);
+    ui.set_catalogue_query("x".repeat(257).into());
+    assert_eq!(results().row_count(), 0);
+    ui.set_catalogue_query(Default::default());
+    ui.set_catalogue_values_only(true);
+    assert_eq!(results().row_count(), 1);
+    assert_eq!(results().row_data(0).unwrap().raw, "0");
+    ui.hide().unwrap();
+}
+
+#[test]
 fn comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_the_vehicle() {
     use obdium::pid_support::{Pid00Inventory, PidInventory};
     use slint::Model;
@@ -279,7 +330,9 @@ fn comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_the_vehicle(
     let map = ui.window().take_snapshot().unwrap();
     let (x, y) = map
         .as_bytes()
-        .chunks_exact(960 * 4)
+        .as_chunks::<{ 960 * 4 }>()
+        .0
+        .iter()
         .enumerate()
         .find_map(|(y, row)| {
             row.as_chunks::<4>()

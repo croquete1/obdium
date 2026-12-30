@@ -1,7 +1,7 @@
 import { Button } from "workbench-button.slint";
 import { ComboBox, WorkbenchCheckBox } from "choice.slint";
 import { CatalogueClassifications } from "catalogue-classifications.slint";
-import { WorkbenchTheme, WorkbenchResultCard, WorkbenchFormField } from "workbench-theme.slint";
+import { WorkbenchTheme, WorkbenchResultCard, WorkbenchFormField, WorkbenchLineEdit } from "workbench-theme.slint";
 
 export enum CatalogueAttribute {
     make,
@@ -90,6 +90,18 @@ export component VehicleCatalogue inherits VerticalLayout {
     in property <CatalogueStatus> status;
     in property <[CatalogueRow]> rows;
     in-out property <bool> original;
+    in-out property <string> query;
+    in-out property <bool> values-only;
+    pure callback filter([CatalogueRow], string, int, bool) -> [CatalogueRow];
+    out property <[CatalogueRow]> results: root.filter(root.rows, root.query, root.section, root.values-only);
+    private property <[string]> sections: [
+        @tr("Vehicle and body"), @tr("Engine and fuel"), @tr("Transmission and wheels"),
+        @tr("Brakes and airbags"), @tr("Equipment"), @tr("Assembly plant")
+    ];
+    changed rows => {
+        root.query = "";
+        root.values-only = false;
+    }
     in-out property <int> section;
     out property <string> message: root.describe(root.status);
     private property <bool> busy: root.status == CatalogueStatus.searching
@@ -395,20 +407,36 @@ export component VehicleCatalogue inherits VerticalLayout {
         WorkbenchFormField {
             label: @tr("Catalogue section");
             ComboBox {
-                model: [
-                @tr("Vehicle and body"),
-                @tr("Engine and fuel"),
-                @tr("Transmission and wheels"),
-                @tr("Brakes and airbags"),
-                @tr("Equipment"),
-                @tr("Assembly plant"),
-                ];
+                model: root.sections;
                 current-index <=> root.section;
-                enabled: root.active;
+                enabled: root.active && root.query == "";
                 preferred-height: WorkbenchTheme.control-height;
                 accessible-role: combobox;
                 accessible-label: @tr("Catalogue section");
             }
+        }
+        HorizontalLayout {
+            spacing: WorkbenchTheme.space-2;
+            search := WorkbenchLineEdit {
+                preferred-height: WorkbenchTheme.control-height;
+                label: @tr("Search all catalogue sections");
+                placeholder-text: self.label;
+                enabled: root.active;
+                text <=> root.query;
+            }
+            Button {
+                preferred-height: WorkbenchTheme.control-height;
+                text: @tr("Clear");
+                accessible-label: @tr("Clear catalogue search");
+                enabled: root.active && root.query != "";
+                clicked => { root.query = ""; search.focus(); }
+            }
+        }
+        WorkbenchCheckBox {
+            text: @tr("Only fields with a single value");
+            checked <=> root.values-only;
+            enabled: root.active;
+            accessible-label: self.text;
         }
         WorkbenchCheckBox {
             text: @tr("Show original catalogue values");
@@ -416,10 +444,26 @@ export component VehicleCatalogue inherits VerticalLayout {
             enabled: root.active;
             accessible-label: self.text;
         }
+        Text {
+            text: root.results.length == 0 ? @tr("No fields match. Check the search and filters.")
+                : (root.query == "" ? root.sections[root.section] : @tr("All sections")) + " · " + root.results.length;
+            font-weight: 600;
+            color: root.results.length == 0 ? WorkbenchTheme.warning : WorkbenchTheme.accent;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+            accessible-live-region: polite;
+        }
         VerticalLayout {
             spacing: WorkbenchTheme.space-0;
-            for row in root.rows : VerticalLayout {
-                if row.section == root.section : HorizontalLayout {
+            for row[i] in root.results : VerticalLayout {
+                if root.query != "" && (i == 0 || root.results[i - 1].section != row.section) : Text {
+                    text: root.sections[row.section];
+                    color: WorkbenchTheme.accent;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
                     padding-top: WorkbenchTheme.space-2;
                     spacing: WorkbenchTheme.space-3;
                     Text {
@@ -434,7 +478,9 @@ export component VehicleCatalogue inherits VerticalLayout {
                     Text {
                         text: root.value-text(row);
                         wrap: char-wrap;
-                        color: WorkbenchTheme.foreground;
+                        color: row.problem == CatalogueProblem.none ? WorkbenchTheme.foreground
+                            : row.problem == CatalogueProblem.invalid || row.problem == CatalogueProblem.unavailable
+                                ? WorkbenchTheme.error : WorkbenchTheme.warning;
                         accessible-role: text;
                         accessible-label: root.field-name(row.attribute) + " · " + self.text;
                     }
