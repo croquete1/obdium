@@ -175,6 +175,7 @@ export struct DtcResultRow {
     source: string,
     codes: string,
     omitted: string,
+    continuation: bool,
     kind: DtcResultKind,
 }
 
@@ -183,12 +184,32 @@ export struct DtcBreakdown {
     attention: [DtcResultRow],
 }
 
+export struct FrameChoices { keys: [string], labels: [string] }
+
 component DtcResponses inherits VerticalLayout {
     in property <[DtcResultRow]> rows;
     in property <DtcBreakdown> counts;
+    in property <FrameChoices> sources;
+    pure callback filter([DtcResultRow], int, FrameChoices) -> [DtcResultRow];
+    private property <int> selection;
+    out property <[DtcResultRow]> selected: root.filter(root.rows, root.selection, root.sources);
     pure callback describe(DtcResultRow) -> string;
     spacing: WorkbenchTheme.space-1;
-    changed rows => { hide.checked = false; }
+    changed rows => { hide.checked = false; root.selection = 0; }
+    changed selection => { hide.checked = false; }
+    if root.sources.keys.length > 2 : ComboBox {
+        preferred-height: WorkbenchTheme.control-height;
+        accessible-label: @tr("Filter trouble codes by responding ECU");
+        model: root.sources.labels;
+        current-index <=> root.selection;
+    }
+    if root.selection > 0 && root.counts.missing + root.counts.unverified > 0 : Text {
+        text: @tr("Missing and unverified replies remain visible for all ECUs.");
+        color: WorkbenchTheme.warning;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
     if root.rows.length > 1 : Text {
         text: @tr("Replies with codes {} · Zero codes {} · No reply {} · Unverified {}",
             root.counts.reported, root.counts.zero, root.counts.missing, root.counts.unverified);
@@ -204,9 +225,10 @@ component DtcResponses inherits VerticalLayout {
         text: @tr("Hide replies reporting zero codes");
         accessible-label: self.text;
     }
-    for row in hide.visible && hide.checked ? root.counts.attention : root.rows : ResponseRow {
+    for row in hide.visible && hide.checked ? root.counts.attention : root.selected : ResponseRow {
         text: root.describe(row);
         caution: row.kind != DtcResultKind.zero-codes;
+        invalid: row.kind == DtcResultKind.no-validated-replies;
     }
 }
 
@@ -680,8 +702,6 @@ export enum UiStatus {
 }
 
 export enum FrameResponse { positive, negative, pending }
-export struct FrameChoices { keys: [string], labels: [string] }
-
 component FrameSources inherits VerticalLayout {
     in property <string> label: @tr("Freeze frame ECU");
     in property <FrameChoices> sources;
@@ -1792,6 +1812,8 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
+    pure callback dtc-sources([DtcResultRow], string, string) -> FrameChoices;
+    pure callback select-dtc([DtcResultRow], int, FrameChoices) -> [DtcResultRow];
     pure callback dtc-breakdown([DtcResultRow]) -> DtcBreakdown;
 
     pure callback readiness-attention([ReadinessResultRow]) -> [ReadinessResultRow];
@@ -3816,7 +3838,9 @@ export component PreviewWindow inherits Window {
                             }
                             DtcResponses {
                                 rows: root.native-dtc-rows;
-                                counts: root.dtc-breakdown(self.rows);
+                                sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
+                                filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
+                                counts: root.dtc-breakdown(self.selected);
                                 describe(row) => { return root.dtc-row-text(row); }
                             }
                             if root.native-dtc-age-present : Text {
@@ -4576,7 +4600,9 @@ export component PreviewWindow inherits Window {
                             }
                             DtcResponses {
                                 rows: root.dtc-rows;
-                                counts: root.dtc-breakdown(self.rows);
+                                sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
+                                filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
+                                counts: root.dtc-breakdown(self.selected);
                                 describe(row) => { return root.dtc-row-text(row); }
                             }
                         }
@@ -4893,7 +4919,9 @@ export component PreviewWindow inherits Window {
                             }
                             DtcResponses {
                                 rows: root.recorded-dtc-rows;
-                                counts: root.dtc-breakdown(self.rows);
+                                sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
+                                filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
+                                counts: root.dtc-breakdown(self.selected);
                                 describe(row) => { return root.dtc-row-text(row); }
                             }
                         }
@@ -5372,7 +5400,9 @@ export component PreviewWindow inherits Window {
                             Text { text: root.native-dtc-age-description; wrap: word-wrap; }
                             DtcResponses {
                                 rows: root.native-dtc-rows;
-                                counts: root.dtc-breakdown(self.rows);
+                                sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
+                                filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
+                                counts: root.dtc-breakdown(self.selected);
                                 describe(row) => { return root.dtc-row-text(row); }
                             }
                         }

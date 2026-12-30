@@ -1363,6 +1363,15 @@ msgstr "Leituras com origem {} · Avisos {}"
 msgid "Only warnings and replies without a source"
 msgstr "Apenas avisos e respostas sem origem"
 
+msgid "Filter trouble codes by responding ECU"
+msgstr "Filtrar códigos por ECU que respondeu"
+
+msgid "Missing and unverified replies remain visible for all ECUs."
+msgstr "As respostas em falta e por validar continuam visíveis para todas as ECU."
+
+msgid "All responding ECUs"
+msgstr "Todas as ECU que responderam"
+
 msgid "ECU capabilities"
 msgstr "Capacidades das ECU"
 

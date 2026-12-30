@@ -210,6 +210,7 @@ pub(crate) struct DtcDisplayRow {
     pub source: String,
     pub codes: String,
     pub omitted: usize,
+    pub continuation: bool,
     pub kind: DtcDisplayKind,
 }
 
@@ -228,6 +229,7 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
             source: String::new(),
             codes: String::new(),
             omitted: 0,
+            continuation: false,
             kind: DtcDisplayKind::NoValidatedReplies,
         });
     }
@@ -238,13 +240,14 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
                 source: source_text(source),
                 codes: String::new(),
                 omitted: 0,
+                continuation: false,
                 kind: DtcDisplayKind::ZeroCodes,
             });
             continue;
         }
         const CODES_PER_ROW: usize = 4;
         let mut remaining = reply.codes.len();
-        for group in reply.codes.chunks(CODES_PER_ROW) {
+        for (index, group) in reply.codes.chunks(CODES_PER_ROW).enumerate() {
             remaining -= group.len();
             rows.push(DtcDisplayRow {
                 source: source_text(source),
@@ -255,6 +258,7 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
                     .join(", "),
                 // The localized suffix counts codes continued on subsequent rows of this ECU.
                 omitted: remaining,
+                continuation: index > 0,
                 kind: DtcDisplayKind::Codes,
             });
         }
@@ -263,6 +267,7 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         source: source_text(source),
         codes: String::new(),
         omitted: 0,
+        continuation: false,
         kind: DtcDisplayKind::NoReply,
     }));
     rows
@@ -2473,6 +2478,9 @@ mod tests {
         assert_eq!(rows[0].source, "CAN 7E8");
         assert_eq!(rows[0].codes, "P143C, P0001, P0002, P0003");
         assert_eq!(rows[0].omitted, 1);
+        assert!(!rows[0].continuation);
+        assert!(rows[1].continuation);
+        assert!(!rows[2].continuation);
         assert_eq!(rows[1].source, "CAN 7E8");
         assert_eq!(rows[1].codes, "P0004");
         assert_eq!(rows[1].omitted, 0);

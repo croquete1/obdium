@@ -179,3 +179,9 @@ capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales cobre a
 A reprodução permite filtrar a resposta por ECU e consultar apenas os avisos. As respostas sem origem permanecem em qualquer seleção e os bytes de erro ficam visíveis. Uma nova resposta repõe todas as origens e desativa o filtro de avisos.
 
 replay_filters_preserve_unattributed_responses_and_negative_bytes verifica a seleção, os bytes negativos e a reposição. Passaram 241 testes Rust no Windows e 419 testes de scripts em Linux. A interface Linux continua por validar.
+
+### Respostas DTC por ECU · #498 · #530 · F07.01 · IN_PROGRESS
+
+Uma resposta com cinco códigos ocupava duas linhas e contava como duas respostas. Cada linha adicional passa a indicar que pertence à mesma resposta. Diagnóstico, demonstração, gravações e consola permitem selecionar uma ECU sem ocultar as respostas em falta ou por validar. O filtro de zero códigos é reposto ao mudar de origem.
+
+dtc_display_rows_preserve_source_codes_omitted_count_and_missing_reply verifica as linhas de continuação. dtc_source_filter_counts_replies_once_and_keeps_missing_sources cobre a contagem e os filtros. Passaram 242 testes Rust no Windows e 419 testes de scripts em Linux. A interface Linux continua por validar.

@@ -458,12 +458,39 @@ fn configure_measurements(ui: &PreviewWindow) {
                 && !r.payload.is_empty()
         })
     });
+    ui.on_dtc_sources(|rows, all, legacy| {
+        frame_sources(
+            rows.iter()
+                .filter(|r| matches!(r.kind, DtcResultKind::Codes | DtcResultKind::ZeroCodes))
+                .map(|r| r.source),
+            all,
+            legacy,
+        )
+    });
+    ui.on_select_dtc(|rows, index, sources| {
+        use slint::ModelExt;
+        let Some(source) = usize::try_from(index)
+            .ok()
+            .and_then(|i| sources.keys.row_data(i))
+            .filter(|s| !s.is_empty())
+        else {
+            return rows;
+        };
+        ModelRc::new(rows.filter(move |row| {
+            row.source == source
+                || row.source.is_empty()
+                || matches!(
+                    row.kind,
+                    DtcResultKind::NoReply | DtcResultKind::NoValidatedReplies
+                )
+        }))
+    });
     ui.on_dtc_breakdown(|rows| {
         use slint::ModelExt;
         let mut counts = DtcBreakdown::default();
         for row in rows.iter() {
             match row.kind {
-                DtcResultKind::Codes => counts.reported += 1,
+                DtcResultKind::Codes => counts.reported += i32::from(!row.continuation),
                 DtcResultKind::ZeroCodes => counts.zero += 1,
                 DtcResultKind::NoReply => counts.missing += 1,
                 DtcResultKind::NoValidatedReplies => counts.unverified += 1,
@@ -2319,6 +2346,7 @@ fn slint_dtc_rows(read: &DtcRead) -> Vec<DtcResultRow> {
             source: row.source.into(),
             codes: row.codes.into(),
             omitted: row.omitted.to_string().into(),
+            continuation: row.continuation,
             kind: match row.kind {
                 diagnostic_view::DtcDisplayKind::NoValidatedReplies => {
                     DtcResultKind::NoValidatedReplies
@@ -2808,6 +2836,7 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
         source: "".into(),
         codes: "".into(),
         omitted: "".into(),
+        continuation: false,
         kind: DtcResultKind::NoValidatedReplies,
     }])));
     if ui.get_dtc_row_zero().as_str() != "Não foi validada nenhuma resposta de ECU" {

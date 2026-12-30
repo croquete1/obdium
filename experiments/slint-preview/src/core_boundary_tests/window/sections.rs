@@ -415,6 +415,7 @@ fn dtc_focus_only_excludes_explicit_zero_replies() {
             source: "CAN 7E9".into(),
             codes: "P0310".into(),
             omitted: "2".into(),
+            continuation: false,
         },
         DtcResultRow {
             kind: Kind::NoReply,
@@ -628,5 +629,38 @@ fn replay_filters_preserve_unattributed_responses_and_negative_bytes() {
     assert_eq!(ui.get_replay_source_index(), 0);
     assert!(!ui.get_replay_warnings_only());
     assert_eq!(ui.get_visible_replay().row_data(0).unwrap().payload, "00");
+    ui.hide().unwrap();
+}
+
+#[test]
+fn dtc_source_filter_counts_replies_once_and_keeps_missing_sources() {
+    use crate::{DtcResultKind as Kind, DtcResultRow};
+    use slint::{Model, ModelRc, VecModel};
+    let ui = open(2);
+    crate::configure_measurements(&ui);
+    let row = |source: &str, kind, continuation| DtcResultRow {
+        source: source.into(),
+        kind,
+        continuation,
+        ..Default::default()
+    };
+    let rows = ModelRc::new(VecModel::from(vec![
+        row("7E8", Kind::Codes, false),
+        row("7E8", Kind::Codes, true),
+        row("7E9", Kind::ZeroCodes, false),
+        row("7EA", Kind::NoReply, false),
+    ]));
+    let choices = ui.invoke_dtc_sources(rows.clone(), "All".into(), "Legacy".into());
+    assert_eq!(choices.keys.row_count(), 3);
+    let counts = ui.invoke_dtc_breakdown(rows.clone());
+    assert_eq!((counts.reported, counts.zero, counts.missing), (1, 1, 1));
+    let codes = ui.invoke_select_dtc(rows.clone(), 1, choices.clone());
+    assert_eq!(codes.row_count(), 3);
+    assert!(codes.row_data(1).unwrap().continuation);
+    assert_eq!(codes.row_data(2).unwrap().source, "7EA");
+    let zero = ui.invoke_select_dtc(rows, 2, choices);
+    let counts = ui.invoke_dtc_breakdown(zero);
+    assert_eq!((counts.reported, counts.zero, counts.missing), (0, 1, 1));
+    assert_eq!(counts.attention.row_data(0).unwrap().source, "7EA");
     ui.hide().unwrap();
 }

@@ -179,3 +179,9 @@ capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales covers 
 Replay can isolate one ECU and focus on warnings. Unattributed responses remain in every selection and error bytes stay visible. A new response restores all sources and clears the warnings filter.
 
 replay_filters_preserve_unattributed_responses_and_negative_bytes checks selection, negative response bytes and reset. Local checks passed 241 Windows Rust tests and 419 Linux script tests. Linux GUI validation remains open.
+
+### DTC replies by ECU · #498 · #530 · F07.01 · IN_PROGRESS
+
+One reply with five codes occupied two rows and counted as two replies. Extra rows now carry a continuation flag. Diagnostics, demo, recordings and console can select one responding ECU while retaining missing or unverified replies. Changing source resets the zero-code filter.
+
+dtc_display_rows_preserve_source_codes_omitted_count_and_missing_reply covers continuation flags. dtc_source_filter_counts_replies_once_and_keeps_missing_sources checks totals and filters. Local checks passed 242 Windows Rust tests and 419 Linux script tests. Linux GUI validation remains open.
