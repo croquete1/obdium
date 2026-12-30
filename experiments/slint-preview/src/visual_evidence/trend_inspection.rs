@@ -73,12 +73,41 @@ fn has_guide(ui: &PreviewWindow, x: usize) -> bool {
     })
 }
 
+// A selected index has a contrasting, filled label directly under
+// the guide, including when there was no measurement at that slot.
+fn has_index_pin(ui: &PreviewWindow, x: usize) -> bool {
+    let image = ui.window().take_snapshot().unwrap();
+    let stride = image.width() as usize * 4;
+    let rows = image.as_bytes().chunks_exact(stride);
+    let Some(end) = rows
+        .clone()
+        .rposition(|row| (x - 3..=x + 3).any(|i| row[i * 4..i * 4 + 4] == [0x87, 0x55, 0x1d, 255]))
+    else {
+        return false;
+    };
+    rows.skip(end + 1)
+        .take(24)
+        .filter(|row| {
+            row[(x - 11) * 4..(x + 12) * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| **px == [37, 50, 58, 255])
+                .count()
+                >= 12
+        })
+        .count()
+        >= 8
+}
+
 #[test]
 fn trend_inspection_visits_a_live_gap_without_converting_it_to_zero() {
     let ui = trend_window(false);
     let y = plot_middle(&ui);
     assert!(!has_guide(&ui, 501));
+    assert!(!has_index_pin(&ui, 501));
     click_at(&ui, 501., y);
+    assert!(has_index_pin(&ui, 501));
     assert!(
         has_guide(&ui, 501),
         "the selected live gap needs a vertical guide"
@@ -92,7 +121,9 @@ fn trend_inspection_selects_a_recorded_response_on_the_rendered_trace() {
     let y = plot_middle(&ui);
     // Eight responses, position five is four sevenths of the plot width.
     assert!(!has_guide(&ui, 557));
+    assert!(!has_index_pin(&ui, 557));
     click_at(&ui, 557., y);
+    assert!(has_index_pin(&ui, 557));
     assert!(
         has_guide(&ui, 557),
         "the recorded response needs a vertical guide"

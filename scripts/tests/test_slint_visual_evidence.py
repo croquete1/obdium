@@ -79,6 +79,18 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for size in CAPTURE.SIZES
         })
 
+    def test_desktop_grids_show_all_four_cursors_with_and_without_navigation(self):
+        actual = list(CAPTURE.desktop_grid_cases())
+        self.assertEqual(len(actual), 8)
+        existing = set(CAPTURE.monitor_cases()) | set(CAPTURE.playback_cases())
+        for page, scene in ((1, "monitor-export"), (5, "playback-panels")):
+            for theme in (1, 2):
+                for language in ("en", "pt_PT"):
+                    prefix = (page, theme, language, 1440, 880)
+                    self.assertIn((*prefix, "open", 1.0, scene), actual)
+                    self.assertIn((*prefix, "closed", 1.0, scene), existing)
+        self.assertTrue(existing.isdisjoint(actual))
+
     def test_expanded_sidebar_ranges_also_fit_the_largest_window(self):
         actual = list(CAPTURE.expanded_sidebar_cases())
         self.assertEqual(len(actual), 8)
@@ -395,6 +407,47 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             with self.subTest(report=report), self.assertRaises(ValueError):
                 CAPTURE.validate_render_report(report, 1920, 1080, 2.0)
 
+    def test_chart_statistics_fit_below_the_cursor_without_a_detached_unit(self):
+        for theme, plot, ink, edge, surface in (
+            (1, "ffffff", "25323a", "cad6db", "f5f7f8"),
+            (2, "161d21", "e5edf0", "71818a", "1b2227"),
+        ):
+            with self.subTest(theme=theme):
+                pixels = bytearray.fromhex(plot * (440 * 120))
+
+                def bar(y, lines, length, color):
+                    for row in range(y, y + lines):
+                        start = row * 440 * 3
+                        pixels[start:start + length * 3] = bytes.fromhex(color) * length
+
+                def check():
+                    CAPTURE.validate_card_statistics(pixels, 440, theme, 0, 440, 16)
+
+                for y in (16, 36, 56):
+                    bar(y, 10, 390, ink)
+                # The panel may be clipped even if all three lines are legible.
+                bar(75, 45, 440, surface)
+                with self.assertRaisesRegex(ValueError, "missing chart bottom"):
+                    check()
+                bar(74, 1, 440, edge)
+                check()
+                bar(56, 10, 440, plot)
+                with self.assertRaisesRegex(ValueError, "chart statistics"):
+                    check()
+                bar(56, 10, 390, ink)
+                bar(74, 21, 440, plot)
+                bar(94, 1, 440, edge)
+                bar(76, 8, 14, ink)  # Only the unit wrapped to the next line.
+                with self.assertRaisesRegex(ValueError, "chart statistics"):
+                    check()
+                # A centred field on the right can connect two lines of
+                # text on the left into a single, overly tall ink band.
+                for row in range(65, 77):
+                    start = (row * 440 + 290) * 3
+                    pixels[start:start + 270] = bytes.fromhex(ink) * 90
+                with self.assertRaisesRegex(ValueError, "chart statistics"):
+                    check()
+
     def test_connected_playback_requires_both_chart_columns_after_the_sidebar(self):
         width, height = 1440, 880
         pixels = bytearray(bytes.fromhex("161d21") * width * height)
@@ -412,14 +465,14 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             chart(1320, top)
         for top in (290, 615):
             with self.assertRaisesRegex(ValueError, "missing monitor chart"):
-                CAPTURE.validate_monitor_viewport(pixels, width, height, 2, connected=True)
+                CAPTURE.validate_monitor_viewport(pixels, width, height, 2, side_panel=True)
             chart(895, top)
         # A horizontal segment can coincide with a grid line for three
         # scanlines. The cursor is still continuous across all of them.
         for y in range(650, 653):
             start = (width * y + 1000) * 3
             pixels[start:start + 900] = bytes.fromhex("61747d") * 300
-        CAPTURE.validate_monitor_viewport(pixels, width, height, 2, connected=True)
+        CAPTURE.validate_monitor_viewport(pixels, width, height, 2, side_panel=True)
 
     def test_pending_playback_with_closed_panels_checks_each_caption_in_its_own_column(self):
         width, height = 1440, 880
@@ -432,7 +485,7 @@ class SlintVisualEvidenceTests(unittest.TestCase):
 
         def validate():
             CAPTURE.validate_monitor_viewport(
-                pixels, width, height, 1, connected=True, menu_open=False,
+                pixels, width, height, 1, side_panel=True, menu_open=False,
             )
 
         for top in (347, 584):
@@ -469,11 +522,11 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                     paint(x + 10, y, 12, "166675")
         for y in range(353, 356):
             paint(555, y, 55, "25323a")
-        CAPTURE.validate_monitor_viewport(pixels, width, height, 1, connected=True)
+        CAPTURE.validate_monitor_viewport(pixels, width, height, 1, side_panel=True)
         for y in range(353, 356):
             paint(916, y, 2, "ffffff")
         with self.assertRaisesRegex(ValueError, "missing monitor chart"):
-            CAPTURE.validate_monitor_viewport(pixels, width, height, 1, connected=True)
+            CAPTURE.validate_monitor_viewport(pixels, width, height, 1, side_panel=True)
 
     def test_connected_playback_requires_a_cursor_across_the_antialiased_grid(self):
         # A horizontal temperature segment touching the half-pixel centre
@@ -507,11 +560,11 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             else:
                 draw(1317, y, 80, edge)
             draw(1342, y, 2, cursor)
-        CAPTURE.validate_monitor_viewport(pixels, width, height, scheme, connected=True)
+        CAPTURE.validate_monitor_viewport(pixels, width, height, scheme, side_panel=True)
         for y in range(671, 675):
             draw(1342, y, 2, plot)
         with self.assertRaisesRegex(ValueError, "missing monitor chart"):
-            CAPTURE.validate_monitor_viewport(pixels, width, height, scheme, connected=True)
+            CAPTURE.validate_monitor_viewport(pixels, width, height, scheme, side_panel=True)
 
     def test_menu_only_layout_requires_two_rows_to_its_right(self):
         width, height = 1440, 880
@@ -664,6 +717,10 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                                   (210, 398, 218), (210, 398 + size, 218)):
                 start = (width * row + x) * 3
                 pixels[start:start + count * 3] = bytes.fromhex("166675") * count
+            # The selected navigation row shares the interval outline ink.
+            for y in range(135, 150):
+                start = (width * y + 10) * 3
+                pixels[start:start + 196 * 3] = bytes.fromhex("166675") * 196
             if size == 25:
                 CAPTURE.validate_expanded_viewport(pixels, width, height, 1, True)
             else:
@@ -701,6 +758,17 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             self.assertFalse(target.exists())
             for y in range(472, 479):
                 stroke(482, y, 16, "166675")
+            with self.assertRaisesRegex(ValueError, "missing chart bottom"):
+                convert()
+            stroke(470, 528, 472, "cad6db")
+            stroke(470, 529, 472, "f5f7f8")
+            for y in range(488, 498):
+                stroke(482, y, 200, "25323a")
+            with self.assertRaisesRegex(ValueError, "chart statistics"):
+                convert()
+            self.assertFalse(target.exists())
+            for y in range(506, 516):
+                stroke(482, y, 240, "25323a")
             convert()
             self.assertTrue(target.is_file())
 

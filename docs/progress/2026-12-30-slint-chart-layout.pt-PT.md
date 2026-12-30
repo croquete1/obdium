@@ -1,0 +1,29 @@
+# #514 · Leitura dos gráficos Slint com a navegação da #498
+
+F07.03 e F08 · Em curso na #531. O monitor e a reprodução usam os mesmos símbolos para o cursor, a última leitura válida e as lacunas. Nos gráficos por ordem, o destaque indica o número da posição. Ao comparar as ECU, indica o tempo observado em segundos. A marca substitui apenas as graduações que colidiriam com ela.
+
+Os círculos vazios distinguem amostras reais em séries espaçadas. A interface limita este modelo a 60 posições e desenha os círculos quando há pelo menos 14 px entre posições. Séries mais densas mantêm o traçado, o cursor e as interrupções. Uma lacuna conserva a posição e não recebe um valor.
+
+## Regressões reproduzidas
+
+- A 960 × 540, o relógio de reprodução e os controlos de sessão cortavam a legenda. O painel adapta o espaçamento à altura restante e mantém os tempos, as quatro fontes e o cancelamento. Os testes de imagem em `panel_guide.rs` falharam antes da correção.
+- A 1440 × 880, o menu mais largo da #530 e as leituras abertas retiravam espaço à segunda coluna. A grelha usa a largura disponível e reserva altura para um título de duas linhas antes de aumentar os gráficos.
+- A seleção da página usava a mesma cor que os limites do histograma. A validação procura os dois limites na coluna da tabela. O teste conserva os casos negativos de limite ausente e valor repartido por duas linhas.
+
+## Verificação
+
+Usar os comandos abaixo na raiz da branch com Rust 1.100.0. Os dados são sintéticos. Para reverter a apresentação, reverter este lote na #531. Não há migração de dados, alterações de transporte nem comandos novos.
+
+```powershell
+$m = "experiments/slint-preview/Cargo.toml"
+cargo fmt --manifest-path $m --all -- --check
+cargo clippy --manifest-path $m --locked --all-targets --features test-support -- -D warnings
+cargo test --manifest-path $m --locked --features test-support
+cargo build --manifest-path $m --locked --features test-support
+python -m unittest discover -s scripts/tests -p "test_slint*.py"
+python scripts/capture_slint_visual_evidence.py experiments/slint-preview/target/debug/obdium-slint-preview.exe new-visual-output
+python scripts/check_house_rules.py
+git diff --check
+```
+
+Windows local, Rust 1.100.0, perfil de desenvolvimento sem símbolos de depuração, Cargo offline. Passaram o formatador, o Clippy, 335 testes Rust com test-support, 177 testes de scripts Slint, a compilação, 549 capturas e as verificações estruturais. A composição temporária com a #530 em 121be154 passou 179 testes de scripts Slint e 793 capturas, incluindo os dois temas e idiomas. A matriz foi dividida em quatro grupos com os mesmos validadores. A verificação automática não equivale à revisão humana de cada imagem. Ficam pendentes Linux, distribuição, CI e revisão independente desta revisão.

@@ -13,6 +13,8 @@ HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}(?![0-9A-Fa-f])")
 # color is constant in both schemes. Native-palette fallback colors are outside
 # this static check because their value belongs to the operating system.
 
+SERIES_PAIRS = (("chart-violet", "plot"), ("chart-magenta", "plot"))
+
 TEXT_PAIRS = (
     ("header-text", "header"),
     ("header-secondary", "header"),
@@ -22,21 +24,17 @@ TEXT_PAIRS = (
     ("accent", "surface"),
     ("accent", "panel"),
     ("accent", "plot"),
+    ("warning", "plot"),
+    ("observed", "plot"),
+    ("error", "plot"),
     ("observed", "surface"),
     ("observed", "panel"),
     ("warning", "surface"),
     ("warning", "panel"),
     ("error", "surface"),
     ("error", "panel"),
-    ("warning", "plot"),
-    ("observed", "plot"),
-    ("error", "plot"),
 )
-GRAPHIC_PAIRS = (
-    ("chart-grid", "plot"),
-    ("chart-violet", "plot"),
-    ("chart-magenta", "plot"),
-)
+GRAPHIC_PAIRS = (("chart-grid", "plot"),)
 
 
 def theme_colors(source: str) -> dict[str, tuple[str, str]]:
@@ -92,7 +90,7 @@ class SlintThemeContrastTests(unittest.TestCase):
     def test_chart_grid_meets_wcag_non_text_threshold(self):
         colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
         for scheme_index, scheme in enumerate(("dark", "light")):
-            for foreground, background in GRAPHIC_PAIRS:
+            for foreground, background in GRAPHIC_PAIRS + SERIES_PAIRS:
                 with self.subTest(scheme=scheme, foreground=foreground, background=background):
                     self.assertIn(foreground, colors)
                     self.assertIn(background, colors)

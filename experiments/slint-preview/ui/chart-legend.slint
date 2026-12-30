@@ -1,0 +1,62 @@
+import { ChartCursorPoint, ChartGapBand, ChartLatestPoint, WorkbenchTheme } from "workbench-theme.slint";
+
+enum ChartSymbol { cursor, latest, gap }
+
+component LegendText inherits Text {
+    color: WorkbenchTheme.foreground;
+    font-size: WorkbenchTheme.body-font-size;
+    wrap: word-wrap;
+    vertical-alignment: center;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+component LegendEntry inherits HorizontalLayout {
+    in property <ChartSymbol> symbol;
+    in property <bool> brief;
+    private property <string> meaning: root.symbol == ChartSymbol.cursor ? @tr("Cursor position")
+        : root.symbol == ChartSymbol.latest ? @tr("Last valid reading") : @tr("Gap · No measurement");
+    horizontal-stretch: 0;
+    spacing: WorkbenchTheme.space-1;
+    Rectangle {
+        width: 16px;
+        height: 18px;
+        if root.symbol == ChartSymbol.cursor : Rectangle {
+            x: 7px;
+            width: 2px;
+            background: WorkbenchTheme.warning;
+            ChartCursorPoint {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        if root.symbol == ChartSymbol.latest : ChartLatestPoint { x: 4px; y: 4px; }
+        if root.symbol == ChartSymbol.gap : ChartGapBand { x: 1px; y: 1px; width: 14px; height: 16px; }
+    }
+    LegendText {
+        text: !root.brief ? root.meaning : root.symbol == ChartSymbol.cursor ? @tr("Cursor")
+            : root.symbol == ChartSymbol.latest ? @tr("Last") : @tr("Gap");
+        accessible-label: root.meaning;
+    }
+}
+
+export component PanelLegend inherits VerticalLayout {
+    in property <bool> inline;
+    in property <bool> compact;
+    in property <bool> markers-only;
+    private property <string> axis: @tr("# · Read order per ECU");
+    private property <[ChartSymbol]> symbols: [ChartSymbol.cursor, ChartSymbol.latest, ChartSymbol.gap];
+    accessible-role: groupbox;
+    accessible-label: @tr("Read order · Latest valid samples per ECU. Missing replies break the line.");
+    spacing: WorkbenchTheme.space-1;
+    if !root.inline && !root.markers-only : LegendText { text: root.axis; font-weight: 600; }
+    if root.inline || root.compact : HorizontalLayout {
+        spacing: root.compact ? WorkbenchTheme.space-2 : WorkbenchTheme.space-4;
+        if root.inline : LegendText { text: root.axis; font-weight: 600; horizontal-stretch: 1; }
+        for kind in root.symbols : LegendEntry { symbol: kind; brief: root.compact; }
+    }
+    if !root.inline && !root.compact : VerticalLayout {
+        spacing: WorkbenchTheme.space-1;
+        for kind in root.symbols : LegendEntry { symbol: kind; }
+    }
+}

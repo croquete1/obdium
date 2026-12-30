@@ -1138,8 +1138,8 @@ msgstr "Termine primeiro a análise, a exportação ou a monitorização persona
 msgid "Histograms"
 msgstr "Histogramas"
 
-msgid "Last read took {} ms"
-msgstr "A última leitura demorou {} ms"
+msgid "Latency {}"
+msgstr "Latência {}"
 
 msgid "Last reading"
 msgstr "Última leitura"
@@ -1564,6 +1564,24 @@ msgstr "Consultar parâmetros suportados"
 msgid "Protocol, ECU or support changed. Probe again before starting."
 msgstr "O protocolo, a ECU ou o suporte mudou. Consulte novamente os parâmetros antes de iniciar."
 
+msgid "# · Read order per ECU"
+msgstr "# · Ordem de leitura por ECU"
+
+msgid "Cursor position"
+msgstr "Posição do cursor"
+
+msgid "Last valid reading"
+msgstr "Última leitura válida"
+
+msgid "Gap · No measurement"
+msgstr "Lacuna · sem medição"
+
+msgid "Last"
+msgstr "Última"
+
+msgid "Gap"
+msgstr "Lacuna"
+
 msgid "Read order · Latest valid samples per ECU. Missing replies break the line."
 msgstr "Ordem de leitura · Últimas amostras válidas por ECU. A falta de resposta interrompe a linha."
 
@@ -1576,8 +1594,8 @@ msgstr "Retomar monitorização"
 msgid "SIMULATED · Offline samples only"
 msgstr "SIMULAÇÃO · Apenas amostras locais"
 
-msgid "Samples {} · Gaps {} · Span {} s"
-msgstr "Amostras {} · Lacunas {} · Duração {} s"
+msgid "Samples {} · Gaps {} · Span {}"
+msgstr "Amostras {} · Lacunas {} · Duração {}"
 
 msgid "Select all"
 msgstr "Selecionar tudo"

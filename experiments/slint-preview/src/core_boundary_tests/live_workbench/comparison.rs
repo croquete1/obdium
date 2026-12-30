@@ -314,6 +314,53 @@ fn closing_the_sidebars_keeps_the_last_live_key_and_the_gap_below_the_plot() {
     ui.hide().unwrap();
 }
 
+#[test]
+fn the_fourth_trace_stays_interactive_after_resizing_with_both_sidebars_open() {
+    use slint::platform::WindowEvent;
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+    ui.set_monitor_open(true);
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    // Exercise both menu widths on either side of the old desktop cutoff.
+    for width in [1440., 1420., 1440.] {
+        let size = slint::LogicalSize::new(width, 880.);
+        ui.window().set_size(size);
+        ui.window().dispatch_event(WindowEvent::Resized { size });
+        panel.invoke_control(WatchAction::SampleAt, 3, 0);
+        slint::platform::update_timers_and_animations();
+        assert_eq!(panel.get_cursor(), 3);
+        assert!(ui.get_workbench_connection_open());
+        let image = ui.window().take_snapshot().unwrap();
+        let stride = image.width() as usize;
+        // Only trace four uses this ink. Follow its rightmost point,
+        // ignoring the numbered key and any text in the readings list.
+        let (x, y) = image
+            .as_bytes()
+            .chunks_exact(stride * 4)
+            .enumerate()
+            .skip(image.height() as usize / 2)
+            .filter_map(|(y, row)| {
+                let x = row
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .rposition(|p| *p == [0xa4, 0x38, 0x38, 0xff])?;
+                (x > stride * 3 / 4).then_some((x, y))
+            })
+            .max_by_key(|&(x, _)| x)
+            .expect("fourth curve visible in the lower right without scrolling");
+        click_at(ui, x as f32, y as f32);
+        assert_eq!(panel.get_cursor(), 0, "last observation at {width}");
+        assert_eq!(panel.get_state(), WatchState::Paused);
+    }
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+}
+
 // Find the two horizontal chart borders before interacting with the
 // native TouchArea. Do not rely on a fixed font or toolbar height.
 #[test]

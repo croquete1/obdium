@@ -13,6 +13,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
+mod panel_guide;
+#[cfg(test)]
 mod trend_inspection;
 
 const LIVE_CHART_PARITY_TRACE: &str =

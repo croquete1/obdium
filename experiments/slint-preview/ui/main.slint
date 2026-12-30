@@ -15,7 +15,7 @@ import { CaptureAction, CapturePhase, SessionRecording } from "session-recording
 export { CaptureAction, CapturePhase }
 import { TrendControls } from "trend-inspection.slint";
 import { ChartAreaButton } from "chart-area.slint";
-export { ChartReading } from "workbench-theme.slint";
+export { ChartReading, SamplePoint } from "workbench-theme.slint";
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
 import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus } from "vehicle-catalogue.slint";
 export { CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus }
@@ -3144,9 +3144,6 @@ export component PreviewWindow inherits Window {
                         padding: 8px;
                         spacing: 6px;
                         WorkbenchEmptyState { text: @tr("Navigation shortcuts: Ctrl+1 to Ctrl+7"); }
-                        x: 0px;
-                        y: 0px;
-                        width: menu-scroll.visible-width;
                         WorkbenchNavigation {
                             selected: root.workbench-page == 1;
                             nav-live := Button {
@@ -3238,6 +3235,9 @@ export component PreviewWindow inherits Window {
                                 clicked => { root.select-workbench-page(7); }
                             }
                         }
+                        x: 0px;
+                        y: 0px;
+                        width: menu-scroll.visible-width;
                     }
                 }
             }

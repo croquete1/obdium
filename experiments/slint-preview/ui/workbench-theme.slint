@@ -165,7 +165,13 @@ export struct ChartReading {
     y: float,
 }
 
+export struct SamplePoint {
+    slot: int,
+    y: float,
+}
+
 export struct ChartMarks {
+    samples: [SamplePoint],
     readings: [ChartReading],
     positions: int,
     missing: [int],
@@ -173,6 +179,74 @@ export struct ChartMarks {
     latest-y: float,
     cursor-present: bool,
     cursor-y: float,
+}
+
+// Use the very same shapes in the chart and its key. A gap carries no
+// value. It has a band and a short base mark, never a point on the axis.
+export component ChartGapBand inherits Rectangle {
+    Rectangle {
+        background: WorkbenchTheme.warning;
+        opacity: 0.13;
+    }
+    Rectangle {
+        width: min(8px, parent.width);
+        height: 3px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height;
+        background: WorkbenchTheme.warning;
+    }
+}
+
+export component ChartLatestPoint inherits Rectangle {
+    in property <brush> ink: WorkbenchTheme.accent;
+    width: 9px;
+    height: 9px;
+    border-radius: 5px;
+    border-width: 2px;
+    border-color: WorkbenchTheme.plot;
+    background: root.ink;
+}
+
+export component ChartCursorPoint inherits Rectangle {
+    width: 12px;
+    height: 12px;
+    border-radius: 6px;
+    border-width: 3px;
+    border-color: WorkbenchTheme.warning;
+    background: WorkbenchTheme.plot;
+    Rectangle {
+        width: 4px;
+        height: 4px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: WorkbenchTheme.warning;
+        border-radius: 2px;
+    }
+}
+
+// Pin the inspected coordinate to its axis. Adjacent labels yield only
+// when their actual text bounds would overlap the pinned value.
+export component AxisSelection inherits Rectangle {
+    in property <length> anchor;
+    in property <string> label;
+    in property <length> available;
+    width: value.preferred-width + 12px;
+    height: 19px;
+    x: clamp(root.anchor - self.width / 2, 0px, max(0px, root.available - self.width));
+    background: WorkbenchTheme.foreground;
+    border-radius: WorkbenchTheme.radius-sm;
+    public pure function clear-of(left: length, span: length) -> bool {
+        return !root.visible || left + span + 4px <= root.x || left >= root.x + root.width + 4px;
+    }
+    value := Text {
+        text: root.label;
+        color: WorkbenchTheme.plot;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: 12px;
+        font-weight: 700;
+        accessible-role: none;
+    }
 }
 
 export component WorkbenchChart inherits Rectangle {
@@ -254,6 +328,7 @@ export component WorkbenchChart inherits Rectangle {
         height: root.graph-height;
         background: WorkbenchTheme.border;
         Text {
+            visible: pin.clear-of(parent.x + self.x, self.width);
             text: "#" + (parent.slot + 1);
             x: min(-self.width / 2, root.width - parent.x - self.width - 3px);
             y: parent.height + 2px;
@@ -262,22 +337,11 @@ export component WorkbenchChart inherits Rectangle {
             color: WorkbenchTheme.foreground;
         }
     }
-    for index in root.marks.missing : Rectangle {
+    for index in root.marks.missing : ChartGapBand {
         width: clamp(root.graph-width * 0.96 / max(1, root.positions - 1), 2px, 16px);
         x: root.position-x(index) - self.width / 2;
         y: 8px;
         height: root.graph-height;
-        Rectangle {
-            background: WorkbenchTheme.warning;
-            opacity: 0.13;
-        }
-        Rectangle {
-            width: min(8px, parent.width);
-            height: 3px;
-            x: (parent.width - self.width) / 2;
-            y: parent.height - self.height;
-            background: WorkbenchTheme.warning;
-        }
     }
     Path {
         x: root.tick-gutter;
@@ -309,15 +373,31 @@ export component WorkbenchChart inherits Rectangle {
         stroke-line-join: round;
         fill: transparent;
     }
-    if root.positions > 0 : Rectangle {
-        width: 9px;
-        height: 9px;
+    // Keep dense histories legible. Never infer a point across a gap.
+    for sample in root.positions > 1 && root.graph-width * 0.96 >= (root.positions - 1) * 14px
+        ? root.marks.samples : [] : Rectangle {
+        visible: sample.slot != root.marks.latest-index
+            && (!root.inspecting || sample.slot != root.positions - root.cursor - 1);
+        width: 7px;
+        height: 7px;
+        x: root.position-x(sample.slot) - self.width / 2;
+        y: 8px + root.graph-height * sample.y / 100 - self.height / 2;
+        background: WorkbenchTheme.plot;
+        border-color: root.ink;
+        border-radius: 4px;
+        border-width: 2px;
+    }
+    pin := AxisSelection {
+        visible: root.inspecting;
+        available: root.width;
+        anchor: root.position-x(root.positions - root.cursor - 1);
+        label: "#" + (root.positions - root.cursor);
+        y: root.graph-height + 10px;
+    }
+    if root.positions > 0 : ChartLatestPoint {
+        ink: root.ink;
         x: root.position-x(root.marks.latest-index) - self.width / 2;
         y: 8px + root.graph-height * root.marks.latest-y / 100 - self.height / 2;
-        border-radius: 5px;
-        border-width: 2px;
-        border-color: WorkbenchTheme.plot;
-        background: root.ink;
     }
     if root.inspecting : Rectangle {
         width: 2px;
@@ -326,24 +406,13 @@ export component WorkbenchChart inherits Rectangle {
         y: 8px;
         background: WorkbenchTheme.warning;
         if root.selected-observed : Rectangle {
-            width: 12px;
-            height: 12px;
-            border-radius: 6px;
-            border-width: 3px;
-            border-color: WorkbenchTheme.warning;
-            background: WorkbenchTheme.plot;
+            width: point.width;
+            height: point.height;
             x: (parent.width - self.width) / 2;
             y: root.graph-height * (root.trend-selected
                 ? root.marks.readings[root.selected-position - 1].y
                 : root.marks.cursor-y) / 100 - self.height / 2;
-            Rectangle {
-                width: 4px;
-                height: 4px;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                background: WorkbenchTheme.warning;
-                border-radius: 2px;
-            }
+            point := ChartCursorPoint { }
         }
     }
     if root.interactive && (root.positions > 1 || root.marks.readings.length == 1) : TouchArea {

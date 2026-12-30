@@ -85,6 +85,16 @@ def expanded_sidebar_cases():
         yield 1, appearance, language, 1440, 880, "open", 1.0, fixture
 
 
+def desktop_grid_cases():
+    # Keep the original closed-panel captures. At the same desktop size
+    # the live grid also has to fit beside navigation and the readings.
+    for appearance, language, view in itertools.product(
+        (1, 2), ("en", "pt_PT"), ((1, "monitor-export"), (5, "playback-panels"))
+    ):
+        page, fixture = view
+        yield page, appearance, language, 1440, 880, "open", 1.0, fixture
+
+
 def monitor_cases():
     # Keep the existing desktop matrix intact. The small screen stresses
     # the open sidebar, the larger window shows the four-panel comparison.
@@ -239,14 +249,59 @@ def validate_expanded_viewport(pixels, width, height, appearance, distribution=F
         # screen midpoint. Only search to the left of the actual frame.
         top = pixels[rows[0] * stride:(rows[0] + 1) * stride]
         end = min(width // 2 * 3, top.find(edge))
+        # Only the readings pane immediately before the frame contains
+        # the table. The navigation selection uses the same accent.
+        start = max(0, top.find(edge) - 310 * 3)
         rule = accent * 128
         bounds = [y for y in range(height // 4, height)
-                  if rule in pixels[y * stride:y * stride + end]]
+                  if rule in pixels[y * stride + start:y * stride + end]]
         if len(bounds) != 2 or not 22 <= bounds[1] - bounds[0] <= 29:
             raise ValueError(f"missing or wrapped interval limits: {bounds[:3]}")
 
 
-def validate_monitor_viewport(pixels, width, height, appearance, *, connected=False, menu_open=None):
+def validate_card_statistics(pixels, width, appearance, left, right, caption_top):
+    """Check all three lines and the lower edge of a known session card."""
+    stride = width * 3
+    # Stay inside the card with either navigation width. Its one-pixel
+    # border precedes a gutter. A viewport clipping directly to the
+    # window surface cannot be mistaken for the edge of a complete card.
+    inset = (right - left) // 8
+    start, stop = (left + inset) * 3, (right - inset) * 3
+    surface = bytes.fromhex("f5f7f8" if appearance == 1 else "1b2227")
+    plot = bytes.fromhex("ffffff" if appearance == 1 else "161d21")
+    size = (stop - start) // 3
+    for bottom in range(caption_top, min(len(pixels) // stride - 1, caption_top + 96)):
+        row = pixels[bottom * stride + start:bottom * stride + stop]
+        if row == row[:3] * size and row[:3] not in (surface, plot):
+            if pixels[(bottom + 1) * stride + start:(bottom + 1) * stride + stop] == surface * size:
+                break
+    else:
+        raise ValueError(f"missing chart bottom below cursor at {caption_top}")
+
+    # Expand along this edge to see even a two-letter unit at the
+    # very start of a fourth line, without borrowing an adjacent card.
+    edge = pixels[bottom * stride:(bottom + 1) * stride]
+    while start >= 3 and edge[start - 3:start] == row[:3]:
+        start -= 3
+    while stop < stride and edge[stop:stop + 3] == row[:3]:
+        stop += 3
+    bands = []
+    for y in range(caption_top, bottom):
+        row = pixels[y * stride + start:y * stride + stop]
+        # Include the observed green and the accent text in both themes.
+        if (min(row[::3]) < 115 if appearance == 1 else max(row[1::3]) > 155):
+            # Accents can be separated from their base by a clear scanline.
+            if not bands or y > bands[-1][-1] + 2:
+                bands.append([])
+            bands[-1].append(y)
+    # The 13px font at 1x fits in 16 scanlines including accents. A
+    # vertically centred latency can otherwise bridge two wrapped lines.
+    if len(bands) != 3 or any(len(rows) < 6 or rows[-1] - rows[0] >= 16 for rows in bands):
+        raise ValueError(f"clipped or wrapped chart statistics at {caption_top}")
+
+
+def validate_monitor_viewport(pixels, width, height, appearance, *, side_panel=False, menu_open=None,
+                              check_statistics=False):
     """Check the rendered paused panels, independent of OS font metrics.
 
     The known fixture has four non-empty panels and the cursor three slots
@@ -263,7 +318,7 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
     # adjoining pixel. Only accept that exact blend on the chart surface.
     # The software renderer premultiplies both channels before adding.
     half_grid = bytes(ink * 127 // 255 + bg * 128 // 255 for ink, bg in zip(grid, plot))
-    # Connected windows have narrow cards. Count all four line colors
+    # A readings or adapter panel narrows the cards. Count all four line colors
     # and the bands denoting missing samples on the plotting surface.
     green, red, gap = (
         bytes.fromhex(value) for value in (
@@ -279,7 +334,7 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
     # combo boxes by requiring a long vertical cursor inside the plot area.
     # A pending operation keeps the session controls visible even when
     # both sidebar panels are closed. Only open panels shift the charts.
-    narrow_cards = connected and menu_open is not False and width >= 1400
+    narrow_cards = side_panel and menu_open is not False and width >= 1400
     if width < 1400:
         # The summary is 270 px wide. The caption starts just after it
         # when closing the 196 / 220 px navigation column.
@@ -335,12 +390,14 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
         for _, bottom in visible[:expected]:
             # Only the cursor caption uses accent ink below the plot. A
             # graph can still be fully visible with only 1–2px of its text.
-            ink_rows = sum(
-                caption in pixels[y * stride + left:y * stride + right]
-                for y in range(bottom + 30, min(height, bottom + 96))
-            )
-            if ink_rows < 6:
+            ink_rows = [
+                y for y in range(bottom + 30, min(height, bottom + 96))
+                if caption in pixels[y * stride + left:y * stride + right]
+            ]
+            if len(ink_rows) < 6:
                 raise ValueError(f"clipped cursor caption: {width}x{height}, row {bottom}")
+            if check_statistics:
+                validate_card_statistics(pixels, width, appearance, left // 3, right // 3, ink_rows[0])
 
 
 def comparison_ink_rows(strip, appearance, left, right, start, stop):
@@ -482,7 +539,7 @@ def validate_trend_cursor(pixels, width, height, appearance, recorded):
         raise ValueError("unexpected marker over missing live sample")
 
 
-def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, connected=False,
+def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
@@ -500,7 +557,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         raise ValueError("invalid snapshot byte count")
     if monitor_theme is not None:
         validate_monitor_viewport(
-            pixels, width, height, monitor_theme, connected=connected, menu_open=menu_open,
+            pixels, width, height, monitor_theme, side_panel=side_panel, menu_open=menu_open,
+            check_statistics=True,
         )
     if comparison is not None:
         validate_comparison_viewport(pixels, width, height, *comparison)
@@ -548,7 +606,7 @@ def capture_matrix(binary, directory):
         cases(), monitor_cases(), session_monitor_cases(), playback_cases(), comparison_cases(),
         timeline_session_cases(), compact_timeline_cases(), monitor_key_cases(), local_workspace_cases(),
         expanded_sidebar_cases(), trend_inspection_cases(), wide_chart_cases(), recorded_pair_cases(),
-        collapsed_pending_cases(),
+        collapsed_pending_cases(), desktop_grid_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -571,7 +629,7 @@ def capture_matrix(binary, directory):
                 "playback-session-pending",
                 "monitor-session-running", "monitor-session-pending", "monitor-session-export",
             ) else None,
-            connected=fixture in ("playback-connected", "playback-session-pending")
+            side_panel=fixture in ("monitor-export", "playback-connected", "playback-session-pending")
             or fixture.startswith("monitor-session-"),
             menu_open=panels == "open",
             trend=(appearance, fixture == "recorded-chart-cursor") if fixture in (

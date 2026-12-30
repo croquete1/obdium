@@ -1,5 +1,5 @@
 //! Display-only coordinates for charts indexed by read order.
-use crate::{ChartMarks, ChartReading};
+use crate::{ChartMarks, ChartReading, SamplePoint};
 use slint::{ModelExt, ModelRc, VecModel};
 
 pub(crate) fn marks(heights: &[Option<f32>], cursor: usize) -> ChartMarks {
@@ -17,7 +17,27 @@ pub(crate) fn marks(heights: &[Option<f32>], cursor: usize) -> ChartMarks {
         .enumerate()
         .filter_map(|(i, p)| p.is_none().then_some(i as i32))
         .collect::<Vec<_>>();
+    // A dense history is already represented by its path. Bound the
+    // extra marker model to one monitor window, including missing slots.
+    const MAX_MARKER_SLOTS: usize = 60;
+    let samples = if heights.len() <= MAX_MARKER_SLOTS {
+        ModelRc::new(VecModel::from(
+            heights
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, y)| {
+                    y.map(|y| SamplePoint {
+                        slot: slot as i32,
+                        y,
+                    })
+                })
+                .collect::<Vec<_>>(),
+        ))
+    } else {
+        ModelRc::default()
+    };
     ChartMarks {
+        samples,
         positions: heights.len() as i32,
         missing: if missing.is_empty() {
             ModelRc::default()
@@ -85,6 +105,19 @@ mod tests {
     use super::*;
     use crate::diagnostic_view::chart_slots;
     use slint::Model;
+
+    #[test]
+    fn sparse_markers_preserve_gaps_and_zero_without_expanding_long_histories() {
+        let series = marks(&[Some(0.), None, Some(50.), None], 1);
+        let points: Vec<_> = series.samples.iter().map(|p| (p.slot, p.y)).collect();
+        assert_eq!(points, [(0, 0.), (2, 50.)]);
+        assert_eq!(marks(&[None; 4], 0).samples.row_count(), 0);
+        assert_eq!(marks(&[Some(25.); 60], 0).samples.row_count(), 60);
+        let dense = marks(&[Some(25.); 61], 1);
+        assert_eq!(dense.samples.row_count(), 0);
+        assert_eq!(dense.positions, 61);
+        assert!(dense.cursor_present);
+    }
 
     #[test]
     fn trend_inspection_uses_observed_offsets_and_never_assembles_partial_coordinates() {
