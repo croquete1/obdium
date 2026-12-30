@@ -1261,6 +1261,12 @@ export component PreviewWindow inherits Window {
     out property <string> scan-coverage-text: root.scan-coverage.total == "" ? "" :
         @tr("ECUs detected: {} · Unique OEM matches: {} · Generic OBD only: {}", root.scan-coverage.total, root.scan-coverage.matched, root.scan-coverage.generic);
     in property <[OemRow]> vehicle-scan-rows: [];
+    pure callback scan-sources([OemRow], string, string) -> FrameChoices;
+    pure callback select-scan-rows([OemRow], int, FrameChoices) -> [OemRow];
+    in-out property <int> scan-source-index;
+    changed vehicle-scan-rows => { root.scan-source-index = 0; }
+    out property <FrameChoices> scan-choices: root.scan-sources(root.vehicle-scan-rows, @tr("All scanned ECUs"), @tr("Legacy"));
+    out property <[OemRow]> visible-scan-rows: root.select-scan-rows(root.vehicle-scan-rows, root.scan-source-index, root.scan-choices);
     in-out property <bool> remember-capabilities: false;
     in-out property <bool> identify-after-connect: false;
     out property <string> vehicle-access-note: (root.identify-after-connect
@@ -2325,14 +2331,22 @@ export component PreviewWindow inherits Window {
     }
 
     pure callback measurement-text(string, int) -> string;
-    pure function oem-caution(kind: OemRowKind) -> bool {
-        return kind == OemRowKind.no-reply || kind == OemRowKind.vin-no-reply
+    public pure function oem-invalid(kind: OemRowKind) -> bool {
+        return kind == OemRowKind.invalid-software || kind == OemRowKind.conflicting-software
+            || kind == OemRowKind.invalid-measurement || kind == OemRowKind.conflicting-vin;
+    }
+    public pure function oem-caution(kind: OemRowKind) -> bool {
+        return root.oem-invalid(kind)
+            || kind == OemRowKind.ambiguous || kind == OemRowKind.definition-unavailable
+            || kind == OemRowKind.registry-unavailable || kind == OemRowKind.cache-unavailable
+            || kind == OemRowKind.cache-clock-invalid || kind == OemRowKind.not-decoded
+            || kind == OemRowKind.no-value || kind == OemRowKind.no-reply || kind == OemRowKind.vin-no-reply
             || kind == OemRowKind.readiness-no-reply || kind == OemRowKind.dtc-no-reply
             || kind == OemRowKind.vin-no-data || kind == OemRowKind.readiness-no-data
             || kind == OemRowKind.warning-lamp-on || kind == OemRowKind.unreadable
-            || kind == OemRowKind.invalid-measurement || kind == OemRowKind.no-validated-readings
+            || kind == OemRowKind.no-validated-readings
             || kind == OemRowKind.unverified-scale || kind == OemRowKind.unverified-value
-            || kind == OemRowKind.incomplete-evidence || kind == OemRowKind.conflicting-vin
+            || kind == OemRowKind.incomplete-evidence
             || kind == OemRowKind.truncated || kind == OemRowKind.software-negative-response;
     }
     public pure function oem-row-text(row: OemRow) -> string {
@@ -4153,8 +4167,22 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                             }
                         }
-                        for row in root.vehicle-scan-rows : ResponseRow {
+                        if root.scan-choices.keys.length > 2 : ComboBox {
+                            preferred-height: WorkbenchTheme.control-height;
+                            model: root.scan-choices.labels;
+                            current-index <=> root.scan-source-index;
+                            accessible-label: @tr("Filter identification by ECU");
+                        }
+                        if root.scan-source-index > 0 : Text {
+                            text: @tr("General results and the selected ECU only");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        for row in root.visible-scan-rows : ResponseRow {
                             text: root.oem-row-text(row);
+                            invalid: root.oem-invalid(row.kind);
                             caution: root.oem-caution(row.kind);
                         }
                         if root.vehicle-scan-age-present : Text {
@@ -4953,6 +4981,7 @@ export component PreviewWindow inherits Window {
                         }
                         for row in root.oem-rows : ResponseRow {
                             text: root.oem-row-text(row);
+                            invalid: root.oem-invalid(row.kind);
                             caution: root.oem-caution(row.kind);
                         }
                     }

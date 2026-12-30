@@ -1321,6 +1321,15 @@ msgstr "Estado de prontidão das emissões"
 msgid "No readiness results in this session."
 msgstr "Ainda não existem resultados de prontidão nesta sessão."
 
+msgid "All scanned ECUs"
+msgstr "Todas as ECU analisadas"
+
+msgid "Filter identification by ECU"
+msgstr "Filtrar identificação por ECU"
+
+msgid "General results and the selected ECU only"
+msgstr "Apenas resultados gerais e da ECU selecionada"
+
 msgid "ECU capabilities"
 msgstr "Capacidades das ECU"
 

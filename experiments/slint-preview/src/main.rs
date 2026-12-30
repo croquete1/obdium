@@ -373,6 +373,36 @@ fn select_frames<T: Clone + 'static>(
 }
 
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_scan_sources(|rows, all, legacy| {
+        frame_sources(
+            rows.iter()
+                .filter(|row| row.kind == OemRowKind::EcuHeading)
+                .map(|row| row.label),
+            all,
+            legacy,
+        )
+    });
+    ui.on_select_scan_rows(|rows, index, sources| {
+        let Some(source) = usize::try_from(index)
+            .ok()
+            .and_then(|i| sources.keys.row_data(i))
+            .filter(|s| !s.is_empty())
+        else {
+            return rows;
+        };
+        // General evidence precedes the first ECU heading and applies to all sources.
+        let mut include = true;
+        let visible = rows
+            .iter()
+            .filter(|row| {
+                if row.kind == OemRowKind::EcuHeading {
+                    include = row.label == source;
+                }
+                include
+            })
+            .collect::<Vec<_>>();
+        ModelRc::new(VecModel::from(visible))
+    });
     ui.on_has_reading_bytes(|rows| {
         rows.iter()
             .any(|r| r.kind == LiveResultKind::Value && !r.payload.is_empty())

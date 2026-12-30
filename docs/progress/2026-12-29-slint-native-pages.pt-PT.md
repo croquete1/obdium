@@ -161,3 +161,9 @@ A verificação de apresentação foi atualizada para confirmar o percurso compl
 Nas Gravações, os valores convertidos e os limites confundiam-se com os códigos e bytes originais. A barra acompanha os limites numéricos que o núcleo já calcula. O losango localiza a leitura e o texto indica a sua posição. A escala inclui valores exteriores ao intervalo. Quando os limites coincidem, a barra representa um ponto. Escalas desconhecidas e limites invertidos conservam a evidência textual sem desenhar um intervalo enganador.
 
 O teste numeric_bands_include_outliers_and_keep_unusable_limits_off_the_scale cobre valores com sinal, zeros, extremos e escalas indisponíveis. O indicador não determina se o teste terminou nem se foi aprovado. F07.01 em curso.
+
+### F07.01 · #498 · #530 · IN_PROGRESS
+
+A identificação permite isolar uma ECU quando há várias. Os resultados gerais permanecem visíveis e uma nova pesquisa repõe a lista completa. A identificação e os perfis OEM gravados distinguem versões inválidas ou contraditórias de dados em falta. Contraste mínimo calculado dos avisos e erros no fundo das linhas em ambos os temas de 6,27:1.
+
+scan_selection_preserves_general_evidence_and_resets_on_replacement verifica grupos, estados e renovação. Passaram 239 testes Rust no Windows e 419 testes de scripts em Linux. A revisão visual completa continua pendente.

@@ -489,3 +489,52 @@ fn compact_readings_keep_zero_and_never_hide_negative_or_unattributed_bytes() {
         .contains("41 0D 00"));
     ui.hide().unwrap();
 }
+
+#[test]
+fn scan_selection_preserves_general_evidence_and_resets_on_replacement() {
+    use crate::{OemRow, OemRowKind as Kind};
+    use slint::{Model, ModelRc, VecModel};
+    let ui = open(3);
+    crate::configure_measurements(&ui);
+    let row = |kind, label: &str| OemRow {
+        kind,
+        label: label.into(),
+        ..Default::default()
+    };
+    ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(vec![
+        row(Kind::ConflictingVin, "general"),
+        row(Kind::EcuHeading, "7E8"),
+        row(Kind::Value, "A"),
+        row(Kind::EcuHeading, "7E9"),
+        row(Kind::NoValue, "B"),
+    ])));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_scan_choices().keys.row_count(), 3);
+    ui.set_scan_source_index(2);
+    assert_eq!(
+        ui.get_visible_scan_rows()
+            .iter()
+            .map(|r| r.label.to_string())
+            .collect::<Vec<_>>(),
+        ["general", "7E9", "B"]
+    );
+    for kind in [
+        Kind::ConflictingVin,
+        Kind::InvalidSoftware,
+        Kind::ConflictingSoftware,
+        Kind::InvalidMeasurement,
+    ] {
+        assert!(ui.invoke_oem_invalid(kind));
+        assert!(ui.invoke_oem_caution(kind));
+    }
+    assert!(ui.invoke_oem_caution(Kind::NoValue));
+    assert!(!ui.invoke_oem_caution(Kind::Value));
+    ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(vec![row(
+        Kind::EcuHeading,
+        "7EA",
+    )])));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_scan_source_index(), 0);
+    assert_eq!(ui.get_visible_scan_rows().row_count(), 1);
+    ui.hide().unwrap();
+}

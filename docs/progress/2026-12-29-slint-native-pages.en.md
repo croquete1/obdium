@@ -161,3 +161,9 @@ The presentation check now covers the full and compact paths. The compact_readin
 In Recordings, scaled readings and limits were difficult to distinguish from identifiers and raw bytes. The bar follows the numerical limits already provided by the core. A diamond locates the reading and text describes its position. The domain includes outliers. Coincident limits mark one point. Unknown scales and inverted limits retain textual evidence without drawing a misleading interval.
 
 The numeric_bands_include_outliers_and_keep_unusable_limits_off_the_scale test covers signed readings, zero, extremes and unavailable scaling. The indicator establishes neither completion nor test outcome. F07.01 remains in progress.
+
+### F07.01 · #498 · #530 · IN_PROGRESS
+
+Identification can isolate one ECU when multiple sources respond. General evidence stays visible and a new scan restores all sources. Identification and recorded OEM results distinguish invalid or conflicting versions from missing data. Warning and error text on the row background has a calculated minimum contrast of 6.27:1 across both themes.
+
+scan_selection_preserves_general_evidence_and_resets_on_replacement covers grouping, states and replacement. Local checks passed 239 Windows Rust tests and 419 Linux script tests. Full visual review remains open.
