@@ -649,10 +649,12 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
     action(WatchAction::CursorAt, 8);
     press_key(ui, Key::F11.into());
     assert!(ui.get_wide_chart());
-    let plot = || {
+    let snapshot = || {
         slint::platform::update_timers_and_animations();
-        ui.window().take_snapshot().unwrap();
-        let image = ui.window().take_snapshot().unwrap();
+        ui.window().take_snapshot().unwrap()
+    };
+    // Font metrics change the header height across platforms.
+    let plot_bounds = |image: &slint::SharedPixelBuffer<slint::Rgba8Pixel>| {
         let rows: Vec<_> = image
             .as_bytes()
             .chunks_exact(image.width() as usize * 4)
@@ -676,6 +678,70 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
             bottom >= top + 95 && bottom + 58 < rows.len(),
             "plot {top}..{bottom}"
         );
+        (top, bottom)
+    };
+    snapshot();
+    let initial = snapshot();
+    let (top, _) = plot_bounds(&initial);
+    // The mean labels can wrap. Locate the button surface above them.
+    let toggle_y = initial
+        .as_bytes()
+        .as_chunks::<{ 960 * 4 }>()
+        .0
+        .iter()
+        .take(top)
+        .enumerate()
+        .rev()
+        .find(|(_, row)| {
+            row[200 * 4..204 * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|&pixel| pixel == [247, 249, 250, 255])
+        })
+        .expect("ECU button above the difference plot")
+        .0 as f32
+        - 12.;
+    click_at(ui, 221., toggle_y);
+    action(WatchAction::CursorAt, 7);
+    let coverage = snapshot();
+    assert_eq!(panel.get_cursor_time(), "44");
+    assert!(panel.get_pair().difference.is_empty());
+    // Second ECU markers in the coverage chart are violet, even across a gap.
+    let (top, bottom) = plot_bounds(&coverage);
+    assert!(coverage
+        .as_bytes()
+        .as_chunks::<{ 960 * 4 }>()
+        .0
+        .iter()
+        .skip(top)
+        .take(bottom - top)
+        .any(|row| row[..250 * 4]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&p| p == [0x51, 0x45, 0xac, 255])
+            .count()
+            > 30));
+    click_at(ui, 115., top as f32 + 60.);
+    press_key(ui, Key::Home.into());
+    assert_eq!(panel.get_cursor_time(), "0");
+    press_key(ui, Key::DownArrow.into());
+    assert_eq!(panel.get_cursor_time(), "4");
+    action(WatchAction::CursorAt, 7);
+    snapshot();
+    click_at(ui, 221., toggle_y);
+    action(WatchAction::CursorAt, 8);
+    let plot = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+        let image = ui.window().take_snapshot().unwrap();
+        let (_, bottom) = plot_bounds(&image);
+        let rows: Vec<_> = image
+            .as_bytes()
+            .chunks_exact(image.width() as usize * 4)
+            .map(|r| &r.as_chunks::<4>().0[..260])
+            .collect();
         // Locate both crosses in the non-numeric band. These deliberately
         // do not share the data bar or equality marker at the zero line.
         let crosses: Vec<_> = (0..260)

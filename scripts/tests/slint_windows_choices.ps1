@@ -519,6 +519,11 @@ function Assert-OfflineTimeline {
     Invoke-MonitorButton 'Earlier instant without a unique pair'
     $null = Get-TestControl 'Cursor · 12 s' $textRole
     $null = Get-TestControl 'No unique pair at this instant' $textRole
+    Invoke-MonitorButton 'Show reading coverage by ECU'
+    $null = Get-TestControl '12 s · CAN 7E8 · One reading / CAN 7E9 · No sample' $textRole
+    $null = Get-TestControl 'Instant 15 of 29' $textRole
+    Invoke-MonitorButton 'Show differences'
+    $null = Get-TestControl 'Cursor · 12 s' $textRole
     $null = Get-TestControl 'Instant 15 of 29' $textRole
     Assert-DisabledButton 'Earlier instant without a unique pair'
     Assert-DisabledButton 'Later instant without a unique pair'

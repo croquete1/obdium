@@ -860,6 +860,23 @@ fn the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_i
     );
     let pair = axis.pair;
     assert_eq!(pair.matched, 3);
+    use crate::PairStatus::{Ambiguous, Missing, Unique};
+    assert_eq!((pair.first_count, pair.second_count), (4, 6));
+    assert_eq!(
+        pair.points
+            .iter()
+            .map(|p| (p.first, p.second))
+            .collect::<Vec<_>>(),
+        [
+            (Unique, Unique),
+            (Missing, Unique),
+            (Unique, Unique),
+            (Unique, Unique),
+            (Ambiguous, Unique),
+            (Unique, Missing),
+            (Missing, Unique)
+        ]
+    );
     assert_eq!(pair.equal, 1);
     assert_eq!(pair.extent, "4");
     // Unique differences 0, +2 and -4. Four other slots have no pair.

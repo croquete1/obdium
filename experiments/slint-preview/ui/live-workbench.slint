@@ -2,8 +2,8 @@ import { Button, CheckBox, ScrollView, Palette } from "std-widgets.slint";
 import { ComboBox, WorkbenchCheckBox } from "choice.slint";
 import { TimeInspector, TraceLink, IntervalPicker, IntervalNavigation } from "chart-interaction.slint";
 import { PanelLegend } from "chart-legend.slint";
-import { PairPoint, ChartPair, PairTrend, PairMarks } from "paired-trend.slint";
-export { PairPoint, ChartPair }
+import { PairStatus, PairPoint, ChartPair, PairTrend, PairMarks } from "paired-trend.slint";
+export { PairStatus, PairPoint, ChartPair }
 import { ChartGapBand, AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
@@ -624,6 +624,8 @@ component Distribution inherits VerticalLayout {
 component DifferencePlot inherits PairTrend {
     in property <ChartData> data;
     pair: root.data.pair;
+    first-source: root.data.traces.length >= 2 ? root.data.traces[0].source : "";
+    second-source: root.data.traces.length >= 2 ? root.data.traces[1].source : "";
     positions: root.data.cursor-positions;
     cursor: root.data.cursor;
     extent: WatchPanel.number(root.pair.extent);
@@ -650,9 +652,11 @@ component PairReading inherits VerticalLayout {
         text: @tr("Difference at cursor");
         font-weight: 600;
     }
-    if root.pair.run-seconds != "" : MetricLabel {
-        text: @tr("{} consecutive pairs", root.pair.run-first - root.pair.run-last + 1)
-            + " · " + WatchPanel.number(root.pair.run-seconds) + " s";
+    in property <string> fallback-time;
+    if root.pair.run-seconds != "" || root.fallback-time != "" : MetricLabel {
+        text: root.pair.run-seconds == "" ? root.fallback-time
+            : @tr("{} consecutive pairs", root.pair.run-first - root.pair.run-last + 1)
+                + " · " + WatchPanel.number(root.pair.run-seconds) + " s";
     }
     MetricLabel {
         text: root.traces[0].source + " − " + root.traces[1].source;
@@ -661,6 +665,7 @@ component PairReading inherits VerticalLayout {
     MetricLabel {
         text: root.pair.difference == "" ? @tr("No unique pair at this instant")
             : WatchPanel.number(root.pair.difference) + " " + root.pair.unit;
+        min-height: root.fallback-time == "" ? 0px : 20px;
         font-size: root.pair.difference == "" ? 13px : 16px;
         font-weight: 700;
         color: root.pair.difference == "" ? WorkbenchTheme.warning : WorkbenchTheme.accent;
@@ -870,6 +875,8 @@ export component MonitorSummary inherits ScrollView {
             // in the short playback pane with the source list open.
             spacing: 1px;
             PairReading {
+                // A missing pair must not move the adjacent mode switch.
+                fallback-time: WatchPanel.number(root.data.cursor-time) + " s";
                 pair: root.data.pair;
                 traces: root.visible-traces;
             }

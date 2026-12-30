@@ -1,7 +1,7 @@
 //! Same-PID comparison on the exact observation times used by the cursor.
 //! A missing or ambiguous observation has no numeric difference.
 use super::{Lane, Sample, View};
-use crate::{ChartPair, PairPoint};
+use crate::{ChartPair, PairPoint, PairStatus};
 use obdium::live_history::LiveHistorySample;
 use slint::{ModelRc, VecModel};
 use std::time::Instant;
@@ -15,6 +15,14 @@ pub(super) enum Observation {
 }
 
 impl Observation {
+    fn status(self) -> PairStatus {
+        match self {
+            Self::Missing => PairStatus::Missing,
+            Self::Unique(_) => PairStatus::Unique,
+            Self::Ambiguous => PairStatus::Ambiguous,
+        }
+    }
+
     fn record(&mut self, sample: LiveHistorySample) {
         *self = match self {
             Self::Missing => Self::Unique(sample),
@@ -103,7 +111,7 @@ pub(super) fn project<S: PartialEq>(
         }
         pair.spread = spread.into();
     }
-    let values = slots.into_iter().map(difference).collect::<Vec<_>>();
+    let values = slots.iter().copied().map(difference).collect::<Vec<_>>();
     mark_runs(&mut pair, &values, instants, view.cursor);
     mark_largest_step(&mut pair, &values, instants);
     let mut extent = 0.;
@@ -143,7 +151,14 @@ pub(super) fn project<S: PartialEq>(
     for (index, value) in values.into_iter().enumerate() {
         // Cursor 1 is the newest instant. Zero means no target.
         let cursor = instants.len() - index;
-        let mut point = PairPoint::default();
+        let [first, second] = slots[index].map(Observation::status);
+        pair.first_count += i32::from(first == PairStatus::Unique);
+        pair.second_count += i32::from(second == PairStatus::Unique);
+        let mut point = PairPoint {
+            first,
+            second,
+            ..Default::default()
+        };
         if let Some(value) = value {
             pair.matched += 1;
             point.paired = true;

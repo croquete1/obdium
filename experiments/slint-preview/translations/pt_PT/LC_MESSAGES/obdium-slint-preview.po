@@ -1144,6 +1144,18 @@ msgstr "Voltar às gravações"
 msgid "Multiple readings"
 msgstr "Várias leituras"
 
+msgid "One reading"
+msgstr "Uma leitura"
+
+msgid "Show differences"
+msgstr "Mostrar diferenças"
+
+msgid "Show reading coverage by ECU"
+msgstr "Mostrar disponibilidade das leituras por ECU"
+
+msgid "● One   × Missing   ? Multiple"
+msgstr "● Única   × Em falta   ? Várias"
+
 msgid "Pairs {} / {}"
 msgstr "Pares {} / {}"
 
