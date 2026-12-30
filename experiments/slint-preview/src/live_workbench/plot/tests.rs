@@ -1222,3 +1222,34 @@ fn isolated_deviation_areas_split_at_the_mean_and_stop_at_missing_responses() {
         assert!(isolated.above_area.is_empty() && isolated.below_area.is_empty());
     }
 }
+
+#[test]
+fn gap_bands_require_two_observed_boundaries_and_keep_flat_zeroes() {
+    let start = Instant::now();
+    let at = start + Duration::from_secs(6);
+    let data = history(
+        start,
+        &[None, Some(0.), None, None, Some(0.), Some(0.), None],
+    );
+    let view = View {
+        mode: 1,
+        ..View::default()
+    };
+    let (rows, _) = project(
+        &[lane(at)],
+        &data,
+        UnitPreferences::default(),
+        &view,
+        at,
+        true,
+    );
+    let row = &rows[0];
+    // Live history coalesces consecutive losses and has no leading sample.
+    // The trailing gap counts, but has no right boundary to draw.
+    assert_eq!((row.count, row.gaps), (3, 2));
+    assert_eq!(row.breaks.row_count(), 1);
+    let band = row.breaks.row_data(0).unwrap();
+    assert_eq!((band.left, band.right), (2., 74.));
+    assert_eq!(band.elapsed, "3");
+    assert!(row.above_area.is_empty() && row.below_area.is_empty());
+}

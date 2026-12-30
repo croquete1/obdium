@@ -64,11 +64,14 @@ export component PairTrend inherits VerticalLayout {
     callback close();
     private property <int> missing: root.pair.points.length - root.pair.matched;
     private property <int> current: root.positions.length - root.cursor;
-    spacing: root.graph-height <= 100px ? 1px : WorkbenchTheme.space-1;
+    spacing: root.compact-key ? 1px : WorkbenchTheme.space-1;
     vertical-stretch: 0;
+    // Keep the unit beside the pair count when the readings pane is narrow.
+    private property <bool> compact-key: root.graph-height <= 100px;
     HorizontalLayout {
-        spacing: WorkbenchTheme.space-2;
+        spacing: root.compact-key ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
         Caption {
+            font-size: root.compact-key ? 12px : WorkbenchTheme.body-font-size;
             horizontal-stretch: 1;
             text: @tr("Pairs {} / {}", root.pair.matched, root.pair.points.length)
                 + (root.pair.unit == "" ? "" : " · " + root.pair.unit);
@@ -77,18 +80,21 @@ export component PairTrend inherits VerticalLayout {
             font-weight: 600;
         }
         Caption {
-            text: "↑ " + root.pair.positive;
+            font-size: root.compact-key ? 12px : WorkbenchTheme.body-font-size;
+            text: (root.compact-key ? "↑" : "↑ ") + root.pair.positive;
             accessible-label: @tr("Positive differences: {}", root.pair.positive);
             color: WorkbenchTheme.accent;
             font-weight: 700;
         }
         Caption {
-            text: "= " + root.pair.equal;
+            font-size: root.compact-key ? 12px : WorkbenchTheme.body-font-size;
+            text: (root.compact-key ? "=" : "= ") + root.pair.equal;
             accessible-label: @tr("Equal readings: {}", root.pair.equal);
             font-weight: 600;
         }
         Caption {
-            text: "↓ " + root.negative;
+            font-size: root.compact-key ? 12px : WorkbenchTheme.body-font-size;
+            text: (root.compact-key ? "↓" : "↓ ") + root.negative;
             accessible-label: @tr("Negative differences: {}", root.negative);
             color: WorkbenchTheme.warning;
             font-weight: 700;

@@ -135,3 +135,13 @@ gap_runs_keep_edge_absences_and_never_promote_missing_values_to_endpoints e tren
 Com uma curva visível, a linha tracejada identifica a média das amostras e a legenda indica a unidade. As áreas mudam de cor na interseção e terminam nas lacunas. A comparação de várias curvas mantém o fundo livre.
 
 `isolated_deviation_areas_split_at_the_mean_and_stop_at_missing_responses` passou nos testes Rust de Windows (356 nesta branch, 386 com a #530). Passaram 453 testes de scripts em Linux. A atualização, reversão e nova atualização entre dois executáveis Slint de desenvolvimento preservaram o perfil sintético em Windows. Faltam instaladores, paridade com Tauri e revisão independente.
+
+### Interrupções no gráfico e comparação por ECU · F08/F22 · #514 · #531 · IN_PROGRESS
+
+A banda entre leituras indica o tempo entre observações confirmadas. Falhas consecutivas podem produzir um único marcador. Não se infere o número de pedidos perdidos. `gap_bands_require_two_observed_boundaries_and_keep_flat_zeroes` cobre zeros, lacunas consecutivas e limites sem leitura.
+
+No Linux, as legendas e os títulos longos cortavam o gráfico ampliado a 960 × 540 e a reprodução a 1024 × 768. O resumo por ECU em português também deslocava os controlos inferiores. Os testes de enquadramento falharam antes e passaram após compactar os rótulos e reservar altura para o título. Os nomes acessíveis mantêm o significado dos símbolos. Passaram 456 testes de scripts com a #530. A aceitação de distribuição permanece pendente.
+
+### Instalação privada Debian · F22.08 · #530 e #531 · IN_PROGRESS
+
+`slint_package.check_debian` passou em Linux sem privilégios com executáveis Slint de desenvolvimento distintos (SHA-256 anterior `bbb55ab225bf3b9fb0bd46e98a342f797e62437204dfb63add755dce83487afd`, atual `05af3a55738870982eb31614bdeb8b4707de3b67a4da2897cdc237ce47026dcc`). Verificou arranque, perfil sintético, rejeição de atualização inválida, atualização, recuperação por reinstalação e remoção com preservação de ficheiros externos. A distribuição final e o instalador Windows carecem de validação própria.

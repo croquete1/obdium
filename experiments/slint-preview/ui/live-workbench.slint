@@ -4,7 +4,7 @@ import { TimeInspector, TraceLink, IntervalPicker, IntervalNavigation } from "ch
 import { PanelLegend } from "chart-legend.slint";
 import { PairPoint, ChartPair, PairTrend } from "paired-trend.slint";
 export { PairPoint, ChartPair }
-import { AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
+import { ChartGapBand, AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
 export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at }
@@ -22,7 +22,10 @@ export struct WatchChoice {
 
 export struct Percentile { value: string, position: float, offset: int }
 
+export struct ObservationGap { left: float, right: float, elapsed: string }
+
 export struct WatchTrace {
+    breaks: [ObservationGap],
     percentiles: [Percentile],
     title: string,
     code: string,
@@ -1056,10 +1059,15 @@ component MetricsPlot inherits Rectangle {
             }
         }
         if root.enlarged && !root.print-mode && root.mode == 0 && root.trace.deviation != "" : HorizontalLayout {
-            spacing: WorkbenchTheme.space-2;
+            // In the narrow card the translated button captions compete
+            // with the mean and can push the whole row below the viewport.
+            spacing: root.page-width < 540px ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
             MetricLabel {
-                text: "– – " + @tr("Mean") + " " + WatchPanel.number(root.trace.mean) + " " + root.trace.unit
-                    + (root.page-width < 750px ? "\n↑ " : "   ↑ ") + root.trace.above + "   = " + (root.trace.count - root.trace.above - root.trace.below) + "   ↓ " + root.trace.below;
+                font-size: root.page-width < 540px ? 12px : WorkbenchTheme.body-font-size;
+                text: (root.page-width < 540px ? "– – " : "– – " + @tr("Mean") + " ")
+                    + WatchPanel.number(root.trace.mean) + "\u{a0}" + root.trace.unit
+                    + (root.page-width < 750px ? "\n↑" : "   ↑") + root.trace.above
+                    + "  =" + (root.trace.count - root.trace.above - root.trace.below) + "  ↓" + root.trace.below;
                 accessible-label: @tr("Mean {} · Above {} · Equal {} · Below {}",
                     WatchPanel.number(root.trace.mean) + " " + root.trace.unit, root.trace.above,
                     root.trace.count - root.trace.above - root.trace.below, root.trace.below);
@@ -1071,16 +1079,19 @@ component MetricsPlot inherits Rectangle {
             for size[i] in [root.trace.above-run, root.trace.below-run] : Button {
                 private property <int> back: i == 0 ? root.trace.above-start : root.trace.below-start;
                 private property <int> first: root.trace.marks.positions - self.back;
-                private property <string> range: "#" + self.first + (size > 1 ? "–" + (self.first + size - 1) : "");
+                private property <string> span-label: "" + self.first + (size > 1 ? "–" + (self.first + size - 1) : "");
+                private property <string> range: "#" + self.span-label;
                 private property <string> name: i == 0 ? @tr("Longest run above mean") : @tr("Longest run below mean");
-                text: (i == 0 ? "↑ " : "↓ ") + (root.page-width >= 1050px ? self.name + " · " : "") + self.range;
+                text: (i == 0 ? "↑" : "↓") + (root.page-width >= 1050px ? " " + self.name + " · " : "")
+                    + (root.page-width < 540px ? self.span-label : self.range);
                 accessible-label: WatchPanel.identify(root.trace, self.name + " · " + self.range);
                 preferred-height: WorkbenchTheme.control-height;
                 enabled: size > 0;
                 clicked => { root.control(WatchAction.run-at, self.back); }
             }
             Button {
-                text: @tr("Largest Δ") + " " + WatchPanel.number(root.trace.deviation) + " " + root.trace.unit;
+                text: (root.page-width < 540px ? "Δ " : @tr("Largest Δ") + " ")
+                    + WatchPanel.number(root.trace.deviation) + "\u{a0}" + root.trace.unit;
                 accessible-label: WatchPanel.identify(root.trace, @tr("Go to largest deviation from mean") + " · "
                     + WatchPanel.number(root.trace.deviation) + " " + root.trace.unit);
                 preferred-height: WorkbenchTheme.control-height;
@@ -1585,7 +1596,10 @@ component Overlay inherits VerticalLayout {
             control(kind, value) => { root.control(kind, value); }
         }
         MetricLabel {
-            text: root.show-mean ? root.mean-key : root.timed ? @tr("Time in file · Scale per PID") : @tr("From first reading · Scale per PID");
+            text: root.show-mean ? "– – " + @tr("Mean") + " " + WatchPanel.number(root.data.traces[root.solo].mean)
+                + "\u{a0}" + root.data.traces[root.solo].unit
+                : root.timed ? @tr("Time in file · Scale per PID") : @tr("From first reading · Scale per PID");
+            accessible-label: root.show-mean ? root.mean-key : self.text;
             horizontal-stretch: 1;
             horizontal-alignment: right;
         }
@@ -1673,6 +1687,36 @@ component Overlay inherits VerticalLayout {
                 stroke: WorkbenchTheme.chart-grid;
                 stroke-width: 1px;
                 fill: transparent;
+            }
+            // The interval is bracketed by observations. Consecutive losses
+            // can be coalesced, so only label the time between observations.
+            for gap in root.solo >= 0 && root.solo < root.data.traces.length
+                ? root.data.traces[root.solo].breaks : [] : ChartGapBand {
+                x: canvas.inset + canvas.graph-width * gap.left / 100;
+                y: 8px;
+                width: canvas.graph-width * (gap.right - gap.left) / 100;
+                height: canvas.height - 16px;
+                accessible-role: text;
+                accessible-label: @tr("Gap · {} s between readings", WatchPanel.number(gap.elapsed));
+                if self.height >= 62px : Rectangle {
+                    visible: parent.width >= caption.preferred-width + 12px;
+                    x: (parent.width - self.width) / 2;
+                    y: 4px;
+                    height: 20px;
+                    width: caption.preferred-width + 8px;
+                    border-radius: 4px;
+                    border-color: WorkbenchTheme.warning;
+                    border-width: 1px;
+                    background: WorkbenchTheme.plot;
+                    caption := Text {
+                        text: WatchPanel.number(gap.elapsed) + " s";
+                        color: WorkbenchTheme.warning;
+                        font-size: WorkbenchTheme.body-font-size;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
             }
             if root.show-mean : Rectangle {
                 x: canvas.inset;
@@ -2146,7 +2190,7 @@ export component TracePage inherits VerticalLayout {
                 // Reserve the header and controls. Without a side list,
                 // keep room for the cursor and statistics under the plot.
                 detail-height: root.wide-chart
-                    ? clamp(root.viewport-height - (root.has-summary ? 132px : 185px), 120px, 740px)
+                    ? clamp(root.viewport-height - (root.has-summary ? (root.viewport-width < 540px && root.mode == 0 ? 154px : 132px) : 185px), 120px, 740px)
                     : root.has-summary
                         ? clamp(root.viewport-height - (root.wide-tools ? 198px : 236px), 128px, 586px)
                         : clamp(root.viewport-height - (root.wide-tools ? 266px : 304px), 148px, 520px);

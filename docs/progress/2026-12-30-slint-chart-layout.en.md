@@ -135,3 +135,13 @@ gap_runs_keep_edge_absences_and_never_promote_missing_values_to_endpoints and tr
 With one trace visible, a dashed line marks the sample mean and the legend includes the unit. Shading switches at crossings and stops at gaps. Multiple traces keep an unobstructed background.
 
 `isolated_deviation_areas_split_at_the_mean_and_stop_at_missing_responses` passed in Windows Rust tests (356 standalone, 386 with #530). Linux passed 453 script tests. Upgrade, rollback and a second upgrade between two Slint development executables preserved the synthetic Windows profile. Installers, parity with Tauri and independent review remain open.
+
+### Trace interruptions and ECU comparison · F08/F22 · #514 · #531 · IN_PROGRESS
+
+The band between readings reports elapsed time between confirmed observations. Consecutive losses may share one marker. The chart never infers a count of lost requests. `gap_bands_require_two_observed_boundaries_and_keep_flat_zeroes` covers zeroes, consecutive gaps and unbounded edges.
+
+Linux clipped the expanded chart at 960 × 540 and playback at 1024 × 768 when titles and keys wrapped. The Portuguese ECU summary also pushed controls down. Viewport checks failed before and passed after compacting labels and reserving room for the title. Accessible names retain the meaning of symbols. 456 script tests passed with #530. Distribution acceptance remains pending.
+
+### Private Debian installation · F22.08 · #530 and #531 · IN_PROGRESS
+
+`slint_package.check_debian` passed on unprivileged Linux with distinct Slint development executables (previous SHA-256 `bbb55ab225bf3b9fb0bd46e98a342f797e62437204dfb63add755dce83487afd`, current `05af3a55738870982eb31614bdeb8b4707de3b67a4da2897cdc237ce47026dcc`). It verified startup, synthetic profile, rejection of an invalid upgrade, upgrade, recovery by reinstall and removal while preserving unmanaged files. Release builds and the Windows installer still need separate validation.

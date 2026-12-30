@@ -4546,3 +4546,6 @@ msgstr "Gravação interrompida · Ctrl+6"
 
 msgid "Recording limit reached · Ctrl+6"
 msgstr "Limite de gravação atingido · Ctrl+6"
+
+msgid "Gap · {} s between readings"
+msgstr "Lacuna · {} s entre leituras"

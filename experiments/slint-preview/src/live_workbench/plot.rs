@@ -4,7 +4,7 @@ mod axis;
 mod paired;
 
 use super::{Lane, View};
-use crate::{diagnostic_view, ReadingState, WatchTrace};
+use crate::{diagnostic_view, ObservationGap, ReadingState, WatchTrace};
 use obdium::live_history::{LiveHistory, LiveHistorySample};
 use obdium::scalar::UnitPreferences;
 use slint::{ModelRc, VecModel};
@@ -262,6 +262,35 @@ fn overlay(samples: &[Sample], scale: Scale, start: Instant, span: Duration) -> 
     path
 }
 
+// A missing response has no timestamp. Only mark an interval if both
+// neighbouring readings exist on the displayed time axis.
+fn observation_gaps(points: &[Sample], start: Instant, span: Duration) -> ModelRc<ObservationGap> {
+    let mut bands = Vec::new();
+    let mut previous: Option<Instant> = None;
+    let mut interrupted = false;
+    for sample in points {
+        let Some(point) = sample else {
+            interrupted = true;
+            continue;
+        };
+        let at = point.observed_at;
+        if let Some(before) = previous.filter(|&before| interrupted && before < at) {
+            let left = axis::horizontal(before, start, span) as f32;
+            let right = axis::horizontal(at, start, span) as f32;
+            if left < right {
+                bands.push(ObservationGap {
+                    left,
+                    right,
+                    elapsed: seconds(at.duration_since(before)).into(),
+                });
+            }
+        }
+        interrupted = false;
+        previous = Some(at);
+    }
+    ModelRc::new(VecModel::from(bands))
+}
+
 // Shade the distance to the sample mean on the same axis as the trace.
 // A crossing only splits the drawn segment. It is not a new observation.
 fn shade_deviations(
@@ -496,6 +525,9 @@ fn row<S>(
             if selected.is_some() && measured.low < measured.high && !times.is_empty() {
                 result.min_offset = extreme_offset(points, times, measured.low);
                 result.max_offset = extreme_offset(points, times, measured.high);
+            }
+            if single_trace && result.gaps > 0 && !span.is_zero() {
+                result.breaks = observation_gaps(points, start, span);
             }
             if single_trace && measured.low < measured.high {
                 shade_deviations(&mut result, points, vertical, stats.mean, start, span);
