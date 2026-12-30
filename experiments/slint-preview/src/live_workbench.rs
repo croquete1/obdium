@@ -281,9 +281,10 @@ impl View {
                     && (0..=self.max_cursor as i32).contains(&value) =>
             {
                 self.cursor = value as usize;
+                self.inspect_latest = value == 0;
                 return true;
             }
-            Cursor if self.mode != 0 && value == 0 => self.clear_cursor(),
+            Cursor if value == 0 => self.clear_cursor(),
             Cursor if value == 1 => self.cursor = (self.cursor + 1).min(self.max_cursor),
             Cursor if value == -1 && self.cursor > usize::from(self.mode == 1) => self.cursor -= 1,
             Previous if self.page > 0 => self.select_page(self.page - 1),

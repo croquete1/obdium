@@ -473,6 +473,21 @@ fn row<S>(
         panel_distribution(&mut result, points, &plot.heights, stats.mean);
         result.commands = plot.commands.into();
         result.marks = crate::chart_markers::marks(&plot.heights, view.cursor);
+        let gap_offset = |forward| {
+            let count = result.marks.positions;
+            let position = crate::chart_markers::adjacent_gap(
+                result.marks.clone(),
+                count - view.cursor as i32,
+                forward,
+            );
+            if position == 0 {
+                0
+            } else {
+                count - position + 1
+            }
+        };
+        result.older_gap = gap_offset(false);
+        result.newer_gap = gap_offset(true);
         result.ticks = ModelRc::new(VecModel::from(
             plot.ticks.map(slint::SharedString::from).to_vec(),
         ));

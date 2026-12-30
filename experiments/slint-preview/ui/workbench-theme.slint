@@ -287,6 +287,8 @@ export component WorkbenchChart inherits Rectangle {
     in property <bool> interactive;
     callback inspect(int);
     private property <length> graph-height: max(1px, root.height - 36px);
+    out property <length> plot-inset: root.tick-gutter;
+    out property <length> plot-span: root.graph-width;
     private property <length> graph-width: max(1px, root.width - root.tick-gutter - 8px);
     private property <int> positions: root.marks.positions;
     private property <bool> inspecting: root.trend-selected || root.show-latest || (root.cursor > 0 && root.cursor < root.positions);

@@ -137,6 +137,7 @@ export component IntervalPicker inherits IntervalNavigation {
 export component TimeInspector inherits FocusScope {
     in property <int> count;
     in property <int> back;
+    in property <bool> accept-current;
     in property <int> jump-back;
     in property <int> jump-forward;
     in property <string> label;
@@ -164,7 +165,7 @@ export component TimeInspector inherits FocusScope {
         }
     }
     function choose(position: int) {
-        if root.enabled && position >= 1 && position <= root.count && position != root.current {
+        if root.enabled && position >= 1 && position <= root.count && (root.accept-current || position != root.current) {
             root.select(root.count - position + 1);
         }
     }

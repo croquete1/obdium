@@ -54,6 +54,8 @@ export struct WatchTrace {
     maximum: string,
     commands: string,
     marks: ChartMarks,
+    older-gap: int,
+    newer-gap: int,
     ticks: [string],
     overlay: string,
     cursor: string,
@@ -411,7 +413,7 @@ component TraceFacts inherits VerticalLayout {
         text: @tr("Target {} s", root.trace.interval);
     }
     if root.enlarged && root.mode == 0 && !root.wide-chart : MetricLabel {
-        text: @tr("Select a position or use − and + to inspect it.");
+        text: @tr("Click or drag · ← → readings · PgUp / PgDn gaps · Esc close");
     }
 }
 
@@ -995,27 +997,47 @@ component MetricsPlot inherits Rectangle {
                 clicked => { root.control(WatchAction.detail, root.enlarged ? 0 : root.number); }
             }
         }
-        if root.trace.count > 0 && root.mode == 0 : WorkbenchChart {
-            compact: true;
-            mean-y: root.enlarged && !root.print-mode && root.trace.deviation != "" ? root.trace.mean-y : -1;
-            run-lengths: self.mean-y >= 0 ? [root.trace.above-run, root.trace.below-run] : [];
-            run-offsets: [root.trace.above-start, root.trace.below-start];
-            show-latest: root.inspecting && root.cursor == 0;
+        if root.trace.count > 0 && root.mode == 0 : Rectangle {
             // The compact F11 timeline has only 120px for the plot and
             // the mean controls together when the connection pane is open.
             height: root.print-mode || root.enlarged
-                ? root.detail-height - (self.mean-y >= 0 ? WorkbenchTheme.control-height + contents.spacing : 0px)
+                ? root.detail-height - (plot.mean-y >= 0 ? WorkbenchTheme.control-height + contents.spacing : 0px)
                 : max(108px, 82px + root.extra-plot-height);
-            marks: root.trace.marks;
-            selected-label: WatchPanel.number(root.trace.cursor);
-            ink: root.ink;
-            interactive: !root.print-mode;
-            inspect(offset) => { root.control(WatchAction.sample-at, offset); }
-            cursor: root.cursor;
-            commands: root.trace.commands;
-            tick-top: WatchPanel.number(root.trace.ticks[0]);
-            tick-middle: WatchPanel.number(root.trace.ticks[1]);
-            tick-bottom: WatchPanel.number(root.trace.ticks[2]);
+            plot := WorkbenchChart {
+                width: parent.width;
+                height: parent.height;
+                compact: true;
+                mean-y: root.enlarged && !root.print-mode && root.trace.deviation != "" ? root.trace.mean-y : -1;
+                run-lengths: self.mean-y >= 0 ? [root.trace.above-run, root.trace.below-run] : [];
+                run-offsets: [root.trace.above-start, root.trace.below-start];
+                show-latest: root.inspecting && root.cursor == 0;
+                marks: root.trace.marks;
+                selected-label: WatchPanel.number(root.trace.cursor);
+                ink: root.ink;
+                interactive: !root.print-mode && !root.enlarged;
+                inspect(offset) => { root.control(WatchAction.sample-at, offset); }
+                cursor: root.cursor;
+                commands: root.trace.commands;
+                tick-top: WatchPanel.number(root.trace.ticks[0]);
+                tick-middle: WatchPanel.number(root.trace.ticks[1]);
+                tick-bottom: WatchPanel.number(root.trace.ticks[2]);
+            }
+            if root.enlarged && !root.print-mode && root.trace.marks.positions > 1 : TimeInspector {
+                width: parent.width;
+                height: parent.height;
+                inset: plot.plot-inset;
+                span: plot.plot-span;
+                count: root.trace.marks.positions;
+                back: root.cursor + 1;
+                accept-current: !root.inspecting;
+                jump-back: root.trace.older-gap;
+                jump-forward: root.trace.newer-gap;
+                label: @tr("Readings for {} from {}", root.trace.title, root.trace.source)
+                    + (root.inspecting ? " · " + WatchPanel.inspected(root.trace) : "");
+                locate(x) => { return 1 + round(clamp((98 - x) / 96, 0, 1) * (self.count - 1)); }
+                select(back) => { root.control(WatchAction.sample-at, back - 1); }
+                close => { root.control(WatchAction.cursor, 0); }
+            }
         }
         if root.enlarged && !root.print-mode && root.mode == 0 && root.trace.deviation != "" : HorizontalLayout {
             spacing: WorkbenchTheme.space-2;
@@ -2067,7 +2089,7 @@ export component TracePage inherits VerticalLayout {
         }
     }
     if root.wide-chart && root.enlarged && root.mode == 0 && !root.has-summary : MetricLabel {
-        text: @tr("Select a position or use − and + to inspect it.");
+        text: @tr("Click or drag · ← → readings · PgUp / PgDn gaps · Esc close");
     }
     if root.mode == 0 && !root.has-summary && !root.enlarged : PanelLegend {
         inline: root.viewport-width >= 650px;

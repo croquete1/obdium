@@ -81,3 +81,9 @@ O teste panel_deviation_selects_an_observation_without_seeking_the_file selecion
 Os totais acima e abaixo da média não mostravam se as leituras eram consecutivas. Nos painéis ampliados, duas faixas identificam as maiores sequências e os botões indicam as posições inicial e final. A seleção desloca o cursor para o início da sequência. A comparação usa os valores antes do arredondamento. Lacunas e leituras iguais à média interrompem a sequência. Em caso de empate prevalece a mais recente. A extensão representa observações, sem inferir duração.
 
 O teste panel_runs_stop_at_equal_values_and_gaps_and_prefer_recent_ties cobre a seleção e rejeita posições fora do início da sequência. F08/F22 em curso.
+
+### F08/F22 · #514 · #531 · IN_PROGRESS
+
+O painel ampliado usa um cursor acessível com foco visível e arrastamento. As setas percorrem amostras, Home e End escolhem os extremos, PgUp e PgDn procuram lacunas e Esc fecha a inspeção sem retomar a aquisição. A posição mais recente pode ser inspecionada explicitamente.
+
+the_expanded_panel_inspects_a_gap_and_a_real_zero_at_the_rendered_positions cobre o rato, o teclado e a ausência de pedidos ao adaptador. Passaram 373 testes Rust em conjunto com a #530 no Windows e 453 testes de scripts desta branch em Linux. A interface Linux continua por validar.

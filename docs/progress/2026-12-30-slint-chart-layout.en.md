@@ -81,3 +81,9 @@ The panel_deviation_selects_an_observation_without_seeking_the_file test selects
 Counts above and below the mean did not show whether readings were consecutive. Expanded panels highlight the longest runs and label the start and end positions. Selecting a run moves the cursor to its first observation. Comparisons precede rounding. Gaps and readings equal to the mean break a run. Ties favour the newest run. Width represents observations without inferring elapsed time.
 
 The panel_runs_stop_at_equal_values_and_gaps_and_prefer_recent_ties regression checks selection and rejects offsets other than the start of a run. F08/F22 remains in progress.
+
+### F08/F22 · #514 · #531 · IN_PROGRESS
+
+The expanded panel uses an accessible draggable cursor with visible focus. Arrows step through observations, Home and End select the endpoints, PgUp and PgDn seek gaps and Esc leaves inspection without resuming acquisition. The newest slot can be inspected explicitly.
+
+the_expanded_panel_inspects_a_gap_and_a_real_zero_at_the_rendered_positions covers pointer and keyboard input and verifies no adapter requests. Local checks passed 373 Windows Rust tests combined with #530 and 453 Linux script tests on this branch. Linux GUI validation remains open.

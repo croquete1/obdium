@@ -982,6 +982,12 @@ msgstr "Maior sequência acima da média"
 msgid "Longest run below mean"
 msgstr "Maior sequência abaixo da média"
 
+msgid "Click or drag · ← → readings · PgUp / PgDn gaps · Esc close"
+msgstr "Clique ou arraste · ← → leituras · PgUp / PgDn falhas · Esc fechar"
+
+msgid "Readings for {} from {}"
+msgstr "Leituras de {} da ECU {}"
+
 msgid "Mean"
 msgstr "Média"
 
@@ -1551,9 +1557,6 @@ msgstr "Amostras"
 
 msgid "Share"
 msgstr "Proporção"
-
-msgid "Select a position or use − and + to inspect it."
-msgstr "Selecione uma posição ou utilize − e + para a inspecionar."
 
 msgid "Cursor readings"
 msgstr "Leituras no cursor"
