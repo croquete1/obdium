@@ -124,6 +124,33 @@ impl Model for Readings {
     }
 }
 
+// Compare neighbours in response order. An absent reply breaks both
+// adjacent segments. Strict comparisons keep the first equal excursion.
+pub(crate) fn changes(marks: ChartMarks) -> crate::TrendChanges {
+    let mut result = crate::TrendChanges::default();
+    let Some(model) = marks.readings.as_any().downcast_ref::<Readings>() else {
+        return result;
+    };
+    let (mut rise, mut fall) = (0., 0.);
+    for (i, pair) in model.slots.windows(2).enumerate() {
+        let (Some(a), Some(b)) = (pair[0].0, pair[1].0) else {
+            continue;
+        };
+        let delta = f64::from(b) - f64::from(a);
+        if delta > rise {
+            rise = delta;
+            result.rise_at = i as i32 + 2;
+        }
+        if delta < fall {
+            fall = delta;
+            result.fall_at = i as i32 + 2;
+        }
+    }
+    result.rise = difference(marks.clone(), result.rise_at - 1, result.rise_at);
+    result.fall = difference(marks, result.fall_at - 1, result.fall_at);
+    result
+}
+
 pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::TrendRange {
     let mut result = crate::TrendRange::default();
     let start = anchor.min(current);
@@ -222,6 +249,9 @@ mod tests {
         assert_eq!(data.readings.row_data(0).unwrap().value, "1.00");
         assert_eq!(data.readings.row_data(2).unwrap().value, "1.00");
         assert_eq!(difference(data.clone(), 1, 3), "+0.003");
+        let steps = changes(data.clone());
+        assert_eq!((steps.rise_at, steps.fall_at), (0, 0));
+        assert!(steps.rise.is_empty() && steps.fall.is_empty());
         for (start, end) in [(0, 1), (2, 1), (1, 2), (3, 4), (i32::MIN, 3)] {
             assert!(difference(data.clone(), start, end).is_empty());
         }

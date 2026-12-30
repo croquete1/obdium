@@ -262,6 +262,8 @@ export component WorkbenchChart inherits Rectangle {
     in property <int> anchor-position;
     in property <int> low-position;
     in property <int> high-position;
+    in property <int> rise-at;
+    in property <int> fall-at;
     private property <bool> anchored: root.trend-selected && root.anchor-position > 0
         && root.anchor-position <= root.positions && root.anchor-position != root.selected-position
         && root.marks.readings[root.anchor-position - 1].value != "";
@@ -402,6 +404,28 @@ export component WorkbenchChart inherits Rectangle {
         stroke-line-cap: round;
         stroke-line-join: round;
         fill: transparent;
+    }
+    // Emphasise only the two observed segments, along the original line.
+    for end[i] in root.trend-selected && root.anchor-position == 0 ? [root.rise-at, root.fall-at] : [] : Rectangle {
+        private property <bool> valid: end >= 2 && end <= root.positions;
+        visible: self.valid;
+        private property <float> start-y: self.valid ? root.marks.readings[end - 2].y : 0;
+        private property <float> end-y: self.valid ? root.marks.readings[end - 1].y : 0;
+        x: root.position-x(max(0, end - 2));
+        width: root.graph-width / max(1, root.positions - 1);
+        y: 8px + root.graph-height * min(self.start-y, self.end-y) / 100;
+        height: max(1px, root.graph-height * abs(self.end-y - self.start-y) / 100);
+        Path {
+            width: parent.width;
+            height: parent.height;
+            commands: i == 0 ? "M 0 1 L 1 0" : "M 0 0 L 1 1";
+            viewbox-width: 1;
+            viewbox-height: 1;
+            fit: fill;
+            stroke: i == 0 ? WorkbenchTheme.observed : WorkbenchTheme.warning;
+            stroke-width: 4px;
+            fill: transparent;
+        }
     }
     // A solid rule close to a grid line looks like a second baseline.
     // Keep the guide sparse and bound the number of marks on wide exports.

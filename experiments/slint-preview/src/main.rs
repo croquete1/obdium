@@ -324,6 +324,7 @@ fn configure_measurements(ui: &PreviewWindow) {
         source
     });
     ui.on_measurement_text(localize_measurement);
+    ui.on_trend_changes(chart_markers::changes);
     ui.on_trend_interval(chart_markers::interval);
     ui.on_adjacent_gap(chart_markers::adjacent_gap);
     ui.on_trend_difference(chart_markers::difference);

@@ -3,6 +3,7 @@ import { WorkbenchTheme } from "workbench-theme.slint";
 
 // The slider represents observed positions, never interpolated measurements.
 // The value stays available to assistive technology even for a missing reading.
+export struct TrendChanges { rise-at: int, fall-at: int, rise: string, fall: string }
 export struct TrendRange {
     samples: int, gaps: int, low: string, high: string, mean: string,
     low-at: int, high-at: int,
@@ -18,6 +19,16 @@ export component TrendControls inherits FocusScope {
     in property <int> next-gap;
     private property <bool> has-gaps: root.previous-gap > 0 || root.next-gap > 0;
     in property <TrendRange> interval;
+    in property <TrendChanges> changes;
+    in property <string> rise;
+    in property <string> fall;
+    private property <bool> has-changes: root.changes.rise-at > 0 || root.changes.fall-at > 0;
+    function inspect-change(end: int) {
+        if end < 2 || end > root.count || root.anchor > 0 { return; }
+        root.select(end - 1);
+        root.pin(end - 1);
+        root.jump(end);
+    }
     in property <string> summary;
     function jump(position: int) {
         if position > 0 && position <= root.count { root.select(position); root.focus(); }
@@ -72,6 +83,8 @@ export component TrendControls inherits FocusScope {
         else if event.text == Key.RightArrow { root.step(1); }
         else if event.text == Key.PageUp && root.inspecting && root.has-gaps { root.jump(root.previous-gap); }
         else if event.text == Key.PageDown && root.inspecting && root.has-gaps { root.jump(root.next-gap); }
+        else if root.inspecting && root.anchor == 0 && event.text == Key.UpArrow && root.changes.rise-at > 0 { root.inspect-change(root.changes.rise-at); }
+        else if root.inspecting && root.anchor == 0 && event.text == Key.DownArrow && root.changes.fall-at > 0 { root.inspect-change(root.changes.fall-at); }
         else if event.text == Key.Home { root.select(1); }
         else if event.text == Key.End { root.select(root.count); }
         else if event.text == Key.Escape && root.inspecting { root.select(0); }
@@ -139,7 +152,7 @@ export component TrendControls inherits FocusScope {
                 clicked => { root.select(root.inspecting ? 0 : root.count); root.focus(); }
             }
         }
-        if root.inspecting && (root.has-gaps || root.anchor > 0) : HorizontalLayout {
+        if root.inspecting && (root.has-gaps || root.anchor > 0 || root.has-changes) : HorizontalLayout {
             spacing: WorkbenchTheme.space-1;
             if root.has-gaps : Button {
                 height: WorkbenchTheme.control-height;
@@ -155,7 +168,19 @@ export component TrendControls inherits FocusScope {
                 enabled: root.next-gap > 0;
                 clicked => { root.jump(root.next-gap); }
             }
-            Text {
+            if root.anchor == 0 && root.changes.rise-at > 0 : Button {
+                text: "↑ " + root.rise;
+                accessible-label: @tr("Compare largest rise") + " · " + root.rise + " · " + root.source;
+                height: WorkbenchTheme.control-height;
+                clicked => { root.inspect-change(root.changes.rise-at); }
+            }
+            if root.anchor == 0 && root.changes.fall-at > 0 : Button {
+                text: "↓ " + root.fall;
+                accessible-label: @tr("Compare largest drop") + " · " + root.fall + " · " + root.source;
+                height: WorkbenchTheme.control-height;
+                clicked => { root.inspect-change(root.changes.fall-at); }
+            }
+            if root.anchor > 0 : Text {
                 horizontal-stretch: 1;
                 text: root.summary;
                 color: WorkbenchTheme.foreground;

@@ -44,9 +44,14 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
         self.assertIn('accessible-label: root.language-label;', self.ui)
         self.assertIn("baud-choice.current-index, protocol-choice.current-index", self.ui)
 
-    def test_chart_keeps_two_paths_and_places_new_rulers_at_normalized_extrema(self):
+    def test_chart_keeps_two_full_paths_and_one_bounded_change_overlay(self):
         chart = self.theme.split("export component WorkbenchChart", 1)[1]
-        self.assertEqual(chart.count("Path {"), 2)
+        self.assertEqual(chart.count("Path {"), 3)
+        self.assertEqual(chart.count("viewbox-width: 1;"), 1)
+        self.assertEqual(chart.count("viewbox-height: 1;"), 1)
+        self.assertIn("[root.rise-at, root.fall-at]", chart)
+        self.assertIn("root.position-x(max(0, end - 2))", chart)
+        self.assertIn('commands: i == 0 ? "M 0 1 L 1 0" : "M 0 0 L 1 1"', chart)
         self.assertEqual(chart.count("viewbox-width: 100;"), 2)
         self.assertEqual(chart.count("viewbox-height: 100;"), 2)
         self.assertIn('commands: "M 0 8.18 L 100 8.18 M 0 50 L 100 50 M 0 91.82 L 100 91.82";', chart)

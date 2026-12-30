@@ -65,3 +65,7 @@ Windows UI Automation confirmed selection at 4 s without seeking the recording. 
 Binned counts did not identify the observation at each percentile. In an expanded histogram with at least four samples, P25, P50 and P75 select actual readings. The box spans P25 to P75 on the bar axis. The central line marks P50. When vertical space is limited the controls remain available even if the box cannot fit.
 
 Only valid samples in the window are sorted. The one-based rank is the ceiling of n × p. Ties select the newest observation of the same value. The observed_percentiles_skip_gaps_keep_the_newest_tie_and_reject_other_offsets regression covers ties, gaps, constant values and invalid targets. Windows automation checks P50 at 18 s with playback still paused at 28 s. F08/F22 remains in progress pending Linux GUI checks and independent review.
+
+### 30 December · Changes between replies · #514 / #531
+
+Series extrema did not locate the largest step between consecutive measurements. With the cursor active and no reference, ↑ and ↓ select the endpoints of the largest rise or drop in each manual or recorded series. First ties win. No interpolation or rates are inferred. Clear A to choose another segment. The structural check failed when the overlay was added and now distinguishes the bounded highlight from both full paths. The largest_steps_pin_only_consecutive_observations_and_keep_existing_references test checks both directions and reference retention. F08/F22 remains in progress.

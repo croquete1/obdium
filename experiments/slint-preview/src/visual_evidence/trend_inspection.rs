@@ -313,3 +313,33 @@ fn interval_follows_the_cursor_in_both_directions_and_keeps_real_zero() {
     assert_eq!(interval().samples, 0);
     ui.hide().unwrap();
 }
+
+#[test]
+fn largest_steps_pin_only_consecutive_observations_and_keep_existing_references() {
+    use slint::platform::Key;
+    let ui = trend_window(true);
+    click_at(&ui, 557., plot_middle(&ui));
+    let row = ui.get_recorded_history().charts.row_data(0).unwrap();
+    let changes = ui.invoke_trend_changes(row.marks);
+    assert_eq!(
+        (changes.rise.as_str(), changes.fall.as_str()),
+        ("+42", "-26")
+    );
+    press_key(&ui, Key::UpArrow.into());
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (1, 2)
+    );
+    press_key(&ui, Key::DownArrow.into());
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (1, 2)
+    );
+    press_key(&ui, "a".into());
+    press_key(&ui, Key::DownArrow.into());
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (5, 6)
+    );
+    ui.hide().unwrap();
+}

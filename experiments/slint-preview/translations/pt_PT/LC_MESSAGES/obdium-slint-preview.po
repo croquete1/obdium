@@ -1693,6 +1693,12 @@ msgstr "Lacuna anterior"
 msgid "Next gap"
 msgstr "Lacuna seguinte"
 
+msgid "Compare largest rise"
+msgstr "Comparar maior subida"
+
+msgid "Compare largest drop"
+msgstr "Comparar maior descida"
+
 msgid "A ↔ cursor · Samples {} · Gaps {}"
 msgstr "A ↔ cursor · Amostras {} · Lacunas {}"
 
