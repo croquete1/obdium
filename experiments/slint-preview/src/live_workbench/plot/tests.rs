@@ -869,6 +869,7 @@ fn the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_i
     assert_eq!(pair.absolute_level, 0.5);
     assert_eq!(pair.positive, 1);
     assert_eq!((pair.peak, pair.peak_value.as_str()), (4, "-4"));
+    assert_eq!((pair.step_start, pair.step_value.as_str()), (5, "-6"));
     assert_eq!((pair.previous_difference, pair.next_difference), (0, 4));
     assert_eq!((pair.positive_peak, pair.positive_value.as_str()), (5, "2"));
     assert_eq!(

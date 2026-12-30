@@ -1162,6 +1162,15 @@ msgstr "Pico"
 msgid "Largest positive difference"
 msgstr "Maior diferença positiva"
 
+msgid "Change"
+msgstr "Variação"
+
+msgid "Start of largest change in the difference"
+msgstr "Início da maior variação da diferença"
+
+msgid "End of largest change in the difference"
+msgstr "Fim da maior variação da diferença"
+
 msgid "Most negative difference"
 msgstr "Diferença mais negativa"
 

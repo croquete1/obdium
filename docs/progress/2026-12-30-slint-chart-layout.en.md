@@ -179,3 +179,7 @@ The initial implementation accepted an action from another chart and paused acqu
 ### Runs in histograms · F08/F22 · #514 · #531 · IN_PROGRESS
 
 The expanded histogram underlines the longest run of consecutive readings in one bin. Its button alternates between the first and last sample. Gaps end a run and ties favour the latest run. The count measures observations, not duration. Tests cover gaps, zeros, ties, isolated readings and playback position during inspection.
+
+### Changes between ECU pairs · F08/F22 · #514 · #531 · IN_PROGRESS
+
+The readings pane hid the Differences button in wide view. With enough width both can stay open. The plot marks the largest absolute change in signed difference between consecutive pairs. The command alternates between the two instants. Elapsed time uses observed timestamps and missing observations break adjacency. Tests cover sign reversals, ties, irregular timing and missing pairs.

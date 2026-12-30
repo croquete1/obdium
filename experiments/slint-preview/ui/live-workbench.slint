@@ -625,6 +625,8 @@ component DifferencePlot inherits PairTrend {
     mean-label: WatchPanel.number(root.pair.mean);
     absolute-label: WatchPanel.number(root.pair.mean-absolute);
     cursor-time: WatchPanel.number(root.data.cursor-time) + " s";
+    step-label: WatchPanel.number(root.pair.step-value) + " " + root.pair.unit
+        + " · " + WatchPanel.number(root.pair.step-seconds) + " s";
     positive-label: WatchPanel.number(root.pair.positive-value) + " " + root.pair.unit;
     negative-label: WatchPanel.number(root.pair.negative-value) + " " + root.pair.unit;
     peak-label: WatchPanel.number(root.pair.peak-value) + " " + root.pair.unit;
@@ -1597,8 +1599,12 @@ component Overlay inherits VerticalLayout {
     // A user who closed the side panes keeps a full-width plot. Change
     // the contents in place rather than putting the second plot offscreen.
     private property <bool> difference-requested;
-    private property <bool> show-differences: root.paired-key && self.difference-requested;
-    changed paired-key => { if !self.paired-key { self.difference-requested = false; } }
+    // A visible side legend must not take away the full-size comparison.
+    private property <bool> can-compare: root.paired-key || (root.has-summary && root.wide-chart
+        && root.viewport-width >= 800px && !root.print-mode && root.inspecting
+        && root.isolated == 0 && root.data.pair.applicable && root.data.traces.length == 2);
+    private property <bool> show-differences: root.can-compare && self.difference-requested;
+    changed can-compare => { if !self.can-compare { self.difference-requested = false; } }
     // The scroll viewport already excludes the header and transport.
     // Leave three control rows and ticks, plus the monitor's export bar
     // and a pager when it cannot share the first row.
@@ -1666,7 +1672,7 @@ component Overlay inherits VerticalLayout {
             enabled: root.data.max-cursor > 0;
             clicked => { root.control(WatchAction.cursor, root.inspecting ? 0 : 1); }
         }
-        if root.paired-key : Button {
+        if root.can-compare : Button {
             text: root.show-differences ? @tr("Traces") : @tr("Differences");
             preferred-height: WorkbenchTheme.control-height;
             accessible-label: root.show-differences ? @tr("Show both traces") : @tr("Show differences over time");
@@ -1698,6 +1704,7 @@ component Overlay inherits VerticalLayout {
     }
     if root.show-differences : DifferencePlot {
         expanded: root.viewport-width >= 640px;
+        full-step: root.viewport-width >= 880px;
         data: root.data;
         close => { inspect-button.focus(); root.control(WatchAction.cursor, 0); }
         graph-height: max(86px, root.plot-height - 76px);

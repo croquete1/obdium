@@ -105,6 +105,7 @@ pub(super) fn project<S: PartialEq>(
     }
     let values = slots.into_iter().map(difference).collect::<Vec<_>>();
     mark_runs(&mut pair, &values, instants, view.cursor);
+    mark_largest_step(&mut pair, &values, instants);
     let mut extent = 0.;
     let (mut highest, mut lowest) = (0., 0.);
     let mut signed_sum = 0.;
@@ -185,6 +186,56 @@ pub(super) fn project<S: PartialEq>(
 }
 
 // Compare before display rounding. Missing pairs split even identical signs.
+// Compare consecutive signed differences, never the magnitudes or the
+// rounded captions. A missing or ambiguous observation breaks adjacency.
+fn mark_largest_step(pair: &mut ChartPair, values: &[Option<f64>], instants: &[Instant]) {
+    let mut largest = 0.0;
+    for (index, window) in values.windows(2).enumerate() {
+        let [Some(before), Some(after)] = window else {
+            continue;
+        };
+        let change = after - before;
+        if change.abs() > largest {
+            largest = change.abs();
+            pair.step_start = (values.len() - index) as i32;
+            pair.step_value = super::number(change).into();
+            let elapsed = instants[index + 1].saturating_duration_since(instants[index]);
+            pair.step_seconds = super::number(elapsed.as_secs_f64()).into();
+        }
+    }
+}
+
+#[test]
+fn steps_preserve_direction_ignore_gaps_and_use_real_spacing() {
+    let now = Instant::now();
+    let times = [0, 1, 4, 8, 10, 15].map(|s| now + std::time::Duration::from_secs(s));
+    for (values, expected) in [
+        (
+            [Some(80.), None, Some(3.), Some(-4.), Some(3.), Some(3.)],
+            (4, "-7", "4"),
+        ),
+        (
+            [None, Some(0.), Some(2.), None, Some(-2.), Some(4.)],
+            (2, "6", "5"),
+        ),
+        (
+            [Some(0.), Some(0.), None, Some(5.), None, Some(-1.)],
+            (0, "", ""),
+        ),
+    ] {
+        let mut pair = ChartPair::default();
+        mark_largest_step(&mut pair, &values, &times);
+        assert_eq!(
+            (
+                pair.step_start,
+                pair.step_value.as_str(),
+                pair.step_seconds.as_str()
+            ),
+            expected
+        );
+    }
+}
+
 fn mark_runs(pair: &mut ChartPair, values: &[Option<f64>], instants: &[Instant], cursor: usize) {
     let sign = |v: &Option<f64>| v.and_then(|n| n.partial_cmp(&0.0));
     let mut offset = 0;

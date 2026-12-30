@@ -1122,3 +1122,42 @@ fn comparison_sidebar_isolates_the_exact_ecu_and_returns_without_resuming() {
     assert_eq!(f.worker.borrow().submitted_requests, 0);
     ui.hide().unwrap();
 }
+
+#[test]
+fn expanded_difference_switch_keeps_the_side_pane_and_visits_the_step() {
+    use slint::platform::WindowEvent;
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(1440., 880.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::CompareSources, 13, 0);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    panel.invoke_control(WatchAction::CursorAt, 8, 0);
+    ui.invoke_toggle_chart_area();
+    assert!(ui.get_wide_chart());
+    let frame = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+        ui.window().take_snapshot().unwrap()
+    };
+    // The full-size differences view and its navigation remain reachable
+    // with the readings pane occupying the first 310 logical pixels.
+    frame();
+    click_at(ui, 1152., 199.);
+    frame();
+    assert_eq!(panel.get_cursor_time(), "42");
+    for (time, delta) in [("2", "0"), ("4", "2"), ("2", "0")] {
+        click_at(ui, 990., 820.);
+        frame();
+        assert_eq!(panel.get_cursor_time(), time);
+        assert_eq!(panel.get_pair().difference, delta);
+    }
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+}

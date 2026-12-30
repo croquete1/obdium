@@ -26,6 +26,9 @@ export struct ChartPair {
     negative-value: string,
     peak: int,
     peak-value: string,
+    step-start: int,
+    step-value: string,
+    step-seconds: string,
     run-first: int,
     run-last: int,
     run-seconds: string,
@@ -111,6 +114,10 @@ export component PairTrend inherits VerticalLayout {
     in property <int> cursor;
     in property <string> extent;
     in property <string> peak-label;
+    in property <string> step-label;
+    in property <bool> full-step;
+    private property <bool> show-step: root.expanded && root.pair.step-start > 1
+        && root.pair.step-start <= root.positions.length;
     in property <bool> expanded;
     in property <string> positive-label;
     in property <string> negative-label;
@@ -262,6 +269,16 @@ export component PairTrend inherits VerticalLayout {
                     background: WorkbenchTheme.observed;
                 }
             }
+            if root.show-step : Rectangle {
+                private property <int> start-index: root.positions.length - root.pair.step-start;
+                x: field.width * root.positions[self.start-index] / 100;
+                y: root.graph-height - 21px;
+                width: max(1px, field.width * root.positions[self.start-index + 1] / 100 - self.x);
+                height: 9px;
+                Rectangle { height: 2px; background: WorkbenchTheme.warning; }
+                Rectangle { x: -1px; width: 2px; background: WorkbenchTheme.warning; }
+                Rectangle { x: parent.width - 1px; width: 2px; background: WorkbenchTheme.warning; }
+            }
             if field.valid && root.missing == 0 && root.selected-value != "" : Rectangle {
                 height: 19px;
                 width: min(field.width, value.preferred-width + 10px);
@@ -340,6 +357,14 @@ export component PairTrend inherits VerticalLayout {
             accessible-label: @tr("Most negative difference") + " · " + root.negative-label;
             height: WorkbenchTheme.control-height;
             clicked => { root.select(root.pair.negative-peak); }
+        }
+        if root.show-step : Button {
+            private property <bool> at-start: root.cursor == root.pair.step-start;
+            text: (self.at-start ? "→ " : "← ") + (root.full-step ? @tr("Change") + " " + root.step-label : @tr("Change"));
+            accessible-label: (self.at-start ? @tr("End of largest change in the difference")
+                : @tr("Start of largest change in the difference")) + " · " + root.step-label;
+            height: WorkbenchTheme.control-height;
+            clicked => { root.select(root.pair.step-start - (self.at-start ? 1 : 0)); }
         }
         if !root.expanded && root.pair.peak > 0 : Button {
             text: @tr("Peak");

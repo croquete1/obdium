@@ -179,3 +179,7 @@ A primeira implementação aceitava uma ação de outro gráfico e pausava a aqu
 ### Sequências no histograma · F08/F22 · #514 · #531 · IN_PROGRESS
 
 O histograma ampliado sublinha a sequência mais longa de leituras seguidas no mesmo intervalo. O botão alterna entre a primeira e a última amostra. Uma lacuna termina a sequência e, em caso de empate, prevalece a mais recente. A contagem mede leituras, não duração. Os testes cobrem lacunas, zeros, empates, intervalos sem repetição e a posição do ficheiro durante a inspeção.
+
+### Variação entre pares de ECU · F08/F22 · #514 · #531 · IN_PROGRESS
+
+O painel de leituras ocultava o botão Diferenças na vista ampliada. Agora é possível comparar as curvas mantendo o painel aberto quando há largura suficiente. O gráfico assinala a maior variação absoluta da diferença com sinal entre pares consecutivos. O comando alterna entre os dois instantes. A duração usa os tempos observados e uma falha interrompe a comparação. Os testes cobrem inversões de sinal, empates, intervalos irregulares e pares ausentes.
