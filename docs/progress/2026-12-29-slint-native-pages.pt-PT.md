@@ -168,7 +168,7 @@ A identificação permite isolar uma ECU quando há várias. Os resultados gerai
 
 scan_selection_preserves_general_evidence_and_resets_on_replacement verifica grupos, estados e renovação. Passaram 239 testes Rust no Windows e 419 testes de scripts em Linux. A revisão visual completa continua pendente.
 
-### F07.01 · #498 · #530 · IN_PROGRESS
+### Estado de suporte dos PID · F07.01 · #498 · #530 · IN_PROGRESS
 
 Veículo e ECU, demonstração e consola agrupam os resultados PID 00 por estado. O filtro conserva o protocolo e a origem. Os totais contam respostas por ECU, sem inferir leituras válidas. A escala por validar e o estado desconhecido têm texto e realce de aviso, também no suporte dos sensores.
 

@@ -168,7 +168,7 @@ Identification can isolate one ECU when multiple sources respond. General eviden
 
 scan_selection_preserves_general_evidence_and_resets_on_replacement covers grouping, states and replacement. Local checks passed 239 Windows Rust tests and 419 Linux script tests. Full visual review remains open.
 
-### F07.01 · #498 · #530 · IN_PROGRESS
+### PID support status · F07.01 · #498 · #530 · IN_PROGRESS
 
 Vehicle and ECU, demo and console now summarize PID 00 results by status. Filtering retains protocol and source context. Totals count per-ECU responses without inferring valid measurements. Unknown status and unverified scales have text and warning emphasis, including sensor support.
 
