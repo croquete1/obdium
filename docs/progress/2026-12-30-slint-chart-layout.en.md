@@ -175,3 +175,7 @@ A square marks the largest positive difference and a circle marks the most negat
 The expanded histogram strip shows each reading's bin from oldest to newest. A cross marks a gap. Height identifies the bin and an outline locates the sample. Ties and zeros retain their positions. The strip reuses history and stays hidden in print or when height is limited.
 
 The initial implementation accepted an action from another chart and paused acquisition. The regression `selecting_a_slot_pauses_the_live_plot_without_turning_gaps_into_readings` exposed this. A separate action validates series and position before pausing. Migration acceptance remains open.
+
+### Runs in histograms · F08/F22 · #514 · #531 · IN_PROGRESS
+
+The expanded histogram underlines the longest run of consecutive readings in one bin. Its button alternates between the first and last sample. Gaps end a run and ties favour the latest run. The count measures observations, not duration. Tests cover gaps, zeros, ties, isolated readings and playback position during inspection.

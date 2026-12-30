@@ -175,3 +175,7 @@ O teste `the_difference_plot_visits_real_unpaired_instants_and_equal_values` usa
 A faixa no histograma ampliado mostra o intervalo de cada leitura da mais antiga à mais recente. Um × marca uma lacuna. A altura indica o intervalo e o contorno localiza a amostra. A ordem mantém os empates e os zeros. A faixa usa o histórico existente e fica oculta na impressão ou se faltar altura.
 
 A primeira implementação aceitava uma ação de outro gráfico e pausava a aquisição. A regressão `selecting_a_slot_pauses_the_live_plot_without_turning_gaps_into_readings` expôs o erro. A ação própria valida a série e a posição antes de pausar. A aceitação da migração continua em aberto.
+
+### Sequências no histograma · F08/F22 · #514 · #531 · IN_PROGRESS
+
+O histograma ampliado sublinha a sequência mais longa de leituras seguidas no mesmo intervalo. O botão alterna entre a primeira e a última amostra. Uma lacuna termina a sequência e, em caso de empate, prevalece a mais recente. A contagem mede leituras, não duração. Os testes cobrem lacunas, zeros, empates, intervalos sem repetição e a posição do ficheiro durante a inspeção.

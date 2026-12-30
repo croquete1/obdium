@@ -1765,6 +1765,18 @@ msgstr "A aguardar"
 msgid "All traces"
 msgstr "Todas as séries"
 
+msgid "Start · {} in a row"
+msgstr "Início · {} seguidas"
+
+msgid "End · {} in a row"
+msgstr "Fim · {} seguidas"
+
+msgid "First of {} consecutive readings in the same interval"
+msgstr "Primeira de {} leituras seguidas no mesmo intervalo"
+
+msgid "Last of {} consecutive readings in the same interval"
+msgstr "Última de {} leituras seguidas no mesmo intervalo"
+
 msgid "Reading order"
 msgstr "Ordem de leitura"
 

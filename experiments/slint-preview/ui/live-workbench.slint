@@ -82,6 +82,8 @@ export struct WatchTrace {
     has-marker: bool,
     bins: [int],
     bin-history: [int],
+    streak-count: int,
+    streak-end: int,
     cumulative: [int],
     bin-targets: [int],
     occupied-bins: [int],
@@ -1344,14 +1346,36 @@ component MetricsPlot inherits Rectangle {
         if root.show-history : HorizontalLayout {
             height: 48px;
             spacing: WorkbenchTheme.space-2;
-            Text {
-                text: @tr("Reading order") + " →";
-                color: WorkbenchTheme.foreground;
-                vertical-alignment: center;
+            VerticalLayout {
+                width: 140px;
+                Text {
+                    text: @tr("Reading order") + " →";
+                    color: WorkbenchTheme.foreground;
+                    vertical-alignment: center;
+                }
+                if root.trace.streak-count > 1 : Button {
+                    private property <int> first: root.trace.streak-end + root.trace.streak-count - 1;
+                    private property <bool> at-first: root.inspecting && root.cursor == self.first;
+                    height: 30px;
+                    text: self.at-first ? @tr("End · {} in a row", root.trace.streak-count)
+                        : @tr("Start · {} in a row", root.trace.streak-count);
+                    accessible-label: WatchPanel.identify(root.trace, self.at-first
+                        ? @tr("Last of {} consecutive readings in the same interval", root.trace.streak-count)
+                        : @tr("First of {} consecutive readings in the same interval", root.trace.streak-count));
+                    clicked => { root.control(WatchAction.history-at, self.at-first ? root.trace.streak-end : self.first); }
+                }
             }
             Rectangle {
                 horizontal-stretch: 1;
                 background: WorkbenchTheme.plot;
+                if root.trace.streak-count > 1 : Rectangle {
+                    private property <length> step: parent.width / max(1, root.trace.bin-history.length);
+                    x: parent.width - (root.trace.streak-end + root.trace.streak-count) * self.step;
+                    y: parent.height - self.height;
+                    width: self.step * root.trace.streak-count;
+                    height: 3px;
+                    background: WorkbenchTheme.foreground;
+                }
                 for bin[back] in root.trace.bin-history : Rectangle {
                     width: parent.width / max(1, root.trace.bin-history.length);
                     x: parent.width - (back + 1) * self.width;

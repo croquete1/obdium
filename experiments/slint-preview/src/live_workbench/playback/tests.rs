@@ -1036,6 +1036,16 @@ fn histogram_inspection_freezes_the_rendered_frame_and_only_visits_real_readings
     panel.invoke_navigate(WatchAction::BinAt, 0);
     assert_eq!(rpm().cursor_bin, 6);
     assert_eq!(rpm().cursor_file_time, "14");
+    let end = rpm().streak_end;
+    let length = rpm().streak_count;
+    assert!(length >= 2);
+    panel.invoke_navigate(WatchAction::HistoryAt, end + length - 1);
+    let first = rpm();
+    assert!(first.cursor_bin > 0);
+    panel.invoke_navigate(WatchAction::HistoryAt, end);
+    assert_eq!(first.cursor_bin, rpm().cursor_bin);
+    assert_ne!(first.cursor_file_time, rpm().cursor_file_time);
+    assert_eq!(panel.get_elapsed(), "00:14.000");
     panel.invoke_navigate(WatchAction::Cursor, 0);
     assert_eq!(rpm().cursor_bin, 0);
     assert!(!panel.get_playing());

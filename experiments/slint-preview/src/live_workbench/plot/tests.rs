@@ -1114,6 +1114,47 @@ fn isolated_extremes_use_distinct_times_and_reject_ambiguous_points() {
 }
 
 #[test]
+fn histogram_streak_uses_bins_breaks_at_gaps_and_prefers_the_latest_tie() {
+    let start = Instant::now();
+    for (values, expected) in [
+        (
+            vec![Some(0.), Some(1.), Some(2.), None, Some(0.), Some(30.)],
+            (3, 3),
+        ),
+        (
+            vec![
+                Some(0.),
+                Some(0.),
+                None,
+                None,
+                None,
+                Some(0.),
+                Some(0.),
+                None,
+            ],
+            (2, 1),
+        ),
+        (vec![Some(0.), None, Some(0.), Some(30.)], (0, 0)),
+    ] {
+        let at = start + Duration::from_secs(values.len() as u64);
+        let view = View {
+            mode: 2,
+            isolated: 1,
+            ..Default::default()
+        };
+        let (rows, _) = project(
+            &[lane(at)],
+            &history(start, &values),
+            Default::default(),
+            &view,
+            at,
+            false,
+        );
+        assert_eq!((rows[0].streak_count, rows[0].streak_end), expected);
+    }
+}
+
+#[test]
 fn histogram_visits_count_only_observations_in_the_selected_bin() {
     let start = Instant::now();
     let data = history(start, &[Some(0.), Some(1.), None, Some(30.), Some(0.)]);

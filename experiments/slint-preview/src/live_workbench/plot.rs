@@ -221,6 +221,16 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: us
         })
         .collect::<Vec<i32>>();
     trace.cumulative = ModelRc::new(VecModel::from(cumulative));
+    // Most recent run wins a tie. Missing slots split runs, including
+    // repeated visits to the same interval on either side of a gap.
+    let mut offset = 0;
+    for run in order.chunk_by(|a, b| a == b) {
+        if run[0] != 0 && run.len() > 1 && run.len() as i32 > trace.streak_count {
+            trace.streak_count = run.len() as i32;
+            trace.streak_end = offset;
+        }
+        offset += run.len() as i32;
+    }
     trace.bin_history = ModelRc::new(VecModel::from(order));
     trace.bins = ModelRc::new(VecModel::from(bins));
 }
