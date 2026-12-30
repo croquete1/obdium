@@ -173,3 +173,9 @@ scan_selection_preserves_general_evidence_and_resets_on_replacement covers group
 Vehicle and ECU, demo and console now summarize PID 00 results by status. Filtering retains protocol and source context. Totals count per-ECU responses without inferring valid measurements. Unknown status and unverified scales have text and warning emphasis, including sensor support.
 
 capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales covers four choices and the full list. Local checks passed 240 Windows Rust tests and 419 Linux script tests. Full visual review remains open.
+
+### Recorded Mode 01 replies · F07.01 · #498 · #530 · IN_PROGRESS
+
+Replay can isolate one ECU and focus on warnings. Unattributed responses remain in every selection and error bytes stay visible. A new response restores all sources and clears the warnings filter.
+
+replay_filters_preserve_unattributed_responses_and_negative_bytes checks selection, negative response bytes and reset. Local checks passed 241 Windows Rust tests and 419 Linux script tests. Linux GUI validation remains open.

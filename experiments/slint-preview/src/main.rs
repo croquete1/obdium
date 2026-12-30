@@ -439,6 +439,18 @@ fn configure_measurements(ui: &PreviewWindow) {
         rows.iter()
             .any(|r| r.kind == LiveResultKind::Value && !r.payload.is_empty())
     });
+    ui.on_replay_sources(|rows, all, legacy| {
+        frame_sources(rows.iter().map(|r| r.sample.source), all, legacy)
+    });
+    ui.on_select_replay(|rows, index, sources| {
+        select_frames(rows, index, sources, |r| &r.sample.source)
+    });
+    ui.on_replay_warnings(|rows| {
+        use slint::ModelExt;
+        ModelRc::new(
+            rows.filter(|row| row.kind != ReplayKind::Measurement || row.sample.source.is_empty()),
+        )
+    });
     ui.on_has_replay_bytes(|rows| {
         rows.iter().any(|r| {
             r.kind == ReplayKind::Measurement

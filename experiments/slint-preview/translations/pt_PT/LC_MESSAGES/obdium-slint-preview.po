@@ -1351,6 +1351,18 @@ msgstr "Escala por validar"
 msgid "No PID matches this status. Choose another filter."
 msgstr "Nenhum PID com este estado. Escolha outro filtro."
 
+msgid "All recorded sources"
+msgstr "Todas as origens gravadas"
+
+msgid "Recorded response ECU"
+msgstr "ECU da resposta gravada"
+
+msgid "Readings with source {} · Warnings {}"
+msgstr "Leituras com origem {} · Avisos {}"
+
+msgid "Only warnings and replies without a source"
+msgstr "Apenas avisos e respostas sem origem"
+
 msgid "ECU capabilities"
 msgstr "Capacidades das ECU"
 

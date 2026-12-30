@@ -683,6 +683,7 @@ export enum FrameResponse { positive, negative, pending }
 export struct FrameChoices { keys: [string], labels: [string] }
 
 component FrameSources inherits VerticalLayout {
+    in property <string> label: @tr("Freeze frame ECU");
     in property <FrameChoices> sources;
     in-out property <int> index;
     in property <int> total;
@@ -692,7 +693,7 @@ component FrameSources inherits VerticalLayout {
         preferred-height: WorkbenchTheme.control-height;
         model: root.sources.labels;
         current-index <=> root.index;
-        accessible-label: @tr("Freeze frame ECU");
+        accessible-label: root.label;
     }
     if root.index > 0 : Text {
         text: @tr("Showing {} of {} rows, including replies without an ECU.", root.shown, root.total);
@@ -1272,6 +1273,17 @@ export component PreviewWindow inherits Window {
             root.unit-text(trend.unit), trend.latest-entry);
     }
     in property <[ReplayRow]> recording-replay-rows: [];
+    pure callback replay-sources([ReplayRow], string, string) -> FrameChoices;
+    pure callback select-replay([ReplayRow], int, FrameChoices) -> [ReplayRow];
+    pure callback replay-warnings([ReplayRow]) -> [ReplayRow];
+    in-out property <int> replay-source-index;
+    in-out property <bool> replay-warnings-only;
+    changed recording-replay-rows => { root.replay-source-index = 0; root.replay-warnings-only = false; }
+    changed replay-source-index => { root.replay-warnings-only = false; }
+    out property <FrameChoices> replay-choices: root.replay-sources(root.recording-replay-rows, @tr("All recorded sources"), @tr("Legacy"));
+    out property <[ReplayRow]> sourced-replay: root.select-replay(root.recording-replay-rows, root.replay-source-index, root.replay-choices);
+    out property <[ReplayRow]> replay-alerts: root.replay-warnings(root.sourced-replay);
+    out property <[ReplayRow]> visible-replay: root.replay-warnings-only && root.replay-alerts.length > 0 ? root.replay-alerts : root.sourced-replay;
     pure callback has-replay-bytes([ReplayRow]) -> bool;
     public pure function displayed-replay(row: ReplayRow, compact: bool) -> string {
         if compact && row.kind == ReplayKind.measurement && row.sample.source != "" && row.payload != "" {
@@ -4727,13 +4739,32 @@ export component PreviewWindow inherits Window {
                                 alignment: start;
                                 spacing: WorkbenchTheme.space-1;
                                 Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
+                                if root.replay-choices.keys.length > 2 : FrameSources {
+                                    label: @tr("Recorded response ECU");
+                                    sources: root.replay-choices;
+                                    index <=> root.replay-source-index;
+                                    total: root.recording-replay-rows.length;
+                                    shown: root.sourced-replay.length;
+                                }
+                                if root.sourced-replay.length > 1 : Text {
+                                    text: @tr("Readings with source {} · Warnings {}", root.sourced-replay.length - root.replay-alerts.length, root.replay-alerts.length);
+                                    color: root.replay-alerts.length > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
+                                if root.replay-alerts.length > 0 && root.replay-alerts.length < root.sourced-replay.length : WorkbenchCheckBox {
+                                    checked <=> root.replay-warnings-only;
+                                    text: @tr("Only warnings and replies without a source");
+                                    accessible-label: self.text;
+                                }
                                 replay-compact := WorkbenchCheckBox {
-                                    visible: root.has-replay-bytes(root.recording-replay-rows);
+                                    visible: root.has-replay-bytes(root.visible-replay);
                                     enabled: self.visible;
                                     text: @tr("Hide raw bytes for valid readings");
                                     accessible-label: self.text;
                                 }
-                                for row in root.recording-replay-rows : ResponseRow {
+                                for row in root.visible-replay : ResponseRow {
                                     text: root.displayed-replay(row, replay-compact.visible && replay-compact.checked);
                                     caution: row.kind != ReplayKind.measurement || row.sample.source == "";
                                     invalid: row.kind == ReplayKind.negative;

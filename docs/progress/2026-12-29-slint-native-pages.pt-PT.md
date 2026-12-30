@@ -173,3 +173,9 @@ scan_selection_preserves_general_evidence_and_resets_on_replacement verifica gru
 Veículo e ECU, demonstração e consola agrupam os resultados PID 00 por estado. O filtro conserva o protocolo e a origem. Os totais contam respostas por ECU, sem inferir leituras válidas. A escala por validar e o estado desconhecido têm texto e realce de aviso, também no suporte dos sensores.
 
 capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales cobre as quatro opções e o regresso à lista completa. Passaram 240 testes Rust no Windows e 419 testes de scripts em Linux. Falta a revisão visual integral.
+
+### Respostas Mode 01 gravadas · F07.01 · #498 · #530 · IN_PROGRESS
+
+A reprodução permite filtrar a resposta por ECU e consultar apenas os avisos. As respostas sem origem permanecem em qualquer seleção e os bytes de erro ficam visíveis. Uma nova resposta repõe todas as origens e desativa o filtro de avisos.
+
+replay_filters_preserve_unattributed_responses_and_negative_bytes verifica a seleção, os bytes negativos e a reposição. Passaram 241 testes Rust no Windows e 419 testes de scripts em Linux. A interface Linux continua por validar.

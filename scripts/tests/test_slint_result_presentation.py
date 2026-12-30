@@ -122,7 +122,15 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("for row in root.visible-native-frames : ResponseRow {", card)
         self.assertIn("caution: root.native-frame-warning(row);", card)
         self.assertIn("for row in root.visible-recorded-frames : ResponseRow {", self.ui)
-        self.assertEqual(self.ui.count("FrameSources {"), 2)
+        self.assertEqual(self.ui.count("FrameSources {"), 3)
+        for source in ("native-frame-sources", "recorded-frame-sources", "replay-choices"):
+            self.assertIn(f"if root.{source}.keys.length > 2 : FrameSources {{", self.ui)
+        replay = self.ui.split("if root.replay-choices.keys.length > 2 : FrameSources {", 1)[1]
+        replay = replay.split("if root.recorded-history.anonymous", 1)[0]
+        self.assertIn("for row in root.visible-replay : ResponseRow {", replay)
+        self.assertIn("checked <=> root.replay-warnings-only;", replay)
+        self.assertNotIn("root.read-live(", replay)
+        self.assertNotIn("root.read-frame()", replay)
         self.assertIn("accessible-label: self.text;", THEME.read_text(encoding="utf-8").split("export component ResponseRow", 1)[1].split("\n}", 1)[0])
         self.assertIn("text: root.native-frame-row-text(row);", card)
         self.assertNotIn("root.read-frame()", card)
