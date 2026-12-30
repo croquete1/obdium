@@ -1117,6 +1117,12 @@ msgstr "Resposta"
 msgid "Available codes"
 msgstr "Códigos disponíveis"
 
+msgid "Unknown source"
+msgstr "Origem desconhecida"
+
+msgid "{} reported by {}"
+msgstr "{} comunicado por {}"
+
 msgid "Read category"
 msgstr "Categoria de leitura"
 

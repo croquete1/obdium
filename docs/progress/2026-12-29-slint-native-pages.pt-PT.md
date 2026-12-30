@@ -291,3 +291,9 @@ A pesquisa combina palavras dos nomes e valores apresentados nas seis secções.
 A consola cruza a categoria com a pesquisa nos 13 códigos sem alterar o rascunho nem enviar pedidos. O texto dos cartões usa fundos explícitos com contraste mínimo de 5,60:1 no tema claro e 7,23:1 no escuro. Os testes da consola verificam os dois idiomas e a mudança de fundo da descrição selecionada.
 
 Árvore conjunta antes das notas finais. Dados simulados. Faltam produção, atualização, reversão, revisão e aceitação com veículo. 91376718b67baf9c982c16ff3e074fb68f5f28bb · cargo test --locked --offline --features test-support · Windows 404 · Linux 409.
+
+### Origem dos códigos · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Diagnóstico, demonstração, gravações e consola identificam as ECU que comunicaram o código selecionado sem duplicar continuações nem atribuir respostas ausentes. As respostas sem identificação indicam origem desconhecida. Contraste de 10,12:1 no tema claro e 8,62:1 no escuro.
+
+64967d812ae441326c8ae83837eee4f4ee72ef80 · cargo test --locked --offline --features test-support · Windows 404 · Linux 409 · Dados simulados. A aceitação F22.09 continua pendente.

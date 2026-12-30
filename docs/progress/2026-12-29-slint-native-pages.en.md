@@ -291,3 +291,9 @@ Combined code tree `6986ea5aa43872ef7786ccb4111caea834ecbda7` before the evidenc
 The console filters 13 read codes by category and search term without editing the draft or issuing requests. Explicit card fills give minimum text contrast of 5.60:1 in light mode and 7.23:1 in dark mode. Console tests cover both languages and the selected description background.
 
 Combined tree before the final notes. Synthetic data only. Release, upgrade, rollback, review and vehicle acceptance remain pending. 91376718b67baf9c982c16ff3e074fb68f5f28bb · cargo test --locked --offline --features test-support · Windows 404 · Linux 409.
+
+### Reporting ECUs · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Diagnostics, demo, recordings and console identify the sources of each selected code without counting continuations twice or attributing missing replies. Replies without an identifier show an unknown source. Contrast is 10.12:1 in light mode and 8.62:1 in dark mode.
+
+64967d812ae441326c8ae83837eee4f4ee72ef80 · cargo test --locked --offline --features test-support · Windows 404 · Linux 409 · Synthetic data. F22.09 acceptance remains pending.

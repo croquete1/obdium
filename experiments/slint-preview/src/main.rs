@@ -321,6 +321,10 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
     }
 }
 
+fn reports_code(row: &DtcResultRow, code: &str) -> bool {
+    row.kind == DtcResultKind::Codes && row.lookup_codes.iter().any(|entry| entry == code)
+}
+
 fn display_source(source: SharedString, prefix: SharedString) -> SharedString {
     if let Some(address) = source.strip_prefix(diagnostic_view::LEGACY_PREFIX) {
         if address.len() == 2 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -666,6 +670,24 @@ fn configure_measurements(ui: &PreviewWindow) {
                     DtcResultKind::NoReply | DtcResultKind::NoValidatedReplies
                 )
         }))
+    });
+    ui.on_dtc_reporters(|rows, code, legacy| {
+        if obdium::dtc_reference::DtcKey::parse(&code).is_none() {
+            return SharedString::default();
+        }
+        // Continuations repeat the source. Never attribute a missing reply
+        // or a code omitted from the displayed evidence to an ECU.
+        let sources = rows
+            .iter()
+            .filter(|row| !row.source.is_empty() && reports_code(row, &code))
+            .map(|row| row.source)
+            .collect::<std::collections::BTreeSet<_>>();
+        sources
+            .into_iter()
+            .map(|source| display_source(source, legacy.clone()).to_string())
+            .collect::<Vec<_>>()
+            .join(" · ")
+            .into()
     });
     ui.on_dtc_breakdown(|rows| {
         use slint::ModelExt;

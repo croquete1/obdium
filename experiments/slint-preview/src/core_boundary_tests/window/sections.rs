@@ -544,6 +544,20 @@ fn dtc_focus_only_excludes_explicit_zero_replies() {
         assert_eq!(counts.attention.row_data(index), rows.row_data(index + 1));
     }
     assert_eq!(rows.row_count(), 4);
+    ui.set_native_dtc_rows(rows.clone());
+    ui.set_recorded_dtc_rows(rows.clone());
+    ui.set_dtc_rows(rows);
+    crate::apply_ui_language(&ui, crate::UiLanguage::English).unwrap();
+    assert_eq!(
+        ui.get_native_dtc_row_zero(),
+        "Unknown source: Zero codes reported"
+    );
+    assert_eq!(ui.get_recorded_dtc_first(), ui.get_native_dtc_row_zero());
+    assert_eq!(ui.get_dtc_row_zero(), ui.get_native_dtc_row_zero());
+    crate::apply_ui_language(&ui, crate::UiLanguage::PortuguesePortugal).unwrap();
+    assert!(ui
+        .get_native_dtc_row_zero()
+        .starts_with("Origem desconhecida"));
     ui.hide().unwrap();
 }
 
@@ -906,11 +920,33 @@ fn dtc_source_filter_counts_replies_once_and_keeps_missing_sources() {
             .collect::<Vec<_>>(),
         ["P0300", "P0310"]
     );
+    let sources = |rows, code: &str| ui.invoke_dtc_reporters(rows, code.into(), "Legacy".into());
+    assert_eq!(sources(rows.clone(), "P0310"), "7E8");
+    assert_eq!(sources(rows.clone(), "P0300"), "7E8");
+    assert!(sources(rows.clone(), "invalid").is_empty());
+    assert!(sources(rows.clone(), "P0301").is_empty());
+    let mut extra = rows.iter().collect::<Vec<_>>();
+    for kind in [
+        Kind::Codes,
+        Kind::NoReply,
+        Kind::ZeroCodes,
+        Kind::NoValidatedReplies,
+    ] {
+        extra.push(DtcResultRow {
+            lookup_codes: ModelRc::new(VecModel::from(vec!["P0310".into()])),
+            ..row(if kind == Kind::Codes { "7EB" } else { "7EC" }, kind, false)
+        });
+    }
+    assert_eq!(
+        sources(ModelRc::new(VecModel::from(extra)), "P0310"),
+        "7E8 · 7EB"
+    );
     let codes = ui.invoke_select_dtc(rows.clone(), 1, choices.clone());
     assert_eq!(codes.row_count(), 3);
     assert!(codes.row_data(1).unwrap().continuation);
     assert_eq!(codes.row_data(2).unwrap().source, "7EA");
     let zero = ui.invoke_select_dtc(rows, 2, choices);
+    assert!(sources(zero.clone(), "P0310").is_empty());
     let counts = ui.invoke_dtc_breakdown(zero);
     assert_eq!(counts.lookup_codes.row_count(), 0);
     assert_eq!((counts.reported, counts.zero, counts.missing), (0, 1, 1));

@@ -321,6 +321,8 @@ component DtcResponses inherits VerticalLayout {
     in property <string> reference;
     in property <bool> busy;
     callback lookup(string);
+    in property <string> reporters;
+    out property <string> selected-code: root.code;
     private property <string> requested;
     private property <int> code-index;
     private property <string> code: root.code-index >= 0 && root.code-index < root.counts.lookup-codes.length
@@ -371,6 +373,23 @@ component DtcResponses inherits VerticalLayout {
             accessible-label: @tr("Look up {} in the local catalogue", root.code);
             enabled: root.code != "" && !root.busy;
             clicked => { root.requested = root.code; root.lookup(root.code); }
+        }
+    }
+    if root.reporters != "" : Rectangle {
+        background: WorkbenchTheme.section-fill;
+        border-radius: WorkbenchTheme.radius-sm;
+        height: origin.preferred-height;
+        origin := VerticalLayout {
+            padding: WorkbenchTheme.space-2;
+            Text {
+                text: @tr("{} reported by {}", root.code, root.reporters);
+                color: WorkbenchTheme.foreground;
+                font-weight: 600;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-live-region: polite;
+                accessible-label: self.text;
+            }
         }
     }
     if root.requested != "" && root.requested == root.query && root.requested == root.code && root.reference != "" : Text {
@@ -2166,6 +2185,7 @@ export component PreviewWindow inherits Window {
 
     pure callback dtc-sources([DtcResultRow], string, string) -> FrameChoices;
     pure callback select-dtc([DtcResultRow], int, FrameChoices) -> [DtcResultRow];
+    pure callback dtc-reporters([DtcResultRow], string, string) -> string;
     pure callback dtc-breakdown([DtcResultRow]) -> DtcBreakdown;
 
     pure callback readiness-attention([ReadinessResultRow]) -> [ReadinessResultRow];
@@ -2175,24 +2195,28 @@ export component PreviewWindow inherits Window {
             || (row.kind == ReadinessDisplayKind.monitor && !row.can-hide);
     }
 
+    pure function dtc-origin(source: string) -> string {
+        return source == "" ? @tr("Unknown source") : root.source-text(source);
+    }
+
     pure function dtc-row-text(row: DtcResultRow) -> string {
         if (row.kind == DtcResultKind.no-validated-replies) {
             return @tr("No validated ECU replies");
         }
         if (row.kind == DtcResultKind.zero-codes) {
-            return @tr("{}: Zero codes reported", root.source-text(row.source));
+            return @tr("{}: Zero codes reported", root.dtc-origin(row.source));
         }
         if (row.kind == DtcResultKind.codes) {
             if (row.omitted == "0") {
-                return @tr("{}: {}", root.source-text(row.source), row.codes);
+                return @tr("{}: {}", root.dtc-origin(row.source), row.codes);
             }
             if (row.omitted == "1") {
-                return @tr("{}: {} (+1 more)", root.source-text(row.source), row.codes);
+                return @tr("{}: {} (+1 more)", root.dtc-origin(row.source), row.codes);
             }
-            return @tr("{}: {} (+{} more)", root.source-text(row.source), row.codes, row.omitted);
+            return @tr("{}: {} (+{} more)", root.dtc-origin(row.source), row.codes, row.omitted);
         }
         if (row.kind == DtcResultKind.no-reply) {
-            return @tr("{}: no reply", root.source-text(row.source));
+            return @tr("{}: no reply", root.dtc-origin(row.source));
         }
         return "";
     }
@@ -4217,6 +4241,7 @@ export component PreviewWindow inherits Window {
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
                                 counts: root.dtc-breakdown(self.selected);
+                                reporters: root.dtc-reporters(self.selected, self.selected-code, @tr("Legacy"));
                                 describe(row) => { return root.dtc-row-text(row); }
                             }
                             if root.native-dtc-age-present : Text {
@@ -5068,6 +5093,7 @@ export component PreviewWindow inherits Window {
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
                                 counts: root.dtc-breakdown(self.selected);
+                                reporters: root.dtc-reporters(self.selected, self.selected-code, @tr("Legacy"));
                                 describe(row) => { return root.dtc-row-text(row); }
                             }
                         }
@@ -5450,6 +5476,7 @@ export component PreviewWindow inherits Window {
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
                                 counts: root.dtc-breakdown(self.selected);
+                                reporters: root.dtc-reporters(self.selected, self.selected-code, @tr("Legacy"));
                                 describe(row) => { return root.dtc-row-text(row); }
                             }
                         }
@@ -6006,6 +6033,7 @@ export component PreviewWindow inherits Window {
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
                                 counts: root.dtc-breakdown(self.selected);
+                                reporters: root.dtc-reporters(self.selected, self.selected-code, @tr("Legacy"));
                                 describe(row) => { return root.dtc-row-text(row); }
                             }
                         }
