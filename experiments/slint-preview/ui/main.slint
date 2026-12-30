@@ -275,6 +275,7 @@ export enum CapabilitySupportStatus {
 }
 
 export struct InventoryRow {
+    flags: [bool],
     source: string,
     supported: string,
     unsupported: string,
@@ -1122,6 +1123,18 @@ export component PreviewWindow inherits Window {
     in property <bool> readiness-read-available: false;
     in property <bool> disconnect-available: false;
     in property <bool> cancel-available: false;
+    in property <[string]> inventory-codes;
+    in-out property <int> inventory-index;
+    out property <bool> comparing-pid: root.inventory-index > 0 && root.inventory-index < root.inventory-codes.length;
+    public pure function inventory-verdict(row: InventoryRow) -> string {
+        if !root.comparing-pid { return ""; }
+        let label = root.source-text(row.source) + " · PID " + root.inventory-codes[root.inventory-index];
+        if !row.observed || root.inventory-index > row.flags.length {
+            return label + " · " + @tr("Unknown · Block not observed");
+        }
+        return label + " · " + (row.flags[root.inventory-index - 1]
+            ? @tr("Reported as supported") : @tr("Reported as unsupported"));
+    }
     in property <[InventoryRow]> pid-inventory-rows;
     in property <int> pid-inventory-protocol;
     in-out property <int> pid-inventory-page: 0;
@@ -2106,6 +2119,16 @@ export component PreviewWindow inherits Window {
     }
 
     pure callback measurement-text(string, int) -> string;
+    pure function oem-caution(kind: OemRowKind) -> bool {
+        return kind == OemRowKind.no-reply || kind == OemRowKind.vin-no-reply
+            || kind == OemRowKind.readiness-no-reply || kind == OemRowKind.dtc-no-reply
+            || kind == OemRowKind.vin-no-data || kind == OemRowKind.readiness-no-data
+            || kind == OemRowKind.warning-lamp-on || kind == OemRowKind.unreadable
+            || kind == OemRowKind.invalid-measurement || kind == OemRowKind.no-validated-readings
+            || kind == OemRowKind.unverified-scale || kind == OemRowKind.unverified-value
+            || kind == OemRowKind.incomplete-evidence || kind == OemRowKind.conflicting-vin
+            || kind == OemRowKind.truncated || kind == OemRowKind.software-negative-response;
+    }
     public pure function oem-row-text(row: OemRow) -> string {
         if (row.kind == OemRowKind.cache-new) {
             return root.source-text(row.label) + ": " + @tr("First time these capabilities were seen");
@@ -3783,10 +3806,9 @@ export component PreviewWindow inherits Window {
                                 color: entry.status == CustomPidMonitorStatus.observed ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
                                 wrap: word-wrap;
                             }
-                            for row in entry.result-rows : Text {
+                            for row in entry.result-rows : ResponseRow {
                                 text: root.custom-pid-result-row-text(row);
-                                color: row.kind == CustomPidResultKind.value ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
-                                wrap: word-wrap;
+                                caution: row.kind != CustomPidResultKind.value;
                             }
                             if entry.age-present : Text {
                                 text: root.response-age-text(entry.age-present, entry.age-value, entry.age-singular);
@@ -3818,10 +3840,9 @@ export component PreviewWindow inherits Window {
                             }
                             Text { text: root.custom-pid-result-definition; wrap: word-wrap; }
                             Text { text: root.custom-pid-result-provenance; wrap: word-wrap; }
-                            for row in root.custom-pid-result-rows : Text {
+                            for row in root.custom-pid-result-rows : ResponseRow {
                                 text: root.custom-pid-result-row-text(row);
-                                color: row.kind == CustomPidResultKind.value ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
-                                wrap: word-wrap;
+                                caution: row.kind != CustomPidResultKind.value;
                             }
                             if root.custom-pid-age-present : Text {
                                 text: root.custom-pid-age-description;
@@ -3840,7 +3861,8 @@ export component PreviewWindow inherits Window {
                     position: -vehicle-scroll.content-y;
                     limit: vehicle-scroll.content-height - vehicle-scroll.visible-height;
                     titles: [@tr("Identification"), @tr("ECU support"), @tr("Read VIN"), @tr("Local VIN")];
-                    offsets: [0px, capabilities.y, identify-vin.y, manual-section.y];
+                    offsets: [0px, root.pid-inventory-rows.length > 0 ? inventory-check.y : capabilities.y,
+                        identify-vin.y, manual-section.y];
                     jump(index, offset) => {
                         vehicle-scroll.content-y = -offset;
                         if index == 3 { manual-vin.focus(); }
@@ -3916,11 +3938,9 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                             }
                         }
-                        for row in root.vehicle-scan-rows : Text {
+                        for row in root.vehicle-scan-rows : ResponseRow {
                             text: root.oem-row-text(row);
-                            wrap: word-wrap;
-                            accessible-role: text;
-                            accessible-label: self.text;
+                            caution: root.oem-caution(row.kind);
                         }
                         if root.vehicle-scan-age-present : Text {
                             text: root.scan-age-description;
@@ -3931,7 +3951,7 @@ export component PreviewWindow inherits Window {
                             text: @tr("Checks PID 00 and only the continuation blocks advertised by each ECU. A support bit does not verify a sensor or its scale.");
                             wrap: word-wrap;
                         }
-                        Button {
+                        inventory-check := Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("Check PID support by ECU");
                             enabled: root.workbench-page == 3 && root.probe-available && !root.demo-active;
@@ -3942,21 +3962,51 @@ export component PreviewWindow inherits Window {
                         if root.pid-inventory-rows.length > 0 : WorkbenchResultCard {
                             Text { text: root.pid-inventory-title; font-weight: 600; wrap: word-wrap; }
                             Text { text: root.native-capability-age-description; wrap: word-wrap; }
-                            Text { text: @tr("Data PIDs (hexadecimal)"); wrap: word-wrap; }
-                            ComboBox {
-                                preferred-height: WorkbenchTheme.control-height;
-                                model: ["01–1F", "21–3F", "41–5F", "61–7F", "81–9F", "A1–BF", "C1–DF", "E1–FF"];
-                                current-index <=> root.pid-inventory-page;
-                                enabled: root.workbench-page == 3;
-                                accessible-role: combobox;
-                                accessible-label: @tr("Data PIDs (hexadecimal)");
-                                selected(value) => { root.select-inventory-range(self.current-index); }
+                            HorizontalLayout {
+                                spacing: WorkbenchTheme.space-2;
+                                WorkbenchFormField {
+                                    label: @tr("Data PIDs (hexadecimal)");
+                                    ComboBox {
+                                        preferred-height: WorkbenchTheme.control-height;
+                                        model: ["01–1F", "21–3F", "41–5F", "61–7F", "81–9F", "A1–BF", "C1–DF", "E1–FF"];
+                                        current-index <=> root.pid-inventory-page;
+                                        enabled: root.workbench-page == 3;
+                                        accessible-role: combobox;
+                                        accessible-label: @tr("Data PIDs (hexadecimal)");
+                                        selected(value) => {
+                                            root.inventory-index = 0;
+                                            root.select-inventory-range(self.current-index);
+                                        }
+                                    }
+                                }
+                                WorkbenchFormField {
+                                    label: @tr("Compare PID across ECUs");
+                                    ComboBox {
+                                        preferred-height: WorkbenchTheme.control-height;
+                                        model: root.inventory-codes;
+                                        current-index <=> root.inventory-index;
+                                        enabled: root.workbench-page == 3;
+                                        accessible-role: combobox;
+                                        accessible-label: @tr("Compare PID across ECUs");
+                                    }
+                                }
                             }
-                            for row in root.pid-inventory-rows : Text {
-                                text: root.pid-inventory-row-text(row);
+                            Text {
+                                text: @tr("Choose — to see the full block. Changing the selection sends no request.");
                                 wrap: word-wrap;
+                                color: WorkbenchTheme.foreground;
                                 accessible-role: text;
                                 accessible-label: self.text;
+                            }
+                            for row in root.pid-inventory-rows : VerticalLayout {
+                                if root.comparing-pid : ResponseRow {
+                                    text: root.inventory-verdict(row);
+                                    caution: !row.observed || root.inventory-index > row.flags.length;
+                                }
+                                if !root.comparing-pid : ResponseRow {
+                                    text: root.pid-inventory-row-text(row);
+                                    caution: !row.observed;
+                                }
                             }
                         }
                         if root.native-capability-rows.length == 0 && root.pid-inventory-rows.length == 0 : WorkbenchEmptyState {
@@ -4321,11 +4371,9 @@ export component PreviewWindow inherits Window {
                             accessible-role: text;
                             accessible-label: self.text;
                         }
-                        for row in root.recorded-vin-rows : Text {
+                        for row in root.recorded-vin-rows : ResponseRow {
                             text: root.recorded-vin-row-text(row);
-                            wrap: word-wrap;
-                            accessible-role: text;
-                            accessible-label: self.text;
+                            caution: row.kind != RecordedVinKind.group;
                         }
                         replay-title := SectionTitle {
                             visible: root.recording-replay-available;
@@ -4584,11 +4632,10 @@ export component PreviewWindow inherits Window {
                                 accessible-role: text;
                                 accessible-label: self.text;
                             }
-                            for row in root.monitor-rows : Text {
+                            for row in root.monitor-rows : ResponseRow {
                                 text: root.monitor-row-text(row);
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
+                                caution: row.kind != MonitorKind.raw || row.support != MonitorSupport.advertised
+                                    || row.unit == MonitorDisplayUnit.unknown || row.inverted;
                             }
                             if root.monitor-limited : Text {
                                 text: @tr("Partial view. Further ECU groups exceed the 32-row limit.");
@@ -4602,11 +4649,10 @@ export component PreviewWindow inherits Window {
                                 text: @tr("Recorded freeze frames (CAN) · Historical evidence only");
                                 wrap: word-wrap;
                             }
-                            for row in root.recorded-frames : Text {
+                            for row in root.recorded-frames : ResponseRow {
                                 text: root.recorded-frame-text(row);
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
+                                caution: row.fault != UiStatus.none || row.no-data || row.empty-response
+                                    || row.source == "" || row.response != FrameResponse.positive;
                             }
                             if root.recorded-frames-limited : Text {
                                 text: @tr("Partial view. Further entries exceed the 32-row limit.");
@@ -4648,9 +4694,9 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                             }
                         }
-                        for row in root.oem-rows : Text {
+                        for row in root.oem-rows : ResponseRow {
                             text: root.oem-row-text(row);
-                            wrap: word-wrap;
+                            caution: root.oem-caution(row.kind);
                         }
                     }
                 }

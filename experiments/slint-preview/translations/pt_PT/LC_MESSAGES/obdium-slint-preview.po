@@ -327,6 +327,21 @@ msgstr "Consulta o PID 00 e apenas os blocos seguintes anunciados por cada ECU. 
 msgid "Check PID support by ECU"
 msgstr "Verificar o suporte de PID por ECU"
 
+msgid "Compare PID across ECUs"
+msgstr "Comparar PID entre ECU"
+
+msgid "Reported as supported"
+msgstr "Indicado como suportado"
+
+msgid "Reported as unsupported"
+msgstr "Indicado como não suportado"
+
+msgid "Unknown · Block not observed"
+msgstr "Desconhecido · Bloco não observado"
+
+msgid "Choose — to see the full block. Changing the selection sends no request."
+msgstr "Escolha — para ver o bloco completo. Alterar a seleção não envia pedidos."
+
 msgid "Data PIDs (hexadecimal)"
 msgstr "PID de dados (hexadecimal)"
 

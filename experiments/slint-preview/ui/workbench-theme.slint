@@ -86,6 +86,15 @@ export component ResponseRow inherits Rectangle {
     vertical-stretch: 0;
     min-height: body.min-height;
     preferred-height: body.preferred-height;
+    if root.caution : Rectangle {
+        width: WorkbenchTheme.space-1;
+        height: parent.height - 2 * WorkbenchTheme.space-1;
+        x: 0px;
+        y: WorkbenchTheme.space-1;
+        background: WorkbenchTheme.warning;
+        border-radius: WorkbenchTheme.radius-sm;
+        accessible-role: none;
+    }
     body := VerticalLayout {
         padding: WorkbenchTheme.space-2;
         Text {

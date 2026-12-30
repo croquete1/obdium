@@ -127,3 +127,9 @@ A demonstração, a ficha do veículo e a consola usam ResponseRow para separar 
 Ao abrir uma gravação completa com reprodução disponível, a barra de secções permite regressar ao ficheiro, selecionar um PID ou consultar códigos e testes. O destino Gráficos surge quando há curvas. A navegação altera apenas o ponto de deslocação e o foco. A regressão recording_sections_do_not_advance_the_file_or_change_the_selected_codes falhou antes da alteração e passou na composição local com a #531.
 
 As respostas de diagnóstico, consola e ficheiro partilham a apresentação dos códigos, das ECU sem resposta e dos testes incompletos. Uma resposta negativa gravada conserva o texto e o código. Na superfície das respostas, a cor de aviso atinge 6,27∶1 no tema claro e 10,14∶1 no escuro. A paleta automática depende do sistema. A validação Windows usa dados sintéticos. Linux e revisão independente continuam pendentes.
+
+## Comparar suporte por PID · #498 · #530
+
+Em Veículo e ECU, a secção Suporte ECU abre no inventário quando há resultados. Escolha um bloco e um PID para comparar a mesma posição hexadecimal em todas as ECU. A primeira opção repõe o bloco completo. A comparação usa o inventário já recolhido e não executa uma leitura. Mudar de bloco ou desligar limpa a seleção. Um bloco por observar mantém o estado desconhecido. Os bits de continuação ficam fora do seletor.
+
+A regressão comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_the_vehicle cobre as duas línguas e a distinção entre suportado, não suportado e desconhecido. O primeiro ensaio a 960 × 540 depois de configurar o idioma e as fontes das medições não detetou o aviso no ecrã. O atalho passou a privilegiar os resultados e a linha de aviso ganhou uma barra de contraste, mantendo a explicação textual. A mesma apresentação cobre pesquisa de ECU, PID personalizados e resultados gravados de VIN, monitores, tramas e OEM. Validação Windows sintética. Linux e revisão independente pendentes.

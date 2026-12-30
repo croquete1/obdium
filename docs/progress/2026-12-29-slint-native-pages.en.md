@@ -127,3 +127,9 @@ Demo, vehicle and console use ResponseRow to separate long responses while retai
 A complete recording with replay available exposes direct access to file, PID, codes and tests. The charts destination appears when traces exist. Navigation changes only scroll position and focus. The recording_sections_do_not_advance_the_file_or_change_the_selected_codes regression failed before the change and passed locally in combination with #531.
 
 Diagnostic, console and recorded responses share the presentation of fault codes, missing ECU replies and incomplete tests. Recorded negative replies retain their text and code. Warning text on the response surface reaches 6.27∶1 in light mode and 10.14∶1 in dark mode. The automatic palette depends on the system. Windows verification uses synthetic data. Linux and independent review remain pending.
+
+## Compare support by PID · #498 · #530
+
+Under Vehicle and ECUs, ECU support jumps to the inventory when available. Choose a block and a PID to compare the same hexadecimal position across all ECUs. The first option restores the full block. Comparison uses the detached inventory without issuing a read. Switching blocks or disconnecting resets the selection. Unobserved blocks retain unknown status. Continuation bits stay outside the selector.
+
+The comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_the_vehicle regression covers both languages and distinguishes supported, unsupported and unknown. After language and source setup, the initial 960 × 540 snapshot failed to detect warning ink in the viewport. The section shortcut now prioritizes results and warning rows add a contrasting edge while retaining explanatory text. ECU scans, custom PID and recorded VIN, monitor, frame and OEM results share the same presentation. Synthetic Windows validation. Linux and independent review remain pending.

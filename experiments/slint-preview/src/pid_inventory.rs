@@ -25,18 +25,22 @@ fn entries(inventory: &PidInventory, page: i32) -> Option<Vec<InventoryRow>> {
                     source: source_text(source).into(),
                     ..Default::default()
                 };
+                let mut flags = Vec::with_capacity(usize::from(BLOCK - 1));
                 let mut supported = Vec::new();
                 let mut unsupported = Vec::new();
                 // Multiples of 0x20 are discovery bitmaps, not data positions.
                 for offset in 1..BLOCK {
                     let pid = base + offset;
-                    let group = match inventory.support(source, pid) {
+                    let support = inventory.support(source, pid);
+                    flags.push(support == PidSupport::ReportedSupported);
+                    let group = match support {
                         PidSupport::ReportedSupported => &mut supported,
                         PidSupport::ReportedUnsupported => &mut unsupported,
                         PidSupport::Unknown => return row,
                     };
                     group.push(format!("{pid:02X}"));
                 }
+                row.flags = ModelRc::new(VecModel::from(flags));
                 row.supported = supported.join(" ").into();
                 row.unsupported = unsupported.join(" ").into();
                 row.observed = true;
@@ -46,8 +50,16 @@ fn entries(inventory: &PidInventory, page: i32) -> Option<Vec<InventoryRow>> {
     )
 }
 
-fn show_page(ui: &PreviewWindow, inventory: &PidInventory, page: i32) {
+pub(super) fn show_page(ui: &PreviewWindow, inventory: &PidInventory, page: i32) {
     if let Some(rows) = entries(inventory, page) {
+        if ui.get_pid_inventory_page() != page || ui.get_inventory_codes().row_count() == 0 {
+            ui.set_inventory_index(0);
+        }
+        let base = page * i32::from(BLOCK);
+        let codes = std::iter::once("—".into())
+            .chain((1..i32::from(BLOCK)).map(|offset| format!("{:02X}", base + offset).into()))
+            .collect::<Vec<_>>();
+        ui.set_inventory_codes(ModelRc::new(VecModel::from(codes)));
         ui.set_pid_inventory_page(page);
         ui.set_pid_inventory_protocol(inventory.protocol() as i32);
         ui.set_pid_inventory_rows(ModelRc::new(VecModel::from(rows)));
@@ -71,6 +83,8 @@ pub(super) fn render(ui: &PreviewWindow, session: &DiagnosticSession) {
         show_page(ui, inventory, if (0..8).contains(&page) { page } else { 0 });
     } else if ui.get_pid_inventory_rows().row_count() != 0 {
         ui.set_pid_inventory_rows(ModelRc::default());
+        ui.set_inventory_index(0);
+        ui.set_inventory_codes(ModelRc::default());
         ui.set_pid_inventory_protocol(0);
         ui.set_pid_inventory_page(0);
     }

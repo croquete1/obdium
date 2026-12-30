@@ -249,3 +249,53 @@ fn recording_sections_do_not_advance_the_file_or_change_the_selected_codes() {
     assert_eq!(ui.get_recorded_dtc_selection(), 2);
     ui.hide().unwrap();
 }
+
+#[test]
+fn comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_the_vehicle() {
+    use obdium::pid_support::{Pid00Inventory, PidInventory};
+    use slint::Model;
+    let ui = open(3);
+    crate::configure_measurements(&ui);
+    crate::apply_ui_language(&ui, crate::UiLanguage::English).unwrap();
+    ui.on_collect_pid_inventory(|| panic!("comparison must be local"));
+    let probe = Pid00Inventory::from_offline_automatic_probe(
+        "A6",
+        "7E8 06 41 00 80 00 00 01\r7E9 06 41 00 00 00 00 00",
+    )
+    .unwrap();
+    let mut inventory = PidInventory::new(probe);
+    inventory.append_reply("7E8 06 41 20 80 00 00 00").unwrap();
+    crate::pid_inventory::show_page(&ui, &inventory, 0);
+    jump(&ui, 354);
+    let verdict =
+        |index| ui.invoke_inventory_verdict(ui.get_pid_inventory_rows().row_data(index).unwrap());
+    assert_eq!(ui.get_inventory_codes().row_count(), 32);
+    ui.set_inventory_index(1);
+    assert_eq!(verdict(0), "CAN 7E8 · PID 01 · Reported as supported");
+    assert_eq!(verdict(1), "CAN 7E9 · PID 01 · Reported as unsupported");
+    crate::pid_inventory::show_page(&ui, &inventory, 1);
+    assert!(!ui.get_comparing_pid());
+    crate::apply_ui_language(&ui, crate::UiLanguage::PortuguesePortugal).unwrap();
+    ui.set_inventory_index(1);
+    assert_eq!(verdict(0), "CAN 7E8 · PID 21 · Indicado como suportado");
+    assert_eq!(
+        verdict(1),
+        "CAN 7E9 · PID 21 · Desconhecido · Bloco não observado"
+    );
+    slint::platform::update_timers_and_animations();
+    let shot = ui.window().take_snapshot().unwrap();
+    assert!(
+        shot.as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&pixel| pixel == [0x87, 0x55, 0x1d, 0xff])
+            .count()
+            > 25
+    );
+    ui.set_inventory_index(32);
+    assert!(verdict(1).is_empty());
+    crate::pid_inventory::render(&ui, &crate::DiagnosticSession::default());
+    assert_eq!(ui.get_inventory_codes().row_count(), 0);
+    ui.hide().unwrap();
+}
