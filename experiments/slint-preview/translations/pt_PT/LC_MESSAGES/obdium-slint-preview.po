@@ -113,6 +113,15 @@ msgstr "ECU"
 msgid "VIN"
 msgstr "VIN"
 
+msgid "VIN received"
+msgstr "VIN recebido"
+
+msgid "Support not reported"
+msgstr "Suporte não indicado"
+
+msgid "VIN received: {} · No reply: {} · Support not reported: {}"
+msgstr "VIN recebido: {} · Sem resposta: {} · Suporte não indicado: {}"
+
 msgid "No reply"
 msgstr "Sem resposta"
 

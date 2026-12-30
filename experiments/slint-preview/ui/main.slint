@@ -227,6 +227,35 @@ component StatusKey inherits HorizontalLayout {
     }
 }
 
+component VinSummary inherits VerticalLayout {
+    in property <[int]> counts;
+    in property <string> summary;
+    in property <bool> wide;
+    private property <[string]> labels: [@tr("VIN received"), @tr("No reply"), @tr("Support not reported")];
+    private property <[brush]> inks: [WorkbenchTheme.observed, WorkbenchTheme.error, WorkbenchTheme.warning];
+    accessible-role: text;
+    accessible-label: root.summary;
+    spacing: WorkbenchTheme.space-2;
+    if root.wide : HorizontalLayout {
+        spacing: WorkbenchTheme.space-3;
+        for label[i] in root.labels : StatusKey {
+            label: label;
+            count: root.counts[i];
+            ink: root.inks[i];
+        }
+    }
+    if !root.wide : VerticalLayout {
+        spacing: WorkbenchTheme.space-1;
+        for label[i] in root.labels : HorizontalLayout {
+            StatusKey {
+                label: label;
+                count: root.counts[i];
+                ink: root.inks[i];
+            }
+        }
+    }
+}
+
 component StatusSummary inherits VerticalLayout {
     min-width: 0px;
     preferred-width: 0px;
@@ -1895,6 +1924,12 @@ export component PreviewWindow inherits Window {
     in property <[EcuVinRow]> vin-replies;
     in property <[string]> vin-missing-sources;
     in property <[string]> vin-unsupported-sources;
+    out property <bool> console-vin-result: root.vin-result-present
+        && root.console-reply-code == root.vin-last-command
+        && (root.console-reply-code == "0900" || root.console-reply-code == "0901" || root.console-reply-code == "0902");
+    out property <[int]> vin-counts: [root.vin-last-command == "0902" ? root.vin-replies.length : 0, root.vin-missing-sources.length, root.vin-unsupported-sources.length];
+    out property <string> vin-summary: !root.vin-result-present || root.vin-counts[0] + root.vin-counts[1] + root.vin-counts[2] == 0 ? ""
+        : @tr("VIN received: {} · No reply: {} · Support not reported: {}", root.vin-counts[0], root.vin-counts[1], root.vin-counts[2]);
     in property <bool> vin-incomplete: false;
     in property <bool> vin-unsupported: false;
     in property <string> vin-last-command;
@@ -4695,6 +4730,11 @@ export component PreviewWindow inherits Window {
                         if !root.vin-result-present : WorkbenchEmptyState {
                             text: @tr("No VIN read in this session");
                         }
+                        if root.vin-summary != "" : VinSummary {
+                            wide: vehicle-scroll.visible-width >= root.summary-breakpoint;
+                            counts: root.vin-counts;
+                            summary: root.vin-summary;
+                        }
                         for reply in root.vin-replies: WorkbenchResultCard {
                             Text { text: @tr("ECU") + " " + root.source-text(reply.source); wrap: char-wrap; }
                             Text { text: @tr("VIN") + ": " + reply.value; wrap: char-wrap; }
@@ -5880,27 +5920,28 @@ export component PreviewWindow inherits Window {
                                 caution(row) => { return root.readiness-caution(row); }
                             }
                         }
-                        if root.console-reply-code == "0900" || root.console-reply-code == "0901" : WorkbenchAlert {
-                            text: root.vin-outcome + " · " + root.vin-age-description;
-                        }
-                        if root.console-reply-code == "0902" : WorkbenchResultCard {
-                            Text { text: root.vin-age-description; wrap: word-wrap; }
-                            if root.vin-outcome != "" : Text { text: root.vin-outcome; wrap: word-wrap; }
-                            for reply in root.vin-replies : Text {
-                                text: @tr("{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3).", root.source-text(reply.source));
-                                wrap: word-wrap;
+                        if root.console-vin-result : VerticalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            if root.console-reply-code == "0900" || root.console-reply-code == "0901" : WorkbenchAlert {
+                                text: root.vin-outcome + " · " + root.vin-age-description;
                             }
-                        }
-                        if root.console-reply-code != "" && root.vin-result-present : VerticalLayout {
-                            alignment: start;
-                            spacing: WorkbenchTheme.space-1;
-                            for source in root.vin-unsupported-sources : Text {
+                            if root.vin-summary != "" : VinSummary {
+                                wide: console-scroll.visible-width >= root.summary-breakpoint;
+                                counts: root.vin-counts;
+                                summary: root.vin-summary;
+                            }
+                            if root.console-reply-code == "0902" : WorkbenchResultCard {
+                                Text { text: root.vin-age-description; color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
+                                if root.vin-outcome != "" : WorkbenchAlert { text: root.vin-outcome; }
+                                for reply in root.vin-replies : WorkbenchEmptyState {
+                                    text: @tr("{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3).", root.source-text(reply.source));
+                                }
+                            }
+                            for source in root.vin-unsupported-sources : WorkbenchAlert {
                                 text: root.vin-unsupported-text(source);
-                                wrap: word-wrap;
                             }
-                            for source in root.vin-missing-sources : Text {
+                            for source in root.vin-missing-sources : WorkbenchAlert {
                                 text: root.vin-missing-text(source);
-                                wrap: word-wrap;
                             }
                         }
                         console-codes := WorkbenchActionCard {

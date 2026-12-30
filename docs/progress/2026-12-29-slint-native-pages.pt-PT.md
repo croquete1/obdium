@@ -265,3 +265,9 @@ A pesquisa filtra os 13 códigos existentes por código e palavras da descriçã
 ### Revisão de respostas por página · F07.01/F22 · #498 · #530 · IN_PROGRESS
 
 A revisão aplica primeiro a origem e o tipo de aviso. A página apresenta até oito respostas, o intervalo de linhas e a posição no conjunto filtrado. Mudar de origem, categoria ou gravação repõe a primeira página. A opção de ocultar bytes para medições válidas mantém o contexto entre páginas. A regressão `recorded_pages_keep_warning_bytes_and_reset_after_filtering` verifica a última página incompleta, a ordem e os bytes das respostas negativas.
+
+### Respostas VIN por ECU · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Veículo e Consola distinguem respostas VIN, ausências de resposta e suporte não indicado. Os rótulos dispensam a cor. O contraste mínimo do texto nos dois fundos é 5,34:1 no tema claro e 7,05:1 no escuro. A consola exige correspondência com o comando concluído e só 0902 pode contar VIN recebidos. A sessão já limpa observações anteriores. O teste injeta um estado incoerente e confirma que o resumo não contém o VIN.
+
+Validação local conjunta (árvore `03c3428457c539609a28c5e802dab08cb09b07c0` antes das notas). No preview, `cargo test --locked --offline --features test-support` passou 402 testes no Windows e 407 no Linux. Passaram os 457 testes Python no Linux e cinco diálogos em ambiente isolado. A duplicação intermitente no AT-SPI não se reproduziu aqui. Evidência simulada. Faltam versão de produção, instalador, comparação de desempenho, revisão independente e aceitação com veículo.

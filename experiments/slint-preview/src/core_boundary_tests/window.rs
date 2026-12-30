@@ -268,6 +268,42 @@ fn enabled_choice_has_a_distinct_edge_at_rest_on_hover_and_on_focus() {
 }
 
 #[test]
+fn vin_summary_separates_sources_and_follows_the_completed_command() {
+    use slint::{Model, ModelRc, VecModel};
+    let ui = headless_window();
+    ui.set_vin_result_present(true);
+    assert!(ui.get_vin_summary().is_empty());
+    ui.set_vin_last_command("0902".into());
+    ui.set_vin_replies(ModelRc::new(VecModel::from(vec![crate::EcuVinRow {
+        source: "CAN 7E8".into(),
+        value: "private".into(),
+    }])));
+    ui.set_vin_missing_sources(ModelRc::new(VecModel::from(vec![
+        "CAN 7E9".into(),
+        "CAN 7EA".into(),
+    ])));
+    ui.set_vin_unsupported_sources(ModelRc::new(VecModel::from(vec!["CAN 7EB".into()])));
+    assert_eq!(ui.get_vin_counts().iter().collect::<Vec<_>>(), [1, 2, 1]);
+    assert!(!ui.get_vin_summary().is_empty());
+    assert!(!ui.get_vin_summary().contains("private"));
+    for code in ["0902", "0901", "0900"] {
+        ui.set_vin_last_command(code.into());
+        ui.set_console_reply_code(code.into());
+        assert!(ui.get_console_vin_result());
+        assert_eq!(
+            ui.get_vin_counts().row_data(0),
+            Some(i32::from(code == "0902"))
+        );
+        ui.set_console_reply_code("010D".into());
+        assert!(!ui.get_console_vin_result());
+    }
+    ui.set_console_reply_code("0902".into());
+    assert!(!ui.get_console_vin_result());
+    ui.set_vin_result_present(false);
+    assert!(ui.get_vin_summary().is_empty());
+}
+
+#[test]
 fn console_shortcuts_only_edit_the_current_field_and_keep_the_real_gate() {
     use super::{
         console, new_failure_session, queue_session_result, ConsoleGate, DiagnosticResult,

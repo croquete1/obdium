@@ -265,3 +265,9 @@ Search filters the 13 existing codes by code and words from translated descripti
 ### Paged response review · F07.01/F22 · #498 · #530 · IN_PROGRESS
 
 Review applies source and warning filters first. Each page shows up to eight responses, its row range and its position in the filtered result. Changing source, category or recording returns to the first page. The raw byte control for valid readings retains its context across pages. The regression `recorded_pages_keep_warning_bytes_and_reset_after_filtering` checks the partial last page, order and negative response bytes.
+
+### VIN responses by ECU · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Vehicle and Console now share counts for VIN replies, missing replies and unreported support. Summary labels stay readable without colour. Minimum explicit text contrast across panel and surface is 5.34:1 in light mode and 7.05:1 in dark mode. The console requires a matching completed command and only 0902 can count VIN values. The session already clears prior observations. The presentation regression injects mismatched state and checks that the summary contains no VIN.
+
+Local combined validation (tree `03c3428457c539609a28c5e802dab08cb09b07c0` before notes). In the preview, `cargo test --locked --offline --features test-support` passed 402 tests on Windows and 407 on Linux. All 457 Python tests passed on Linux, as did five private portal dialogs. The intermittent AT-SPI duplication did not reproduce here. Simulated evidence only. Release, installer, comparative performance, independent review and vehicle acceptance remain pending.
