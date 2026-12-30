@@ -163,3 +163,9 @@ A etiqueta temporal mostra a diferença entre as duas fontes na ordem da legenda
 Com pelo menos quatro leituras e espaço suficiente, o gráfico de linha mostra a faixa P25–P75 e a mediana. Os botões selecionam a ocorrência mais recente de cada valor observado. Os intervalos sem resposta mantêm-se vazios. A vista compacta mantém a altura do gráfico.
 
 `enlarged_panel_quartiles_follow_the_trace_and_skip_gaps` verifica as coordenadas com a margem real do gráfico, os empates e a seleção. A verificação de largura falhou em 1024 × 768 nos dois idiomas e temas. O limite de largura dos botões passou a aplicar-se apenas quando a legenda ocupa o espaço livre.
+
+### Extremos por sentido · F08/F22 · #514 · #531 · IN_PROGRESS
+
+A comparação identifica o maior valor positivo com um quadrado e o mais negativo com um círculo. Shift+↑ e Shift+↓ selecionam os instantes correspondentes nas curvas ou nas diferenças. A vista de diferenças com espaço suficiente mostra os valores, a unidade e o tempo do cursor. A ordem das ECU determina o sinal.
+
+O teste `the_difference_plot_visits_real_unpaired_instants_and_equal_values` usa o teclado com uma sessão simulada em pausa e confirma que não há pedidos ao adaptador. As regressões da projeção verificam os dois sentidos, empates a zero e pares em falta. A aceitação nativa Windows e a revisão independente estão pendentes.

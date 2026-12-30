@@ -870,6 +870,14 @@ fn the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_i
     assert_eq!(pair.positive, 1);
     assert_eq!((pair.peak, pair.peak_value.as_str()), (4, "-4"));
     assert_eq!((pair.previous_difference, pair.next_difference), (0, 4));
+    assert_eq!((pair.positive_peak, pair.positive_value.as_str()), (5, "2"));
+    assert_eq!(
+        (pair.negative_peak, pair.negative_value.as_str()),
+        (4, "-4")
+    );
+    for (offset, expected) in [(pair.positive_peak, "2"), (pair.negative_peak, "-4")] {
+        assert_eq!(project(offset as usize).1.pair.difference, expected);
+    }
     let peak = project(pair.peak as usize).1.pair;
     assert_eq!(peak.difference, "-4");
     assert_eq!((peak.previous_difference, peak.next_difference), (5, 0));
@@ -933,6 +941,8 @@ fn equal_values_have_a_flat_difference_but_absent_pairs_have_no_zero() {
         assert!(axis.pair.extent.is_empty());
         assert_eq!(axis.pair.peak, 0);
         assert!(axis.pair.peak_value.is_empty());
+        assert_eq!((axis.pair.positive_peak, axis.pair.negative_peak), (0, 0));
+        assert!(axis.pair.positive_value.is_empty() && axis.pair.negative_value.is_empty());
         let expected = if other.is_some() { "0" } else { "" };
         assert_eq!(axis.pair.mean, expected);
         assert_eq!(axis.pair.mean_absolute, expected);

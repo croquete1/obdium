@@ -1159,6 +1159,12 @@ msgstr "Leituras iguais: {}"
 msgid "Peak"
 msgstr "Pico"
 
+msgid "Largest positive difference"
+msgstr "Maior diferença positiva"
+
+msgid "Most negative difference"
+msgstr "Diferença mais negativa"
+
 msgid "Largest absolute difference"
 msgstr "Maior diferença absoluta"
 

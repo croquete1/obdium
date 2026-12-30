@@ -621,6 +621,9 @@ component DifferencePlot inherits PairTrend {
     extent: WatchPanel.number(root.pair.extent);
     mean-label: WatchPanel.number(root.pair.mean);
     absolute-label: WatchPanel.number(root.pair.mean-absolute);
+    cursor-time: WatchPanel.number(root.data.cursor-time) + " s";
+    positive-label: WatchPanel.number(root.pair.positive-value) + " " + root.pair.unit;
+    negative-label: WatchPanel.number(root.pair.negative-value) + " " + root.pair.unit;
     peak-label: WatchPanel.number(root.pair.peak-value) + " " + root.pair.unit;
     selected-value: root.pair.difference == "" ? "" : WatchPanel.number(root.pair.difference) + " " + root.pair.unit;
     first: root.data.time-ticks.length > 0 ? WatchPanel.number(root.data.time-ticks[0]) + " s" : "";
@@ -1502,6 +1505,7 @@ component ComparisonRow inherits HorizontalLayout {
 }
 
 component Overlay inherits VerticalLayout {
+    in property <length> viewport-width;
     in property <bool> timed;
     in property <bool> moving;
     in property <bool> short-window;
@@ -1621,6 +1625,7 @@ component Overlay inherits VerticalLayout {
         }
     }
     if root.show-differences : DifferencePlot {
+        expanded: root.viewport-width >= 640px;
         data: root.data;
         close => { inspect-button.focus(); root.control(WatchAction.cursor, 0); }
         graph-height: max(86px, root.plot-height - 76px);
@@ -1887,6 +1892,8 @@ component Overlay inherits VerticalLayout {
                 border-color: root.ink(i);
             }
             if root.inspecting && !root.print-mode : TimeInspector {
+                positive-peak: root.data.pair.positive-peak;
+                negative-peak: root.data.pair.negative-peak;
                 jump-back: root.data.pair.previous-difference;
                 jump-forward: root.data.pair.next-difference;
                 inset: canvas.inset;
@@ -2250,6 +2257,7 @@ export component TracePage inherits VerticalLayout {
         control(kind, value) => { root.control(kind, value); }
     }
     if root.mode == 1 : Overlay {
+        viewport-width: root.viewport-width;
         timed: root.timed;
         short-window: root.short-window;
         narrow: !root.wide-tools;

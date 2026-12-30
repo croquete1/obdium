@@ -729,6 +729,18 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
     click_at(ui, a - (b - a) * 12. / 32., bottom - 60.);
     assert_eq!(panel.get_cursor_time(), "0");
     assert_eq!(panel.get_pair().difference, "0");
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    // No negative difference in this fixture. Do not silently jump to the next run.
+    crate::test_window::press_key(ui, Key::DownArrow.into());
+    assert_eq!(panel.get_cursor_time(), "0");
+    crate::test_window::press_key(ui, Key::UpArrow.into());
+    ui.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
+    assert_eq!(panel.get_cursor_time(), "4");
+    assert_eq!(panel.get_pair().difference, "2");
     assert_eq!(panel.get_state(), WatchState::Paused);
     assert_eq!(f.worker.borrow().submitted_requests, 0);
     ui.hide().unwrap();

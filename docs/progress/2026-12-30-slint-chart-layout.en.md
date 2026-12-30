@@ -163,3 +163,9 @@ The time label shows the difference in legend order. Δ × means there is no uni
 With four or more readings and sufficient space the line chart shows a P25–P75 band and the median. Buttons select the most recent occurrence of each observed value. Missing samples remain gaps. Compact layouts retain their plot height.
 
 `enlarged_panel_quartiles_follow_the_trace_and_skip_gaps` covers the padded plot coordinates, ties and selection. The width check failed at 1024 × 768 in both languages and themes. The button width cap now applies only when the caption takes up the remaining space.
+
+### Directional peaks · F08/F22 · #514 · #531 · IN_PROGRESS
+
+A square marks the largest positive difference and a circle marks the most negative one. Shift+↑ and Shift+↓ select their instants on the traces or the difference plot. With enough space the difference view shows the values, unit and cursor time. ECU order determines the sign.
+
+`the_difference_plot_visits_real_unpaired_instants_and_equal_values` exercises the keyboard with a paused simulation and checks that no adapter request is submitted. Projection regressions cover both signs, equal readings and missing pairs. Native Windows acceptance and independent review remain open.

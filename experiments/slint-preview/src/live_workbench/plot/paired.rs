@@ -106,17 +106,34 @@ pub(super) fn project<S: PartialEq>(
     let values = slots.into_iter().map(difference).collect::<Vec<_>>();
     mark_runs(&mut pair, &values, instants, view.cursor);
     let mut extent = 0.;
+    let (mut highest, mut lowest) = (0., 0.);
     let mut signed_sum = 0.;
     let mut absolute_sum = 0.;
     for (index, value) in values.iter().enumerate() {
         let Some(value) = value else { continue };
         signed_sum += value;
         absolute_sum += value.abs();
+        // Strict comparisons retain the earliest observation on ties.
+        // Equal pairs cannot be a peak in either direction.
+        let back = (instants.len() - index) as i32;
+        if *value > highest {
+            highest = *value;
+            pair.positive_peak = back;
+        } else if *value < lowest {
+            lowest = *value;
+            pair.negative_peak = back;
+        }
         if value.abs() > extent {
             extent = value.abs();
-            pair.peak = (instants.len() - index) as i32;
+            pair.peak = back;
             pair.peak_value = super::number(*value).into();
         }
+    }
+    if pair.positive_peak > 0 {
+        pair.positive_value = super::number(highest).into();
+    }
+    if pair.negative_peak > 0 {
+        pair.negative_value = super::number(lowest).into();
     }
     if extent > 0. {
         pair.extent = super::number(extent).into();

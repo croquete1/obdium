@@ -140,6 +140,8 @@ export component TimeInspector inherits FocusScope {
     in property <bool> accept-current;
     in property <int> previous-run;
     in property <int> next-run;
+    in property <int> positive-peak;
+    in property <int> negative-peak;
     in property <int> jump-back;
     in property <int> jump-forward;
     in property <string> label;
@@ -183,8 +185,14 @@ export component TimeInspector inherits FocusScope {
         }
         if event.text == Key.LeftArrow { root.choose(root.current - 1); }
         else if event.text == Key.RightArrow { root.choose(root.current + 1); }
-        else if event.text == Key.UpArrow && root.previous-run > 0 { root.choose(root.count - root.previous-run + 1); }
-        else if event.text == Key.DownArrow && root.next-run > 0 { root.choose(root.count - root.next-run + 1); }
+        else if event.modifiers.shift && event.text == Key.UpArrow && root.positive-peak > 0 {
+            root.choose(root.count - root.positive-peak + 1);
+        }
+        else if event.modifiers.shift && event.text == Key.DownArrow && root.negative-peak > 0 {
+            root.choose(root.count - root.negative-peak + 1);
+        }
+        else if !event.modifiers.shift && event.text == Key.UpArrow && root.previous-run > 0 { root.choose(root.count - root.previous-run + 1); }
+        else if !event.modifiers.shift && event.text == Key.DownArrow && root.next-run > 0 { root.choose(root.count - root.next-run + 1); }
         else if event.text == Key.PageUp && root.jump-back > 0 { root.choose(root.count - root.jump-back + 1); }
         else if event.text == Key.PageDown && root.jump-forward > 0 { root.choose(root.count - root.jump-forward + 1); }
         else if event.text == Key.Home { root.choose(1); }
