@@ -723,6 +723,16 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
             .filter(|&&p| p == [0x51, 0x45, 0xac, 255])
             .count()
             > 30));
+    // Only the second ECU has gaps. Its control wraps and skips valid samples.
+    let controls_y = bottom as f32 + 36.;
+    click_at(ui, 65., controls_y);
+    assert_eq!(panel.get_cursor_time(), "44");
+    click_at(ui, 186., controls_y);
+    assert_eq!(panel.get_cursor_time(), "12");
+    snapshot();
+    click_at(ui, 186., controls_y);
+    assert_eq!(panel.get_cursor_time(), "44");
+    assert!(panel.get_pair().difference.is_empty());
     click_at(ui, 115., top as f32 + 60.);
     press_key(ui, Key::Home.into());
     assert_eq!(panel.get_cursor_time(), "0");

@@ -21,6 +21,10 @@ export struct ChartPair {
     matched: int,
     first-count: int,
     second-count: int,
+    first-missing: int,
+    second-missing: int,
+    first-issue: int,
+    second-issue: int,
     mean: string,
     mean-absolute: string,
     mean-level: float,
@@ -452,7 +456,38 @@ export component PairTrend inherits VerticalLayout {
             horizontal-alignment: right;
         }
     }
-    if root.missing > 0 || root.pair.peak > 0 : HorizontalLayout {
+    if root.coverage && root.missing > 0 : HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
+        for side in 2 : Rectangle {
+            private property <int> target: side == 0 ? root.pair.first-issue : root.pair.second-issue;
+            private property <int> absent: side == 0 ? root.pair.first-missing : root.pair.second-missing;
+            private property <int> multiple: root.pair.points.length - self.absent
+                - (side == 0 ? root.pair.first-count : root.pair.second-count);
+            height: WorkbenchTheme.control-height;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            private property <string> counts: (side + 1) + " · × " + self.absent + "  ? " + self.multiple;
+            private property <string> description: (side == 0 ? root.first-source : root.second-source) + " · "
+                + @tr("Missing {} · Multiple {}", self.absent, self.multiple);
+            // Counts remain readable when there is nowhere else to jump.
+            if self.target == 0 : Caption {
+                text: parent.counts;
+                accessible-label: parent.description;
+                horizontal-alignment: center;
+            }
+            if self.target > 0 : Button {
+                width: parent.width;
+                height: parent.height;
+                text: parent.counts + (parent.target > root.cursor ? " ↻" : " ›");
+                accessible-label: parent.description + " · " + (parent.target > root.cursor
+                    ? @tr("Return to first missing or multiple reading")
+                    : @tr("Next missing or multiple reading"));
+                clicked => { root.select(parent.target); }
+            }
+        }
+    }
+    if !root.coverage && (root.missing > 0 || root.pair.peak > 0) : HorizontalLayout {
         spacing: WorkbenchTheme.space-1;
         if root.missing > 0 : Button {
             text: @tr("‹ Unpaired");

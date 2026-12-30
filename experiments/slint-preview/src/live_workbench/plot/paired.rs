@@ -154,6 +154,21 @@ pub(super) fn project<S: PartialEq>(
         let [first, second] = slots[index].map(Observation::status);
         pair.first_count += i32::from(first == PairStatus::Unique);
         pair.second_count += i32::from(second == PairStatus::Unique);
+        pair.first_missing += i32::from(first == PairStatus::Missing);
+        pair.second_missing += i32::from(second == PairStatus::Missing);
+        // Iterate oldest to newest. Keep the first issue for wraparound
+        // until we reach the first issue strictly after the cursor.
+        for (status, target) in [
+            (first, &mut pair.first_issue),
+            (second, &mut pair.second_issue),
+        ] {
+            if status != PairStatus::Unique
+                && cursor != view.cursor
+                && (*target == 0 || (cursor < view.cursor && *target as usize > view.cursor))
+            {
+                *target = cursor as i32;
+            }
+        }
         let mut point = PairPoint {
             first,
             second,

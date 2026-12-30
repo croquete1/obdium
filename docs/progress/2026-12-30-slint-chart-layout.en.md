@@ -214,3 +214,9 @@ Local combined tree `bb6b6ae8d21437c554a353bb02c85c0baaa83d9d` before notes. In 
 The ECU switch shows two rows on the same time axis, with distinct symbols for one, missing or multiple readings. Only unique simultaneous readings contribute to the difference. A compact switch moved vertically at an unpaired instant during inspection. The summary now reserves that row and the availability chart supports the same run and peak shortcuts. The test `the_difference_plot_visits_real_unpaired_instants_and_equal_values` switches views across a missing reading and exercises keyboard navigation and real zero.
 
 Combined code tree `6986ea5aa43872ef7786ccb4111caea834ecbda7` before the evidence update. Windows startup smoke and UI Automation passed, including switching at the missing reading at 12 s without advancing playback. Synthetic evidence only. Release builds, clean install and upgrade, rollback, comparative performance, review and vehicle acceptance remain pending.
+
+### Per-ECU navigation · F08/F22 · #514 · #531 · IN_PROGRESS
+
+In ECU view each button counts missing and multiple readings for one source. It advances to the next occurrence, wraps to the first and becomes a high-contrast label when no other target exists. Comparison tests cover the 44 s to 12 s round trip and distinguish duplicates from missing observations.
+
+Combined tree before the final notes. Synthetic data only. Release, upgrade, rollback, review and vehicle acceptance remain pending. 91376718b67baf9c982c16ff3e074fb68f5f28bb · cargo test --locked --offline --features test-support · Windows 404 · Linux 409.

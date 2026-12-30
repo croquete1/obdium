@@ -214,3 +214,9 @@ A ordem de leitura do histograma permite saltar para a interrupção anterior e 
 O botão ECU mostra duas linhas na mesma escala temporal, com símbolos para leitura única, ausente ou múltipla. Só leituras únicas simultâneas entram na diferença. Durante a inspeção, o botão mudava de posição num instante sem par. O resumo reserva agora essa linha e o gráfico mantém os atalhos das sequências e extremos. O teste `the_difference_plot_visits_real_unpaired_instants_and_equal_values` alterna as vistas perante uma leitura em falta e verifica a navegação por teclado e o zero real.
 
 Árvore conjunta `6986ea5aa43872ef7786ccb4111caea834ecbda7` antes da atualização da evidência. Arranque e UI Automation passaram no Windows, incluindo a troca de vista aos 12 s sem avançar a gravação. Evidência simulada. Faltam compilações de produção, instalação limpa e atualização, reversão, desempenho comparativo, revisão e aceitação com veículo.
+
+### Navegação por ECU · F08/F22 · #514 · #531 · IN_PROGRESS
+
+Na vista ECU, cada botão indica quantas leituras faltam e quantas são múltiplas nessa origem. Avança para a próxima ocorrência e regressa à primeira no fim. Sem outro destino, os totais aparecem como texto de alto contraste. Os testes de comparação verificam o percurso de 44 s para 12 s e de volta a 44 s e a separação de duplicados e ausências.
+
+Árvore conjunta antes das notas finais. Dados simulados. Faltam produção, atualização, reversão, revisão e aceitação com veículo. 91376718b67baf9c982c16ff3e074fb68f5f28bb · cargo test --locked --offline --features test-support · Windows 404 · Linux 409.

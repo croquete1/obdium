@@ -862,6 +862,13 @@ fn the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_i
     assert_eq!(pair.matched, 3);
     use crate::PairStatus::{Ambiguous, Missing, Unique};
     assert_eq!((pair.first_count, pair.second_count), (4, 6));
+    assert_eq!((pair.first_missing, pair.second_missing), (2, 1));
+    // The next ambiguous first reading precedes the second ECU's only gap.
+    assert_eq!((pair.first_issue, pair.second_issue), (3, 2));
+    let at_gap = project(2).1.pair;
+    assert_eq!((at_gap.first_issue, at_gap.second_issue), (1, 0));
+    let wrapped = project(1).1.pair;
+    assert_eq!((wrapped.first_issue, wrapped.second_issue), (6, 2));
     assert_eq!(
         pair.points
             .iter()
