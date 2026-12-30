@@ -157,3 +157,9 @@ Os símbolos da legenda repetem-se nas curvas e no cursor. Cada série utiliza a
 A etiqueta temporal mostra a diferença entre as duas fontes na ordem da legenda. Δ × indica ausência de par único. As linhas verticais unem apenas valores diferentes no mesmo instante. A partir de 212 px de altura com régua comum, uma faixa selecionável partilha o eixo e os símbolos da vista de diferenças. O contraste mínimo da grelha é 3,18:1.
 
 `paired_difference_requires_unambiguous_contemporaneous_peers_in_display_units` verifica a geometria, igualdade, duplicados e tempos distintos. Com a #530 passaram 396 testes Rust e 457 testes de scripts em Linux. Em Windows passaram 178 testes de scripts. A aceitação nativa em Windows e a revisão independente continuam pendentes.
+
+### Percentis na série ampliada · F08/F22 · #514 · #531 · IN_PROGRESS
+
+Com pelo menos quatro leituras e espaço suficiente, o gráfico de linha mostra a faixa P25–P75 e a mediana. Os botões selecionam a ocorrência mais recente de cada valor observado. Os intervalos sem resposta mantêm-se vazios. A vista compacta mantém a altura do gráfico.
+
+`enlarged_panel_quartiles_follow_the_trace_and_skip_gaps` verifica as coordenadas com a margem real do gráfico, os empates e a seleção. A verificação de largura falhou em 1024 × 768 nos dois idiomas e temas. O limite de largura dos botões passou a aplicar-se apenas quando a legenda ocupa o espaço livre.

@@ -119,7 +119,11 @@ fn histogram_position(value: f64, scale: Scale) -> f64 {
 
 // Nearest rank keeps every target on an actual observation. Equal values
 // always jump to the newest occurrence, even across a gap.
-fn percentiles(points: &[Sample], scale: Scale) -> ModelRc<crate::Percentile> {
+fn percentiles(
+    points: &[Sample],
+    scale: Scale,
+    heights: Option<&[Option<f32>]>,
+) -> ModelRc<crate::Percentile> {
     let mut ranked = points
         .iter()
         .rev()
@@ -134,7 +138,10 @@ fn percentiles(points: &[Sample], scale: Scale) -> ModelRc<crate::Percentile> {
             let offset = ranked.iter().find(|p| p.0 == value)?.1;
             Some(crate::Percentile {
                 value: scale.label(value).into(),
-                position: histogram_position(value, scale) as f32,
+                position: match heights {
+                    Some(y) => (*y.iter().rev().nth(offset)?)?,
+                    None => histogram_position(value, scale) as f32,
+                },
                 offset: offset as i32,
             })
         })
@@ -197,7 +204,7 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: us
         .collect::<Vec<_>>();
     edges.push(trace.maximum.clone());
     trace.edges = ModelRc::new(VecModel::from(edges));
-    trace.percentiles = percentiles(points, scale);
+    trace.percentiles = percentiles(points, scale, None);
     trace.sample_marks = marks.into();
     trace.peak = bins.iter().copied().max().unwrap_or_default();
     // Accumulate the same bins used by navigation. An empty interval is a
@@ -606,6 +613,11 @@ fn row<S>(
     } else if let Some(plot) =
         diagnostic_view::chart_slots(points.iter().map(|p| p.map(|s| s.value)))
     {
+        // Use the rendered ordinate of the exact sample, including the
+        // padded axis. Histogram positions are on a different scale.
+        if view.isolated != 0 && result.count >= 4 {
+            result.percentiles = percentiles(points, measured, Some(&plot.heights));
+        }
         panel_distribution(&mut result, points, &plot.heights, stats.mean);
         result.commands = plot.commands.into();
         result.marks = crate::chart_markers::marks(&plot.heights, view.cursor);

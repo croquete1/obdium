@@ -1130,6 +1130,49 @@ fn histogram_visits_count_only_observations_in_the_selected_bin() {
 }
 
 #[test]
+fn enlarged_panel_quartiles_follow_the_trace_and_skip_gaps() {
+    let start = Instant::now();
+    let at = start + Duration::from_secs(5);
+    let data = history(
+        start,
+        &[Some(0.), None, Some(10.), Some(10.), Some(20.), Some(30.)],
+    );
+    let mut view = View {
+        isolated: 1,
+        ..Default::default()
+    };
+    let (rows, axis) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+    view.update_limit(axis.steps);
+    let marks = rows[0].percentiles.iter().collect::<Vec<_>>();
+    assert_eq!(marks.len(), 3);
+    for (mark, (value, offset, y)) in
+        marks
+            .iter()
+            .zip([("10", 2, 63.9394), ("10", 2, 63.9394), ("20", 1, 36.0606)])
+    {
+        assert_eq!(mark.value, value);
+        assert_eq!(mark.offset, offset);
+        assert!((mark.position - y).abs() < 0.01);
+    }
+    for (offset, allowed) in [(4, false), (3, false), (2, true), (1, true)] {
+        assert_eq!(
+            view.request(
+                crate::WatchAction::PercentileAt,
+                offset,
+                1,
+                || ModelRc::new(VecModel::from(rows.clone()))
+            ),
+            allowed
+        );
+    }
+    let (selected, _) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+    assert_eq!(selected[0].cursor, "20");
+    view.isolated = 0;
+    let (grid, _) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+    assert_eq!(grid[0].percentiles.row_count(), 0);
+}
+
+#[test]
 fn panel_deviation_uses_observed_values_and_can_select_the_newest_extreme() {
     let start = Instant::now();
     let at = start + Duration::from_secs(4);

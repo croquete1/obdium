@@ -181,7 +181,8 @@ impl View {
         traces: impl FnOnce() -> slint::ModelRc<crate::WatchTrace>,
     ) -> bool {
         use slint::Model;
-        let panel_target = matches!(action, WatchAction::DeviationAt | WatchAction::RunAt);
+        let panel_target = matches!(action, WatchAction::DeviationAt | WatchAction::RunAt)
+            || (action == WatchAction::PercentileAt && self.mode == 0 && self.isolated != 0);
         if !panel_target && !matches!(action, WatchAction::BinAt | WatchAction::PercentileAt) {
             return self.navigate(action, value, sources);
         }

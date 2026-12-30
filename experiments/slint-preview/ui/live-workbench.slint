@@ -896,6 +896,8 @@ component PositionCaption inherits HorizontalLayout {
 }
 
 component MetricsPlot inherits Rectangle {
+    private property <bool> panel-quartiles: root.enlarged && root.mode == 0 && !root.print-mode
+        && root.trace.percentiles.length == 3 && root.detail-height >= 210px && root.page-width >= 500px;
     private property <bool> cumulative-requested;
     private property <bool> cumulative: root.cumulative-requested && root.mode == 2 && root.enlarged
         && !root.print-mode && root.trace.count >= 4 && root.trace.bins.length > 1;
@@ -1026,13 +1028,18 @@ component MetricsPlot inherits Rectangle {
             // The compact F11 timeline has only 120px for the plot and
             // the mean controls together when the connection pane is open.
             height: root.print-mode || root.enlarged
-                ? root.detail-height - (plot.mean-y >= 0 ? WorkbenchTheme.control-height + contents.spacing : 0px)
+                ? root.detail-height - (root.panel-quartiles ? WorkbenchTheme.control-height + contents.spacing : 0px)
+                    - (plot.mean-y >= 0 ? WorkbenchTheme.control-height + contents.spacing : 0px)
                 : max(108px, 82px + root.extra-plot-height);
             plot := WorkbenchChart {
                 width: parent.width;
                 height: parent.height;
                 compact: true;
                 mean-y: root.enlarged && !root.print-mode && root.trace.deviation != "" ? root.trace.mean-y : -1;
+                full-quartiles: root.panel-quartiles;
+                q1-y: self.full-quartiles ? root.trace.percentiles[0].position : -1;
+                median-y: self.full-quartiles ? root.trace.percentiles[1].position : -1;
+                q3-y: self.full-quartiles ? root.trace.percentiles[2].position : -1;
                 run-lengths: self.mean-y >= 0 ? [root.trace.above-run, root.trace.below-run] : [];
                 run-offsets: [root.trace.above-start, root.trace.below-start];
                 show-latest: root.inspecting && root.cursor == 0;
@@ -1328,9 +1335,9 @@ component MetricsPlot inherits Rectangle {
                 }
             }
         }
-        if root.mode == 2 && root.enlarged && !root.print-mode && root.trace.count >= 4 : HorizontalLayout {
+        if root.panel-quartiles || (root.mode == 2 && root.enlarged && !root.print-mode && root.trace.count >= 4) : HorizontalLayout {
             spacing: WorkbenchTheme.space-1;
-            if root.trace.bins.length > 1 : Button {
+            if root.mode == 2 && root.trace.bins.length > 1 : Button {
                 text: root.page-width < 680px ? (root.cumulative ? "n" : "Σ %")
                     : root.cumulative ? @tr("Counts") : @tr("Cumulative %");
                 preferred-width: root.page-width < 680px ? 60px : 132px;
@@ -1340,6 +1347,7 @@ component MetricsPlot inherits Rectangle {
             }
             if root.page-width >= 850px : MetricLabel {
                 text: @tr("Observed percentiles") + " · " + root.trace.unit;
+                color: root.panel-quartiles ? WorkbenchTheme.chart-violet : WorkbenchTheme.foreground;
                 font-weight: 600;
                 horizontal-stretch: 1;
                 vertical-alignment: center;
@@ -1348,7 +1356,9 @@ component MetricsPlot inherits Rectangle {
                 private property <bool> current: root.selected && root.cursor == mark.offset;
                 height: WorkbenchTheme.control-height;
                 min-width: jump.min-width + 4px;
-                max-width: root.page-width >= 680px ? max(176px, self.min-width) : 680px;
+                // Only cap the buttons when the caption can absorb the rest.
+                // Otherwise three capped buttons constrain the whole plot.
+                max-width: root.page-width >= 850px ? max(176px, self.min-width) : 680px;
                 horizontal-stretch: 2;
                 border-radius: WorkbenchTheme.radius-sm;
                 border-color: self.current ? WorkbenchTheme.warning : WorkbenchTheme.accent;

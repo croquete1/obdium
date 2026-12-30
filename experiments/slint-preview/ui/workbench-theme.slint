@@ -268,6 +268,7 @@ export component WorkbenchChart inherits Rectangle {
     in property <int> high-position;
     in property <[int]> run-lengths;
     in property <[int]> run-offsets;
+    in property <bool> full-quartiles;
     in property <float> q1-y: -1;
     in property <float> median-y: -1;
     in property <float> q3-y: -1;
@@ -427,9 +428,9 @@ export component WorkbenchChart inherits Rectangle {
         background: WorkbenchTheme.accent;
         opacity: 0.09;
     }
-    if root.anchored && root.median-y >= 0 && root.median-y <= 100 : Rectangle {
-        x: min(root.anchor-x, root.cursor-x);
-        width: abs(root.cursor-x - root.anchor-x);
+    if (root.full-quartiles || root.anchored) && root.median-y >= 0 && root.median-y <= 100 : Rectangle {
+        x: root.full-quartiles ? root.tick-gutter : min(root.anchor-x, root.cursor-x);
+        width: root.full-quartiles ? root.graph-width : abs(root.cursor-x - root.anchor-x);
         y: 8px;
         height: root.graph-height;
         Rectangle {
