@@ -7,7 +7,7 @@ export { PairPoint, ChartPair }
 import { AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
-export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at }
+export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at }
 export enum WatchFormat { csv, json, txt, png }
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 
@@ -47,6 +47,10 @@ export struct WatchTrace {
     below: int,
     deviation: string,
     deviation-offset: int,
+    above-run: int,
+    above-start: int,
+    below-run: int,
+    below-start: int,
     maximum: string,
     commands: string,
     marks: ChartMarks,
@@ -994,6 +998,8 @@ component MetricsPlot inherits Rectangle {
         if root.trace.count > 0 && root.mode == 0 : WorkbenchChart {
             compact: true;
             mean-y: root.enlarged && !root.print-mode && root.trace.deviation != "" ? root.trace.mean-y : -1;
+            run-lengths: self.mean-y >= 0 ? [root.trace.above-run, root.trace.below-run] : [];
+            run-offsets: [root.trace.above-start, root.trace.below-start];
             show-latest: root.inspecting && root.cursor == 0;
             // The compact F11 timeline has only 120px for the plot and
             // the mean controls together when the connection pane is open.
@@ -1015,7 +1021,7 @@ component MetricsPlot inherits Rectangle {
             spacing: WorkbenchTheme.space-2;
             MetricLabel {
                 text: "– – " + @tr("Mean") + " " + WatchPanel.number(root.trace.mean) + " " + root.trace.unit
-                    + "   ↑ " + root.trace.above + "   = " + (root.trace.count - root.trace.above - root.trace.below) + "   ↓ " + root.trace.below;
+                    + (root.page-width < 750px ? "\n↑ " : "   ↑ ") + root.trace.above + "   = " + (root.trace.count - root.trace.above - root.trace.below) + "   ↓ " + root.trace.below;
                 accessible-label: @tr("Mean {} · Above {} · Equal {} · Below {}",
                     WatchPanel.number(root.trace.mean) + " " + root.trace.unit, root.trace.above,
                     root.trace.count - root.trace.above - root.trace.below, root.trace.below);
@@ -1023,6 +1029,17 @@ component MetricsPlot inherits Rectangle {
                 vertical-alignment: center;
                 color: WorkbenchTheme.observed;
                 font-weight: 600;
+            }
+            for size[i] in [root.trace.above-run, root.trace.below-run] : Button {
+                private property <int> back: i == 0 ? root.trace.above-start : root.trace.below-start;
+                private property <int> first: root.trace.marks.positions - self.back;
+                private property <string> range: "#" + self.first + (size > 1 ? "–" + (self.first + size - 1) : "");
+                private property <string> name: i == 0 ? @tr("Longest run above mean") : @tr("Longest run below mean");
+                text: (i == 0 ? "↑ " : "↓ ") + (root.page-width >= 1050px ? self.name + " · " : "") + self.range;
+                accessible-label: WatchPanel.identify(root.trace, self.name + " · " + self.range);
+                preferred-height: WorkbenchTheme.control-height;
+                enabled: size > 0;
+                clicked => { root.control(WatchAction.run-at, self.back); }
             }
             Button {
                 text: @tr("Largest Δ") + " " + WatchPanel.number(root.trace.deviation) + " " + root.trace.unit;

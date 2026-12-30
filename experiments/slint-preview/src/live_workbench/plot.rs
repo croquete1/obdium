@@ -74,16 +74,30 @@ fn panel_distribution(
     heights: &[Option<f32>],
     mean: f64,
 ) {
+    // The scan runs newest first. Equal values and gaps break both runs.
+    // Keep the most recent run on ties and use the oldest slot as target.
+    let (mut above, mut below) = (0, 0);
     let mut distance = 0.;
     let mut sum_y = 0.;
     for (offset, (sample, height)) in points.iter().zip(heights).rev().enumerate() {
         let (Some(sample), Some(y)) = (sample, height) else {
+            (above, below) = (0, 0);
             continue;
         };
         sum_y += f64::from(*y);
         let delta = f64::from(sample.value) - mean;
         trace.above += i32::from(delta > 0.);
         trace.below += i32::from(delta < 0.);
+        above = if delta > 0. { above + 1 } else { 0 };
+        below = if delta < 0. { below + 1 } else { 0 };
+        if above > trace.above_run {
+            trace.above_run = above;
+            trace.above_start = offset as i32;
+        }
+        if below > trace.below_run {
+            trace.below_run = below;
+            trace.below_start = offset as i32;
+        }
         if delta.abs() > distance {
             distance = delta.abs();
             trace.deviation_offset = offset as i32;

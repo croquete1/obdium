@@ -262,6 +262,8 @@ export component WorkbenchChart inherits Rectangle {
     in property <int> anchor-position;
     in property <int> low-position;
     in property <int> high-position;
+    in property <[int]> run-lengths;
+    in property <[int]> run-offsets;
     in property <float> mean-y: -1;
     in property <bool> show-latest;
     in property <int> rise-at;
@@ -361,6 +363,22 @@ export component WorkbenchChart inherits Rectangle {
             width: self.preferred-width;
             font-size: 12px;
             color: WorkbenchTheme.foreground;
+        }
+    }
+    // The brackets follow the same sample coordinates as the path.
+    for size[i] in root.run-lengths : Rectangle {
+        private property <int> first: root.positions - root.run-offsets[i] - 1;
+        private property <brush> ink: i == 0 ? WorkbenchTheme.observed : WorkbenchTheme.warning;
+        visible: size > 0 && self.first >= 0 && self.first + size <= root.positions;
+        x: root.position-x(self.first) - 3px;
+        width: root.position-x(self.first + size - 1) - self.x + 3px;
+        y: 3px;
+        height: root.graph-height + 10px;
+        Rectangle { background: parent.ink; opacity: 0.08; }
+        Rectangle {
+            y: i == 0 ? 0px : parent.height - self.height;
+            height: 3px;
+            background: parent.ink;
         }
     }
     if root.anchored : Rectangle {

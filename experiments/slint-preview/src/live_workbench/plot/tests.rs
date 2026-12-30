@@ -1128,3 +1128,45 @@ fn panel_deviation_uses_observed_values_and_can_select_the_newest_extreme() {
     view.mode = 2;
     assert!(!select(&mut view, 0));
 }
+
+#[test]
+fn panel_runs_stop_at_equal_values_and_gaps_and_prefer_recent_ties() {
+    let start = Instant::now();
+    let at = start + Duration::from_secs(9);
+    let mut view = View::default();
+    let data = history(
+        start,
+        &[
+            Some(0.),
+            Some(0.),
+            None,
+            Some(0.),
+            Some(0.),
+            Some(20.),
+            Some(20.),
+            Some(10.),
+            Some(20.),
+            Some(20.),
+        ],
+    );
+    let (rows, axis) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+    view.update_limit(axis.steps);
+    let row = &rows[0];
+    assert_eq!(row.mean, "10");
+    assert_eq!((row.above_run, row.above_start), (2, 1));
+    assert_eq!((row.below_run, row.below_start), (2, 6));
+    let select = |view: &mut View, index| {
+        view.request(crate::WatchAction::RunAt, index, 1, || {
+            ModelRc::new(VecModel::from(rows.clone()))
+        })
+    };
+    for bad in [0, 2, 7, 9] {
+        assert!(!select(&mut view, bad));
+    }
+    for target in [1, 6] {
+        assert!(select(&mut view, target));
+        assert_eq!(view.cursor, target as usize);
+    }
+    view.mode = 1;
+    assert!(!select(&mut view, 1));
+}

@@ -976,6 +976,12 @@ msgstr "Maior Δ"
 msgid "Go to largest deviation from mean"
 msgstr "Ir para o maior desvio face à média"
 
+msgid "Longest run above mean"
+msgstr "Maior sequência acima da média"
+
+msgid "Longest run below mean"
+msgstr "Maior sequência abaixo da média"
+
 msgid "Mean"
 msgstr "Média"
 

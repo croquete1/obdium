@@ -181,18 +181,21 @@ impl View {
         traces: impl FnOnce() -> slint::ModelRc<crate::WatchTrace>,
     ) -> bool {
         use slint::Model;
-        let deviation = action == WatchAction::DeviationAt;
-        if !deviation && !matches!(action, WatchAction::BinAt | WatchAction::PercentileAt) {
+        let panel_target = matches!(action, WatchAction::DeviationAt | WatchAction::RunAt);
+        if !panel_target && !matches!(action, WatchAction::BinAt | WatchAction::PercentileAt) {
             return self.navigate(action, value, sources);
         }
-        if self.mode != (if deviation { 0 } else { 2 })
+        if self.mode != (if panel_target { 0 } else { 2 })
             || !(0..=self.max_cursor as i32).contains(&value)
         {
             return false;
         }
         if !traces().iter().enumerate().any(|(i, trace)| {
             self.displays(i)
-                && if deviation {
+                && if action == WatchAction::RunAt {
+                    (trace.above_run > 0 && trace.above_start == value)
+                        || (trace.below_run > 0 && trace.below_start == value)
+                } else if action == WatchAction::DeviationAt {
                     !trace.deviation.is_empty() && trace.deviation_offset == value
                 } else if action == WatchAction::PercentileAt {
                     trace.percentiles.iter().any(|mark| mark.offset == value)

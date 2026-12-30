@@ -75,3 +75,9 @@ Series extrema did not locate the largest step between consecutive measurements.
 The vertical midpoint does not necessarily represent the sample mean. An expanded panel now draws a dashed guide at the arithmetic mean of observed values. Above, equal and below counts exclude gaps. Largest Δ selects the largest absolute deviation and shows its signed difference. Ties prefer the newest reading. Constant traces omit the guide and jump button.
 
 The panel_deviation_selects_an_observation_without_seeking_the_file test selects the reading at 0 s with playback still at 14 s. The panel_deviation_uses_observed_values_and_can_select_the_newest_extreme test checks projected height, selection at the newest slot and rejection of invalid targets. F08/F22 remains in progress.
+
+### 30 December · Runs by ECU · #514 / #531
+
+Counts above and below the mean did not show whether readings were consecutive. Expanded panels highlight the longest runs and label the start and end positions. Selecting a run moves the cursor to its first observation. Comparisons precede rounding. Gaps and readings equal to the mean break a run. Ties favour the newest run. Width represents observations without inferring elapsed time.
+
+The panel_runs_stop_at_equal_values_and_gaps_and_prefer_recent_ties regression checks selection and rejects offsets other than the start of a run. F08/F22 remains in progress.
