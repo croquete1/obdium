@@ -626,6 +626,10 @@ component PairReading inherits VerticalLayout {
         text: @tr("Difference at cursor");
         font-weight: 600;
     }
+    if root.pair.run-seconds != "" : MetricLabel {
+        text: @tr("{} consecutive pairs", root.pair.run-first - root.pair.run-last + 1)
+            + " · " + WatchPanel.number(root.pair.run-seconds) + " s";
+    }
     MetricLabel {
         text: root.traces[0].source + " − " + root.traces[1].source;
         accessible-label: @tr("{} minus {}", root.traces[0].source, root.traces[1].source);

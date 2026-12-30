@@ -21,6 +21,11 @@ export struct ChartPair {
     positive: int,
     peak: int,
     peak-value: string,
+    run-first: int,
+    run-last: int,
+    run-seconds: string,
+    previous-run: int,
+    next-run: int,
     previous-difference: int,
     next-difference: int,
     equal: int,
@@ -133,6 +138,14 @@ export component PairTrend inherits VerticalLayout {
             height: parent.height;
             private property <length> baseline: (root.graph-height - 22px) / 2;
             private property <length> amplitude: self.baseline - 9px;
+            if root.pair.run-last > 0 && root.pair.run-first <= root.positions.length : Rectangle {
+                x: field.width * root.positions[root.positions.length - root.pair.run-first] / 100 - 3px;
+                width: field.width * root.positions[root.positions.length - root.pair.run-last] / 100 - self.x + 3px;
+                height: root.graph-height - 24px;
+                Rectangle { background: WorkbenchTheme.accent; opacity: 0.12; }
+                Rectangle { height: 3px; background: WorkbenchTheme.accent; }
+                Rectangle { height: 3px; y: parent.height - self.height; background: WorkbenchTheme.accent; }
+            }
             // The shaded interval is symmetric about zero, not the signed mean.
             if root.pair.absolute-level > 0 : Rectangle {
                 height: 2 * field.amplitude * root.pair.absolute-level;
@@ -235,12 +248,14 @@ export component PairTrend inherits VerticalLayout {
                 background: WorkbenchTheme.foreground;
             }
             TimeInspector {
+                previous-run: root.pair.previous-run;
+                next-run: root.pair.next-run;
                 jump-back: root.pair.previous-difference;
                 jump-forward: root.pair.next-difference;
                 span: field.width;
                 count: root.positions.length;
                 back: root.cursor;
-                label: root.time-label;
+                label: root.time-label + " · " + @tr("Up or down to move between runs of the same sign");
                 locate(x) => { return root.locate(x); }
                 select(position) => { root.select(position); }
                 close => { root.close(); }
@@ -253,7 +268,7 @@ export component PairTrend inherits VerticalLayout {
         Caption {
             horizontal-stretch: 1;
             horizontal-alignment: center;
-            text: @tr("× Unpaired {}", root.missing);
+            text: @tr("× Unpaired {}", root.missing) + "  ↑↓ " + @tr("Runs");
             color: root.missing > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
         }
         if root.pair.matched > 0 && root.positions.length > 1 : Caption {

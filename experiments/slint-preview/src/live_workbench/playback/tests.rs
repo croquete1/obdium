@@ -868,6 +868,10 @@ fn paired_difference_in_a_recording_uses_the_cursor_and_never_the_playhead_as_a_
     assert_eq!(panel.get_elapsed(), "00:42.000");
     panel.invoke_navigate(WatchAction::CursorAt, pair.earlier);
     let at_gap = panel.get_plot().pair;
+    assert_eq!((at_gap.run_first, at_gap.run_last), (0, 0));
+    assert!(at_gap.previous_run > 16);
+    assert_eq!(at_gap.next_run, 15);
+    assert!(at_gap.run_seconds.is_empty());
     assert!(!at_gap.mean.is_empty());
     assert_eq!(at_gap.mean, pair.mean);
     assert_eq!(at_gap.mean_absolute, pair.mean_absolute);

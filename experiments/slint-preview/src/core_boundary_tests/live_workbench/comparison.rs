@@ -711,6 +711,14 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
     assert_eq!(panel.get_cursor_time(), "14");
     crate::test_window::press_key(ui, slint::platform::Key::LeftArrow.into());
     assert_eq!(panel.get_cursor_time(), "12");
+    crate::test_window::press_key(ui, slint::platform::Key::DownArrow.into());
+    assert_eq!(panel.get_cursor_time(), "14");
+    crate::test_window::press_key(ui, slint::platform::Key::UpArrow.into());
+    assert!(panel.get_cursor_time().parse::<f64>().unwrap() < 12.);
+    crate::test_window::press_key(ui, slint::platform::Key::DownArrow.into());
+    assert_eq!(panel.get_cursor_time(), "14");
+    crate::test_window::press_key(ui, slint::platform::Key::LeftArrow.into());
+    assert_eq!(panel.get_cursor_time(), "12");
     let (_, _, bottom) = plot();
     click_at(ui, 182., bottom + 42.);
     assert_eq!(panel.get_cursor_time(), "44");

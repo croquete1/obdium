@@ -111,3 +111,9 @@ compact_cumulative_step_ends_at_full_share_without_changing_the_cursor checks th
 With the cursor active, S selects a segment bounded by the adjacent gaps and Shift+S selects the first through last readings including gaps. A bracket above the curve marks the available segment. Endpoints must be observed readings. The summary includes Δt only for ordered observed timestamps. File entry numbers do not represent seconds.
 
 segment_selection_stops_at_gaps_and_only_live_offsets_supply_elapsed_time and recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time cover both flows. Local checks passed 380 Windows Rust tests with #530, 453 Linux script tests and 805 automated captures. Linux GUI validation remains open.
+
+### ECU difference runs · F08/F22 · #514 · #531 · IN_PROGRESS
+
+In the difference chart, ↑ and ↓ move to the start of the previous or next run. The band marks consecutive pairs with the same sign before rounding. Equalities form separate runs and gaps break the count. Duration uses observed instants. The accessible heading stays separate from the duration.
+
+runs_split_on_gaps_equality_and_unrounded_reversals, keyboard navigation and playback passed in 382 joint Rust tests with #530. Windows UI Automation, 805 automated captures and 453 Linux script tests passed. Linux UI validation remains open.

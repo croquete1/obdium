@@ -1039,6 +1039,15 @@ msgstr "Série completa"
 msgid "Select first to last reading, including gaps"
 msgstr "Selecionar da primeira à última leitura, incluindo lacunas"
 
+msgid "Runs"
+msgstr "Séries"
+
+msgid "Up or down to move between runs of the same sign"
+msgstr "Seta acima ou abaixo para percorrer séries de diferenças do mesmo sinal"
+
+msgid "{} consecutive pairs"
+msgstr "{} pares consecutivos"
+
 msgid "Mean"
 msgstr "Média"
 

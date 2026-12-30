@@ -111,3 +111,9 @@ compact_cumulative_step_ends_at_full_share_without_changing_the_cursor verifica 
 Com o cursor ativo, S seleciona o segmento delimitado pelas lacunas vizinhas e Shift+S seleciona da primeira à última leitura, incluindo lacunas. A marca no topo da curva mostra o segmento disponível. Os extremos têm de ser leituras reais. O resumo mostra Δt apenas se ambos tiverem tempos observados e ordenados. Os números de registo não representam segundos.
 
 segment_selection_stops_at_gaps_and_only_live_offsets_supply_elapsed_time e recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time verificam os dois percursos. Passaram 380 testes Rust no Windows em conjunto com #530, 453 testes de scripts Linux e 805 capturas automáticas. Validação da interface Linux pendente.
+
+### Séries de diferenças entre ECU · F08/F22 · #514 · #531 · IN_PROGRESS
+
+No gráfico de diferenças, ↑ e ↓ levam ao início da série anterior ou seguinte. A faixa assinala os pares consecutivos com o mesmo sinal antes do arredondamento. Igualdades formam séries próprias e lacunas interrompem a contagem. A duração usa os instantes observados. O título acessível mantém-se separado da duração.
+
+runs_split_on_gaps_equality_and_unrounded_reversals, navegação por teclado e reprodução passaram nos 382 testes Rust conjuntos com a #530. Passaram Windows UI Automation, 805 capturas automáticas e 453 testes de scripts Linux. Falta validar a interface Linux.

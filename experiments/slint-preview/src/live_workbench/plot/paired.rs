@@ -86,6 +86,7 @@ pub(super) fn project<S: PartialEq>(
     // Choose the earliest absolute maximum, before rounding. Keep the
     // sign for the annotation and the chronological index for navigation.
     let values = slots.into_iter().map(difference).collect::<Vec<_>>();
+    mark_runs(&mut pair, &values, instants, view.cursor);
     let mut extent = 0.;
     let mut signed_sum = 0.;
     let mut absolute_sum = 0.;
@@ -146,4 +147,71 @@ pub(super) fn project<S: PartialEq>(
     }
     pair.points = ModelRc::new(VecModel::from(marks));
     pair
+}
+
+// Compare before display rounding. Missing pairs split even identical signs.
+fn mark_runs(pair: &mut ChartPair, values: &[Option<f64>], instants: &[Instant], cursor: usize) {
+    let sign = |v: &Option<f64>| v.and_then(|n| n.partial_cmp(&0.0));
+    let mut offset = 0;
+    for run in values.chunk_by(|a, b| sign(a) == sign(b)) {
+        let start = offset;
+        offset += run.len();
+        if run[0].is_none() {
+            continue;
+        }
+        let first = values.len() - start;
+        let last = values.len() - offset + 1;
+        if last > cursor {
+            pair.previous_run = first as i32;
+        } else if first < cursor {
+            pair.next_run = first as i32;
+            break;
+        } else {
+            pair.run_first = first as i32;
+            pair.run_last = last as i32;
+            if run.len() > 1 {
+                if let Some(duration) = instants[offset - 1].checked_duration_since(instants[start])
+                {
+                    pair.run_seconds = super::number(duration.as_secs_f64()).into();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn runs_split_on_gaps_equality_and_unrounded_reversals() {
+    use std::time::Duration;
+    let now = Instant::now();
+    let times = [0, 1, 4, 5, 7, 9, 10, 12].map(|s| now + Duration::from_secs(s));
+    let values = [
+        Some(-1.),
+        Some(0.001),
+        Some(2.),
+        None,
+        Some(3.),
+        Some(-0.),
+        Some(0.),
+        Some(-0.001),
+    ];
+    for (cursor, expected) in [
+        (6, (8, 7, 6, 4, "3")),
+        (5, (7, 0, 0, 4, "")),
+        (4, (7, 4, 4, 3, "")),
+        (2, (4, 3, 2, 1, "1")),
+        (1, (3, 1, 1, 0, "")),
+    ] {
+        let mut p = ChartPair::default();
+        mark_runs(&mut p, &values, &times, cursor);
+        assert_eq!(
+            (
+                p.previous_run,
+                p.run_first,
+                p.run_last,
+                p.next_run,
+                p.run_seconds.as_str()
+            ),
+            expected
+        );
+    }
 }
