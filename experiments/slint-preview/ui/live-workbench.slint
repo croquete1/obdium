@@ -58,6 +58,8 @@ export struct WatchTrace {
     newer-gap: int,
     ticks: [string],
     overlay: string,
+    above-area: string,
+    below-area: string,
     cursor: string,
     cursor-ambiguous: bool,
     cursor-age: string,
@@ -1521,13 +1523,22 @@ component Overlay inherits VerticalLayout {
     pure function ink(i: int) -> brush {
         return WatchPanel.trace-ink(root.first-line + i);
     }
+    private property <int> solo: root.isolated > 0 ? root.isolated - 1
+        : root.data.traces.length == 1 ? 0 : -1;
+    private property <bool> show-mean: root.solo >= 0 && root.solo < root.data.traces.length
+        && (root.data.traces[root.solo].above-area != "" || root.data.traces[root.solo].below-area != "");
+    private property <string> mean-key: root.show-mean
+        ? @tr("Dashed line · Mean {} {}", WatchPanel.number(root.data.traces[root.solo].mean), root.data.traces[root.solo].unit)
+        : "";
     if root.print-mode : MetricLabel {
         text: (root.inspecting ? @tr("Cursor · {} s", WatchPanel.number(root.data.cursor-time)) + "   ·   " : "")
-            + @tr("Time from the first visible reading · Sources with the same PID and unit share a scale.");
+            + (root.show-mean ? @tr("Elapsed time") + " · " + root.mean-key
+                : @tr("Time from the first visible reading · Sources with the same PID and unit share a scale."));
         font-weight: 600;
     }
     if !root.print-mode && !root.grid && (!root.inspecting || !root.narrow) : MetricLabel {
-        text: root.inspecting
+        text: root.show-mean ? (root.timed ? @tr("Time in file") : @tr("Elapsed time")) + " · " + root.mean-key
+            : root.inspecting
             ? (root.timed ? @tr("Time from start of file · Scale per PID and unit · Select a point to see readings at that instant.")
                 : @tr("Time from first visible reading · Scale per PID and unit · Select a point to see readings at that instant."))
             : root.timed && root.has-summary ? @tr("Time in file · Scale per PID")
@@ -1574,7 +1585,7 @@ component Overlay inherits VerticalLayout {
             control(kind, value) => { root.control(kind, value); }
         }
         MetricLabel {
-            text: root.timed ? @tr("Time in file · Scale per PID") : @tr("From first reading · Scale per PID");
+            text: root.show-mean ? root.mean-key : root.timed ? @tr("Time in file · Scale per PID") : @tr("From first reading · Scale per PID");
             horizontal-stretch: 1;
             horizontal-alignment: right;
         }
@@ -1662,6 +1673,33 @@ component Overlay inherits VerticalLayout {
                 stroke: WorkbenchTheme.chart-grid;
                 stroke-width: 1px;
                 fill: transparent;
+            }
+            if root.show-mean : Rectangle {
+                x: canvas.inset;
+                y: 8px;
+                width: canvas.graph-width;
+                height: parent.height - 16px;
+                for commands-text[i] in [root.data.traces[root.solo].above-area, root.data.traces[root.solo].below-area] : Path {
+                    width: parent.width;
+                    height: parent.height;
+                    fit: fill;
+                    viewbox-width: 100;
+                    viewbox-height: 100;
+                    commands: commands-text;
+                    fill: i == 0 ? WorkbenchTheme.observed : WorkbenchTheme.chart-violet;
+                    opacity: 0.22;
+                }
+                Rectangle {
+                    y: parent.height * root.data.traces[root.solo].mean-y / 100 - 1px;
+                    height: 2px;
+                    private property <int> steps: clamp(floor(self.width / 12px), 1, 150);
+                    for i in self.steps : Rectangle {
+                        x: i * parent.width / parent.steps;
+                        width: parent.width / parent.steps * 0.55;
+                        height: 2px;
+                        background: WorkbenchTheme.foreground;
+                    }
+                }
             }
             if canvas.observed : Rectangle {
                 x: canvas.inset;

@@ -1188,3 +1188,37 @@ fn panel_runs_stop_at_equal_values_and_gaps_and_prefer_recent_ties() {
     view.mode = 1;
     assert!(!select(&mut view, 1));
 }
+
+#[test]
+fn isolated_deviation_areas_split_at_the_mean_and_stop_at_missing_responses() {
+    let start = Instant::now();
+    let at = start + Duration::from_secs(4);
+    let view = View {
+        mode: 1,
+        cursor: 0,
+        ..View::default()
+    };
+    let project_values = |values: &[Option<f32>]| {
+        let data = history(start, values);
+        let (rows, _) = project(
+            &[lane(at)],
+            &data,
+            UnitPreferences::default(),
+            &view,
+            at,
+            true,
+        );
+        rows.into_iter().next().unwrap()
+    };
+    let row = project_values(&[Some(0.), Some(10.), None, Some(10.), Some(0.)]);
+    assert_eq!(row.mean_y, 50.);
+    assert_eq!(row.above_area.matches('Z').count(), 2);
+    assert_eq!(row.below_area.matches('Z').count(), 2);
+    assert!(row.above_area.contains("M14.000 50.000"));
+    assert!(row.below_area.contains("M86.000 50.000"));
+    assert_eq!((row.count, row.gaps), (4, 1));
+    for values in [[Some(0.), None, Some(10.)], [Some(5.), Some(5.), Some(5.)]] {
+        let isolated = project_values(&values);
+        assert!(isolated.above_area.is_empty() && isolated.below_area.is_empty());
+    }
+}

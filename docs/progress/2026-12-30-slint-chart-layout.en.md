@@ -129,3 +129,9 @@ interval_follows_the_cursor_in_both_directions_and_keeps_real_zero verifies reve
 In manual and recorded history, G visits the first longest gap. Shift+Page Up and Shift+Page Down navigate groups of missing positions. The top marker spans the group. B compares both observed boundaries or selects the only neighbouring reading at an edge. A missing position never becomes a reference.
 
 gap_runs_keep_edge_absences_and_never_promote_missing_values_to_endpoints and trend_inspection_visits_a_live_gap_without_converting_it_to_zero passed on Windows. 355 standalone Rust tests, 384 with #530, 817 captures and 453 Linux script tests passed. Linux startup smoke does not establish accessibility or performance acceptance.
+
+### Deviations around the mean · F08/F22 · #514 · #531 · IN_PROGRESS
+
+With one trace visible, a dashed line marks the sample mean and the legend includes the unit. Shading switches at crossings and stops at gaps. Multiple traces keep an unobstructed background.
+
+`isolated_deviation_areas_split_at_the_mean_and_stop_at_missing_responses` passed in Windows Rust tests (356 standalone, 386 with #530). Linux passed 453 script tests. Upgrade, rollback and a second upgrade between two Slint development executables preserved the synthetic Windows profile. Installers, parity with Tauri and independent review remain open.

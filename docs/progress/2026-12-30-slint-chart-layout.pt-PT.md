@@ -129,3 +129,9 @@ interval_follows_the_cursor_in_both_directions_and_keeps_real_zero verifica sele
 No histórico manual e gravado, G visita a primeira lacuna mais longa. Shift+Page Up e Shift+Page Down percorrem grupos de posições sem medição. O marcador superior identifica o grupo. B compara os dois limites observados ou seleciona a única leitura vizinha numa extremidade. Nenhuma posição ausente se torna referência.
 
 gap_runs_keep_edge_absences_and_never_promote_missing_values_to_endpoints e trend_inspection_visits_a_live_gap_without_converting_it_to_zero passaram em Windows. Passaram 355 testes Rust isolados, 384 com #530, 817 capturas e 453 testes de scripts Linux. As provas de arranque Linux não substituem a avaliação de acessibilidade e desempenho.
+
+### Desvios em torno da média · F08/F22 · #514 · #531 · IN_PROGRESS
+
+Com uma curva visível, a linha tracejada identifica a média das amostras e a legenda indica a unidade. As áreas mudam de cor na interseção e terminam nas lacunas. A comparação de várias curvas mantém o fundo livre.
+
+`isolated_deviation_areas_split_at_the_mean_and_stop_at_missing_responses` passou nos testes Rust de Windows (356 nesta branch, 386 com a #530). Passaram 453 testes de scripts em Linux. A atualização, reversão e nova atualização entre dois executáveis Slint de desenvolvimento preservaram o perfil sintético em Windows. Faltam instaladores, paridade com Tauri e revisão independente.

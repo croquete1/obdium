@@ -1063,6 +1063,15 @@ msgstr "Comparar #{} ↔ #{}"
 msgid "Reading #{}"
 msgstr "Leitura #{}"
 
+msgid "Dashed line · Mean {} {}"
+msgstr "Linha tracejada · Média {} {}"
+
+msgid "Elapsed time"
+msgstr "Tempo decorrido"
+
+msgid "Time in file"
+msgstr "Tempo no ficheiro"
+
 msgid "Mean"
 msgstr "Média"
 

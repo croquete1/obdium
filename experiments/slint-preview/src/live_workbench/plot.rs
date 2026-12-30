@@ -262,6 +262,55 @@ fn overlay(samples: &[Sample], scale: Scale, start: Instant, span: Duration) -> 
     path
 }
 
+// Shade the distance to the sample mean on the same axis as the trace.
+// A crossing only splits the drawn segment. It is not a new observation.
+fn shade_deviations(
+    trace: &mut WatchTrace,
+    points: &[Sample],
+    scale: Scale,
+    mean: f64,
+    start: Instant,
+    span: Duration,
+) {
+    if scale.low >= scale.high || span.is_zero() {
+        return;
+    }
+    let baseline = 95. - 90. * (mean - scale.low) / (scale.high - scale.low);
+    trace.mean_y = baseline as f32;
+    let mut above = String::new();
+    let mut below = String::new();
+    let mut shade = |x1: f64, y1: f64, x2: f64, y2: f64| {
+        if x1 >= x2 || (y1 == baseline && y2 == baseline) {
+            return;
+        }
+        let path = if y1 < baseline || y2 < baseline {
+            &mut above
+        } else {
+            &mut below
+        };
+        let _ = write!(
+            path,
+            "M{x1:.3} {baseline:.3} L{x1:.3} {y1:.3} L{x2:.3} {y2:.3} L{x2:.3} {baseline:.3} Z "
+        );
+    };
+    for pair in points.windows(2) {
+        let (Some(a), Some(b)) = (&pair[0], &pair[1]) else {
+            continue;
+        };
+        let (x1, y1) = coordinates(a, scale, start, span);
+        let (x2, y2) = coordinates(b, scale, start, span);
+        if (y1 - baseline) * (y2 - baseline) < 0. {
+            let crossing = x1 + (x2 - x1) * (baseline - y1) / (y2 - y1);
+            shade(x1, y1, crossing, baseline);
+            shade(crossing, baseline, x2, y2);
+        } else {
+            shade(x1, y1, x2, y2);
+        }
+    }
+    trace.above_area = above.into();
+    trace.below_area = below.into();
+}
+
 fn window(
     history: &LiveHistory,
     lane: &Lane,
@@ -316,6 +365,7 @@ struct Projection<'a> {
     bounds: Option<Bounds>,
     vertical: Option<Scale>,
     marker_slot: f64,
+    single_trace: bool,
 }
 
 fn row<S>(
@@ -331,6 +381,7 @@ fn row<S>(
         bounds,
         vertical,
         marker_slot,
+        single_trace,
     } = projection;
     let mut result = WatchTrace {
         code: format!("01{:02X}", lane.pid.number()).into(),
@@ -445,6 +496,9 @@ fn row<S>(
             if selected.is_some() && measured.low < measured.high && !times.is_empty() {
                 result.min_offset = extreme_offset(points, times, measured.low);
                 result.max_offset = extreme_offset(points, times, measured.high);
+            }
+            if single_trace && measured.low < measured.high {
+                shade_deviations(&mut result, points, vertical, stats.mean, start, span);
             }
             result.overlay = overlay(points, vertical, start, span).into();
             result.ticks = ModelRc::new(VecModel::from(
@@ -639,8 +693,10 @@ pub(super) fn project_windows<S: PartialEq>(
             } else {
                 50.0
             };
+            let single_trace = view.isolated != 0 || lanes.len() == 1;
             let projection = Projection {
-                times: if view.isolated != 0 || lanes.len() == 1 {
+                single_trace,
+                times: if single_trace {
                     &axis.inspection_times
                 } else {
                     &[]
