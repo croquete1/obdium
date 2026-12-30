@@ -157,6 +157,8 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: us
     } else {
         BIN_COUNT
     };
+    // Same reverse offsets as the cursor. Zero denotes a missing reply.
+    let mut order = vec![0; points.len()];
     let mut bins = vec![0; count];
     let mut targets = vec![-1; count];
     let mut seek_older = trace.cursor_bin;
@@ -164,6 +166,7 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: us
     for (back, sample) in points.iter().rev().enumerate() {
         let Some(sample) = sample else { continue };
         let bin = bin_index(f64::from(sample.value), scale.low, scale.high);
+        order[back] = bin as i32 + 1;
         bins[bin] += 1;
         // A rug shares the continuous horizontal scale with the bin edges.
         // Tied measurements coincide. Only bar heights count repetitions.
@@ -218,6 +221,7 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: us
         })
         .collect::<Vec<i32>>();
     trace.cumulative = ModelRc::new(VecModel::from(cumulative));
+    trace.bin_history = ModelRc::new(VecModel::from(order));
     trace.bins = ModelRc::new(VecModel::from(bins));
 }
 

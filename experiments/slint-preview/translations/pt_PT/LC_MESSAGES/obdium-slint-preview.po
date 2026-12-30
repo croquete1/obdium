@@ -1765,6 +1765,9 @@ msgstr "A aguardar"
 msgid "All traces"
 msgstr "Todas as séries"
 
+msgid "Reading order"
+msgstr "Ordem de leitura"
+
 msgid "Observed percentiles"
 msgstr "Percentis observados"
 

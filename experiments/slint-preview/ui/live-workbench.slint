@@ -7,7 +7,7 @@ export { PairPoint, ChartPair }
 import { ChartGapBand, AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
-export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at }
+export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at, history-at }
 export enum WatchFormat { csv, json, txt, png }
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 
@@ -81,6 +81,7 @@ export struct WatchTrace {
     marker-y: float,
     has-marker: bool,
     bins: [int],
+    bin-history: [int],
     cumulative: [int],
     bin-targets: [int],
     occupied-bins: [int],
@@ -899,6 +900,8 @@ component PositionCaption inherits HorizontalLayout {
 }
 
 component MetricsPlot inherits Rectangle {
+    private property <bool> show-history: root.mode == 2 && root.enlarged && !root.print-mode
+        && root.detail-height >= 270px && root.page-width >= 500px && root.trace.bin-history.length > 1;
     private property <bool> panel-quartiles: root.enlarged && root.mode == 0 && !root.print-mode
         && root.trace.percentiles.length == 3 && root.detail-height >= 210px && root.page-width >= 500px;
     private property <bool> cumulative-requested;
@@ -1116,7 +1119,7 @@ component MetricsPlot inherits Rectangle {
         }
         if root.trace.count > 0 && root.mode == 2 : Rectangle {
             private property <length> plot-height: root.print-mode || root.enlarged
-                ? (root.print-mode || root.trace.count < 4 ? root.detail-height : max(128px, root.detail-height - WorkbenchTheme.control-height - 4px)) : 100px + root.extra-plot-height;
+                ? (root.print-mode || root.trace.count < 4 ? root.detail-height : max(128px, root.detail-height - WorkbenchTheme.control-height - 4px)) - (root.show-history ? 48px + contents.spacing : 0px) : 100px + root.extra-plot-height;
             private property <length> table-space: root.beside-plot ? root.table-width + 12px : 0px;
             // Keep space for the position from the first frame so clicks on
             // the same bar remain valid when the cursor appears.
@@ -1335,6 +1338,51 @@ component MetricsPlot inherits Rectangle {
                     available-width: root.table-width;
                     interactive: true;
                     control(action, value) => { root.control(action, value); }
+                }
+            }
+        }
+        if root.show-history : HorizontalLayout {
+            height: 48px;
+            spacing: WorkbenchTheme.space-2;
+            Text {
+                text: @tr("Reading order") + " →";
+                color: WorkbenchTheme.foreground;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                background: WorkbenchTheme.plot;
+                for bin[back] in root.trace.bin-history : Rectangle {
+                    width: parent.width / max(1, root.trace.bin-history.length);
+                    x: parent.width - (back + 1) * self.width;
+                    private property <bool> current: root.inspecting && back == root.cursor;
+                    border-width: self.current ? 2px : 0px;
+                    border-color: WorkbenchTheme.foreground;
+                    if bin > 0 : Rectangle {
+                        width: clamp(parent.width * 0.6, 1px, 14px);
+                        height: (parent.height - 10px) * bin / max(1, root.trace.bins.length);
+                        y: parent.height - self.height - 5px;
+                        background: root.inspecting && bin == root.trace.cursor-bin
+                            ? WorkbenchTheme.warning : WorkbenchTheme.accent;
+                    }
+                    if bin == 0 : Text {
+                        text: "×";
+                        font-size: clamp(parent.width, 8px, 18px);
+                        color: WorkbenchTheme.warning;
+                    }
+                }
+                TimeInspector {
+                    width: parent.width;
+                    height: parent.height;
+                    span: self.width;
+                    count: root.trace.bin-history.length;
+                    back: root.cursor + 1;
+                    accept-current: !root.inspecting;
+                    label: WatchPanel.identify(root.trace, @tr("Reading order"))
+                        + (root.inspecting ? " · " + WatchPanel.inspected(root.trace) : "");
+                    locate(x) => { return clamp(self.count - floor(x * self.count / 100), 1, self.count); }
+                    select(back) => { root.control(WatchAction.history-at, back - 1); }
+                    close => { root.control(WatchAction.cursor, 0); }
                 }
             }
         }

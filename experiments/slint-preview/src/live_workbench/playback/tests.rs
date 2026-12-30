@@ -1145,6 +1145,17 @@ fn isolated_recording_jumps_to_the_extreme_values_without_seeking() {
     panel.invoke_navigate(WatchAction::Cursor, 1);
     slint::platform::update_timers_and_animations();
     ui.window().take_snapshot().unwrap();
+    // Check the exact light separator ink from the active design system.
+    let token = include_str!("../../../ui/workbench-theme.slint")
+        .lines()
+        .find(|line| {
+            line.trim_start()
+                .starts_with("out property <brush> border:")
+        })
+        .and_then(|line| line.rsplit_once('#'))
+        .and_then(|(_, hex)| hex.get(..6))
+        .expect("light border token");
+    let [_, r, g, b] = u32::from_str_radix(token, 16).unwrap().to_be_bytes();
     // The pair of actions immediately follows the last statistics divider.
     let image = ui.window().take_snapshot().unwrap();
     let divider = image
@@ -1155,7 +1166,7 @@ fn isolated_recording_jumps_to_the_extreme_values_without_seeking() {
         .filter(|(_, row)| {
             row.as_chunks::<4>().0[..260]
                 .iter()
-                .filter(|&&pixel| pixel == [0xca, 0xd6, 0xdb, 255])
+                .filter(|&&pixel| pixel == [r, g, b, 255])
                 .count()
                 > 200
         })

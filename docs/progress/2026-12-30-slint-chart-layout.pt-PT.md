@@ -169,3 +169,9 @@ Com pelo menos quatro leituras e espaço suficiente, o gráfico de linha mostra 
 A comparação identifica o maior valor positivo com um quadrado e o mais negativo com um círculo. Shift+↑ e Shift+↓ selecionam os instantes correspondentes nas curvas ou nas diferenças. A vista de diferenças com espaço suficiente mostra os valores, a unidade e o tempo do cursor. A ordem das ECU determina o sinal.
 
 O teste `the_difference_plot_visits_real_unpaired_instants_and_equal_values` usa o teclado com uma sessão simulada em pausa e confirma que não há pedidos ao adaptador. As regressões da projeção verificam os dois sentidos, empates a zero e pares em falta. A aceitação nativa Windows e a revisão independente estão pendentes.
+
+### Ordem de leitura no histograma · F08/F22 · #514 · #531 · IN_PROGRESS
+
+A faixa no histograma ampliado mostra o intervalo de cada leitura da mais antiga à mais recente. Um × marca uma lacuna. A altura indica o intervalo e o contorno localiza a amostra. A ordem mantém os empates e os zeros. A faixa usa o histórico existente e fica oculta na impressão ou se faltar altura.
+
+A primeira implementação aceitava uma ação de outro gráfico e pausava a aquisição. A regressão `selecting_a_slot_pauses_the_live_plot_without_turning_gaps_into_readings` expôs o erro. A ação própria valida a série e a posição antes de pausar. A aceitação da migração continua em aberto.

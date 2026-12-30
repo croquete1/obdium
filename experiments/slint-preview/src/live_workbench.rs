@@ -183,7 +183,11 @@ impl View {
         use slint::Model;
         let panel_target = matches!(action, WatchAction::DeviationAt | WatchAction::RunAt)
             || (action == WatchAction::PercentileAt && self.mode == 0 && self.isolated != 0);
-        if !panel_target && !matches!(action, WatchAction::BinAt | WatchAction::PercentileAt) {
+        let timeline = action == WatchAction::HistoryAt && self.mode == 2 && self.isolated != 0;
+        if !timeline
+            && !panel_target
+            && !matches!(action, WatchAction::BinAt | WatchAction::PercentileAt)
+        {
             return self.navigate(action, value, sources);
         }
         if self.mode != (if panel_target { 0 } else { 2 })
@@ -193,7 +197,10 @@ impl View {
         }
         if !traces().iter().enumerate().any(|(i, trace)| {
             self.displays(i)
-                && if action == WatchAction::RunAt {
+                && if timeline {
+                    trace.bin_history.row_count() > 1
+                        && trace.bin_history.row_data(value as usize).is_some()
+                } else if action == WatchAction::RunAt {
                     (trace.above_run > 0 && trace.above_start == value)
                         || (trace.below_run > 0 && trace.below_start == value)
                 } else if action == WatchAction::DeviationAt {

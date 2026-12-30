@@ -169,3 +169,9 @@ With four or more readings and sufficient space the line chart shows a P25–P75
 A square marks the largest positive difference and a circle marks the most negative one. Shift+↑ and Shift+↓ select their instants on the traces or the difference plot. With enough space the difference view shows the values, unit and cursor time. ECU order determines the sign.
 
 `the_difference_plot_visits_real_unpaired_instants_and_equal_values` exercises the keyboard with a paused simulation and checks that no adapter request is submitted. Projection regressions cover both signs, equal readings and missing pairs. Native Windows acceptance and independent review remain open.
+
+### Reading order in histograms · F08/F22 · #514 · #531 · IN_PROGRESS
+
+The expanded histogram strip shows each reading's bin from oldest to newest. A cross marks a gap. Height identifies the bin and an outline locates the sample. Ties and zeros retain their positions. The strip reuses history and stays hidden in print or when height is limited.
+
+The initial implementation accepted an action from another chart and paused acquisition. The regression `selecting_a_slot_pauses_the_live_plot_without_turning_gaps_into_readings` exposed this. A separate action validates series and position before pausing. Migration acceptance remains open.

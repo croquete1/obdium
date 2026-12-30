@@ -1126,6 +1126,26 @@ fn histogram_visits_count_only_observations_in_the_selected_bin() {
         };
         let (rows, _) = project(&[lane(at)], &data, Default::default(), &view, at, false);
         assert_eq!(rows[0].bin_visit, visit);
+        assert_eq!(
+            rows[0].bin_history.iter().collect::<Vec<_>>(),
+            [1, 6, 0, 1, 1]
+        );
+        let mut focus = View {
+            mode: 2,
+            isolated: 1,
+            max_cursor: 6,
+            ..Default::default()
+        };
+        for offset in [-1, 5, 2, 4, 0] {
+            let accepted = focus.request(crate::WatchAction::HistoryAt, offset, 1, || {
+                slint::ModelRc::new(slint::VecModel::from(rows.clone()))
+            });
+            assert_eq!(accepted, (0..5).contains(&offset));
+            if accepted {
+                assert_eq!(focus.cursor, offset as usize);
+                assert_eq!(focus.inspect_latest, offset == 0);
+            }
+        }
         assert_eq!(rows[0].sample_marks.matches('M').count(), 4);
         if cursor == 1 {
             assert_eq!(rows[0].bin_position, 100.);

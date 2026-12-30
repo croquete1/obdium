@@ -246,6 +246,12 @@ fn selecting_a_slot_pauses_the_live_plot_without_turning_gaps_into_readings() {
     panel.invoke_control(WatchAction::Cursor, 1, 0);
     assert_eq!(panel.get_state(), WatchState::Paused);
     assert_ne!(third().cursor_bin, 0);
+    panel.invoke_control(WatchAction::Resume, 0, 0);
+    panel.invoke_control(WatchAction::HistoryAt, 30, 0);
+    assert_eq!(panel.get_state(), WatchState::Running);
+    panel.invoke_control(WatchAction::HistoryAt, 3, 0);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(panel.get_cursor(), 3);
     assert_eq!(f.worker.borrow().submitted_requests, 0);
 }
 
