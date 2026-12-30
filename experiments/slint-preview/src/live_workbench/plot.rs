@@ -161,6 +161,7 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
     // Same reverse offsets as the cursor. Zero denotes a missing reply.
     // Reverse iteration gives the newest pair precedence on equal changes.
     let mut largest = 0.;
+    let (mut rise, mut fall) = (0., 0.);
     let mut changes = vec![0.; points.len()];
     for (back, pair) in points.windows(2).rev().enumerate() {
         let [Some(before), Some(after)] = pair else {
@@ -177,6 +178,13 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
             )
             .into();
         }
+        if change > rise {
+            rise = change;
+            trace.rise_start = back as i32 + 1;
+        } else if change < fall {
+            fall = change;
+            trace.fall_start = back as i32 + 1;
+        }
         if change.abs() > largest {
             largest = change.abs();
             trace.change_start = back as i32 + 1;
@@ -191,6 +199,9 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
     }
     // Adjacent valid bins determine availability. The numeric level alone
     // must never turn a gap or the first observation into a zero change.
+    trace.rise_value = number(rise).into();
+    trace.fall_value = number(fall).into();
+    trace.change_scale = number(largest).into();
     trace.change_levels = ModelRc::new(VecModel::from(
         changes
             .into_iter()

@@ -1180,14 +1180,21 @@ fn signed_history_preserves_zero_gaps_and_both_directions() {
 #[test]
 fn histogram_step_uses_adjacent_values_and_prefers_recent_ties() {
     let start = Instant::now();
-    for (values, offset, change) in [
+    for (values, offset, change, directions) in [
         (
             vec![Some(0.), Some(5.), None, Some(40.), Some(35.), None],
             2,
             "-5",
+            (5, 2, "5"),
         ),
-        (vec![Some(0.), Some(8.), Some(5.)], 2, "8"),
-        (vec![Some(0.), None, Some(40.), Some(40.)], 0, ""),
+        (vec![Some(0.), Some(8.), Some(5.)], 2, "8", (2, 1, "8")),
+        (
+            vec![Some(0.), None, Some(40.), Some(40.)],
+            0,
+            "",
+            (0, 0, "0"),
+        ),
+        (vec![Some(1.), Some(2.), Some(3.)], 1, "1", (1, 0, "1")),
     ] {
         let at = start + Duration::from_secs(values.len() as u64);
         let view = View {
@@ -1202,6 +1209,14 @@ fn histogram_step_uses_adjacent_values_and_prefers_recent_ties() {
             &view,
             at,
             false,
+        );
+        assert_eq!(
+            (
+                rows[0].rise_start,
+                rows[0].fall_start,
+                rows[0].change_scale.as_str()
+            ),
+            directions
         );
         assert_eq!(rows[0].change_start, offset);
         assert_eq!(rows[0].change_value, change);

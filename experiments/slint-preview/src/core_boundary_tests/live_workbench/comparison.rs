@@ -922,6 +922,19 @@ fn compact_histogram_inspects_reading_order_without_losing_the_selection() {
     assert_eq!(panel.get_cursor(), trace.change_start - 1);
     ui.window().take_snapshot().unwrap();
     click_at(ui, 575., 356.);
+    ui.window().take_snapshot().unwrap();
+    assert_eq!(trace.change_scale, "870");
+    assert!(trace.fall_start > 0);
+    for (y, expected) in [
+        (456., trace.fall_start),
+        (456., trace.fall_start - 1),
+        (424., trace.rise_start),
+        (424., trace.rise_start - 1),
+    ] {
+        click_at(ui, 575., y);
+        ui.window().take_snapshot().unwrap();
+        assert_eq!(panel.get_cursor(), expected);
+    }
     let changes = ui.window().take_snapshot().unwrap();
     // Negative changes form filled violet columns below the zero axis.
     let falling = changes

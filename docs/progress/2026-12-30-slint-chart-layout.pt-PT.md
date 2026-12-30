@@ -238,3 +238,9 @@ c641708c01c477b6029c68059becc3324939a6c2 · cargo test --locked --offline --feat
 A vista Ver variações mostra diferenças entre leituras consecutivas. O eixo zero separa aumentos e descidas. O cursor distingue zero real de ausência de par e indica o tempo entre amostras. O teste compacto verifica as barras negativas e a preservação da seleção.
 
 c4431fc1d672f7c54b10787b8dc324487886cda5 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411. Compilações locais de desenvolvimento. O ZIP portátil Windows preservou o perfil sintético. Em Linux, check_debian comparou com 27754595a4df5c2b27800ee27d4da56f270873b2, rejeitou uma atualização inválida e verificou instalação, atualização, recuperação por reinstalação e remoção. Faltam os pacotes de produção e a aceitação F22.09.
+
+### Subidas e descidas · #514 · #531 · F08/F22 · IN_PROGRESS
+
+A vista das variações apresenta a escala simétrica e localiza os dois extremos da maior subida e da maior descida. As lacunas interrompem os pares e os empates favorecem o mais recente. O primeiro teste clicava na subida ao procurar a descida. A captura a 960 × 540 permitiu corrigir o alvo e verificar os quatro saltos.
+
+d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). F22.09 continua pendente.

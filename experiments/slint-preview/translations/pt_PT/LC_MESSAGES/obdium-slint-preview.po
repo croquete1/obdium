@@ -4640,6 +4640,24 @@ msgstr "Maior Δ · {} s"
 msgid "Select a reading"
 msgstr "Selecione uma leitura"
 
+msgid "Largest rise"
+msgstr "Maior subida"
+
+msgid "Largest fall"
+msgstr "Maior descida"
+
+msgid "No rise"
+msgstr "Sem subida"
+
+msgid "No fall"
+msgstr "Sem descida"
+
+msgid "Go to end"
+msgstr "Ir para o fim"
+
+msgid "Go to start"
+msgstr "Ir para o início"
+
 msgid "Show changes"
 msgstr "Ver variações"
 

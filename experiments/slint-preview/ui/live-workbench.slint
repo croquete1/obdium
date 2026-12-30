@@ -81,6 +81,11 @@ export struct WatchTrace {
     cursor-change: string,
     cursor-elapsed: string,
     change-start: int,
+    rise-start: int,
+    fall-start: int,
+    rise-value: string,
+    fall-value: string,
+    change-scale: string,
     change-path: string,
     change-value: string,
     change-seconds: string,
@@ -1404,12 +1409,43 @@ component MetricsPlot inherits Rectangle {
                     color: WorkbenchTheme.foreground;
                     vertical-alignment: center;
                 }
-                if root.order-view && (root.trace.change-start == 0 || root.detail-height >= 220px) : MetricLabel {
+                if root.changes : MetricLabel {
+                    text: root.trace.change-start > 0 ? "± " + WatchPanel.number(root.trace.change-scale) + " " + root.trace.unit : "—";
+                    color: WorkbenchTheme.foreground;
+                    font-weight: 600;
+                }
+                if root.changes : Button {
+                    height: 32px;
+                    min-width: 0px;
+                    private property <int> offset: root.trace.rise-start;
+                    private property <bool> at-start: root.inspecting && root.cursor == self.offset;
+                    enabled: self.offset > 0;
+                    text: self.enabled ? "↑ +" + WatchPanel.number(root.trace.rise-value)
+                        + (self.at-start ? " →" : " ←") : @tr("No rise");
+                    accessible-label: WatchPanel.identify(root.trace, self.enabled
+                        ? @tr("Largest rise") + " · " + WatchPanel.number(root.trace.rise-value) + " " + root.trace.unit
+                            + " · " + (self.at-start ? @tr("Go to end") : @tr("Go to start")) : self.text);
+                    clicked => { root.control(WatchAction.history-at, self.offset - (self.at-start ? 1 : 0)); }
+                }
+                if root.changes : Button {
+                    height: 32px;
+                    min-width: 0px;
+                    private property <int> offset: root.trace.fall-start;
+                    private property <bool> at-start: root.inspecting && root.cursor == self.offset;
+                    enabled: self.offset > 0;
+                    text: self.enabled ? "↓ " + WatchPanel.number(root.trace.fall-value)
+                        + (self.at-start ? " →" : " ←") : @tr("No fall");
+                    accessible-label: WatchPanel.identify(root.trace, self.enabled
+                        ? @tr("Largest fall") + " · " + WatchPanel.number(root.trace.fall-value) + " " + root.trace.unit
+                            + " · " + (self.at-start ? @tr("Go to end") : @tr("Go to start")) : self.text);
+                    clicked => { root.control(WatchAction.history-at, self.offset - (self.at-start ? 1 : 0)); }
+                }
+                if !root.changes && root.order-view && (root.trace.change-start == 0 || root.detail-height >= 220px) : MetricLabel {
                     text: WatchPanel.number(root.trace.minimum) + " – " + WatchPanel.number(root.trace.maximum) + " " + root.trace.unit;
                     color: WorkbenchTheme.accent;
                     font-weight: 600;
                 }
-                if root.order-view && root.trace.change-start > 0 : Button {
+                if !root.changes && root.order-view && root.trace.change-start > 0 : Button {
                     private property <bool> at-start: root.inspecting && root.cursor == root.trace.change-start;
                     private property <string> delta: "Δ " + WatchPanel.number(root.trace.change-value) + " " + root.trace.unit;
                     height: 32px;
@@ -1421,17 +1457,17 @@ component MetricsPlot inherits Rectangle {
                         + " · " + self.delta + " · " + WatchPanel.number(root.trace.change-seconds) + " s");
                     clicked => { root.control(WatchAction.history-at, root.trace.change-start - (self.at-start ? 1 : 0)); }
                 }
-                if root.order-view && (root.trace.gaps == 0 || root.detail-height >= 185px) : MetricLabel {
+                if !root.changes && root.order-view && (root.trace.gaps == 0 || root.detail-height >= 185px) : MetricLabel {
                     text: root.trace.change-start > 0
                         ? @tr("Largest Δ · {} s", WatchPanel.number(root.trace.change-seconds))
                         : @tr("{} intervals", root.trace.bins.length);
                     font-weight: root.trace.change-start > 0 ? 600 : 400;
                     color: WorkbenchTheme.foreground;
                 }
-                if root.order-view && root.trace.gaps == 0 && root.detail-height >= 220px : MetricLabel {
+                if !root.changes && root.order-view && root.trace.gaps == 0 && root.detail-height >= 220px : MetricLabel {
                     text: @tr("{} gaps", root.trace.gaps);
                 }
-                if root.order-view && root.trace.gaps > 0 : Button {
+                if !root.changes && root.order-view && root.trace.gaps > 0 : Button {
                     height: 32px;
                     text: root.trace.gap-length > 0 && root.trace.gap-runs == 1
                         ? @tr("Gap · {} slots", root.trace.gap-length) : @tr("Find gap · {}", root.trace.gap-runs);
@@ -1445,7 +1481,7 @@ component MetricsPlot inherits Rectangle {
                         }
                     }
                 }
-                if root.trace.streak-count > 1 : Button {
+                if !root.changes && root.trace.streak-count > 1 : Button {
                     private property <int> first: root.trace.streak-end + root.trace.streak-count - 1;
                     private property <bool> at-first: root.inspecting && root.cursor == self.first;
                     height: 30px;

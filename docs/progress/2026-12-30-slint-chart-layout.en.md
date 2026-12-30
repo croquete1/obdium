@@ -238,3 +238,9 @@ c641708c01c477b6029c68059becc3324939a6c2 · cargo test --locked --offline --feat
 Show changes plots adjacent differences around zero. The cursor distinguishes unchanged values from absent pairs and shows elapsed time. The compact test checks negative bars and selection retention.
 
 c4431fc1d672f7c54b10787b8dc324487886cda5 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411. Local development builds. The portable Windows ZIP preserved the synthetic profile. On Linux, check_debian compared against 27754595a4df5c2b27800ee27d4da56f270873b2, rejected an invalid update and verified installation, upgrade, recovery by reinstall and removal. Production packages and F22.09 acceptance remain pending.
+
+### Rises and falls · #514 · #531 · F08/F22 · IN_PROGRESS
+
+The change view shows the symmetric scale and locates both endpoints of the strongest rise and fall. Gaps break pairs and recent ties win. The first test hit the rise while seeking the fall. A 960 × 540 capture identified the target and all four jumps now pass.
+
+d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). F22.09 remains pending.
