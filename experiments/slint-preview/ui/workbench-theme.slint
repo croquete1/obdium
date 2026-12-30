@@ -260,6 +260,8 @@ export component WorkbenchChart inherits Rectangle {
     in property <int> selected-position;
     in property <string> selected-label;
     in property <int> anchor-position;
+    in property <int> segment-start;
+    in property <int> segment-end;
     in property <int> low-position;
     in property <int> high-position;
     in property <[int]> run-lengths;
@@ -381,6 +383,21 @@ export component WorkbenchChart inherits Rectangle {
             y: i == 0 ? 0px : parent.height - self.height;
             height: 3px;
             background: parent.ink;
+        }
+    }
+    if root.trend-selected && root.anchor-position == 0 && root.segment-start > 0
+        && root.segment-end > root.segment-start && root.segment-end <= root.positions : Rectangle {
+        x: root.position-x(root.segment-start - 1);
+        width: root.position-x(root.segment-end - 1) - self.x;
+        y: 3px;
+        height: 3px;
+        background: WorkbenchTheme.accent;
+        for side in 2 : Rectangle {
+            x: side * parent.width - 1px;
+            y: 0px;
+            width: 2px;
+            height: 7px;
+            background: WorkbenchTheme.accent;
         }
     }
     if root.anchored : Rectangle {

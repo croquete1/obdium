@@ -3,9 +3,9 @@ import { WorkbenchTheme } from "workbench-theme.slint";
 
 // The slider represents observed positions, never interpolated measurements.
 // The value stays available to assistive technology even for a missing reading.
-export struct TrendChanges { rise-at: int, fall-at: int, rise: string, fall: string }
+export struct TrendChanges { first: int, last: int, rise-at: int, fall-at: int, rise: string, fall: string }
 export struct TrendRange {
-    samples: int, gaps: int, low: string, high: string, mean: string,
+    elapsed: string, samples: int, gaps: int, low: string, high: string, mean: string,
     low-at: int, high-at: int, mean-y: float, above: int, below: int,
 }
 
@@ -22,12 +22,18 @@ export component TrendControls inherits FocusScope {
     in property <TrendChanges> changes;
     in property <string> rise;
     in property <string> fall;
-    private property <bool> has-changes: root.changes.rise-at > 0 || root.changes.fall-at > 0;
+    out property <int> segment-start: root.inspecting && root.observed ? root.previous-gap + 1 : 0;
+    out property <int> segment-end: root.segment-start == 0 ? 0 : root.next-gap > 0 ? root.next-gap - 1 : root.count;
+    private property <bool> has-segment: root.segment-end > root.segment-start;
+    function inspect-range(first: int, last: int) {
+        if first < 1 || last <= first || last > root.count || root.anchor > 0 { return; }
+        root.select(first);
+        root.pin(first);
+        root.jump(last);
+    }
     function inspect-change(end: int) {
         if end < 2 || end > root.count || root.anchor > 0 { return; }
-        root.select(end - 1);
-        root.pin(end - 1);
-        root.jump(end);
+        root.inspect-range(end - 1, end);
     }
     in property <string> summary;
     function jump(position: int) {
@@ -79,6 +85,10 @@ export component TrendControls inherits FocusScope {
     key-pressed(event) => {
         if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
         if (event.text == "a" || event.text == "A") && root.inspecting { root.toggle-anchor(); }
+        else if (event.text == "s" || event.text == "S") && root.inspecting && root.anchor == 0 {
+            if event.modifiers.shift { root.inspect-range(root.changes.first, root.changes.last); }
+            else { root.inspect-range(root.segment-start, root.segment-end); }
+        }
         else if event.text == Key.LeftArrow { root.step(-1); }
         else if event.text == Key.RightArrow { root.step(1); }
         else if event.text == Key.PageUp && root.inspecting && root.has-gaps { root.jump(root.previous-gap); }
@@ -154,7 +164,7 @@ export component TrendControls inherits FocusScope {
                 clicked => { root.select(root.inspecting ? 0 : root.count); root.focus(); }
             }
         }
-        if root.inspecting && (root.has-gaps || root.anchor > 0 || root.has-changes) : HorizontalLayout {
+        if root.inspecting && (root.has-gaps || root.anchor > 0 || root.changes.last > root.changes.first) : HorizontalLayout {
             spacing: WorkbenchTheme.space-1;
             if root.has-gaps : Button {
                 height: WorkbenchTheme.control-height;
@@ -169,6 +179,19 @@ export component TrendControls inherits FocusScope {
                 accessible-label: @tr("Next gap") + " · " + root.source + " (PgDn)";
                 enabled: root.next-gap > 0;
                 clicked => { root.jump(root.next-gap); }
+            }
+            if root.anchor == 0 && root.has-segment : Button {
+                height: WorkbenchTheme.control-height;
+                text: @tr("Segment") + " #" + root.segment-start + "–" + root.segment-end;
+                accessible-label: @tr("Select uninterrupted readings around the cursor") + " · " + root.source + " (S)";
+                clicked => { root.inspect-range(root.segment-start, root.segment-end); }
+            }
+            if root.anchor == 0 && root.changes.last > root.changes.first
+                && (root.changes.first != root.segment-start || root.changes.last != root.segment-end) : Button {
+                height: WorkbenchTheme.control-height;
+                text: @tr("Full range");
+                accessible-label: @tr("Select first to last reading, including gaps") + " · " + root.source + " (Shift+S)";
+                clicked => { root.inspect-range(root.changes.first, root.changes.last); }
             }
             if root.anchor == 0 && root.changes.rise-at > 0 : Button {
                 text: "↑ " + root.rise;

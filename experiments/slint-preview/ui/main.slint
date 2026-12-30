@@ -1306,7 +1306,8 @@ export component PreviewWindow inherits Window {
         if data.samples + data.gaps == 0 { return ""; }
         let count = @tr("A ↔ cursor · Samples {} · Gaps {}", data.samples, data.gaps);
         if data.samples == 0 { return count; }
-        return count + " · " + @tr("Min {} · Mean {} · Max {}",
+        return count + (data.elapsed == "" ? "" : " · Δt " + root.measurement-text(data.elapsed, root.language-index) + " s")
+            + " · " + @tr("Min {} · Mean {} · Max {}",
             root.measurement-text(data.low, root.language-index) + " (#" + data.low-at + ")",
             root.measurement-text(data.mean, root.language-index),
             root.measurement-text(data.high, root.language-index) + " (#" + data.high-at + ")") + " " + root.unit-text(unit);
@@ -3622,6 +3623,8 @@ export component PreviewWindow inherits Window {
                                     interactive: manual-controls.available;
                                     selected-position: manual-controls.selection;
                                     anchor-position: manual-controls.anchor;
+                                    segment-start: manual-controls.segment-start;
+                                    segment-end: manual-controls.segment-end;
                                     low-position: manual-controls.interval.low-at;
                                     high-position: manual-controls.interval.high-at;
                                     mean-y: manual-controls.interval.samples > 1 ? manual-controls.interval.mean-y : -1;
@@ -4711,6 +4714,8 @@ export component PreviewWindow inherits Window {
                                     interactive: file-controls.available;
                                     selected-position: file-controls.selection;
                                     anchor-position: file-controls.anchor;
+                                    segment-start: file-controls.segment-start;
+                                    segment-end: file-controls.segment-end;
                                     low-position: file-controls.interval.low-at;
                                     high-position: file-controls.interval.high-at;
                                     mean-y: file-controls.interval.samples > 1 ? file-controls.interval.mean-y : -1;

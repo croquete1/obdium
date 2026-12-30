@@ -362,3 +362,58 @@ fn largest_steps_pin_only_consecutive_observations_and_keep_existing_references(
     );
     ui.hide().unwrap();
 }
+
+#[test]
+fn segment_selection_stops_at_gaps_and_only_live_offsets_supply_elapsed_time() {
+    use slint::platform::Key;
+    let ui = trend_window(false);
+    click_at(&ui, 501., plot_middle(&ui));
+    press_key(&ui, "s".into());
+    assert_eq!((ui.get_live_anchor(), ui.get_live_inspection()), (0, 3));
+    press_key(&ui, Key::LeftArrow.into());
+    press_key(&ui, "s".into());
+    assert_eq!((ui.get_live_anchor(), ui.get_live_inspection()), (1, 2));
+    let live = ui.get_live_trends().row_data(0).unwrap();
+    let interval = ui.invoke_trend_interval(live.marks.clone(), 2, 1);
+    assert_eq!(interval.elapsed, "1");
+    assert_eq!(interval.low, "0");
+    assert!(ui
+        .invoke_trend_interval(live.marks.clone(), 1, 3)
+        .elapsed
+        .is_empty());
+    assert_eq!(ui.invoke_trend_interval(live.marks, 1, 5).elapsed, "4");
+    ui.hide().unwrap();
+}
+
+#[test]
+fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
+    use slint::platform::Key;
+    let ui = trend_window(true);
+    click_at(&ui, 557., plot_middle(&ui));
+    press_key(&ui, "s".into());
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (4, 6)
+    );
+    let row = ui.get_recorded_history().charts.row_data(0).unwrap();
+    let interval = ui.invoke_trend_interval(row.marks.clone(), 4, 6);
+    assert_eq!((interval.samples, interval.gaps), (3, 0));
+    assert!(interval.elapsed.is_empty());
+    press_key(&ui, "a".into());
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    press_key(&ui, "S".into());
+    ui.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (1, 8)
+    );
+    let full = ui.invoke_trend_interval(row.marks, 1, 8);
+    assert_eq!((full.samples, full.gaps), (6, 2));
+    assert!(full.elapsed.is_empty());
+    verify_viewport(&ui).unwrap();
+    ui.hide().unwrap();
+}

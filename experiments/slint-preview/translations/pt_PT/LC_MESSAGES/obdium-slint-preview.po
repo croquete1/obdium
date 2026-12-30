@@ -1027,6 +1027,18 @@ msgstr "Mostrar percentagens acumuladas"
 msgid "Cumulative {} of {}"
 msgstr "Acumulado de {} em {}"
 
+msgid "Segment"
+msgstr "Segmento"
+
+msgid "Select uninterrupted readings around the cursor"
+msgstr "Selecionar leituras consecutivas junto ao cursor"
+
+msgid "Full range"
+msgstr "Série completa"
+
+msgid "Select first to last reading, including gaps"
+msgstr "Selecionar da primeira à última leitura, incluindo lacunas"
+
 msgid "Mean"
 msgstr "Média"
 

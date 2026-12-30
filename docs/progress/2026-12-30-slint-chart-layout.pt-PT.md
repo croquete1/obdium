@@ -105,3 +105,9 @@ O teste the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_with
 O histograma ampliado permite alternar entre contagens e percentagens acumuladas com quatro ou mais amostras e vários intervalos. Na vista compacta, Σ % abre a distribuição acumulada e n repõe as contagens. Os degraus usam os mesmos limites da tabela. Intervalos vazios mantêm a percentagem anterior e as lacunas não entram no denominador. A tabela e a exportação mantêm as contagens por intervalo.
 
 compact_cumulative_step_ends_at_full_share_without_changing_the_cursor verifica os degraus, a posição e a ausência de pedidos. A automação Windows alterna a vista numa gravação. Passaram 377 testes Rust em conjunto com #530, 453 testes de scripts Linux e 805 capturas automáticas. A interface Linux continua por validar.
+
+### Segmentos de leituras consecutivas · F08/F22 · #514 · #531 · IN_PROGRESS
+
+Com o cursor ativo, S seleciona o segmento delimitado pelas lacunas vizinhas e Shift+S seleciona da primeira à última leitura, incluindo lacunas. A marca no topo da curva mostra o segmento disponível. Os extremos têm de ser leituras reais. O resumo mostra Δt apenas se ambos tiverem tempos observados e ordenados. Os números de registo não representam segundos.
+
+segment_selection_stops_at_gaps_and_only_live_offsets_supply_elapsed_time e recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time verificam os dois percursos. Passaram 380 testes Rust no Windows em conjunto com #530, 453 testes de scripts Linux e 805 capturas automáticas. Validação da interface Linux pendente.

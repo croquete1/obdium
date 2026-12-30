@@ -131,6 +131,10 @@ pub(crate) fn changes(marks: ChartMarks) -> crate::TrendChanges {
     let Some(model) = marks.readings.as_any().downcast_ref::<Readings>() else {
         return result;
     };
+    if let Some(first) = model.slots.iter().position(|s| s.0.is_some()) {
+        result.first = first as i32 + 1;
+        result.last = marks.latest_index + 1;
+    }
     let (mut rise, mut fall) = (0., 0.);
     for (i, pair) in model.slots.windows(2).enumerate() {
         let (Some(a), Some(b)) = (pair[0].0, pair[1].0) else {
@@ -164,6 +168,15 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
     let Some(slice) = model.slots.get((start - 1) as usize..end as usize) else {
         return result;
     };
+    // Only observed endpoint timestamps establish elapsed time. File
+    // entry numbers and intermediate missing requests are not a clock.
+    if let (Some((Some(_), Reference::Elapsed(a), _)), Some((Some(_), Reference::Elapsed(b), _))) =
+        (slice.first(), slice.last())
+    {
+        if let Some(duration) = b.checked_sub(*a).filter(|_| start != end) {
+            result.elapsed = crate::diagnostic_view::chart_label(duration.as_secs_f64(), 0.).into();
+        }
+    }
     let mut sum = 0.;
     let mut low = f32::INFINITY;
     let mut high = f32::NEG_INFINITY;

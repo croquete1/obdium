@@ -105,3 +105,9 @@ the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_inve
 Expanded histograms with at least four samples and multiple bins can switch between counts and cumulative percentages. In compact mode Σ % opens the cumulative distribution and n restores counts. Steps use the table boundaries. Empty intervals preserve the previous share and missing samples stay out of the denominator. The table and export retain interval counts.
 
 compact_cumulative_step_ends_at_full_share_without_changing_the_cursor checks the steps, cursor and absence of requests. Windows automation switches views in a recording. Local checks passed 377 Rust tests together with #530, 453 Linux script tests and 805 automated captures. Linux GUI validation remains open.
+
+### Contiguous reading selection · F08/F22 · #514 · #531 · IN_PROGRESS
+
+With the cursor active, S selects a segment bounded by the adjacent gaps and Shift+S selects the first through last readings including gaps. A bracket above the curve marks the available segment. Endpoints must be observed readings. The summary includes Δt only for ordered observed timestamps. File entry numbers do not represent seconds.
+
+segment_selection_stops_at_gaps_and_only_live_offsets_supply_elapsed_time and recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time cover both flows. Local checks passed 380 Windows Rust tests with #530, 453 Linux script tests and 805 automated captures. Linux GUI validation remains open.
