@@ -69,3 +69,9 @@ Only valid samples in the window are sorted. The one-based rank is the ceiling o
 ### 30 December · Changes between replies · #514 / #531
 
 Series extrema did not locate the largest step between consecutive measurements. With the cursor active and no reference, ↑ and ↓ select the endpoints of the largest rise or drop in each manual or recorded series. First ties win. No interpolation or rates are inferred. Clear A to choose another segment. The structural check failed when the overlay was added and now distinguishes the bounded highlight from both full paths. The largest_steps_pin_only_consecutive_observations_and_keep_existing_references test checks both directions and reference retention. F08/F22 remains in progress.
+
+### 30 December · Window mean · #514 / #531
+
+The vertical midpoint does not necessarily represent the sample mean. An expanded panel now draws a dashed guide at the arithmetic mean of observed values. Above, equal and below counts exclude gaps. Largest Δ selects the largest absolute deviation and shows its signed difference. Ties prefer the newest reading. Constant traces omit the guide and jump button.
+
+The panel_deviation_selects_an_observation_without_seeking_the_file test selects the reading at 0 s with playback still at 14 s. The panel_deviation_uses_observed_values_and_can_select_the_newest_extreme test checks projected height, selection at the newest slot and rejection of invalid targets. F08/F22 remains in progress.

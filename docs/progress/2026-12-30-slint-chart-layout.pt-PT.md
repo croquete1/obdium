@@ -69,3 +69,9 @@ Ordenam-se apenas as amostras válidas da janela. A posição é o arredondament
 ### 30 de dezembro · Variação entre respostas · #514 / #531
 
 Os extremos de uma série não identificam o maior salto entre duas leituras. Com o cursor ativo e sem referência, ↑ e ↓ fixam os extremos da maior subida ou descida em cada série manual ou gravada. O primeiro empate prevalece. Não há interpolação nem cálculo de taxas. Limpar A permite escolher outro segmento. A verificação estrutural falhou ao introduzir a camada de destaque e agora distingue a camada limitada dos dois traçados completos. O teste largest_steps_pin_only_consecutive_observations_and_keep_existing_references verifica os dois sentidos e a preservação da referência. F08/F22 em curso.
+
+### 30 de dezembro · Média da janela · #514 / #531
+
+O centro da escala vertical não representa necessariamente a média das leituras. No painel ampliado, uma guia tracejada acompanha a média aritmética dos valores observados. Os contadores acima, iguais e abaixo excluem as lacunas. Maior Δ seleciona a maior distância absoluta e apresenta a diferença com sinal. Em caso de empate prevalece a leitura mais recente. Uma série constante dispensa a guia e o botão.
+
+O teste panel_deviation_selects_an_observation_without_seeking_the_file seleciona a leitura dos 0 s e mantém a gravação aos 14 s. O teste panel_deviation_uses_observed_values_and_can_select_the_newest_extreme verifica a projeção da média, a seleção da amostra mais recente e a rejeição de destinos inválidos. F08/F22 em curso.

@@ -1102,3 +1102,29 @@ fn histogram_visits_count_only_observations_in_the_selected_bin() {
         }
     }
 }
+
+#[test]
+fn panel_deviation_uses_observed_values_and_can_select_the_newest_extreme() {
+    let start = Instant::now();
+    let at = start + Duration::from_secs(4);
+    let mut view = View::default();
+    let data = history(start, &[Some(0.), None, Some(0.), Some(10.), Some(30.)]);
+    let (rows, axis) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+    view.update_limit(axis.steps);
+    let row = &rows[0];
+    assert_eq!((row.above, row.below, row.count, row.gaps), (1, 2, 4, 1));
+    assert_eq!(row.mean, "10");
+    assert_eq!(row.deviation, "20");
+    assert!((row.mean_y - 63.9394).abs() < 0.01);
+    let select = |view: &mut View, index| {
+        view.request(crate::WatchAction::DeviationAt, index, 1, || {
+            ModelRc::new(VecModel::from(rows.clone()))
+        })
+    };
+    assert!(!select(&mut view, 3));
+    assert!(select(&mut view, 0));
+    assert!(view.inspecting());
+    assert_eq!(view.cursor, 0);
+    view.mode = 2;
+    assert!(!select(&mut view, 0));
+}

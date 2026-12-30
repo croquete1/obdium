@@ -967,6 +967,15 @@ msgstr "Até"
 msgid "Minimum"
 msgstr "Mínimo"
 
+msgid "Mean {} · Above {} · Equal {} · Below {}"
+msgstr "Média {} · Acima {} · Iguais {} · Abaixo {}"
+
+msgid "Largest Δ"
+msgstr "Maior Δ"
+
+msgid "Go to largest deviation from mean"
+msgstr "Ir para o maior desvio face à média"
+
 msgid "Mean"
 msgstr "Média"
 

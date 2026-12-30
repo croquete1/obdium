@@ -262,6 +262,8 @@ export component WorkbenchChart inherits Rectangle {
     in property <int> anchor-position;
     in property <int> low-position;
     in property <int> high-position;
+    in property <float> mean-y: -1;
+    in property <bool> show-latest;
     in property <int> rise-at;
     in property <int> fall-at;
     private property <bool> anchored: root.trend-selected && root.anchor-position > 0
@@ -285,7 +287,7 @@ export component WorkbenchChart inherits Rectangle {
     private property <length> graph-height: max(1px, root.height - 36px);
     private property <length> graph-width: max(1px, root.width - root.tick-gutter - 8px);
     private property <int> positions: root.marks.positions;
-    private property <bool> inspecting: root.trend-selected || (root.cursor > 0 && root.cursor < root.positions);
+    private property <bool> inspecting: root.trend-selected || root.show-latest || (root.cursor > 0 && root.cursor < root.positions);
     private property <bool> selected-observed: root.trend-selected
         ? root.marks.readings[root.selected-position - 1].value != "" : root.marks.cursor-present;
     private property <int> intervals: root.positions >= 9 && root.graph-width >= 290px ? 4
@@ -425,6 +427,18 @@ export component WorkbenchChart inherits Rectangle {
             stroke: i == 0 ? WorkbenchTheme.observed : WorkbenchTheme.warning;
             stroke-width: 4px;
             fill: transparent;
+        }
+    }
+    if root.mean-y >= 0 && root.mean-y <= 100 : Rectangle {
+        x: root.tick-gutter;
+        y: 8px + root.graph-height * root.mean-y / 100 - 1px;
+        height: 2px;
+        width: root.graph-width;
+        private property <int> divisions: clamp(floor(self.width / 14px), 1, 96);
+        for i in self.divisions : Rectangle {
+            x: parent.width * i / parent.divisions;
+            width: parent.width * 0.55 / parent.divisions;
+            background: WorkbenchTheme.observed;
         }
     }
     // A solid rule close to a grid line looks like a second baseline.

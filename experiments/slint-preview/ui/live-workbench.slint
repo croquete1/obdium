@@ -7,7 +7,7 @@ export { PairPoint, ChartPair }
 import { AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
-export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at }
+export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at }
 export enum WatchFormat { csv, json, txt, png }
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 
@@ -42,6 +42,11 @@ export struct WatchTrace {
     span: string,
     minimum: string,
     mean: string,
+    mean-y: float,
+    above: int,
+    below: int,
+    deviation: string,
+    deviation-offset: int,
     maximum: string,
     commands: string,
     marks: ChartMarks,
@@ -988,7 +993,9 @@ component MetricsPlot inherits Rectangle {
         }
         if root.trace.count > 0 && root.mode == 0 : WorkbenchChart {
             compact: true;
-            height: root.print-mode || root.enlarged ? root.detail-height
+            mean-y: root.enlarged && !root.print-mode && root.trace.deviation != "" ? root.trace.mean-y : -1;
+            show-latest: root.inspecting && root.cursor == 0;
+            height: root.print-mode || root.enlarged ? (self.mean-y >= 0 ? max(104px, root.detail-height - WorkbenchTheme.control-height - 4px) : root.detail-height)
                 : max(108px, 82px + root.extra-plot-height);
             marks: root.trace.marks;
             selected-label: WatchPanel.number(root.trace.cursor);
@@ -1000,6 +1007,27 @@ component MetricsPlot inherits Rectangle {
             tick-top: WatchPanel.number(root.trace.ticks[0]);
             tick-middle: WatchPanel.number(root.trace.ticks[1]);
             tick-bottom: WatchPanel.number(root.trace.ticks[2]);
+        }
+        if root.enlarged && !root.print-mode && root.mode == 0 && root.trace.deviation != "" : HorizontalLayout {
+            spacing: WorkbenchTheme.space-2;
+            MetricLabel {
+                text: "– – " + @tr("Mean") + " " + WatchPanel.number(root.trace.mean) + " " + root.trace.unit
+                    + "   ↑ " + root.trace.above + "   = " + (root.trace.count - root.trace.above - root.trace.below) + "   ↓ " + root.trace.below;
+                accessible-label: @tr("Mean {} · Above {} · Equal {} · Below {}",
+                    WatchPanel.number(root.trace.mean) + " " + root.trace.unit, root.trace.above,
+                    root.trace.count - root.trace.above - root.trace.below, root.trace.below);
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                color: WorkbenchTheme.observed;
+                font-weight: 600;
+            }
+            Button {
+                text: @tr("Largest Δ") + " " + WatchPanel.number(root.trace.deviation) + " " + root.trace.unit;
+                accessible-label: WatchPanel.identify(root.trace, @tr("Go to largest deviation from mean") + " · "
+                    + WatchPanel.number(root.trace.deviation) + " " + root.trace.unit);
+                preferred-height: WorkbenchTheme.control-height;
+                clicked => { root.control(WatchAction.deviation-at, root.trace.deviation-offset); }
+            }
         }
         if root.trace.count > 0 && root.mode == 2 : Rectangle {
             private property <length> plot-height: root.print-mode || root.enlarged

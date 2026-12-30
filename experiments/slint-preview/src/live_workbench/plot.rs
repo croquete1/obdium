@@ -66,6 +66,35 @@ fn statistics(points: &[Sample]) -> Option<Stats> {
     })
 }
 
+// Positions run oldest to newest, while the panel cursor counts back
+// from the newest slot. Keep gaps in that offset but out of the mean.
+fn panel_distribution(
+    trace: &mut WatchTrace,
+    points: &[Sample],
+    heights: &[Option<f32>],
+    mean: f64,
+) {
+    let mut distance = 0.;
+    let mut sum_y = 0.;
+    for (offset, (sample, height)) in points.iter().zip(heights).rev().enumerate() {
+        let (Some(sample), Some(y)) = (sample, height) else {
+            continue;
+        };
+        sum_y += f64::from(*y);
+        let delta = f64::from(sample.value) - mean;
+        trace.above += i32::from(delta > 0.);
+        trace.below += i32::from(delta < 0.);
+        if delta.abs() > distance {
+            distance = delta.abs();
+            trace.deviation_offset = offset as i32;
+            trace.deviation = number(delta).into();
+        }
+    }
+    // The panel scale is affine, so the average projected height
+    // stays aligned with the actual series, including its padding.
+    trace.mean_y = (sum_y / f64::from(trace.count.max(1))) as f32;
+}
+
 fn histogram_position(value: f64, scale: Scale) -> f64 {
     if scale.low == scale.high {
         50.
@@ -427,6 +456,7 @@ fn row<S>(
     } else if let Some(plot) =
         diagnostic_view::chart_slots(points.iter().map(|p| p.map(|s| s.value)))
     {
+        panel_distribution(&mut result, points, &plot.heights, stats.mean);
         result.commands = plot.commands.into();
         result.marks = crate::chart_markers::marks(&plot.heights, view.cursor);
         result.ticks = ModelRc::new(VecModel::from(

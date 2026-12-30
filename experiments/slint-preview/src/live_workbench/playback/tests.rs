@@ -973,6 +973,26 @@ fn wide_playback_keeps_the_file_cursor_and_exits_for_sharing_or_session_failure(
 }
 
 #[test]
+fn panel_deviation_selects_an_observation_without_seeking_the_file() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_navigate(WatchAction::Mode, 0);
+    panel.invoke_navigate(WatchAction::Detail, 1);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    f.step(14);
+    let rpm = || panel.get_plot().traces.row_data(0).unwrap();
+    assert_eq!(rpm().deviation_offset, 7);
+    panel.invoke_navigate(WatchAction::DeviationAt, 3);
+    assert!(panel.get_playing());
+    panel.invoke_navigate(WatchAction::DeviationAt, 7);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_elapsed(), "00:14.000");
+    assert_eq!(rpm().cursor_file_time, "0");
+    assert_eq!(rpm().cursor, "810.25");
+}
+
+#[test]
 fn histogram_inspection_freezes_the_rendered_frame_and_only_visits_real_readings() {
     let f = Fixture::new();
     let panel = f.ui.global::<PlaybackPanel>();
