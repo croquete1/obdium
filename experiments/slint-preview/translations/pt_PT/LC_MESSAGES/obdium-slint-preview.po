@@ -3668,6 +3668,15 @@ msgstr "Dados históricos"
 msgid "Read frame 00 once"
 msgstr "Ler o quadro 00 uma vez"
 
+msgid "All frame sources"
+msgstr "Todas as origens dos quadros"
+
+msgid "Freeze frame ECU"
+msgstr "ECU do quadro congelado"
+
+msgid "Showing {} of {} rows, including replies without an ECU."
+msgstr "A mostrar {} de {} linhas, incluindo respostas sem ECU identificada."
+
 msgid "Frame 00 · Historical data by ECU"
 msgstr "Quadro 00 · Dados históricos por ECU"
 

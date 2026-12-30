@@ -139,3 +139,9 @@ A regressão comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_th
 No Diagnóstico, na Consola e nas Gravações, a lista longa dificultava encontrar testes incompletos. Cada ECU apresenta agora totais calculados a partir dos testes observados. O filtro oculta apenas testes concluídos ou não suportados. Mantém a luz de avaria, a contagem de códigos, os dados brutos, os estados desconhecidos e as respostas em falta. A substituição dos resultados repõe a lista completa.
 
 A regressão readiness_focus_keeps_each_ecu_missing_reply_and_incomplete_monitor reduz 26 linhas a cinco. Em PT-PT com os painéis abertos a 960 × 540, as ações lado a lado excediam a largura disponível. Os rótulos compactos mantêm os nomes acessíveis completos. Passaram 235 testes Rust locais em Windows e 419 testes de scripts em Linux. F07.01 continua em curso, com validação gráfica em Linux e revisão independente pendentes.
+
+### 30 de dezembro · Quadros congelados por ECU · #498 / #530
+
+No Diagnóstico e nas Gravações, a sequência de respostas dificultava a consulta de uma única ECU. A seleção usa a origem original, mantém linhas sem ECU identificada e indica quantas linhas ficam visíveis. Os dois filtros são independentes e regressam à lista completa quando chegam novos resultados. A seleção consulta apenas o modelo em memória. Os avisos usam a mesma faixa e contraste das restantes respostas. As respostas separadas podem corresponder a eventos diferentes.
+
+O teste each_frame_keeps_its_request_and_query_time_across_settings_and_navigation verifica o zero real da segunda ECU, a resposta pendente, a ausência de dados e uma seleção inválida. A verificação de apresentação falhou antes da alteração e passou com o componente partilhado. F07.01 em curso. A validação gráfica em Linux e a revisão independente continuam pendentes.

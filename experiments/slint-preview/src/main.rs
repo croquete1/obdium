@@ -321,6 +321,57 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
     }
 }
 
+fn display_source(source: SharedString, prefix: SharedString) -> SharedString {
+    if let Some(address) = source.strip_prefix(diagnostic_view::LEGACY_PREFIX) {
+        if address.len() == 2 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return format!("{prefix} {address}").into();
+        }
+    }
+    source
+}
+
+fn frame_sources(
+    values: impl Iterator<Item = SharedString>,
+    all: SharedString,
+    legacy: SharedString,
+) -> FrameChoices {
+    let mut keys = vec![SharedString::default()];
+    for value in values {
+        if !value.is_empty() && !keys.contains(&value) {
+            keys.push(value);
+        }
+    }
+    let labels = std::iter::once(all)
+        .chain(
+            keys.iter()
+                .skip(1)
+                .map(|key| display_source(key.clone(), legacy.clone())),
+        )
+        .collect::<Vec<_>>();
+    FrameChoices {
+        keys: ModelRc::new(VecModel::from(keys)),
+        labels: ModelRc::new(VecModel::from(labels)),
+    }
+}
+
+fn select_frames<T: Clone + 'static>(
+    rows: ModelRc<T>,
+    index: i32,
+    sources: FrameChoices,
+    key: fn(&T) -> &SharedString,
+) -> ModelRc<T> {
+    use slint::ModelExt;
+    let Some(source) = usize::try_from(index)
+        .ok()
+        .and_then(|i| sources.keys.row_data(i))
+        .filter(|s| !s.is_empty())
+    else {
+        return rows;
+    };
+    // An adapter-level failure cannot be attributed to or excluded by a single ECU.
+    ModelRc::new(rows.filter(move |row| key(row).is_empty() || *key(row) == source))
+}
+
 fn configure_measurements(ui: &PreviewWindow) {
     ui.on_readiness_attention(|rows| {
         use slint::ModelExt;
@@ -330,13 +381,18 @@ fn configure_measurements(ui: &PreviewWindow) {
         Ok(number) => diagnostic_view::grouped_count(number).into(),
         Err(_) => "—".into(),
     });
-    ui.on_source_label(|source, prefix| {
-        if let Some(address) = source.strip_prefix(diagnostic_view::LEGACY_PREFIX) {
-            if address.len() == 2 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return format!("{prefix} {address}").into();
-            }
-        }
-        source
+    ui.on_source_label(display_source);
+    ui.on_native_sources(|rows, all, legacy| {
+        frame_sources(rows.iter().map(|r| r.sample.source), all, legacy)
+    });
+    ui.on_recorded_sources(|rows, all, legacy| {
+        frame_sources(rows.iter().map(|r| r.source), all, legacy)
+    });
+    ui.on_select_native_frames(|rows, index, sources| {
+        select_frames(rows, index, sources, |r| &r.sample.source)
+    });
+    ui.on_select_recorded_frames(|rows, index, sources| {
+        select_frames(rows, index, sources, |r| &r.source)
     });
     ui.on_measurement_text(|text, index| {
         if UiLanguage::from_index(index) == Some(UiLanguage::PortuguesePortugal) {

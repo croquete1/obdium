@@ -119,9 +119,12 @@ class SlintResultPresentationTests(unittest.TestCase):
         card = self.ui.split("if root.native-frame-rows.length > 0 : WorkbenchResultCard {", 1)[1]
         card = card.split("Rectangle { height: 1px;", 1)[0]
         self.assertIn("text: root.native-frame-age-description;", card)
-        self.assertIn("for row in root.native-frame-rows : Text {", card)
+        self.assertIn("for row in root.visible-native-frames : ResponseRow {", card)
+        self.assertIn("caution: root.native-frame-warning(row);", card)
+        self.assertIn("for row in root.visible-recorded-frames : ResponseRow {", self.ui)
+        self.assertEqual(self.ui.count("FrameSources {"), 2)
+        self.assertIn("accessible-label: self.text;", THEME.read_text(encoding="utf-8").split("export component ResponseRow", 1)[1].split("\n}", 1)[0])
         self.assertIn("text: root.native-frame-row-text(row);", card)
-        self.assertIn("accessible-label: self.text;", card)
         self.assertNotIn("root.read-frame()", card)
         self.assertNotIn("root.read-live(", card)
 

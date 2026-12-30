@@ -590,6 +590,29 @@ export enum UiStatus {
 }
 
 export enum FrameResponse { positive, negative, pending }
+export struct FrameChoices { keys: [string], labels: [string] }
+
+component FrameSources inherits VerticalLayout {
+    in property <FrameChoices> sources;
+    in-out property <int> index;
+    in property <int> total;
+    in property <int> shown;
+    spacing: WorkbenchTheme.space-1;
+    ComboBox {
+        preferred-height: WorkbenchTheme.control-height;
+        model: root.sources.labels;
+        current-index <=> root.index;
+        accessible-label: @tr("Freeze frame ECU");
+    }
+    if root.index > 0 : Text {
+        text: @tr("Showing {} of {} rows, including replies without an ECU.", root.shown, root.total);
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+}
+
 export struct RecordedFrame {
     response: FrameResponse,
     requested-pid: string,
@@ -947,6 +970,12 @@ export component PreviewWindow inherits Window {
     in property <string> recorded-speed-unit;
     in property <string> recorded-temperature-unit;
     in property <[RecordedFrame]> recorded-frames: [];
+    pure callback recorded-sources([RecordedFrame], string, string) -> FrameChoices;
+    pure callback select-recorded-frames([RecordedFrame], int, FrameChoices) -> [RecordedFrame];
+    in-out property <int> recorded-source-index;
+    changed recorded-frames => { root.recorded-source-index = 0; }
+    out property <FrameChoices> recorded-frame-sources: root.recorded-sources(root.recorded-frames, @tr("All frame sources"), @tr("Legacy"));
+    out property <[RecordedFrame]> visible-recorded-frames: root.select-recorded-frames(root.recorded-frames, root.recorded-source-index, root.recorded-frame-sources);
     in property <bool> recorded-frames-limited: false;
     pure function recorded-measurement(row: RecordedFrame) -> string {
         if row.alternate-unit != "" && (row.alternate-unit == root.recorded-speed-unit || row.alternate-unit == root.recorded-temperature-unit) {
@@ -1305,6 +1334,12 @@ export component PreviewWindow inherits Window {
     in property <[string]> native-frame-names;
     in-out property <int> native-frame-index: 0;
     in property <[NativeFrameRow]> native-frame-rows;
+    pure callback native-sources([NativeFrameRow], string, string) -> FrameChoices;
+    pure callback select-native-frames([NativeFrameRow], int, FrameChoices) -> [NativeFrameRow];
+    in-out property <int> native-source-index;
+    changed native-frame-rows => { root.native-source-index = 0; }
+    out property <FrameChoices> native-frame-sources: root.native-sources(root.native-frame-rows, @tr("All frame sources"), @tr("Legacy"));
+    out property <[NativeFrameRow]> visible-native-frames: root.select-native-frames(root.native-frame-rows, root.native-source-index, root.native-frame-sources);
     in property <string> native-frame-age-value;
     out property <string> frame-code-only-label: @tr("Stored DTC only");
     out property <string> native-frame-age-description: root.native-frame-age-value == "" ? ""
@@ -1328,6 +1363,10 @@ export component PreviewWindow inherits Window {
         return capability-pid-name-text(row.sample.pid) + ": " + root.recorded-measurement(row.sample);
     }
 
+    public pure function native-frame-warning(row: NativeFrameRow) -> bool {
+        return row.kind == NativeFrameKind.negative || row.kind == NativeFrameKind.missing
+            || row.kind == NativeFrameKind.no-data || row.kind == NativeFrameKind.unsupported;
+    }
     public pure function native-frame-row-text(row: NativeFrameRow) -> string {
         let detail = @tr("{} · PID 0x{} · {}", root.source-text(row.sample.source), row.sample.requested-pid, root.native-frame-value(row));
         return row.sample.payload == "" ? detail : @tr("{} · Raw bytes {}", detail, row.sample.payload);
@@ -3685,14 +3724,15 @@ export component PreviewWindow inherits Window {
                                     color: WorkbenchTheme.foreground;
                                     wrap: word-wrap;
                                 }
-                                for row in root.native-frame-rows : Text {
+                                if root.native-frame-sources.keys.length > 2 : FrameSources {
+                                    sources: root.native-frame-sources;
+                                    index <=> root.native-source-index;
+                                    total: root.native-frame-rows.length;
+                                    shown: root.visible-native-frames.length;
+                                }
+                                for row in root.visible-native-frames : ResponseRow {
                                     text: root.native-frame-row-text(row);
-                                    font-weight: row.kind == NativeFrameKind.support ? 600 : 400;
-                                    color: row.kind == NativeFrameKind.negative || row.kind == NativeFrameKind.missing
-                                        || row.kind == NativeFrameKind.no-data ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
-                                    wrap: word-wrap;
-                                    accessible-role: text;
-                                    accessible-label: self.text;
+                                    caution: root.native-frame-warning(row);
                                 }
                             }
                         }
@@ -4703,9 +4743,17 @@ export component PreviewWindow inherits Window {
                         if root.recorded-frames.length > 0 : WorkbenchResultCard {
                             Text {
                                 text: @tr("Recorded freeze frames (CAN) · Historical evidence only");
+                                color: WorkbenchTheme.foreground;
+                                font-weight: 600;
                                 wrap: word-wrap;
                             }
-                            for row in root.recorded-frames : ResponseRow {
+                            if root.recorded-frame-sources.keys.length > 2 : FrameSources {
+                                sources: root.recorded-frame-sources;
+                                index <=> root.recorded-source-index;
+                                total: root.recorded-frames.length;
+                                shown: root.visible-recorded-frames.length;
+                            }
+                            for row in root.visible-recorded-frames : ResponseRow {
                                 text: root.recorded-frame-text(row);
                                 caution: row.fault != UiStatus.none || row.no-data || row.empty-response
                                     || row.source == "" || row.response != FrameResponse.positive;

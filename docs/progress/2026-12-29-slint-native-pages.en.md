@@ -139,3 +139,9 @@ The comparing_one_pid_keeps_unseen_blocks_distinct_and_never_queries_the_vehicle
 Long lists made incomplete monitors hard to find in Diagnostics, Console and Recordings. Each ECU now shows counts based on observed tests. The filter hides only complete and unsupported tests. It retains the malfunction indicator, code count, raw data, unknown states and missing replies. Replacing results restores the full list.
 
 The readiness_focus_keeps_each_ecu_missing_reply_and_incomplete_monitor regression reduces 26 rows to five. Side-by-side actions overflowed in Portuguese at 960 × 540 with both panels open. Compact labels retain full accessible names. Local checks passed for 235 Windows Rust tests and 419 Linux script tests. F07.01 remains in progress pending Linux GUI checks and independent review.
+
+### 30 December · Freeze frames by ECU · #498 / #530
+
+Mixed replies made one ECU hard to follow in Diagnostics and Recordings. Each filter uses the original source key, retains rows with no identified ECU and reports the visible count. Filters are independent and reset when results change. Selection only reads the in-memory model. Warning rows share the contrast and edge treatment of other response cards. Separate replies may still describe different events.
+
+The each_frame_keeps_its_request_and_query_time_across_settings_and_navigation test covers a genuine zero from the second ECU, a pending reply, no data and an invalid selection. The presentation check failed before the change and passed with the shared component. F07.01 remains in progress pending Linux GUI checks and independent review.
