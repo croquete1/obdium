@@ -1278,14 +1278,32 @@ export component PreviewWindow inherits Window {
     out property <int> live-inspection;
     private property <string> live-inspection-source;
     out property <int> recorded-inspection;
-    changed live-trends => { root.live-inspection = 0; root.live-inspection-source = ""; }
-    changed recorded-history => { root.recorded-inspection = 0; }
+    out property <int> live-anchor;
+    out property <int> recorded-anchor;
+    changed live-trends => {
+        root.live-inspection = 0;
+        root.live-anchor = 0;
+        root.live-inspection-source = "";
+    }
+    changed recorded-history => { root.recorded-inspection = 0; root.recorded-anchor = 0; }
     public function inspect-live(source: string, position: int) {
+        if position <= 0 || source != root.live-inspection-source { root.live-anchor = 0; }
         root.live-inspection-source = source;
         root.live-inspection = max(0, position);
     }
+    public function pin-recorded(position: int) {
+        if position == 0 || position == root.recorded-inspection { root.recorded-anchor = position; }
+    }
     public function inspect-recorded(position: int) {
+        if position <= 0 { root.recorded-anchor = 0; }
         root.recorded-inspection = max(0, position);
+    }
+    pure callback trend-difference(ChartMarks, int, int) -> string;
+    public pure function trend-comparison(marks: ChartMarks, anchor: int, position: int, unit: string) -> string {
+        if anchor <= 0 || position <= 0 { return ""; }
+        let delta = root.trend-difference(marks, anchor, position);
+        return "Δ " + (delta == "" ? @tr("No sample")
+            : root.measurement-text(delta, root.language-index) + " " + root.unit-text(unit));
     }
     public pure function trend-reading(position: int, marks: ChartMarks, unit: string, recorded: bool) -> string {
         if position < 1 || position > marks.readings.length {
@@ -3590,6 +3608,9 @@ export component PreviewWindow inherits Window {
                                     compact: root.height < 640px;
                                     interactive: manual-controls.available;
                                     selected-position: manual-controls.selection;
+                                    anchor-position: manual-controls.anchor;
+                                    selected-label: self.selected-position > 0 && self.selected-position <= trend.marks.readings.length
+                                        ? root.measurement-text(trend.marks.readings[self.selected-position - 1].value, root.language-index) : "";
                                     inspect(back) => { manual-controls.inspect(back); }
                                     commands: trend.commands;
                                     marks: trend.marks;
@@ -3606,6 +3627,12 @@ export component PreviewWindow inherits Window {
                                     }
                                 }
                                 manual-controls := TrendControls {
+                                    anchor: self.selection > 0 ? root.live-anchor : 0;
+                                    reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, false) : "";
+                                    observed: self.selection > 0 && self.selection <= self.count
+                                        && trend.marks.readings[self.selection - 1].value != "";
+                                    comparison: root.trend-comparison(trend.marks, self.anchor, self.selection, trend.unit);
+                                    pin(position) => { root.live-anchor = position; }
                                     count: trend.marks.readings.length;
                                     source: root.source-text(trend.source);
                                     selection: root.live-inspection-source == trend.source ? root.live-inspection : 0;
@@ -4658,6 +4685,9 @@ export component PreviewWindow inherits Window {
                                     compact: root.height < 640px;
                                     interactive: file-controls.available;
                                     selected-position: file-controls.selection;
+                                    anchor-position: file-controls.anchor;
+                                    selected-label: self.selected-position > 0 && self.selected-position <= trend.marks.readings.length
+                                        ? root.measurement-text(trend.marks.readings[self.selected-position - 1].value, root.language-index) : "";
                                     inspect(back) => { file-controls.inspect(back); }
                                     commands: trend.commands;
                                     marks: trend.marks;
@@ -4666,6 +4696,12 @@ export component PreviewWindow inherits Window {
                                     tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
                                 }
                                 file-controls := TrendControls {
+                                    anchor: self.selection > 0 ? root.recorded-anchor : 0;
+                                    reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, true) : "";
+                                    observed: self.selection > 0 && self.selection <= self.count
+                                        && trend.marks.readings[self.selection - 1].value != "";
+                                    comparison: root.trend-comparison(trend.marks, self.anchor, self.selection, trend.unit);
+                                    pin(position) => { root.pin-recorded(position); }
                                     count: trend.marks.readings.length;
                                     source: root.source-text(trend.source);
                                     selection: root.recorded-inspection;

@@ -324,6 +324,7 @@ fn configure_measurements(ui: &PreviewWindow) {
         source
     });
     ui.on_measurement_text(localize_measurement);
+    ui.on_trend_difference(chart_markers::difference);
 }
 
 fn localize_measurement(text: SharedString, index: i32) -> SharedString {

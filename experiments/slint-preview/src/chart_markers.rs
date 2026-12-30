@@ -1,6 +1,6 @@
 //! Display-only coordinates for charts indexed by read order.
 use crate::{ChartMarks, ChartReading, SamplePoint};
-use slint::{ModelExt, ModelRc, VecModel};
+use slint::{Model, ModelExt, ModelRc, VecModel};
 
 pub(crate) fn marks(heights: &[Option<f32>], cursor: usize) -> ChartMarks {
     let Some((latest, latest_y)) = heights
@@ -84,6 +84,7 @@ pub(crate) fn inspectable(
     // on every refresh would allocate strings for points nobody inspects.
     result.readings = ModelRc::new(
         VecModel::from(slots).map(move |(value, reference, height)| ChartReading {
+            numeric: value.unwrap_or_default(),
             value: value
                 .map(|v| crate::recording::recorded_number(v, unit).into())
                 .unwrap_or_default(),
@@ -100,11 +101,49 @@ pub(crate) fn inspectable(
     result
 }
 
+// Both endpoints come from the same ECU model and display unit. The
+// strings encode presence only. Never subtract rounded text or gap sentinels.
+pub(crate) fn difference(marks: ChartMarks, anchor: i32, current: i32) -> slint::SharedString {
+    let reading = |position: i32| {
+        if !(1..=marks.positions).contains(&position) {
+            return None;
+        }
+        let point = marks.readings.row_data((position - 1) as usize)?;
+        (!point.value.is_empty() && point.numeric.is_finite()).then_some(f64::from(point.numeric))
+    };
+    let (Some(a), Some(b)) = (reading(anchor), reading(current)) else {
+        return Default::default();
+    };
+    let label = crate::diagnostic_view::chart_label(b - a, 0.);
+    if b > a {
+        format!("+{label}").into()
+    } else {
+        label.into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::diagnostic_view::chart_slots;
     use slint::Model;
+
+    #[test]
+    fn deltas_precede_display_rounding_and_never_fill_missing_slots() {
+        let points = [Some(1.001), None, Some(1.004)];
+        let plot = chart_slots(points.into_iter()).unwrap();
+        let data = inspectable(
+            &plot.heights,
+            points.into_iter().map(|v| (v, Reference::Unknown)),
+            obdium::scalar::Unit::MilesPerHour,
+        );
+        assert_eq!(data.readings.row_data(0).unwrap().value, "1.00");
+        assert_eq!(data.readings.row_data(2).unwrap().value, "1.00");
+        assert_eq!(difference(data.clone(), 1, 3), "+0.003");
+        for (start, end) in [(0, 1), (2, 1), (1, 2), (3, 4), (i32::MIN, 3)] {
+            assert!(difference(data.clone(), start, end).is_empty());
+        }
+    }
 
     #[test]
     fn sparse_markers_preserve_gaps_and_zero_without_expanding_long_histories() {

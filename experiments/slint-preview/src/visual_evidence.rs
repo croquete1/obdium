@@ -783,9 +783,10 @@ pub(super) fn run(
     } else {
         fixture
     };
+    let reference = fixture == "recorded-chart-reference";
     let (fixture, inspect) = match fixture.as_str() {
         "chart-cursor" => ("chart".to_owned(), true),
-        "recorded-chart-cursor" => ("recorded-chart".to_owned(), true),
+        "recorded-chart-cursor" | "recorded-chart-reference" => ("recorded-chart".to_owned(), true),
         _ => (fixture, false),
     };
     let automatic = panels == "automatic" && fixture == "default";
@@ -942,6 +943,10 @@ pub(super) fn run(
                 .ok_or_else(|| io::Error::other("Missing synthetic series"))?;
             ui.invoke_inspect_live(trend.source, 3);
         } else {
+            if reference {
+                ui.invoke_inspect_recorded(2);
+                ui.invoke_pin_recorded(2);
+            }
             ui.invoke_inspect_recorded(5);
         }
     }

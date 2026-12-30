@@ -41,3 +41,9 @@ On an isolated curve under inspection, shortcuts use unrounded values and the di
 On expanded histograms with enough height, ticks below the bars show observed values. Equal observations coincide. Bars count repetitions, table shares use valid samples and the interval position starts with the latest reading. The histogram_visits_count_only_observations_in_the_selected_bin regression covers gaps and ties.
 
 Synchronising with main at 757f6fd9 retained powerfmt for time and dropped unused ppv-lite86. Cargo verified offline resolution with --locked. The Windows composition with #530 passed 356 Rust tests. PR integration, Linux and independent review remain pending.
+
+## Trend reference · #514 · #531
+
+Select a valid point on a manual or recorded trend and use Pin A or the A key. Drag or use arrows to compare another reading. A square marks the reference and a circle marks the current point. The caption shows both positions and values. Horizontal spacing represents response order. Missing readings leave gaps in the curve. Each recorded ECU computes its own difference before rounding. Switching manual source, closing the cursor or replacing data clears the reference.
+
+dragging_the_recorded_curve_visits_a_gap_and_a_real_zero failed before the change and passed afterwards. Tests cover zero, missing responses, source changes and two values that round to the same display text. The recorded-chart-reference capture checks the second position against the fifth. A dotted guide keeps the grid legible when the reading falls near a horizontal rule. Local Windows validation without a vehicle. Linux and independent review remain pending.

@@ -160,6 +160,7 @@ export component WorkbenchShortcutScope inherits FocusScope {
 // The heights and indices refer to the same bounded window as the path.
 // A missing position has no value and is never drawn as a point on the axis.
 export struct ChartReading {
+    numeric: float,
     value: string,
     reference: string,
     y: float,
@@ -257,6 +258,18 @@ export component WorkbenchChart inherits Rectangle {
     // Manual readings and ordered replay can inspect the newest point too.
     // The monitor continues to pass a backwards offset, where zero is live.
     in property <int> selected-position;
+    in property <string> selected-label;
+    in property <int> anchor-position;
+    private property <bool> anchored: root.trend-selected && root.anchor-position > 0
+        && root.anchor-position <= root.positions && root.anchor-position != root.selected-position
+        && root.marks.readings[root.anchor-position - 1].value != "";
+    private property <length> anchor-x: root.position-x(root.anchor-position - 1);
+    private property <length> cursor-x: root.position-x(root.positions - root.cursor - 1);
+    private property <length> cursor-y: 8px + root.graph-height * (root.trend-selected
+        ? root.marks.readings[root.selected-position - 1].y : root.marks.cursor-y) / 100;
+    pure function clear-of-value(top: length, size: length) -> bool {
+        return !value-pin.visible || top + size < value-pin.y || top > value-pin.y + value-pin.height;
+    }
     private property <bool> trend-selected: root.selected-position > 0
         && root.selected-position <= root.positions && root.marks.readings.length == root.positions;
     in property <int> cursor: root.trend-selected ? root.positions - root.selected-position : 0;
@@ -288,6 +301,7 @@ export component WorkbenchChart inherits Rectangle {
     border-radius: 4px;
     clip: true;
     top-label := Text {
+        visible: root.clear-of-value(self.y, self.height);
         text: root.tick-top;
         color: WorkbenchTheme.foreground;
         font-size: 12px;
@@ -299,6 +313,7 @@ export component WorkbenchChart inherits Rectangle {
         vertical-alignment: center;
     }
     middle-label := Text {
+        visible: root.clear-of-value(self.y, self.height);
         text: root.tick-middle;
         color: WorkbenchTheme.foreground;
         font-size: 12px;
@@ -310,6 +325,7 @@ export component WorkbenchChart inherits Rectangle {
         vertical-alignment: center;
     }
     bottom-label := Text {
+        visible: root.clear-of-value(self.y, self.height);
         text: root.tick-bottom;
         color: WorkbenchTheme.foreground;
         font-size: 12px;
@@ -328,7 +344,8 @@ export component WorkbenchChart inherits Rectangle {
         height: root.graph-height;
         background: WorkbenchTheme.border;
         Text {
-            visible: pin.clear-of(parent.x + self.x, self.width);
+            visible: pin.clear-of(parent.x + self.x, self.width)
+                && (!root.anchored || abs(parent.x + self.x + self.width / 2 - root.anchor-x) > self.width / 2 + 12px);
             text: "#" + (parent.slot + 1);
             x: min(-self.width / 2, root.width - parent.x - self.width - 3px);
             y: parent.height + 2px;
@@ -336,6 +353,14 @@ export component WorkbenchChart inherits Rectangle {
             font-size: 12px;
             color: WorkbenchTheme.foreground;
         }
+    }
+    if root.anchored : Rectangle {
+        x: min(root.anchor-x, root.cursor-x);
+        y: 8px;
+        width: abs(root.cursor-x - root.anchor-x);
+        height: root.graph-height;
+        background: WorkbenchTheme.accent;
+        opacity: 0.09;
     }
     for index in root.marks.missing : ChartGapBand {
         width: clamp(root.graph-width * 0.96 / max(1, root.positions - 1), 2px, 16px);
@@ -373,6 +398,30 @@ export component WorkbenchChart inherits Rectangle {
         stroke-line-join: round;
         fill: transparent;
     }
+    // A solid rule close to a grid line looks like a second baseline.
+    // Keep the guide sparse and bound the number of marks on wide exports.
+    if root.inspecting && root.selected-observed : Rectangle {
+        x: root.tick-gutter;
+        y: round(root.cursor-y / 1px) * 1px;
+        width: max(0px, root.cursor-x - self.x);
+        height: 1px;
+        private property <int> steps: min(96, floor(self.width / 12px));
+        for i in self.steps : Rectangle {
+            x: i * parent.width / max(1, parent.steps);
+            width: 2px;
+            height: 1px;
+            background: WorkbenchTheme.foreground;
+        }
+    }
+    value-pin := AxisSelection {
+        // Match the monitor readout. In comparison mode accent identifies A.
+        background: root.trend-selected ? WorkbenchTheme.foreground : WorkbenchTheme.accent;
+        visible: root.inspecting && root.selected-observed && self.label != "" && self.width + 3px <= root.tick-gutter;
+        anchor: root.tick-gutter / 2;
+        available: root.tick-gutter - 2px;
+        label: root.selected-label;
+        y: clamp(root.cursor-y - self.height / 2, 2px, root.height - self.height - 2px);
+    }
     // Keep dense histories legible. Never infer a point across a gap.
     for sample in root.positions > 1 && root.graph-width * 0.96 >= (root.positions - 1) * 14px
         ? root.marks.samples : [] : Rectangle {
@@ -399,6 +448,39 @@ export component WorkbenchChart inherits Rectangle {
         x: root.position-x(root.marks.latest-index) - self.width / 2;
         y: 8px + root.graph-height * root.marks.latest-y / 100 - self.height / 2;
     }
+    if root.anchored : Rectangle {
+        width: 2px;
+        height: root.graph-height;
+        x: root.anchor-x - 1px;
+        y: 8px;
+        background: WorkbenchTheme.accent;
+        Rectangle {
+            width: 12px;
+            height: 12px;
+            x: (parent.width - self.width) / 2;
+            y: root.graph-height * root.marks.readings[root.anchor-position - 1].y / 100 - self.height / 2;
+            background: WorkbenchTheme.plot;
+            border-color: WorkbenchTheme.accent;
+            border-width: 3px;
+        }
+    }
+    if root.anchored && abs(root.anchor-x - root.cursor-x) > pin.width / 2 + 20px : Rectangle {
+        x: root.anchor-x - 9px;
+        y: root.graph-height + 10px;
+        width: 18px;
+        height: 19px;
+        border-radius: WorkbenchTheme.radius-sm;
+        background: WorkbenchTheme.accent;
+        Text {
+            text: "A";
+            color: WorkbenchTheme.plot;
+            font-size: 12px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
     if root.inspecting : Rectangle {
         width: 2px;
         height: root.graph-height;
@@ -419,8 +501,20 @@ export component WorkbenchChart inherits Rectangle {
         x: root.tick-gutter;
         width: root.graph-width;
         mouse-cursor: crosshair;
-        clicked => {
-            root.inspect(round(clamp((0.98 - self.mouse-x / self.width) / 0.96, 0, 1) * (root.positions - 1)));
+        private property <int> previous: -1;
+        function follow() {
+            let offset = round(clamp((0.98 - self.mouse-x / max(1px, self.width)) / 0.96, 0, 1) * (root.positions - 1));
+            if offset != self.previous {
+                self.previous = offset;
+                root.inspect(offset);
+            }
         }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                self.previous = -1;
+                self.follow();
+            }
+        }
+        moved => { if self.pressed { self.follow(); } }
     }
 }

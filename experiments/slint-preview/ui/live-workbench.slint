@@ -986,6 +986,7 @@ component MetricsPlot inherits Rectangle {
             height: root.print-mode || root.enlarged ? root.detail-height
                 : max(108px, 82px + root.extra-plot-height);
             marks: root.trace.marks;
+            selected-label: WatchPanel.number(root.trace.cursor);
             ink: root.ink;
             interactive: !root.print-mode;
             inspect(offset) => { root.control(WatchAction.sample-at, offset); }

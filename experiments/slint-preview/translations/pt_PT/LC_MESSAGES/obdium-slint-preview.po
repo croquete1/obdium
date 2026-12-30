@@ -1660,6 +1660,18 @@ msgstr "Selecionada"
 msgid "Drag the cursor or use ← →. Home and End go to the first and last readings."
 msgstr "Arraste o cursor ou use ← →. Home e End levam à primeira e à última leitura."
 
+msgid "Clear A"
+msgstr "Limpar A"
+
+msgid "Pin A"
+msgstr "Fixar A"
+
+msgid "Clear reference"
+msgstr "Limpar referência"
+
+msgid "Pin reading as reference"
+msgstr "Fixar leitura como referência"
+
 msgid "Go to min"
 msgstr "Ir ao mín."
 

@@ -197,3 +197,81 @@ fn file_position_is_localized_and_clears_on_replacement_even_at_the_same_length(
     assert_eq!(ui.get_recorded_inspection(), 0);
     assert_eq!(caption(&ui, true), "Selecione um ponto no gráfico");
 }
+
+#[test]
+fn dragging_the_recorded_curve_visits_a_gap_and_a_real_zero() {
+    use slint::platform::PointerEventButton;
+    let ui = trend_window(true);
+    let y = plot_middle(&ui);
+    let button = PointerEventButton::Left;
+    let position = slint::LogicalPosition::new(557., y);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    let position = slint::LogicalPosition::new(780., y);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    assert_eq!(caption(&ui, true), "#7/8 · Entry 14 · No sample");
+    let position = slint::LogicalPosition::new(103., y);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    assert_eq!(caption(&ui, true), "#1/8 · Entry 1 · 0 km/h");
+    ui.hide().unwrap();
+}
+
+#[test]
+fn pinned_recording_compares_real_endpoints_and_resets_on_replacement() {
+    use slint::platform::Key;
+    let ui = trend_window(true);
+    let comparison = || {
+        let row = ui.get_recorded_history().charts.row_data(0).unwrap();
+        ui.invoke_trend_comparison(
+            row.marks,
+            ui.get_recorded_anchor(),
+            ui.get_recorded_inspection(),
+            row.unit,
+        )
+    };
+    click_at(&ui, 557., plot_middle(&ui));
+    press_key(&ui, "a".into());
+    assert_eq!(comparison(), "Δ 0 km/h");
+    press_key(&ui, Key::RightArrow.into());
+    assert_eq!(comparison(), "Δ -26 km/h");
+    press_key(&ui, Key::RightArrow.into());
+    assert_eq!(comparison(), "Δ No sample");
+    press_key(&ui, "a".into());
+    press_key(&ui, "a".into());
+    assert_eq!(
+        ui.get_recorded_anchor(),
+        0,
+        "a gap cannot become a reference"
+    );
+    press_key(&ui, Key::Home.into());
+    press_key(&ui, "a".into());
+    press_key(&ui, Key::End.into());
+    assert_eq!(comparison(), "Δ +60 km/h");
+    populate_recorded_chart(&ui).unwrap();
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    assert_eq!(ui.get_recorded_anchor(), 0);
+    assert!(comparison().is_empty());
+    ui.hide().unwrap();
+}
+
+#[test]
+fn live_reference_clears_on_escape_and_cannot_follow_a_different_ecu() {
+    let ui = trend_window(false);
+    click_at(&ui, 501., plot_middle(&ui));
+    press_key(&ui, slint::platform::Key::Home.into());
+    press_key(&ui, "a".into());
+    assert_eq!(ui.get_live_anchor(), 1);
+    press_key(&ui, slint::platform::Key::Escape.into());
+    assert_eq!(ui.get_live_anchor(), 0);
+    press_key(&ui, slint::platform::Key::End.into());
+    press_key(&ui, "a".into());
+    assert_eq!(ui.get_live_anchor(), 5);
+    ui.invoke_inspect_live("another ECU".into(), 2);
+    assert_eq!(ui.get_live_anchor(), 0);
+    ui.hide().unwrap();
+}

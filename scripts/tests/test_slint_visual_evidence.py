@@ -351,7 +351,7 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         self.assertTrue(set(actual).isdisjoint(CAPTURE.cases()))
         self.assertEqual(set(actual), {
             (page, appearance, language, *size, "closed", 1.0, fixture)
-            for page, fixture in ((1, "chart-cursor"), (5, "recorded-chart-cursor"))
+            for page, fixture in ((1, "chart-cursor"), (5, "recorded-chart-cursor"), (5, "recorded-chart-reference"))
             for appearance in (1, 2)
             for language in ("en", "pt_PT")
             for size in CAPTURE.SIZES
@@ -373,6 +373,13 @@ class SlintVisualEvidenceTests(unittest.TestCase):
 
         check(image(501, False), False)
         check(image(557, True), True)
+        comparison = bytearray(image(557, True))
+        with self.assertRaisesRegex(ValueError, "missing reference"):
+            CAPTURE.validate_trend_cursor(comparison, width, height, 1, True, True)
+        for y in range(100, 240):
+            offset = 3 * (y * width + 221)
+            comparison[offset:offset + 3] = bytes.fromhex("166675")
+        CAPTURE.validate_trend_cursor(comparison, width, height, 1, True, True)
         for pixels, recorded in (
             (image(557, False), True), (image(501, True), False),
             (image(557, True), False), (image(557, True, 62), True),

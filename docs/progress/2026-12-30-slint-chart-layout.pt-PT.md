@@ -41,3 +41,9 @@ Na curva isolada em inspeção, os atalhos usam os valores antes do arredondamen
 Nos histogramas ampliados com altura suficiente, os traços sob as barras representam os valores observados. Leituras iguais coincidem. As barras contam repetições, a tabela calcula a fração sobre as amostras válidas e a ordem dentro do intervalo começa na leitura mais recente. A regressão histogram_visits_count_only_observations_in_the_selected_bin cobre lacunas e repetições.
 
 A sincronização com a main em 757f6fd9 preservou powerfmt para time e removeu ppv-lite86, já sem consumidor. O Cargo validou a resolução offline com --locked. A composição Windows com a #530 passou 356 testes Rust. A integração dos PRs, Linux e revisão independente continuam pendentes.
+
+## Referência nas tendências · #514 · #531
+
+Na tendência manual ou gravada, selecionar um ponto válido e usar Fixar A ou a tecla A. Arrastar o cursor ou usar as setas para comparar outra leitura. O quadrado assinala a referência e o círculo assinala a leitura atual. A legenda inclui ambas as posições e os valores. A distância horizontal indica ordem de resposta. Uma lacuna não tem valor e interrompe a curva. Nas gravações, cada ECU calcula a diferença dentro da sua própria série, antes do arredondamento. Mudar a fonte manual, fechar o cursor ou substituir os dados elimina a referência.
+
+dragging_the_recorded_curve_visits_a_gap_and_a_real_zero falhou antes da alteração e passou depois. Os testes cobrem o zero, falhas de resposta, perda da referência ao trocar de fonte e dois valores apresentados com o mesmo arredondamento. A captura recorded-chart-reference verifica a referência na segunda posição e a leitura na quinta. A guia pontilhada mantém a grelha legível quando a leitura está junto de uma linha horizontal. Validação local em Windows, sem veículo. Linux e revisão independente pendentes.

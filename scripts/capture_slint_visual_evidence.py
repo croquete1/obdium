@@ -66,6 +66,7 @@ def trend_inspection_cases():
     for appearance, language, size in itertools.product((1, 2), ("en", "pt_PT"), SIZES):
         yield 1, appearance, language, *size, "closed", 1.0, "chart-cursor"
         yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart-cursor"
+        yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart-reference"
 
 
 def local_workspace_cases():
@@ -503,7 +504,7 @@ def validate_comparison_viewport(pixels, width, height, appearance, fixture, men
             raise ValueError(f"clipped comparison time scale: {fixture}, column {left}")
 
 
-def validate_trend_cursor(pixels, width, height, appearance, recorded):
+def validate_trend_cursor(pixels, width, height, appearance, recorded, reference=False):
     """Check the real 1× plot, including the distinction between a gap and a point."""
     stride = width * 3
     if len(pixels) != stride * height:
@@ -535,6 +536,17 @@ def validate_trend_cursor(pixels, width, height, appearance, recorded):
     # The recorded reading is 50 on a 0–60 scale with a small plot inset.
     if recorded and not any(abs((y - start) / (end - start) - 0.2212) < 0.04 for y in ring):
         raise ValueError("missing marker at the measured value")
+    if reference:
+        # A is the second of eight recorded responses. Measure its own
+        # vertical rule separately from the orange inspection cursor.
+        accent = bytes.fromhex("166675" if appearance == 1 else "79cad2")
+        anchor = round(centre - 0.96 * (width - 142) * 2.5 / 7)
+        if not any(
+            sum(pixels[y * stride + x * 3:y * stride + x * 3 + 3] == accent
+                for y in range(start, end)) >= 0.8 * (end - start)
+            for x in range(anchor - 10, anchor + 11)
+        ):
+            raise ValueError("missing reference at the second recorded response")
     if not recorded and ring:
         raise ValueError("unexpected marker over missing live sample")
 
@@ -632,8 +644,8 @@ def capture_matrix(binary, directory):
             side_panel=fixture in ("monitor-export", "playback-connected", "playback-session-pending")
             or fixture.startswith("monitor-session-"),
             menu_open=panels == "open",
-            trend=(appearance, fixture == "recorded-chart-cursor") if fixture in (
-                "chart-cursor", "recorded-chart-cursor",
+            trend=(appearance, page == 5, fixture == "recorded-chart-reference") if fixture in (
+                "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference",
             ) else None,
             expanded=expanded_checks(fixture, panels, appearance),
             pair_theme=appearance if fixture == "playback-ecu" or (

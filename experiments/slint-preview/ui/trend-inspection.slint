@@ -9,6 +9,16 @@ export component TrendControls inherits FocusScope {
     in property <int> count;
     in property <int> selection;
     callback select(int);
+    in property <int> anchor;
+    in property <bool> observed;
+    in property <string> comparison;
+    in property <string> reference;
+    callback pin(int);
+    function toggle-anchor() {
+        if root.anchor > 0 { root.pin(0); }
+        else if root.inspecting && root.observed { root.pin(root.selection); }
+        root.focus();
+    }
     private property <bool> inspecting: root.selection > 0 && root.selection <= root.count;
     private property <int> current: root.inspecting ? root.selection : root.count;
     out property <bool> available: root.count > 0;
@@ -44,7 +54,8 @@ export component TrendControls inherits FocusScope {
     }
     key-pressed(event) => {
         if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
-        if event.text == Key.LeftArrow { root.step(-1); }
+        if (event.text == "a" || event.text == "A") && root.inspecting { root.toggle-anchor(); }
+        else if event.text == Key.LeftArrow { root.step(-1); }
         else if event.text == Key.RightArrow { root.step(1); }
         else if event.text == Key.Home { root.select(1); }
         else if event.text == Key.End { root.select(root.count); }
@@ -76,7 +87,8 @@ export component TrendControls inherits FocusScope {
                 x: 6px;
                 width: parent.width - 12px;
                 height: parent.height;
-                text: root.caption;
+                text: root.reference == "" ? root.caption
+                    : "A " + root.reference + "   →   " + root.caption + "   ·   " + root.comparison;
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 color: root.inspecting ? WorkbenchTheme.accent : WorkbenchTheme.foreground;
@@ -94,6 +106,14 @@ export component TrendControls inherits FocusScope {
             enabled: root.current < root.count;
             accessible-label: @tr("Move cursor towards the latest reading") + " · " + root.source;
             clicked => { root.step(1); root.focus(); }
+        }
+        Button {
+            height: WorkbenchTheme.control-height;
+            text: root.anchor > 0 ? @tr("Clear A") : @tr("Pin A");
+            accessible-label: (root.anchor > 0 ? @tr("Clear reference") : @tr("Pin reading as reference"))
+                + " · " + root.source + " (A)";
+            enabled: root.inspecting && (root.anchor > 0 || root.observed);
+            clicked => { root.toggle-anchor(); }
         }
         Button {
             height: WorkbenchTheme.control-height;
