@@ -230,3 +230,22 @@ fn demo_sections_preserve_choices_without_requesting_another_sample() {
     assert_eq!(ui.get_dtc_service_index(), 1);
     ui.hide().unwrap();
 }
+
+#[test]
+fn recording_sections_do_not_advance_the_file_or_change_the_selected_codes() {
+    let ui = open(5);
+    ui.set_recording_replay_available(true);
+    ui.set_recording_replay_index(1);
+    ui.set_recorded_dtc_selection(2);
+    ui.on_read_next_recorded_response(|_| panic!("navigation advanced a PID"));
+    ui.on_read_recorded_dtcs(|_| panic!("navigation advanced the DTC history"));
+    ui.on_read_recorded_readiness(|| panic!("navigation advanced readiness"));
+    jump(&ui, 820);
+    press(&ui, Key::Return.into());
+    jump(&ui, 585);
+    jump(&ui, 355);
+    jump(&ui, 110);
+    assert_eq!(ui.get_recording_replay_index(), 1);
+    assert_eq!(ui.get_recorded_dtc_selection(), 2);
+    ui.hide().unwrap();
+}

@@ -1006,6 +1006,15 @@ msgstr "Ler VIN"
 msgid "Local VIN"
 msgstr "VIN local"
 
+msgid "File"
+msgstr "Ficheiro"
+
+msgid "Charts"
+msgstr "Gráficos"
+
+msgid "Tests"
+msgstr "Testes"
+
 msgid "Sensors and codes"
 msgstr "Sensores e códigos"
 

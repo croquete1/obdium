@@ -28,6 +28,7 @@ TEXT_PAIRS = (
     ("observed", "panel"),
     ("warning", "surface"),
     ("warning", "panel"),
+    ("warning", "plot"),
     ("error", "surface"),
     ("error", "panel"),
 )

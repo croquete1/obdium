@@ -1516,6 +1516,15 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
+    pure function dtc-caution(row: DtcResultRow) -> bool {
+        return row.kind == DtcResultKind.codes || row.kind == DtcResultKind.no-reply;
+    }
+
+    pure function readiness-caution(row: ReadinessResultRow) -> bool {
+        return row.kind == ReadinessDisplayKind.no-reply
+            || (row.kind == ReadinessDisplayKind.monitor && row.completeness == ReadinessMonitorCompleteness.incomplete);
+    }
+
     pure function dtc-row-text(row: DtcResultRow) -> string {
         if (row.kind == DtcResultKind.no-validated-replies) {
             return @tr("No validated ECU replies");
@@ -3504,10 +3513,9 @@ export component PreviewWindow inherits Window {
                                 font-weight: 600;
                                 wrap: word-wrap;
                             }
-                            for row in root.native-dtc-rows : Text {
+                            for row in root.native-dtc-rows : ResponseRow {
                                 text: root.dtc-row-text(row);
-                                    color: row.kind == DtcResultKind.codes || row.kind == DtcResultKind.no-reply ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
-                                wrap: word-wrap;
+                                caution: root.dtc-caution(row);
                             }
                             if root.native-dtc-age-present : Text {
                                 text: root.native-dtc-age-description;
@@ -3549,10 +3557,9 @@ export component PreviewWindow inherits Window {
                                 font-weight: 600;
                                 wrap: word-wrap;
                             }
-                            for row in root.native-readiness-rows : Text {
+                            for row in root.native-readiness-rows : ResponseRow {
                                 text: root.readiness-row-text(row);
-                                    color: row.kind == ReadinessDisplayKind.no-reply || (row.kind == ReadinessDisplayKind.monitor && row.completeness == ReadinessMonitorCompleteness.incomplete) ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
-                                wrap: word-wrap;
+                                caution: root.readiness-caution(row);
                             }
                             if root.native-readiness-age-present : Text {
                                 text: root.native-readiness-age-description;
@@ -4075,6 +4082,23 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
+                recording-links := SectionLinks {
+                    visible: recordings-scroll.visible && root.recording-replay-available && !root.recording-incomplete;
+                    active: self.visible;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: self.visible ? self.preferred-height : 0px;
+                    position: -recordings-scroll.content-y;
+                    limit: recordings-scroll.content-height - recordings-scroll.visible-height;
+                    titles: recorded-charts.visible
+                        ? [@tr("File"), "PID", @tr("Charts"), "DTC", @tr("Tests")]
+                        : [@tr("File"), "PID", "DTC", @tr("Tests")];
+                    offsets: recorded-charts.visible
+                        ? [0px, replay-title.y, recorded-charts.y, code-title.y, tests-title.y]
+                        : [0px, replay-title.y, code-title.y, tests-title.y];
+                    jump(index, offset) => { recordings-scroll.content-y = -offset; }
+                }
                 demo-links := SectionLinks {
                     visible: root.workbench-page == 4 && root.demo-active;
                     active: self.visible;
@@ -4213,9 +4237,9 @@ export component PreviewWindow inherits Window {
                 recordings-scroll := ScrollView {
                     visible: root.workbench-page == 5;
                     x: 0px;
-                    y: 0px;
+                    y: recording-links.height;
                     width: parent.width;
-                    height: parent.height;
+                    height: parent.height - self.y;
                     WorkbenchColumn {
                         padding: WorkbenchTheme.space-4;
                         spacing: WorkbenchTheme.space-2;
@@ -4303,10 +4327,13 @@ export component PreviewWindow inherits Window {
                             accessible-role: text;
                             accessible-label: self.text;
                         }
+                        replay-title := SectionTitle {
+                            visible: root.recording-replay-available;
+                            text: @tr("Replay a recorded Mode 01 response");
+                        }
                         if root.recording-replay-available : VerticalBox {
                             alignment: start;
                             spacing: WorkbenchTheme.space-2;
-                            Text { text: @tr("Replay a recorded Mode 01 response"); font-size: 18px; }
                             ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 model: root.recording-replay-names;
@@ -4344,7 +4371,7 @@ export component PreviewWindow inherits Window {
                                 alignment: start;
                                 spacing: WorkbenchTheme.space-1;
                                 Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
-                                for row in root.recording-replay-rows : Text { text: root.replay-row-text(row); wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
+                                for row in root.recording-replay-rows : ResponseRow { text: root.replay-row-text(row); }
                             }
                             if root.recorded-history.anonymous : WorkbenchAlert {
                                 text: @tr("Measurements without a CAN address appear only in the response text.");
@@ -4420,10 +4447,13 @@ export component PreviewWindow inherits Window {
                                 }
                             }
                         }
+                        code-title := SectionTitle {
+                            visible: root.recording-replay-available && !root.recording-incomplete;
+                            text: @tr("Recorded trouble codes (CAN)");
+                        }
                         if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
                             alignment: start;
                             spacing: WorkbenchTheme.space-2;
-                            Text { text: @tr("Recorded trouble codes (CAN)"); font-size: 18px; wrap: word-wrap; }
                             Text {
                                 text: @tr("Historical responses only. Each category advances independently. Missing ECUs cannot be inferred.");
                                 wrap: word-wrap;
@@ -4460,23 +4490,22 @@ export component PreviewWindow inherits Window {
                                 accessible-role: text;
                                 accessible-label: self.text;
                             }
-                            for row in root.recorded-dtc-nrcs : Text {
+                            for row in root.recorded-dtc-nrcs : ResponseRow {
                                 text: root.recorded-nrc-text(row);
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
+                                caution: true;
                             }
-                            for row in root.recorded-dtc-rows : Text {
+                            for row in root.recorded-dtc-rows : ResponseRow {
                                 text: root.dtc-row-text(row);
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
+                                caution: root.dtc-caution(row);
                             }
+                        }
+                        tests-title := SectionTitle {
+                            visible: root.recording-replay-available && !root.recording-incomplete;
+                            text: @tr("Recorded readiness (CAN 0101)");
                         }
                         if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
                             alignment: start;
                             spacing: WorkbenchTheme.space-2;
-                            Text { text: @tr("Recorded readiness (CAN 0101)"); font-size: 18px; wrap: word-wrap; }
                             Text {
                                 text: @tr("Historical responses only. Missing ECUs cannot be inferred.");
                                 wrap: word-wrap;
@@ -4497,17 +4526,13 @@ export component PreviewWindow inherits Window {
                                 accessible-role: text;
                                 accessible-label: self.text;
                             }
-                            for row in root.recorded-readiness-nrcs : Text {
+                            for row in root.recorded-readiness-nrcs : ResponseRow {
                                 text: root.recorded-nrc-text(row);
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
+                                caution: true;
                             }
-                            for row in root.recorded-readiness-rows : Text {
+                            for row in root.recorded-readiness-rows : ResponseRow {
                                 text: root.readiness-row-text(row);
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
+                                caution: root.readiness-caution(row);
                             }
                         }
                         if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
@@ -4917,12 +4942,18 @@ export component PreviewWindow inherits Window {
                             Text { text: root.native-dtc-safety-heading; wrap: word-wrap; }
                             Text { text: root.native-dtc-heading; wrap: word-wrap; }
                             Text { text: root.native-dtc-age-description; wrap: word-wrap; }
-                            for row in root.native-dtc-rows : ResponseRow { text: root.dtc-row-text(row); }
+                            for row in root.native-dtc-rows : ResponseRow {
+                                text: root.dtc-row-text(row);
+                                caution: root.dtc-caution(row);
+                            }
                         }
                         if root.console-reply-code == "0101" : WorkbenchResultCard {
                             Text { text: root.native-readiness-heading; wrap: word-wrap; }
                             Text { text: root.native-readiness-age-description; wrap: word-wrap; }
-                            for row in root.native-readiness-rows : ResponseRow { text: root.readiness-row-text(row); }
+                            for row in root.native-readiness-rows : ResponseRow {
+                                text: root.readiness-row-text(row);
+                                caution: root.readiness-caution(row);
+                            }
                         }
                         if root.console-reply-code == "0900" || root.console-reply-code == "0901" : WorkbenchAlert {
                             text: root.vin-outcome + " · " + root.vin-age-description;

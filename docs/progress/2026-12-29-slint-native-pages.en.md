@@ -121,3 +121,9 @@ Diagnostics, vehicle, settings and console sections now use a selected fill, und
 Three destinations stay visible while scrolling through an active demo. Navigation preserves choices without repeating a request. The demo_sections_preserve_choices_without_requesting_another_sample regression failed before the change and passed in the local composition with #531.
 
 Demo, vehicle and console use ResponseRow to separate long responses while retaining identifiers, values and units. Text reaches 13.16∶1 in light mode and 14.37∶1 in dark mode. The automatic scheme depends on system colours. Windows UI Automation exercises demo selection and console entry. Linux and independent review remain pending.
+
+## Recording navigation and diagnostic contrast · #498 · #530
+
+A complete recording with replay available exposes direct access to file, PID, codes and tests. The charts destination appears when traces exist. Navigation changes only scroll position and focus. The recording_sections_do_not_advance_the_file_or_change_the_selected_codes regression failed before the change and passed locally in combination with #531.
+
+Diagnostic, console and recorded responses share the presentation of fault codes, missing ECU replies and incomplete tests. Recorded negative replies retain their text and code. Warning text on the response surface reaches 6.27∶1 in light mode and 10.14∶1 in dark mode. The automatic palette depends on the system. Windows verification uses synthetic data. Linux and independent review remain pending.

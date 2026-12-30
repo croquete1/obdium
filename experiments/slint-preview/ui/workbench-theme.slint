@@ -80,6 +80,7 @@ export component WorkbenchResultCard inherits Rectangle {
 // Keep each ECU response together, including wrapped identifiers and units.
 export component ResponseRow inherits Rectangle {
     in property <string> text;
+    in property <bool> caution;
     background: WorkbenchTheme.plot;
     border-radius: WorkbenchTheme.radius-sm;
     vertical-stretch: 0;
@@ -89,7 +90,7 @@ export component ResponseRow inherits Rectangle {
         padding: WorkbenchTheme.space-2;
         Text {
             text: root.text;
-            color: WorkbenchTheme.foreground;
+            color: root.caution ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
             font-size: WorkbenchTheme.body-font-size;
             wrap: word-wrap;
             accessible-role: AccessibleRole.text;

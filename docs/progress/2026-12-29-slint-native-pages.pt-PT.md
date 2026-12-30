@@ -121,3 +121,9 @@ A seleção de secções em Diagnóstico, Veículo e ECU, Definições e Consola
 A demonstração ativa mantém três destinos visíveis enquanto se percorrem os resultados. A navegação preserva as escolhas e não repete o pedido. A regressão demo_sections_preserve_choices_without_requesting_another_sample falhou antes da alteração e passou na composição local com a #531.
 
 A demonstração, a ficha do veículo e a consola usam ResponseRow para separar respostas extensas sem truncar o identificador, o valor ou a unidade. O texto atinge 13,16∶1 no tema claro e 14,37∶1 no escuro. O tema automático depende do sistema. O ensaio Windows UI Automation abrange a seleção de exemplos e a consola. Linux e revisão independente continuam pendentes.
+
+## Navegação em gravações e contraste de diagnóstico · #498 · #530
+
+Ao abrir uma gravação completa com reprodução disponível, a barra de secções permite regressar ao ficheiro, selecionar um PID ou consultar códigos e testes. O destino Gráficos surge quando há curvas. A navegação altera apenas o ponto de deslocação e o foco. A regressão recording_sections_do_not_advance_the_file_or_change_the_selected_codes falhou antes da alteração e passou na composição local com a #531.
+
+As respostas de diagnóstico, consola e ficheiro partilham a apresentação dos códigos, das ECU sem resposta e dos testes incompletos. Uma resposta negativa gravada conserva o texto e o código. Na superfície das respostas, a cor de aviso atinge 6,27∶1 no tema claro e 10,14∶1 no escuro. A paleta automática depende do sistema. A validação Windows usa dados sintéticos. Linux e revisão independente continuam pendentes.
