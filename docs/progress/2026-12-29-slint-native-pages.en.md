@@ -257,3 +257,7 @@ The regression in `test_slint_theme_contrast.py` failed on both backgrounds befo
 ### Result legends · F07.01/F22 · #498 · #530 · IN_PROGRESS
 
 The compact strip had no direct category keys. The grid pairs each count with its category and uses an empty square for zero. Diagnostics, readiness, PID support and readings share the legend. The accessible summary retains the numbers and the bar keeps its overall scale. The support regression checks all four keys and proportions at both widths.
+
+### Console search · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Search filters the 13 existing codes by code and words from translated descriptions. A counter shows visible matches and clearing returns focus to search. Blocked reads use the shared warning symbols and contrast. Search is local and separate from editing and submission. The regression in `window/sections.rs` checks both languages, draft preservation and absence of commands.

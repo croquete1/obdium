@@ -257,3 +257,7 @@ A regressão em `test_slint_theme_contrast.py` falhou nos dois fundos antes da c
 ### Legendas dos resultados · F07.01/F22 · #498 · #530 · IN_PROGRESS
 
 A faixa compacta não identificava diretamente as categorias. A grelha coloca cada quantidade ao lado da categoria e usa um quadrado vazio para zero. Diagnóstico, prontidão, suporte de PID e leituras partilham a legenda. O resumo acessível continua a anunciar os números e a barra mantém a escala do conjunto. A regressão de suporte verifica as quatro marcas e as proporções nas duas larguras.
+
+### Pesquisa na consola · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+A pesquisa filtra os 13 códigos existentes por código e palavras da descrição traduzida. O contador mostra a fração visível e a ação de limpar devolve o foco à pesquisa. As mensagens de bloqueio usam o símbolo e o contraste dos avisos partilhados. A pesquisa é local e separada da edição e do envio. A regressão em `window/sections.rs` verifica os dois idiomas, a preservação do rascunho e a ausência de comandos.

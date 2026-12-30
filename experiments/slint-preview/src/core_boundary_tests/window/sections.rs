@@ -1003,6 +1003,54 @@ fn live_chart_alerts_render_separate_warning_and_error_marks() {
 }
 
 #[test]
+fn console_search_keeps_the_draft_and_never_issues_or_selects_a_read() {
+    use slint::Model;
+    let ui = open(7);
+    crate::configure_measurements(&ui);
+    for gate in [
+        crate::ConsoleGate::Invalid,
+        crate::ConsoleGate::Disconnected,
+        crate::ConsoleGate::ProbeRequired,
+        crate::ConsoleGate::Unsupported,
+    ] {
+        ui.set_console_gate(gate);
+        assert!(ui.get_console_blocked());
+        assert!(!ui.get_console_available());
+    }
+    ui.set_console_gate(crate::ConsoleGate::Idle);
+    assert!(!ui.get_console_blocked());
+    assert!(!ui.get_console_available());
+    ui.on_submit_console(|| panic!("search submitted a command"));
+    ui.on_edit_console(|_| panic!("search edited the command"));
+    ui.set_console_code("010".into());
+    let codes = || {
+        ui.get_visible_console_options()
+            .iter()
+            .map(|item| item.code.to_string())
+            .collect::<Vec<_>>()
+    };
+    for language in [
+        crate::UiLanguage::English,
+        crate::UiLanguage::PortuguesePortugal,
+    ] {
+        crate::apply_ui_language(&ui, language).unwrap();
+        ui.set_console_search(" dtC  0a ".into());
+        assert_eq!(codes(), ["0A"]);
+        let label = ui.get_console_options().row_data(1).unwrap().label;
+        ui.set_console_search(label.to_uppercase().into());
+        assert_eq!(codes(), ["ATI"]);
+        for invalid in ["04".repeat(155), "Mode 04".into()] {
+            ui.set_console_search(invalid.into());
+            assert!(codes().is_empty());
+        }
+        ui.set_console_search("".into());
+        assert_eq!(codes().len(), 13);
+        assert_eq!(ui.get_console_code(), "010");
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
 fn console_description_fills_the_draft_without_submitting() {
     let ui = open(7);
     let (session, _worker, _) = super::super::new_failure_session();

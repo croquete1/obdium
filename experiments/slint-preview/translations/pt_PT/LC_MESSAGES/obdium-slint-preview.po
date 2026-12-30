@@ -1090,6 +1090,15 @@ msgstr "Resposta"
 msgid "Available codes"
 msgstr "Códigos disponíveis"
 
+msgid "Find a code or description"
+msgstr "Procurar código ou descrição"
+
+msgid "Clear search"
+msgstr "Limpar pesquisa"
+
+msgid "No matching read codes. Clear the search to see all codes."
+msgstr "Nenhum código encontrado. Limpe a pesquisa para ver todos os códigos."
+
 msgid "Read codes"
 msgstr "Códigos de leitura"
 

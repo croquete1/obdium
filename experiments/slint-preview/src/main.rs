@@ -431,7 +431,30 @@ fn review_readings<T: Clone + 'static>(
     (counts, ModelRc::new(VecModel::from(attention)))
 }
 
+fn filter_console_options(
+    options: ModelRc<ConsoleOption>,
+    query: SharedString,
+) -> ModelRc<ConsoleOption> {
+    // Limit work on pasted input without matching a silently truncated code.
+    if query.len() > 256 {
+        return ModelRc::default();
+    }
+    let query = query.to_lowercase();
+    let matches = options
+        .iter()
+        .filter(|item| {
+            let code = item.code.to_ascii_lowercase();
+            let label = item.label.to_lowercase();
+            query
+                .split_whitespace()
+                .all(|term| code.contains(term) || label.contains(term))
+        })
+        .collect::<Vec<_>>();
+    ModelRc::new(VecModel::from(matches))
+}
+
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_filter_console_options(filter_console_options);
     ui.on_recording_usage(|bytes, entries| {
         let (requests, storage) = obdium::diagnostic_session::recording::recording_usage(
             bytes.max(0) as usize,

@@ -3199,6 +3199,10 @@ export component PreviewWindow inherits Window {
         { code: "07", label: "DTC · " + root.dtc-categories[2] },
         { code: "0A", label: "DTC · " + root.dtc-categories[3] },
     ];
+    in-out property <string> console-search;
+    pure callback filter-console-options([ConsoleOption], string) -> [ConsoleOption];
+    out property <[ConsoleOption]> visible-console-options: root.console-search == ""
+        ? root.console-options : root.filter-console-options(root.console-options, root.console-search);
     public function choose-console-code(code: string) {
         if root.workbench-page == 7 && !root.demo-active {
             root.edit-console(code);
@@ -3214,6 +3218,8 @@ export component PreviewWindow inherits Window {
     out property <string> console-adapter-result: root.console-reply-code == "ATI" && root.console-adapter-name != ""
         ? @tr("Adapter reported {}", root.console-adapter-name) + " · " + root.observation-age(root.console-adapter-age) : "";
     out property <bool> console-available: root.workbench-page == 7 && !root.demo-active && root.console-gate == ConsoleGate.ready;
+    out property <bool> console-blocked: root.demo-active
+        || (root.console-gate != ConsoleGate.idle && root.console-gate != ConsoleGate.ready);
     out property <string> console-message:
         root.demo-active ? @tr("Stop the synthetic demo to use the console.")
         : root.console-gate == ConsoleGate.invalid ? @tr("Use one listed code without spaces. No command was sent.")
@@ -5743,8 +5749,16 @@ export component PreviewWindow inherits Window {
                             code <=> root.console-code;
                             select-code(value) => { root.edit-console(value); }
                         }
-                        Text {
+                        if root.console-blocked : WorkbenchAlert {
                             text: root.console-message;
+                            error: root.console-gate == ConsoleGate.invalid && !root.demo-active;
+                            accessible-live-region: polite;
+                            wrap: word-wrap;
+                        }
+                        if !root.console-blocked : Text {
+                            color: WorkbenchTheme.foreground;
+                            text: root.console-message;
+                            accessible-live-region: polite;
                             wrap: word-wrap;
                             accessible-role: text;
                             accessible-label: self.text;
@@ -5849,10 +5863,39 @@ export component PreviewWindow inherits Window {
                         console-codes := WorkbenchActionCard {
                             heading: @tr("Read codes");
                             WorkbenchEmptyState { text: @tr("Choose a code to fill in the field. Only “Run one read” sends a request."); }
-                            for row in ceil(root.console-options.length / root.code-columns) : HorizontalLayout {
+                            Text {
+                                text: @tr("Find a code or description") + " · " + root.visible-console-options.length + " / " + root.console-options.length;
+                                color: WorkbenchTheme.foreground;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-live-region: polite;
+                                accessible-label: self.text;
+                            }
+                            HorizontalLayout {
+                                spacing: WorkbenchTheme.space-2;
+                                code-search := WorkbenchLineEdit {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    label: @tr("Find a code or description");
+                                    enabled: root.workbench-page == 7;
+                                    text <=> root.console-search;
+                                }
+                                Button {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    text: @tr("Clear search");
+                                    accessible-label: self.text;
+                                    enabled: root.workbench-page == 7 && root.console-search != "";
+                                    clicked => { root.console-search = ""; code-search.focus(); }
+                                }
+                            }
+                            if root.visible-console-options.length == 0 : WorkbenchAlert {
+                                text: @tr("No matching read codes. Clear the search to see all codes.");
+                                wrap: word-wrap;
+                            }
+                            for row in ceil(root.visible-console-options.length / root.code-columns) : HorizontalLayout {
                                 spacing: WorkbenchTheme.space-4;
-                                for column in min(root.code-columns, root.console-options.length - row * root.code-columns) : ConsoleChoice {
-                                    private property <ConsoleOption> option: root.console-options[row * root.code-columns + column];
+                                for column in min(root.code-columns, root.visible-console-options.length - row * root.code-columns) : ConsoleChoice {
+                                    private property <ConsoleOption> option: root.visible-console-options[row * root.code-columns + column];
                                     min-width: 0px;
                                     preferred-width: 0px;
                                     horizontal-stretch: 1;
