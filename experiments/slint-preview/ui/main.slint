@@ -973,6 +973,11 @@ component ConsoleChoice inherits HorizontalLayout {
 }
 
 component UnitChoiceField inherits WorkbenchFormField {
+    in property <string> imported;
+    in property <int> saved;
+    private property <bool> edited-choice: root.selection != root.saved;
+    private property <string> effective: root.selection == 0 ? root.imported
+        : root.selection > 0 && root.selection < root.choices.length ? root.choices[root.selection] : "";
     in property <[string]> choices;
     in property <bool> active;
     in-out property <int> selection;
@@ -986,6 +991,16 @@ component UnitChoiceField inherits WorkbenchFormField {
         accessible-role: combobox;
         accessible-label: root.label;
         selected(value) => { root.edited(); }
+    }
+    if root.imported != "" && root.effective != "" : Text {
+        text: root.selection == 0
+            ? (root.edited-choice ? @tr("After saving · Imported {}", root.imported) : @tr("From import · {}", root.imported))
+            : (root.edited-choice ? @tr("Imported {} · After saving {}", root.imported, root.effective)
+                : @tr("Imported {} · Local {}", root.imported, root.effective));
+        color: root.edited-choice ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: root.label + " · " + self.text;
     }
 }
 
@@ -1082,6 +1097,22 @@ export component PreviewWindow inherits Window {
         root.pressure-choice != root.saved-pressure-index ||
         root.flow-rate-choice != root.saved-flow-rate-index;
     out property <bool> units-save-available: root.unit-controls-enabled && root.units-dirty;
+    out property <int> local-unit-count:
+        (root.speed-choice > 0 ? 1 : 0) + (root.temperature-choice > 0 ? 1 : 0)
+        + (root.distance-choice > 0 ? 1 : 0) + (root.torque-choice > 0 ? 1 : 0)
+        + (root.pressure-choice > 0 ? 1 : 0) + (root.flow-rate-choice > 0 ? 1 : 0);
+    out property <bool> can-preview-import: root.preference-summary.loaded && root.unit-controls-enabled
+        && !root.units-dirty && root.local-unit-count > 0;
+    public function preview-imported-units() {
+        if !root.can-preview-import { return; }
+        root.speed-choice = 0;
+        root.temperature-choice = 0;
+        root.distance-choice = 0;
+        root.torque-choice = 0;
+        root.pressure-choice = 0;
+        root.flow-rate-choice = 0;
+        root.unit-status = UnitStatus.loaded;
+    }
     public function discard-unit-changes() {
         root.speed-choice = root.saved-speed-index;
         root.temperature-choice = root.saved-temperature-index;
@@ -5309,6 +5340,8 @@ export component PreviewWindow inherits Window {
                                 label: @tr("Speed unit");
                                 active: root.unit-controls-enabled;
                                 choices: [root.inherited-unit, "km/h", "mph"];
+                                imported: root.preference-summary.loaded ? root.preference-summary.speed : "";
+                                saved: root.saved-speed-index;
                                 selection <=> root.speed-choice;
                                 edited => { root.unit-status = UnitStatus.loaded; }
                             }
@@ -5316,6 +5349,8 @@ export component PreviewWindow inherits Window {
                                 label: @tr("Temperature unit");
                                 active: root.unit-controls-enabled;
                                 choices: [root.inherited-unit, "°C", "°F"];
+                                imported: root.preference-summary.loaded ? root.preference-summary.temperature : "";
+                                saved: root.saved-temperature-index;
                                 selection <=> root.temperature-choice;
                                 edited => { root.unit-status = UnitStatus.loaded; }
                             }
@@ -5326,6 +5361,8 @@ export component PreviewWindow inherits Window {
                                 label: @tr("Distance unit");
                                 active: root.unit-controls-enabled;
                                 choices: [root.inherited-unit, "km", "m", "mi", "ft"];
+                                imported: root.preference-summary.loaded ? root.preference-summary.distance : "";
+                                saved: root.saved-distance-index;
                                 selection <=> root.distance-choice;
                                 edited => { root.unit-status = UnitStatus.loaded; }
                             }
@@ -5333,6 +5370,8 @@ export component PreviewWindow inherits Window {
                                 label: @tr("Torque unit");
                                 active: root.unit-controls-enabled;
                                 choices: [root.inherited-unit, "N·m", "ft·lbf"];
+                                imported: root.preference-summary.loaded ? root.unit-text(root.preference-summary.torque) : "";
+                                saved: root.saved-torque-index;
                                 selection <=> root.torque-choice;
                                 edited => { root.unit-status = UnitStatus.loaded; }
                             }
@@ -5343,6 +5382,8 @@ export component PreviewWindow inherits Window {
                                 label: @tr("Pressure unit");
                                 active: root.unit-controls-enabled;
                                 choices: [root.inherited-unit, "kPa", "Pa", "PSI"];
+                                imported: root.preference-summary.loaded ? root.preference-summary.pressure : "";
+                                saved: root.saved-pressure-index;
                                 selection <=> root.pressure-choice;
                                 edited => { root.unit-status = UnitStatus.loaded; }
                             }
@@ -5350,9 +5391,26 @@ export component PreviewWindow inherits Window {
                                 label: @tr("Fuel flow unit");
                                 active: root.unit-controls-enabled;
                                 choices: [root.inherited-unit, "L/h", root.flow-unit-text("gal/h")];
+                                imported: root.preference-summary.loaded ? root.flow-unit-text(root.preference-summary.flow-rate) : "";
+                                saved: root.saved-flow-rate-index;
                                 selection <=> root.flow-rate-choice;
                                 edited => { root.unit-status = UnitStatus.loaded; }
                             }
+                        }
+                        if root.preference-summary.loaded && root.unit-editable : Text {
+                            text: @tr("Selection · Imported {} · Local {}", 6 - root.local-unit-count, root.local-unit-count);
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                            accessible-live-region: polite;
+                        }
+                        if root.preference-summary.loaded && root.unit-editable : Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Preview all imported units");
+                            enabled: root.can-preview-import;
+                            accessible-label: self.text;
+                            clicked => { root.preview-imported-units(); speed-unit.focus(); }
                         }
                         Text { text: root.active-units; wrap: word-wrap; }
                         Text { text: root.extra-units; wrap: word-wrap; }

@@ -203,3 +203,11 @@ response_review_keeps_unknown_sources_and_conversion_failures_separate_from_zero
 O filtro por ECU já distinguia avisos de leituras. Agora é possível escolher respostas negativas, pendentes, vazias ou NO DATA, detalhes de escala e leituras sem origem. Cada opção mostra a contagem. Uma seleção vazia explica como recuperar as restantes respostas. Trocar de origem ou gravação repõe a seleção.
 
 replay_filters_preserve_unattributed_responses_and_negative_bytes cobre os filtros combinados, as gravações só com avisos e a reposição. O teste de altura dos controlos detetou a falta da altura partilhada e passou após a correção. Passaram 419 testes de scripts Linux. A validação gráfica Linux continua pendente.
+
+### Unidades da versão anterior · F22.05–08 · #498 · #530 · IN_PROGRESS
+
+As seis escolhas mostram a unidade importada e a substituição local. A pré-visualização repõe Automática no rascunho e exige Guardar para aplicar. Não substitui edições em curso nem inicia uma ligação. imported_units_are_a_reversible_draft_and_never_replace_an_unfinished_edit cobre recusa, pré-visualização e descarte.
+
+Windows passou 245 testes Rust e Linux 419 testes de scripts. Com #531, a árvore 458c24708cad1af7ad326cb76638ba9c612c206e passou 384 testes Rust no Windows, UI Automation e 817 capturas. O executável de desenvolvimento com recursos e perfil sintético passou --smoke-test --verify-upgrade e rejeitou uma cópia inconsistente sem alterar os ficheiros. A compilação Linux offline passou --smoke-test com Xvfb (aviso de ausência de barramento de definições XDG) e o teste Weston com o caminho do binário de desenvolvimento.
+
+F22.09 continua bloqueada. Esta prova não cobre instalação limpa, atualização entre versões distintas, reversão, desempenho comparado, todos os dados e diálogos, revisão independente ou aceitação física. Manter Tauri operacional.

@@ -805,3 +805,41 @@ fn response_review_keeps_unknown_sources_and_conversion_failures_separate_from_z
     assert_eq!((custom.counts.valid, custom.counts.unresolved), (1, 1));
     assert_eq!(custom.attention.row_data(0).unwrap().value, "0");
 }
+
+#[test]
+fn imported_units_are_a_reversible_draft_and_never_replace_an_unfinished_edit() {
+    let ui = open(6);
+    ui.on_save_units(|| panic!("preview must never persist preferences"));
+    ui.set_unit_editable(true);
+    ui.set_saved_speed_index(1);
+    ui.set_saved_temperature_index(1);
+    ui.set_saved_distance_index(1);
+    ui.set_saved_torque_index(1);
+    ui.set_saved_pressure_index(1);
+    ui.set_saved_flow_rate_index(1);
+    ui.invoke_discard_unit_changes();
+    assert!(!ui.get_can_preview_import());
+    ui.set_preference_summary(
+        crate::imported_connection::synthetic_preferences()
+            .unwrap()
+            .summary(),
+    );
+    let active = (ui.get_active_units(), ui.get_extra_units());
+    assert_eq!(ui.get_local_unit_count(), 6);
+    ui.set_speed_choice(2);
+    ui.invoke_preview_imported_units();
+    assert_eq!(ui.get_speed_choice(), 2);
+    ui.invoke_discard_unit_changes();
+    assert!(ui.get_can_preview_import());
+    ui.invoke_preview_imported_units();
+    assert!(ui.get_units_save_available());
+    assert_eq!(ui.get_local_unit_count(), 0);
+    assert_eq!((ui.get_active_units(), ui.get_extra_units()), active);
+    ui.invoke_discard_unit_changes();
+    assert_eq!(ui.get_local_unit_count(), 6);
+    assert!(!ui.get_units_dirty());
+    ui.set_unit_editable(false);
+    ui.invoke_preview_imported_units();
+    assert_eq!(ui.get_local_unit_count(), 6);
+    ui.hide().unwrap();
+}

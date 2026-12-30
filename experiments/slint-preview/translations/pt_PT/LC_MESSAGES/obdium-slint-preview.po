@@ -1414,6 +1414,24 @@ msgstr "Leituras sem origem ({})"
 msgid "No warnings of this type. Select all warnings to review the other replies."
 msgstr "Sem avisos deste tipo. Selecione todos os avisos para consultar as restantes respostas."
 
+msgid "After saving · Imported {}"
+msgstr "Após guardar · Importada {}"
+
+msgid "From import · {}"
+msgstr "Da importação · {}"
+
+msgid "Imported {} · After saving {}"
+msgstr "Importada {} · Após guardar {}"
+
+msgid "Imported {} · Local {}"
+msgstr "Importada {} · Local {}"
+
+msgid "Selection · Imported {} · Local {}"
+msgstr "Seleção · Importadas {} · Locais {}"
+
+msgid "Preview all imported units"
+msgstr "Pré-visualizar todas as unidades importadas"
+
 msgid "ECU capabilities"
 msgstr "Capacidades das ECU"
 

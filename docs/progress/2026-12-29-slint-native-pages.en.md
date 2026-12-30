@@ -203,3 +203,11 @@ response_review_keeps_unknown_sources_and_conversion_failures_separate_from_zero
 The ECU filter already separated warnings from readings. Reviewers can now select negative replies, pending replies, empty or NO DATA responses, scale details and readings without a source. Each option shows a count. Empty selections explain how to restore other responses. Changing source or recording resets the selection.
 
 replay_filters_preserve_unattributed_responses_and_negative_bytes covers combined filters, recordings with only warnings and reset. The control height test caught the missing shared height and passed after correction. 419 Linux script tests passed. Linux GUI validation remains open.
+
+### Legacy unit choices · F22.05–08 · #498 · #530 · IN_PROGRESS
+
+All six choices show the imported unit and local override. Preview stages Auto until Save. It preserves unfinished edits and does not connect. imported_units_are_a_reversible_draft_and_never_replace_an_unfinished_edit covers refusal, preview and discard.
+
+245 Windows Rust tests and 419 Linux script tests passed. Combined with #531, tree 458c24708cad1af7ad326cb76638ba9c612c206e passed 384 Windows Rust tests, UI Automation and 817 captures. The development executable with staged resources and a synthetic profile passed --smoke-test --verify-upgrade, rejected an inconsistent backup and preserved the profile hashes. The offline Linux build passed --smoke-test under Xvfb (XDG settings bus unavailable warning) and the Weston smoke using the development binary path.
+
+F22.09 remains blocked. This evidence does not establish clean installation, distinct-version upgrade, rollback, comparative performance, complete data and dialog parity, independent review or physical acceptance. Keep Tauri operational.
