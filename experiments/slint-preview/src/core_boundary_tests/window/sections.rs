@@ -785,9 +785,14 @@ fn recorded_pages_keep_warning_bytes_and_reset_after_filtering() {
     use slint::{Model, ModelRc, VecModel};
     let ui = open(5);
     crate::configure_measurements(&ui);
+    ui.on_read_next_recorded_response(|_| panic!("search advanced the recording"));
+    ui.set_recording_replay_available(true);
+    ui.set_recording_replay_index(1);
+    ui.set_recording_response_index(1);
     let rows = (0..19)
         .map(|i| ReplayRow {
             sample: RecordedFrame {
+                entry: "23".into(),
                 source: "7E8".into(),
                 ..Default::default()
             },
@@ -796,8 +801,8 @@ fn recorded_pages_keep_warning_bytes_and_reset_after_filtering() {
             } else {
                 ReplayKind::Measurement
             },
+            nrc: format!("{i:02X}").into(),
             payload: format!("7F 01 {i:02X}").into(),
-            ..Default::default()
         })
         .collect::<Vec<_>>();
     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(rows)));
@@ -819,8 +824,28 @@ fn recorded_pages_keep_warning_bytes_and_reset_after_filtering() {
         ui.get_visible_replay().row_data(0).unwrap().payload,
         "7F 01 10"
     );
+    for query in ["7f0110", "0x7F 01 10", "01 10"] {
+        ui.set_replay_query(query.into());
+        slint::platform::update_timers_and_animations();
+        assert_eq!(ui.get_replay_page(), 0);
+        assert_eq!(ui.get_visible_replay().row_count(), 1);
+        assert_eq!(
+            ui.get_visible_replay().row_data(0).unwrap().payload,
+            "7F 01 10"
+        );
+    }
+    for query in ["F 01", "ZZ", "7F 01 10 00 01", &" ".repeat(33)] {
+        assert!(!ui.invoke_valid_replay_query(query.into()));
+        ui.set_replay_query(query.into());
+        assert_eq!(ui.get_visible_replay().row_count(), 0);
+    }
+    ui.set_replay_query("7F 01 11".into());
+    assert_eq!(ui.get_visible_replay().row_count(), 0);
+    ui.set_replay_warnings_only(false);
+    assert_eq!(ui.get_visible_replay().row_count(), 1);
     ui.set_recording_replay_rows(ModelRc::default());
     slint::platform::update_timers_and_animations();
+    assert!(ui.get_replay_query().is_empty());
     assert_eq!(ui.get_replay_page(), 0);
     assert_eq!(ui.get_visible_replay().row_count(), 0);
     ui.hide().unwrap();

@@ -1123,6 +1123,18 @@ msgstr "Mostrar detalhes dos monitores da ECU"
 msgid "All ECU summaries, incomplete monitors and unresolved replies remain visible."
 msgstr "Continuam visíveis todos os resumos das ECU, monitores incompletos e respostas por esclarecer."
 
+msgid "Entry {} · Find bytes (e.g. 7F 01)"
+msgstr "Entrada {} · Pesquisar bytes (ex. 7F 01)"
+
+msgid "Find recorded bytes"
+msgstr "Pesquisar bytes gravados"
+
+msgid "Enter one to four complete hexadecimal bytes."
+msgstr "Introduza de um a quatro bytes hexadecimais completos."
+
+msgid "Matching replies {} of {} · Clear search to restore all filtered replies."
+msgstr "Respostas encontradas {} de {} · Limpe a pesquisa para repor as respostas filtradas."
+
 msgid "Unknown source"
 msgstr "Origem desconhecida"
 

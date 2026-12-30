@@ -435,6 +435,33 @@ fn review_readings<T: Clone + 'static>(
     (counts, ModelRc::new(VecModel::from(attention)))
 }
 
+// Recorded Mode 01 replies expose three or four complete octets.
+fn replay_pattern(query: &str) -> Option<String> {
+    if query.len() > 32 {
+        return None;
+    }
+    let mut pattern = String::new();
+    for token in query.split_ascii_whitespace() {
+        let bytes = token
+            .strip_prefix("0x")
+            .or_else(|| token.strip_prefix("0X"))
+            .unwrap_or(token);
+        if bytes.is_empty()
+            || !bytes.len().is_multiple_of(2)
+            || !bytes.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        for (i, ch) in bytes.chars().enumerate() {
+            if i % 2 == 0 && !pattern.is_empty() {
+                pattern.push(' ');
+            }
+            pattern.push(ch.to_ascii_uppercase());
+        }
+    }
+    (pattern.len() <= 11).then_some(pattern)
+}
+
 fn filter_console_options(
     options: ModelRc<ConsoleOption>,
     query: SharedString,
@@ -594,6 +621,17 @@ fn configure_measurements(ui: &PreviewWindow) {
     });
     ui.on_select_replay(|rows, index, sources| {
         select_frames(rows, index, sources, |r| &r.sample.source)
+    });
+    ui.on_valid_replay_query(|query| replay_pattern(&query).is_some());
+    ui.on_search_replay(|rows, query| {
+        use slint::ModelExt;
+        match replay_pattern(&query) {
+            Some(pattern) if pattern.is_empty() => rows,
+            Some(pattern) => {
+                ModelRc::new(rows.filter(move |row| row.payload.contains(pattern.as_str())))
+            }
+            None => ModelRc::default(),
+        }
     });
     ui.on_replay_slice(|rows, page, size| {
         let start = (page.max(0) as usize).saturating_mul(size.max(0) as usize);

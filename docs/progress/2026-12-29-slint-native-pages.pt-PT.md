@@ -303,3 +303,9 @@ Diagnóstico, demonstração, gravações e consola identificam as ECU que comun
 O diagnóstico, as gravações e a consola permitem escolher uma ECU para ver em detalhe. As restantes mantêm os resumos, os monitores incompletos ou desconhecidos e os avisos de falta de resposta. A seleção inválida mostra todas as linhas. A origem desconhecida é explícita.
 
 c641708c01c477b6029c68059becc3324939a6c2 · cargo test --locked --offline --features test-support · Windows 405 · Linux 410. O teste de arranque com --verify-upgrade preservou cinco ficheiros sintéticos e rejeitou uma cópia inconsistente nos dois sistemas. Compilação de desenvolvimento, sem instalação. A aceitação F22.09 continua pendente.
+
+### Pesquisa de bytes nas gravações · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+A pesquisa aceita de um a quatro bytes completos, conserva os filtros por origem e aviso e reinicia a paginação. A mudança de resposta limpa a pesquisa. O teste verifica entrada inválida, bytes originais e ausência de avanço na gravação.
+
+c4431fc1d672f7c54b10787b8dc324487886cda5 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411. Compilações locais de desenvolvimento. O ZIP portátil Windows preservou o perfil sintético. Em Linux, check_debian comparou com 27754595a4df5c2b27800ee27d4da56f270873b2, rejeitou uma atualização inválida e verificou instalação, atualização, recuperação por reinstalação e remoção. Faltam os pacotes de produção e a aceitação F22.09.
