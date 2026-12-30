@@ -247,3 +247,9 @@ A regressão `capability_filter_keeps_protocol_warnings_and_separates_uncertain_
 O diagnóstico, a demonstração, as gravações e a consola permitem consultar os códigos recebidos no catálogo local. A ação atualiza a pesquisa de diagnóstico e mostra o resultado no próprio ecrã. O seletor elimina repetições, preservando as linhas de continuação, a origem e os avisos na lista. O resumo distingue respostas com códigos, zero códigos, ausência de resposta e resultados por validar.
 
 `dtc_source_filter_counts_replies_once_and_keeps_missing_sources` verifica que o seletor respeita o filtro, exclui entradas inválidas e preserva respostas em falta. A validação Windows e a revisão independente continuam pendentes.
+
+### Limites de gravação e navegação · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+O contraste dos separadores claros passou de 1,26 para 3,41 sobre o painel e atingiu 3,73 sobre a superfície. A secção ativa tem um traço três vezes mais espesso. A gravação distingue o número de pedidos, os bytes JSON Lines e o espaço com reserva para conversão. Os indicadores realçam os 90% sem alterar a decisão de parar, o consentimento ou os ficheiros.
+
+A regressão em `test_slint_theme_contrast.py` falhou nos dois fundos antes da correção e passou depois. Passaram os 51 testes Linux de gravação do núcleo. A transição definitiva continua dependente da ADR-001.

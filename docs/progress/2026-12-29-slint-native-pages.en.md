@@ -247,3 +247,9 @@ Support, reading and readiness results use four columns on the same scale. In na
 Diagnostics, demo, recordings and console can look up reported codes in the offline catalogue. The action updates the diagnostic search and displays the reference in place. The selector removes duplicates while preserving continuation rows, source and warnings in the results. The summary distinguishes replies with codes, zero codes, missing replies and unverified results.
 
 `dtc_source_filter_counts_replies_once_and_keeps_missing_sources` verifies that the selector respects the source filter, excludes invalid entries and retains missing replies. Windows acceptance and independent review remain open.
+
+### Recording limits and navigation · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Light separator contrast rose from 1.26 to 3.41 on panels and reached 3.73 on surfaces. The active underline is three times as thick. Recording now separates exchange count, JSON Lines bytes and storage including the conversion reserve. Indicators emphasize 90% without changing stop decisions, consent or files.
+
+The regression in `test_slint_theme_contrast.py` failed on both backgrounds before the fix and passed afterwards. All 51 Linux core recording tests passed. ADR-001 acceptance remains open.

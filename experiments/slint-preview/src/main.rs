@@ -432,6 +432,13 @@ fn review_readings<T: Clone + 'static>(
 }
 
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_recording_usage(|bytes, entries| {
+        let (requests, storage) = obdium::diagnostic_session::recording::recording_usage(
+            bytes.max(0) as usize,
+            entries.max(0) as usize,
+        );
+        RecordingUsage { requests, storage }
+    });
     ui.on_monitor_sources(|rows, all, legacy| {
         frame_sources(rows.iter().map(|r| r.source), all, legacy)
     });

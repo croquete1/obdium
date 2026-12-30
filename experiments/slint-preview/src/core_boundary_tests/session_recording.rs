@@ -105,6 +105,16 @@ fn long_recording_totals_keep_the_exact_number_of_complete_exchanges_and_bytes()
         ] {
             ui.set_capture_count(count);
             ui.set_capture_bytes(bytes);
+            let usage = ui.get_capture_usage();
+            assert_eq!(usage.requests, count / 1000);
+            assert_eq!(
+                usage.storage,
+                match count {
+                    100_000 => 85,
+                    1000 => 6,
+                    _ => 0,
+                }
+            );
             let summary = ui.get_capture_summary();
             assert!(ui.get_capture_heading().contains(requests));
             assert!(

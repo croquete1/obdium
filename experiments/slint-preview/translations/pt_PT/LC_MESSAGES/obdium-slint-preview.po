@@ -1114,6 +1114,15 @@ msgstr "Gravação"
 msgid "Units"
 msgstr "Unidades"
 
+msgid "Exchange limit"
+msgstr "Limite de pedidos"
+
+msgid "Space incl. conversion"
+msgstr "Espaço com conversão"
+
+msgid "{} · {}%"
+msgstr "{} · {}%"
+
 msgid "Complete exchanges"
 msgstr "Pedidos completos"
 

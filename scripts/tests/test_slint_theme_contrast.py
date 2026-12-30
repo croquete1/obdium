@@ -46,6 +46,8 @@ GRAPHIC_PAIRS = (
     ("control-border", "panel"),
     ("control-border", "surface"),
     ("control-border", "plot"),
+    ("border", "surface"),
+    ("border", "panel"),
 )
 
 

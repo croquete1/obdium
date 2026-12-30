@@ -30,6 +30,21 @@ struct Buffer {
     bytes: Vec<u8>,
 }
 
+/// Whole percentages of the exchange and legacy-compatible storage budgets.
+/// A full bar describes capacity only. The session owns the stop decision.
+pub fn recording_usage(bytes: usize, entries: usize) -> (i32, i32) {
+    fn percent(value: usize, limit: usize) -> i32 {
+        (value.min(limit) * 100 / limit) as i32
+    }
+    (
+        percent(entries, MAX_REQUEST_RECORDING_ENTRIES),
+        percent(
+            legacy_size(bytes, entries).unwrap_or(usize::MAX),
+            MAX_RECORDING_BYTES as usize,
+        ),
+    )
+}
+
 // The three string fields in each compact JSON line gain indentation,
 // separators and spaces when exported as a pretty-printed legacy array.
 // Reserve that expansion so every completed recording can be rolled back.

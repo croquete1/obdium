@@ -10,6 +10,8 @@ export enum CaptureAction { start, stop, save, discard }
 component RecordingTotal inherits VerticalLayout {
     in property <string> label;
     in property <string> value;
+    in property <string> budget;
+    in property <int> usage;
     horizontal-stretch: 1;
     Text {
         text: root.label;
@@ -24,6 +26,25 @@ component RecordingTotal inherits VerticalLayout {
         font-weight: WorkbenchTheme.section-title-weight;
         accessible-role: none;
     }
+    Text {
+        text: @tr("{} · {}%", root.budget, root.usage);
+        color: root.usage >= 90 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        font-weight: root.usage >= 90 ? 700 : 400;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    Rectangle {
+        height: 6px;
+        background: WorkbenchTheme.plot;
+        border-width: 1px;
+        border-color: WorkbenchTheme.chart-grid;
+        Rectangle {
+            x: 0px;
+            width: parent.width * root.usage / 100;
+            background: root.usage >= 90 ? WorkbenchTheme.warning : WorkbenchTheme.accent;
+        }
+    }
 }
 
 export component SessionRecording inherits WorkbenchResultCard {
@@ -34,6 +55,8 @@ export component SessionRecording inherits WorkbenchResultCard {
     in property <bool> page-active;
     in property <string> status;
     in property <string> summary;
+    in property <int> request-usage;
+    in property <int> storage-usage;
     in property <string> requests;
     in property <string> bytes;
     in property <string> feedback;
@@ -64,8 +87,8 @@ export component SessionRecording inherits WorkbenchResultCard {
     }
     if root.summary != "" : HorizontalLayout {
         spacing: WorkbenchTheme.space-2;
-        RecordingTotal { label: @tr("Complete exchanges"); value: root.requests; }
-        RecordingTotal { label: @tr("JSON Lines size"); value: @tr("{} bytes", root.bytes); }
+        RecordingTotal { label: @tr("Complete exchanges"); value: root.requests; budget: @tr("Exchange limit"); usage: root.request-usage; }
+        RecordingTotal { label: @tr("JSON Lines size"); value: @tr("{} bytes", root.bytes); budget: @tr("Space incl. conversion"); usage: root.storage-usage; }
     }
     if root.feedback != "" : Text {
         text: root.feedback;

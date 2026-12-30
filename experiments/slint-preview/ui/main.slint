@@ -84,6 +84,8 @@ export enum OfflineVinStatus {
     idle, edited, invalid-length, invalid-characters, match, mismatch,
 }
 
+export struct RecordingUsage { requests: int, storage: int }
+
 export struct OfflineVinResult {
     status: OfflineVinStatus,
     wmi: string,
@@ -1014,8 +1016,11 @@ component SectionLinks inherits HorizontalLayout {
             }
         }
         Rectangle {
-            height: 2px;
-            background: root.current(index) ? WorkbenchTheme.accent : WorkbenchTheme.border;
+            height: 3px;
+            Rectangle {
+                height: root.current(index) ? 3px : 1px;
+                background: root.current(index) ? WorkbenchTheme.accent : WorkbenchTheme.border;
+            }
         }
     }
 }
@@ -3210,6 +3215,8 @@ export component PreviewWindow inherits Window {
     in property <CapturePhase> capture-phase: CapturePhase.idle;
     in property <int> capture-count;
     in property <int> capture-bytes;
+    pure callback recording-usage(int, int) -> RecordingUsage;
+    out property <RecordingUsage> capture-usage: root.recording-usage(root.capture-bytes, root.capture-count);
     pure callback grouped-count(int) -> string;
     private property <string> capture-requests: root.grouped-count(root.capture-count);
     private property <string> capture-size: root.grouped-count(root.capture-bytes);
@@ -5470,6 +5477,8 @@ export component PreviewWindow inherits Window {
                             status: root.capture-state;
                             requests: root.capture-requests;
                             bytes: root.capture-size;
+                            request-usage: root.capture-usage.requests;
+                            storage-usage: root.capture-usage.storage;
                             feedback: root.capture-feedback;
                             warning: root.capture-warning;
                             consent <=> root.capture-consent;
