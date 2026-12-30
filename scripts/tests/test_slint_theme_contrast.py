@@ -37,6 +37,7 @@ GRAPHIC_PAIRS = (
     ("chart-grid", "plot"),
     ("accent", "section-fill"),
     ("control-border", "section-fill"),
+    ("control-border", "inactive-fill"),
     ("control-border", "panel"),
     ("control-border", "surface"),
     ("control-border", "plot"),

@@ -153,6 +153,23 @@ export component WorkbenchEmptyState inherits Text {
 
 // Preserve native editing, validation, accessibility and focus transfer.
 // The translucent system edge alone blends into both workbench surfaces.
+// Shared non-interactive mark. Never add a focus stop to a disabled field.
+export component UnavailableMark inherits Rectangle {
+    width: 12px;
+    height: 12px;
+    border-radius: 6px;
+    border-width: 1.5px;
+    border-color: WorkbenchTheme.inactive-ink;
+    accessible-role: none;
+    Rectangle {
+        x: 3px;
+        y: 5px;
+        width: 6px;
+        height: 2px;
+        background: WorkbenchTheme.inactive-ink;
+    }
+}
+
 export component WorkbenchLineEdit inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
@@ -173,6 +190,27 @@ export component WorkbenchLineEdit inherits Rectangle {
         accessible-label: root.label;
         edited(value) => { root.edited(value); }
         accepted(value) => { root.accepted(value); }
+    }
+    // Keep the native editor as the only accessible field and source of truth.
+    if !root.enabled : Rectangle {
+        background: WorkbenchTheme.inactive-fill;
+        border-width: WorkbenchTheme.border-width;
+        border-radius: WorkbenchTheme.radius-sm;
+        border-color: WorkbenchTheme.control-border;
+        HorizontalLayout {
+            padding-left: WorkbenchTheme.space-3;
+            padding-right: WorkbenchTheme.space-3;
+            spacing: WorkbenchTheme.space-2;
+            Text {
+                text: root.text == "" ? root.placeholder-text : root.text;
+                color: WorkbenchTheme.inactive-ink;
+                font-size: WorkbenchTheme.body-font-size;
+                overflow: elide;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            UnavailableMark { cross-axis-self-alignment: center; }
+        }
     }
     if root.enabled : Rectangle {
         width: root.width;

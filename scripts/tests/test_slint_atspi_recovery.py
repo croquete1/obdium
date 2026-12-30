@@ -117,6 +117,21 @@ def _healthy_tree() -> _Node:
 
 
 class ChildCountClassifierTests(unittest.TestCase):
+    def test_reads_each_child_before_a_sibling_can_invalidate_it(self):
+        first = _Node("panel", [_Node("reading")])
+
+        class ReplacingWindow(_Node):
+            def get_child_at_index(self, index):
+                if index == 1:
+                    first.count = -1
+                return super().get_child_at_index(index)
+
+        window = ReplacingWindow("window", [first, _Node("toolbar")])
+        observed = smoke.named_nodes(_Node("app", [window]))
+        self.assertEqual([name for name, _ in observed],
+                         ["app", "window", "panel", "toolbar", "reading"])
+
+
     def test_minus_one_under_the_window_is_a_defunct_descendant(self):
         with self.assertRaises(smoke.DefunctDescendantError):
             list(smoke.children_of(_Node(count=-1), "application/0/3"))

@@ -217,3 +217,9 @@ F22.09 continua bloqueada. Esta prova não cobre instalação limpa, atualizaç�
 Os botões indisponíveis usam texto com contraste de 5,60:1 em tema claro e 7,23:1 em escuro. O foco e a ação acessível partilham o mesmo controlo. O aviso de restauro mantém-se nos dois estados. Só a caixa ativa permite alterar o consentimento.
 
 `unavailable_actions_keep_their_own_readable_face_in_both_schemes`, 419 testes de scripts Linux e a automação Windows com a #531 passaram. Em Linux, X11 e Wayland arrancaram. O AT-SPI perdeu um nó durante Ctrl+3 com a aplicação ainda ativa. A repetição passou nos sete ecrãs. A estabilidade da transição continua por demonstrar.
+
+### Campos bloqueados e leitura por teclado · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Os seletores e campos bloqueados partilham a marca, o fundo e o contorno dos botões indisponíveis. O editor nativo mantém o valor e a semântica. O teste `locked_connection_choices_keep_their_values_and_change_surface_in_both_themes` compara os estados com opções preenchidas.
+
+O leitor AT-SPI agora lê cada ramo antes de pedir o elemento seguinte. Mantém a ordem do resultado e os limites de tentativas, nós, profundidade e tempo. O teste `test_reads_each_child_before_a_sibling_can_invalidate_it` falhou antes e passou depois. Passaram 420 testes de scripts Linux e 145 testes Slint em Windows. A execução Linux combinada com a #531 passou nos sete ecrãs em isolamento. Houve um timeout na cronologia sob carga. A estabilidade continua por demonstrar.

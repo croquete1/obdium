@@ -1,4 +1,4 @@
-import { WorkbenchTheme } from "workbench-theme.slint";
+import { WorkbenchTheme, UnavailableMark } from "workbench-theme.slint";
 
 // Keep focus and the accessible action on the same node. A second,
 // nested focus target reports an unknown role on AT-SPI.
@@ -44,21 +44,9 @@ export component Button inherits FocusScope {
             border-color: WorkbenchTheme.plot;
             border-radius: 2px;
         }
-        if !root.enabled && root.width >= label.preferred-width + 40px : Rectangle {
+        if !root.enabled && root.width >= label.preferred-width + 40px : UnavailableMark {
             x: 7px;
             y: (parent.height - self.height) / 2;
-            width: 12px;
-            height: 12px;
-            border-radius: 6px;
-            border-width: 1.5px;
-            border-color: WorkbenchTheme.inactive-ink;
-            Rectangle {
-                x: 3px;
-                y: 5px;
-                width: 6px;
-                height: 2px;
-                background: WorkbenchTheme.inactive-ink;
-            }
         }
         label := Text {
             x: 4px;

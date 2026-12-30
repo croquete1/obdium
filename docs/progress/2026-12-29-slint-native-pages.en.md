@@ -217,3 +217,9 @@ F22.09 remains blocked. This evidence does not establish clean installation, dis
 Unavailable buttons use text contrast of 5.60:1 in light mode and 7.23:1 in dark mode. Focus and accessible action share one control. The restore warning stays available in both states. Only the active checkbox can change consent.
 
 `unavailable_actions_keep_their_own_readable_face_in_both_schemes`, 419 Linux script tests and Windows automation with #531 passed. X11 and Wayland started on Linux. AT-SPI lost a node during Ctrl+3 while the application remained active. A repeat passed all seven pages. Transition stability remains unproven.
+
+### Locked fields and keyboard inspection · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Locked choices and inputs share the unavailable button mark, fill and edge. The native editor retains its value and semantics. `locked_connection_choices_keep_their_values_and_change_surface_in_both_themes` compares states with populated options.
+
+The AT-SPI reader resolves each subtree before requesting its next sibling. Result order, retries, node count, depth and deadlines are preserved. `test_reads_each_child_before_a_sibling_can_invalidate_it` failed before and passed after the change. Linux passed 420 script tests and Windows passed 145 Slint script tests. The combined Linux run with #531 passed all seven pages in isolation. Timeline inspection timed out under load. Stability remains unproven.

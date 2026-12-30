@@ -860,3 +860,37 @@ fn unavailable_actions_keep_their_own_readable_face_in_both_schemes() {
     }
     ui.hide().unwrap();
 }
+
+#[test]
+fn locked_connection_choices_keep_their_values_and_change_surface_in_both_themes() {
+    let ui = open(1);
+    crate::imported_connection::configure(&ui);
+    ui.set_port_names(slint::ModelRc::new(slint::VecModel::from(vec![
+        SharedString::from("Demo"),
+    ])));
+    let initial = (ui.get_baud_index(), ui.get_protocol_index());
+    for (scheme, fill) in [(1, [225, 233, 237, 255]), (2, [38, 52, 60, 255])] {
+        ui.invoke_prepare_visual_evidence(1, scheme, true, true, false);
+        let inactive_pixels = |available| {
+            ui.set_selection_available(available);
+            slint::platform::update_timers_and_animations();
+            let image = ui.window().take_snapshot().unwrap();
+            // Count only the top of the connection pane, above the action buttons.
+            let width = image.width() as usize;
+            image
+                .as_bytes()
+                .as_chunks::<4>()
+                .0
+                .chunks_exact(width)
+                .take(280)
+                .flat_map(|line| &line[225..460])
+                .filter(|&&pixel| pixel == fill)
+                .count()
+        };
+        let locked = inactive_pixels(false);
+        let available = inactive_pixels(true);
+        assert!(locked > available + 2500, "{locked} vs {available}");
+        assert_eq!((ui.get_baud_index(), ui.get_protocol_index()), initial);
+    }
+    ui.hide().unwrap();
+}

@@ -12,6 +12,8 @@ export global ChoiceLookup {
     pure callback unique-position([string], string) -> int;
 }
 
+import { UnavailableMark } from "workbench-theme.slint";
+
 // Use the same selection path for the keyboard, pointer and accessibility API.
 export component ComboBox inherits FocusScope {
     in property <[string]> model;
@@ -100,9 +102,10 @@ export component ComboBox inherits FocusScope {
     key-pressed(event) => { return root.handle-key(event); }
 
     Rectangle {
-        background: !root.available || trigger.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+        background: !root.available ? WorkbenchTheme.inactive-fill
+            : trigger.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
         border-width: root.highlighted ? 2px : 1px;
-        border-color: !root.available ? WorkbenchTheme.border
+        border-color: !root.available ? WorkbenchTheme.control-border
             : root.highlighted || trigger.has-hover ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
         border-radius: WorkbenchTheme.radius-sm;
         HorizontalLayout {
@@ -111,7 +114,7 @@ export component ComboBox inherits FocusScope {
             spacing: WorkbenchTheme.space-2;
             Text {
                 text: root.current-value == "" ? root.placeholder : root.current-value;
-                color: WorkbenchTheme.foreground;
+                color: root.available ? WorkbenchTheme.foreground : WorkbenchTheme.inactive-ink;
                 font-size: WorkbenchTheme.body-font-size;
                 overflow: elide;
                 vertical-alignment: center;
@@ -119,6 +122,7 @@ export component ComboBox inherits FocusScope {
             }
             Rectangle {
                 width: 12px;
+                if !root.available : UnavailableMark { y: (parent.height - self.height) / 2; }
                 if root.available : Path {
                     width: 12px;
                     height: 7px;

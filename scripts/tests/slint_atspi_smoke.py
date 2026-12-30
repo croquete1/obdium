@@ -9,7 +9,6 @@ import subprocess
 import sys
 import time
 import traceback
-from collections import deque
 from pathlib import Path
 from typing import Collection, Iterator
 
@@ -218,14 +217,13 @@ def named_nodes(
     except GLib.Error as error:
         raise atspi_failure("clear_cache", "application", error) from error
 
-    # Read each name during traversal, rather than retaining a complete tree
-    # of proxies and querying them in a second pass after layout may change.
-    pending = deque([(application, 0, "application")])
-    named: list[tuple[str, object]] = []
-    while pending:
-        if len(named) + len(pending) > MAX_TREE_NODES:
+    # Resolve each subtree before fetching its siblings. A queued proxy can
+    # already be defunct by the time a changing page has been enumerated.
+    named: list[tuple[int, str, object]] = []
+
+    def visit(node: object, depth: int, path: str) -> None:
+        if len(named) >= MAX_TREE_NODES:
             raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-        node, depth, path = pending.popleft()
         try:
             name = node.get_name() or ""
         except GLib.Error as error:
@@ -233,13 +231,15 @@ def named_nodes(
         # None captures every control (including unlabelled focus targets).
         # An empty collection requests only names and leaves live nodes untouched.
         value = ControlSnapshot(node, path) if controls is None or name in controls else node
-        named.append((name, value))
+        named.append((depth, name, value))
         if depth < MAX_TREE_DEPTH:
             for index, child in children_of(node, path):
-                if len(named) + len(pending) >= MAX_TREE_NODES:
-                    raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-                pending.append((child, depth + 1, f"{path}/{index}"))
-    return named
+                visit(child, depth + 1, f"{path}/{index}")
+
+    visit(application, 0, "application")
+    # Keep the original breadth-first order for consumers of the snapshot.
+    named.sort(key=lambda entry: entry[0])
+    return [(name, value) for _, name, value in named]
 
 
 class TransitionSnapshots:
