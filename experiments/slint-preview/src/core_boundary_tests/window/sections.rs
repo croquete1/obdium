@@ -647,6 +647,53 @@ fn capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales() {
 }
 
 #[test]
+fn recorded_pages_keep_warning_bytes_and_reset_after_filtering() {
+    use crate::{RecordedFrame, ReplayKind, ReplayRow};
+    use slint::{Model, ModelRc, VecModel};
+    let ui = open(5);
+    crate::configure_measurements(&ui);
+    let rows = (0..19)
+        .map(|i| ReplayRow {
+            sample: RecordedFrame {
+                source: "7E8".into(),
+                ..Default::default()
+            },
+            kind: if i % 2 == 0 {
+                ReplayKind::Negative
+            } else {
+                ReplayKind::Measurement
+            },
+            payload: format!("7F 01 {i:02X}").into(),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    ui.set_recording_replay_rows(ModelRc::new(VecModel::from(rows)));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_replay_pages(), 3);
+    ui.set_replay_page(2);
+    assert_eq!(ui.get_visible_replay().row_count(), 3);
+    assert_eq!(
+        ui.get_visible_replay().row_data(2).unwrap().payload,
+        "7F 01 12"
+    );
+    ui.set_replay_warnings_only(true);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_replay_page(), 0);
+    assert_eq!(ui.get_replay_pages(), 2);
+    assert_eq!(ui.get_visible_replay().row_count(), 8);
+    ui.set_replay_page(1);
+    assert_eq!(
+        ui.get_visible_replay().row_data(0).unwrap().payload,
+        "7F 01 10"
+    );
+    ui.set_recording_replay_rows(ModelRc::default());
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_replay_page(), 0);
+    assert_eq!(ui.get_visible_replay().row_count(), 0);
+    ui.hide().unwrap();
+}
+
+#[test]
 fn replay_filters_preserve_unattributed_responses_and_negative_bytes() {
     use crate::{RecordedFrame, ReplayKind as Kind, ReplayRow};
     use slint::{Model, ModelRc, VecModel};

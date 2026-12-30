@@ -261,3 +261,7 @@ A faixa compacta não identificava diretamente as categorias. A grelha coloca ca
 ### Pesquisa na consola · F07.01/F22 · #498 · #530 · IN_PROGRESS
 
 A pesquisa filtra os 13 códigos existentes por código e palavras da descrição traduzida. O contador mostra a fração visível e a ação de limpar devolve o foco à pesquisa. As mensagens de bloqueio usam o símbolo e o contraste dos avisos partilhados. A pesquisa é local e separada da edição e do envio. A regressão em `window/sections.rs` verifica os dois idiomas, a preservação do rascunho e a ausência de comandos.
+
+### Revisão de respostas por página · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+A revisão aplica primeiro a origem e o tipo de aviso. A página apresenta até oito respostas, o intervalo de linhas e a posição no conjunto filtrado. Mudar de origem, categoria ou gravação repõe a primeira página. A opção de ocultar bytes para medições válidas mantém o contexto entre páginas. A regressão `recorded_pages_keep_warning_bytes_and_reset_after_filtering` verifica a última página incompleta, a ordem e os bytes das respostas negativas.

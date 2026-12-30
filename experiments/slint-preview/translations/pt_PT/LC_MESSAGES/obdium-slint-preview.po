@@ -1441,6 +1441,21 @@ msgstr "Apenas respostas que exigem atenção"
 msgid "Recorded warning type"
 msgstr "Tipo de aviso gravado"
 
+msgid "First replies"
+msgstr "Primeiras respostas"
+
+msgid "Previous replies"
+msgstr "Respostas anteriores"
+
+msgid "Next replies"
+msgstr "Respostas seguintes"
+
+msgid "Last replies"
+msgstr "Últimas respostas"
+
+msgid "Replies {}–{} of {}"
+msgstr "Respostas {}–{} de {}"
+
 msgid "All warnings ({})"
 msgstr "Todos os avisos ({})"
 

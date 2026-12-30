@@ -261,3 +261,7 @@ The compact strip had no direct category keys. The grid pairs each count with it
 ### Console search · F07.01/F22 · #498 · #530 · IN_PROGRESS
 
 Search filters the 13 existing codes by code and words from translated descriptions. A counter shows visible matches and clearing returns focus to search. Blocked reads use the shared warning symbols and contrast. Search is local and separate from editing and submission. The regression in `window/sections.rs` checks both languages, draft preservation and absence of commands.
+
+### Paged response review · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Review applies source and warning filters first. Each page shows up to eight responses, its row range and its position in the filtered result. Changing source, category or recording returns to the first page. The raw byte control for valid readings retains its context across pages. The regression `recorded_pages_keep_warning_bytes_and_reset_after_filtering` checks the partial last page, order and negative response bytes.

@@ -1565,13 +1565,21 @@ export component PreviewWindow inherits Window {
     private property <ReplayIssues> issues: root.group-replay(root.replay-alerts);
     private property <bool> reviewing: root.replay-alerts.length > 0
         && (root.replay-warnings-only || root.sourced-replay.length == root.replay-alerts.length);
-    changed replay-warnings-only => { root.replay-category = 0; }
-    changed recording-replay-rows => { root.replay-source-index = 0; root.replay-warnings-only = false; root.replay-category = 0; }
-    changed replay-source-index => { root.replay-warnings-only = false; root.replay-category = 0; }
+    changed replay-warnings-only => { root.replay-page = 0; root.replay-category = 0; }
+    changed recording-replay-rows => { root.replay-page = 0; root.replay-source-index = 0; root.replay-warnings-only = false; root.replay-category = 0; }
+    changed replay-source-index => { root.replay-page = 0; root.replay-warnings-only = false; root.replay-category = 0; }
     out property <FrameChoices> replay-choices: root.replay-sources(root.recording-replay-rows, @tr("All recorded sources"), @tr("Legacy"));
     out property <[ReplayRow]> sourced-replay: root.select-replay(root.recording-replay-rows, root.replay-source-index, root.replay-choices);
     out property <[ReplayRow]> replay-alerts: root.replay-warnings(root.sourced-replay);
-    out property <[ReplayRow]> visible-replay: !root.reviewing ? root.sourced-replay
+    private property <int> replay-page-size: 8;
+    in-out property <int> replay-page;
+    pure callback replay-slice([ReplayRow], int, int) -> [ReplayRow];
+    out property <int> replay-pages: ceil(root.filtered-replay.length / root.replay-page-size);
+    private property <int> current-replay-page: clamp(root.replay-page, 0, max(0, root.replay-pages - 1));
+    out property <[ReplayRow]> visible-replay: root.replay-pages <= 1 ? root.filtered-replay
+        : root.replay-slice(root.filtered-replay, root.current-replay-page, root.replay-page-size);
+    changed replay-category => { root.replay-page = 0; }
+    out property <[ReplayRow]> filtered-replay: !root.reviewing ? root.sourced-replay
         : root.replay-category == 1 ? root.issues.negative
         : root.replay-category == 2 ? root.issues.pending
         : root.replay-category == 3 ? root.issues.missing
@@ -5123,10 +5131,45 @@ export component PreviewWindow inherits Window {
                                     accessible-label: self.text;
                                 }
                                 replay-compact := WorkbenchCheckBox {
-                                    visible: root.has-replay-bytes(root.visible-replay);
+                                    visible: root.has-replay-bytes(root.filtered-replay);
                                     enabled: self.visible;
                                     text: @tr("Hide raw bytes for valid readings");
                                     accessible-label: self.text;
+                                }
+                                if root.replay-pages > 1 : VerticalLayout {
+                                    spacing: WorkbenchTheme.space-1;
+                                    Text {
+                                        text: @tr("Replies {}–{} of {}", root.current-replay-page * root.replay-page-size + 1,
+                                            root.current-replay-page * root.replay-page-size + root.visible-replay.length, root.filtered-replay.length);
+                                        color: WorkbenchTheme.foreground;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                        accessible-live-region: polite;
+                                    }
+                                    Rectangle {
+                                        height: 6px;
+                                        background: WorkbenchTheme.section-fill;
+                                        Rectangle {
+                                            x: parent.width * root.current-replay-page * root.replay-page-size / max(1, root.filtered-replay.length);
+                                            width: parent.width * root.visible-replay.length / max(1, root.filtered-replay.length);
+                                            background: WorkbenchTheme.accent;
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: WorkbenchTheme.space-1;
+                                        for label[i] in [@tr("First replies"), @tr("Previous replies"), @tr("Next replies"), @tr("Last replies")] : Button {
+                                            preferred-height: WorkbenchTheme.control-height;
+                                            horizontal-stretch: 1;
+                                            text: ["|‹", "‹", "›", "›|"][i];
+                                            accessible-label: label;
+                                            enabled: root.workbench-page == 5 && !root.recording-replay-pending
+                                                && (i < 2 ? root.current-replay-page > 0 : root.current-replay-page + 1 < root.replay-pages);
+                                            clicked => { root.replay-page = i == 0 ? 0 : i == 3 ? root.replay-pages - 1
+                                                : root.current-replay-page + (i == 1 ? -1 : 1); }
+                                        }
+                                    }
                                 }
                                 for row in root.visible-replay : ResponseRow {
                                     text: root.displayed-replay(row, replay-compact.visible && replay-compact.checked);

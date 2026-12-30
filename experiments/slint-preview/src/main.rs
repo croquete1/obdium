@@ -552,6 +552,16 @@ fn configure_measurements(ui: &PreviewWindow) {
     ui.on_select_replay(|rows, index, sources| {
         select_frames(rows, index, sources, |r| &r.sample.source)
     });
+    ui.on_replay_slice(|rows, page, size| {
+        let start = (page.max(0) as usize).saturating_mul(size.max(0) as usize);
+        let end = start
+            .saturating_add(size.max(0) as usize)
+            .min(rows.row_count());
+        let visible = (start..end)
+            .filter_map(|index| rows.row_data(index))
+            .collect::<Vec<_>>();
+        ModelRc::new(VecModel::from(visible))
+    });
     ui.on_replay_warnings(|rows| {
         use slint::ModelExt;
         ModelRc::new(
