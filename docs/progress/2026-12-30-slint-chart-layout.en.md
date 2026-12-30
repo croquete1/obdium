@@ -88,7 +88,7 @@ The expanded panel uses an accessible draggable cursor with visible focus. Arrow
 
 the_expanded_panel_inspects_a_gap_and_a_real_zero_at_the_rendered_positions covers pointer and keyboard input and verifies no adapter requests. Local checks passed 373 Windows Rust tests combined with #530 and 453 Linux script tests on this branch. Linux GUI validation remains open.
 
-### F08/F22 · #514 · #531 · IN_PROGRESS
+### Selection mean and extrema · F08/F22 · #514 · #531 · IN_PROGRESS
 
 Manual and recorded trends show the selection mean between A and the cursor and the distribution below, at and above it. Calculations use unrounded observations. Gaps interrupt the curve and do not enter the mean. Shift+↑ and Shift+↓ move to the maximum and minimum within the selection. Buttons identify their positions.
 

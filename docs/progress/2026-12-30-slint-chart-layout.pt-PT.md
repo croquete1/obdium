@@ -88,7 +88,7 @@ O painel ampliado usa um cursor acessível com foco visível e arrastamento. As 
 
 the_expanded_panel_inspects_a_gap_and_a_real_zero_at_the_rendered_positions cobre o rato, o teclado e a ausência de pedidos ao adaptador. Passaram 373 testes Rust em conjunto com a #530 no Windows e 453 testes de scripts desta branch em Linux. A interface Linux continua por validar.
 
-### F08/F22 · #514 · #531 · IN_PROGRESS
+### Média e extremos da seleção · F08/F22 · #514 · #531 · IN_PROGRESS
 
 As curvas de leituras manuais e gravadas mostram a média entre A e o cursor e a distribuição abaixo, igual e acima da média. Os cálculos usam as observações antes de arredondar. As lacunas interrompem a curva e ficam fora da média. Shift+↑ e Shift+↓ deslocam o cursor para o máximo e mínimo da seleção. Os botões mostram as posições.
 
