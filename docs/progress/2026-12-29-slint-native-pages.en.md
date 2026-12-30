@@ -309,3 +309,9 @@ c641708c01c477b6029c68059becc3324939a6c2 · cargo test --locked --offline --feat
 Search accepts one to four whole bytes, preserves source and warning filters and resets pagination. A replacement response clears the query. Tests cover invalid input, original bytes and no recording advancement.
 
 c4431fc1d672f7c54b10787b8dc324487886cda5 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411. Local development builds. The portable Windows ZIP preserved the synthetic profile. On Linux, check_debian compared against 27754595a4df5c2b27800ee27d4da56f270873b2, rejected an invalid update and verified installation, upgrade, recovery by reinstall and removal. Production packages and F22.09 acceptance remain pending.
+
+### Restore one unit · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Each unit can return to its saved choice without discarding other edits. A live count announces pending edits. The test restores one of six imported choices without saving. Warning text on the surface reaches 5.84:1 in light mode and 9.57:1 in dark mode.
+
+d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). F22.09 remains pending.

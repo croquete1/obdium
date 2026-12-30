@@ -1256,6 +1256,17 @@ component UnitChoiceField inherits WorkbenchFormField {
         accessible-label: root.label;
         selected(value) => { root.edited(); }
     }
+    if root.edited-choice && root.active : Button {
+        preferred-height: WorkbenchTheme.control-height;
+        text: @tr("Restore {}", root.saved == 0 && root.imported != ""
+            ? root.choices[0] + " · " + root.imported : root.choices[root.saved]);
+        accessible-label: root.label + " · " + self.text;
+        clicked => {
+            choice.focus();
+            root.selection = root.saved;
+            root.edited();
+        }
+    }
     if root.imported != "" && root.effective != "" : Text {
         text: root.selection == 0
             ? (root.edited-choice ? @tr("After saving · Imported {}", root.imported) : @tr("From import · {}", root.imported))
@@ -1353,13 +1364,14 @@ export component PreviewWindow inherits Window {
     in property <string> display-pressure-unit: "kPa";
     in property <string> display-flow-rate-unit: "L/h";
     out property <bool> unit-controls-enabled: root.workbench-page == 6 && root.unit-editable;
-    out property <bool> units-dirty:
-        root.speed-choice != root.saved-speed-index ||
-        root.temperature-choice != root.saved-temperature-index ||
-        root.distance-choice != root.saved-distance-index ||
-        root.torque-choice != root.saved-torque-index ||
-        root.pressure-choice != root.saved-pressure-index ||
-        root.flow-rate-choice != root.saved-flow-rate-index;
+    out property <bool> units-dirty: root.pending-unit-count > 0;
+    out property <int> pending-unit-count:
+        (root.speed-choice != root.saved-speed-index ? 1 : 0)
+        + (root.temperature-choice != root.saved-temperature-index ? 1 : 0)
+        + (root.distance-choice != root.saved-distance-index ? 1 : 0)
+        + (root.torque-choice != root.saved-torque-index ? 1 : 0)
+        + (root.pressure-choice != root.saved-pressure-index ? 1 : 0)
+        + (root.flow-rate-choice != root.saved-flow-rate-index ? 1 : 0);
     out property <bool> units-save-available: root.unit-controls-enabled && root.units-dirty;
     out property <int> local-unit-count:
         (root.speed-choice > 0 ? 1 : 0) + (root.temperature-choice > 0 ? 1 : 0)
@@ -5832,6 +5844,17 @@ export component PreviewWindow inherits Window {
                         }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         unit-settings := SectionTitle { text: @tr("Display units"); }
+                        if root.unit-editable : Text {
+                            text: root.units-dirty
+                                ? @tr("Unsaved changes · {} of 6", root.pending-unit-count)
+                                : @tr("All six units match the saved settings");
+                            color: root.units-dirty ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                            accessible-live-region: polite;
+                        }
                         Text {
                             text: @tr("Auto uses imported units or defaults. Custom PIDs keep the original value alongside any conversion.");
                             wrap: word-wrap;

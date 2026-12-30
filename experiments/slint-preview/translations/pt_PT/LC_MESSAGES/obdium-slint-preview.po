@@ -1135,6 +1135,15 @@ msgstr "Introduza de um a quatro bytes hexadecimais completos."
 msgid "Matching replies {} of {} · Clear search to restore all filtered replies."
 msgstr "Respostas encontradas {} de {} · Limpe a pesquisa para repor as respostas filtradas."
 
+msgid "Restore {}"
+msgstr "Repor {}"
+
+msgid "Unsaved changes · {} of 6"
+msgstr "Alterações por guardar · {} de 6"
+
+msgid "All six units match the saved settings"
+msgstr "As seis unidades correspondem às definições guardadas"
+
 msgid "Unknown source"
 msgstr "Origem desconhecida"
 

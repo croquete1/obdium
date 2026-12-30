@@ -1140,6 +1140,12 @@ fn imported_units_are_a_reversible_draft_and_never_replace_an_unfinished_edit() 
     ui.invoke_preview_imported_units();
     assert!(ui.get_units_save_available());
     assert_eq!(ui.get_local_unit_count(), 0);
+    assert_eq!(ui.get_pending_unit_count(), 6);
+    jump(&ui, 477);
+    click(&ui, slint::LogicalPosition::new(220., 256.));
+    assert_eq!(ui.get_speed_choice(), 1);
+    assert_eq!(ui.get_pending_unit_count(), 5);
+    assert_eq!(ui.get_temperature_choice(), 0);
     assert_eq!((ui.get_active_units(), ui.get_extra_units()), active);
     ui.invoke_discard_unit_changes();
     assert_eq!(ui.get_local_unit_count(), 6);

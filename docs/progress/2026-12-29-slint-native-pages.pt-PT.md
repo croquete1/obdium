@@ -309,3 +309,9 @@ c641708c01c477b6029c68059becc3324939a6c2 · cargo test --locked --offline --feat
 A pesquisa aceita de um a quatro bytes completos, conserva os filtros por origem e aviso e reinicia a paginação. A mudança de resposta limpa a pesquisa. O teste verifica entrada inválida, bytes originais e ausência de avanço na gravação.
 
 c4431fc1d672f7c54b10787b8dc324487886cda5 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411. Compilações locais de desenvolvimento. O ZIP portátil Windows preservou o perfil sintético. Em Linux, check_debian comparou com 27754595a4df5c2b27800ee27d4da56f270873b2, rejeitou uma atualização inválida e verificou instalação, atualização, recuperação por reinstalação e remoção. Faltam os pacotes de produção e a aceitação F22.09.
+
+### Repor uma unidade · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Cada unidade pode voltar ao valor guardado sem perder outras alterações. A contagem anuncia o que falta guardar. O teste repõe uma de seis escolhas importadas e verifica as restantes sem gravar. O aviso sobre a superfície atinge 5,84:1 no tema claro e 9,57:1 no escuro.
+
+d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). F22.09 continua pendente.
