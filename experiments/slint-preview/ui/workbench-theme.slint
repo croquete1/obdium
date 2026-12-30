@@ -33,6 +33,7 @@ export global WorkbenchTheme {
     out property <brush> panel: known-scheme ? (dark ? #242E34 : #E7EEF0) : Palette.alternate-background;
     out property <brush> border: known-scheme ? (dark ? #71818A : #CAD6DB) : Palette.border;
     // Interactive edges touch the field, its hover fill and the surrounding surface.
+    out property <brush> section-fill: known-scheme ? (dark ? #21464F : #CAE7EC) : Palette.alternate-background;
     out property <brush> control-border: known-scheme ? (dark ? #829AA4 : #637C87) : Palette.foreground;
     out property <brush> accent: known-scheme ? (dark ? #79CAD2 : #166675) : Palette.foreground;
     out property <brush> foreground: known-scheme ? (dark ? #E5EDF0 : #25323A) : Palette.foreground;
@@ -157,6 +158,7 @@ export component WorkbenchFieldLabel inherits Text {
 // Layout wrappers keep child controls and bindings owned by the caller.
 export component WorkbenchNavigation inherits FocusScope {
     preferred-height: WorkbenchTheme.navigation-height;
+    in property <bool> section;
     in property <bool> selected;
     in property <image> icon;
     in property <string> text;
@@ -174,13 +176,15 @@ export component WorkbenchNavigation inherits FocusScope {
         }
         return reject;
     }
-    private property <brush> ink: root.selected ? WorkbenchTheme.plot : WorkbenchTheme.foreground;
+    private property <brush> ink: root.selected && !root.section
+        ? WorkbenchTheme.plot : WorkbenchTheme.foreground;
     Rectangle {
-        background: root.selected ? WorkbenchTheme.accent
+        background: root.selected ? (root.section ? WorkbenchTheme.section-fill : WorkbenchTheme.accent)
             : hit.has-hover ? WorkbenchTheme.plot : WorkbenchTheme.panel;
         border-width: root.has-focus ? 2px : WorkbenchTheme.border-width;
         border-color: root.has-focus ? WorkbenchTheme.foreground
-            : hit.has-hover ? WorkbenchTheme.accent : transparent;
+            : hit.has-hover ? WorkbenchTheme.accent
+            : root.section ? WorkbenchTheme.control-border : transparent;
         border-radius: WorkbenchTheme.radius-md;
         // Separate keyboard focus from the selected fill.
         if root.has-focus : Rectangle {
@@ -192,14 +196,14 @@ export component WorkbenchNavigation inherits FocusScope {
             border-color: WorkbenchTheme.plot;
             border-radius: WorkbenchTheme.radius-md - 2px;
         }
-        Rectangle {
+        if !root.section : Rectangle {
             x: 6px;
             y: 8px;
             width: 3px;
             height: parent.height - 16px;
             background: root.selected ? root.ink : transparent;
         }
-        Image {
+        if !root.section : Image {
             x: WorkbenchTheme.space-4;
             y: (parent.height - self.height) / 2;
             width: 20px;
@@ -209,7 +213,8 @@ export component WorkbenchNavigation inherits FocusScope {
             accessible-role: none;
         }
         Text {
-            x: 46px;
+            x: root.section ? WorkbenchTheme.space-2 : 46px;
+            horizontal-alignment: root.section ? center : left;
             width: parent.width - self.x - WorkbenchTheme.space-2;
             text: root.text;
             color: root.ink;
@@ -223,6 +228,23 @@ export component WorkbenchNavigation inherits FocusScope {
             mouse-cursor: pointer;
             clicked => { root.clicked(); }
         }
+    }
+}
+
+// Measure translated text at the selected weight to avoid shifting adjacent
+// targets when keyboard focus or the current scroll section changes.
+export component SectionButton inherits WorkbenchNavigation {
+    section: true;
+    preferred-height: WorkbenchTheme.toolbar-height;
+    preferred-width: measure.preferred-width + 2 * WorkbenchTheme.space-3;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    measure := Text {
+        visible: false;
+        text: root.text;
+        font-size: WorkbenchTheme.body-font-size;
+        font-weight: 700;
+        accessible-role: none;
     }
 }
 

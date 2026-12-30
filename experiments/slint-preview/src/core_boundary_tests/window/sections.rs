@@ -34,11 +34,23 @@ fn jump(ui: &PreviewWindow, x: usize) {
     let y = before
         .as_bytes()
         .chunks_exact(width * 4)
-        .position(|row| {
+        .enumerate()
+        .find_map(|(y, row)| {
+            // A one-pixel hover border is not the selected underline.
+            let next = before
+                .as_bytes()
+                .get((y + 1) * width * 4..(y + 2) * width * 4)?;
             row.as_chunks::<4>()
                 .0
                 .split(|p| *p != ink)
                 .any(|run| run.len() >= 80)
+                .then_some(y)
+                .filter(|_| {
+                    next.as_chunks::<4>()
+                        .0
+                        .split(|p| *p != ink)
+                        .any(|run| run.len() >= 80)
+                })
         })
         .expect("visible section underline");
     assert!(y > 20);
@@ -179,5 +191,23 @@ fn recording_adds_a_destination_without_capturing_unit_edits_or_consent() {
     press(&ui, Key::DownArrow.into());
     assert_eq!(seen.get(), Some(initial + 1));
     assert_eq!(ui.get_speed_choice(), 2);
+    ui.hide().unwrap();
+}
+
+#[test]
+fn console_sections_preserve_drafts_and_move_focus_without_sending_a_read() {
+    let ui = open(7);
+    ui.on_submit_console(|| panic!("section navigation must never issue a command"));
+    ui.set_console_code("01".into());
+    jump(&ui, 803);
+    press(&ui, "A".into());
+    assert_eq!(ui.get_console_code(), "01");
+    jump(&ui, 480);
+    press(&ui, Key::Return.into());
+    assert_eq!(ui.get_console_code(), "01");
+    jump(&ui, 118);
+    press(&ui, Key::End.into());
+    press(&ui, "0".into());
+    assert_eq!(ui.get_console_code(), "010");
     ui.hide().unwrap();
 }

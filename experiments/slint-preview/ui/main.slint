@@ -1,5 +1,5 @@
 import { Palette, Button, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
-import { SectionTitle, WorkbenchActionCard, WorkbenchLineEdit } from "workbench-theme.slint";
+import { SectionButton, SectionTitle, WorkbenchActionCard, WorkbenchLineEdit } from "workbench-theme.slint";
 import { ChoiceLookup, ComboBox, WorkbenchCheckBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
@@ -648,17 +648,15 @@ component SectionLinks inherits HorizontalLayout {
 
     for title[index] in root.titles : VerticalLayout {
         spacing: WorkbenchTheme.space-1;
-        Button {
-            preferred-height: WorkbenchTheme.toolbar-height;
+        SectionButton {
             text: title;
-            min-width: 0px;
-            horizontal-stretch: 1;
+            selected: root.current(index);
             enabled: root.active;
             accessible-label: @tr("Go to {}", title);
             accessible-checkable: true;
             accessible-checked: root.current(index);
             clicked => {
-                // A pointer click on a native button can leave the old editor
+                // Jumping to a section can leave the old editor
                 // focused. Keep focus here until the section offers a safe field.
                 self.focus();
                 root.last-request = index;
@@ -4834,12 +4832,28 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                console-scroll := ScrollView {
+                console-links := SectionLinks {
                     visible: root.workbench-page == 7;
+                    active: self.visible;
                     x: 0px;
                     y: 0px;
                     width: parent.width;
-                    height: parent.height;
+                    height: self.preferred-height;
+                    position: -console-scroll.content-y;
+                    limit: console-scroll.content-height - console-scroll.visible-height;
+                    titles: [@tr("Enter code"), @tr("Response"), @tr("Available codes")];
+                    offsets: [0px, console-response.y, console-codes.y];
+                    jump(index, offset) => {
+                        console-scroll.content-y = -offset;
+                        if index == 0 && console-field.active { console-field.focus(); }
+                    }
+                }
+                console-scroll := ScrollView {
+                    visible: root.workbench-page == 7;
+                    x: 0px;
+                    y: console-links.height;
+                    width: parent.width;
+                    height: parent.height - self.y;
                     WorkbenchColumn {
                         padding: WorkbenchTheme.space-4;
                         spacing: WorkbenchTheme.space-2;
@@ -4868,7 +4882,7 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.submit-console(); }
                         }
-                        Text { text: root.console-reply-heading; font-weight: 600; wrap: word-wrap; }
+                        console-response := SectionTitle { text: root.console-reply-heading; }
                         if root.console-adapter-result != "" : WorkbenchResultCard {
                             Text {
                                 text: root.console-adapter-result;
@@ -4939,7 +4953,7 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                         }
-                        WorkbenchActionCard {
+                        console-codes := WorkbenchActionCard {
                             heading: @tr("Read codes");
                             WorkbenchEmptyState { text: @tr("Choose a code to fill in the field. Only “Run one read” sends a request."); }
                             for row in ceil(root.console-options.length / root.code-columns) : HorizontalLayout {

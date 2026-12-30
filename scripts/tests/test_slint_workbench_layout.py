@@ -22,8 +22,8 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
         self.assertEqual(self.source.count("WorkbenchColumn {"), 9)
         self.assertIn("export component WorkbenchColumn inherits VerticalBox {\n    alignment: start;", self.theme)
         pages = re.findall(r"visible: root\.workbench-page == ([1-7]);", self.source)
-        self.assertCountEqual(pages, list("1234567") + list("236"))
-        for name, page in (("diagnostics", 2), ("vehicle", 3), ("settings", 6)):
+        self.assertCountEqual(pages, list("1234567") + list("2367"))
+        for name, page in (("diagnostics", 2), ("vehicle", 3), ("settings", 6), ("console", 7)):
             self.assertRegex(
                 self.source,
                 rf"{name}-links := SectionLinks \{{\s*visible: root\.workbench-page == {page};\s*active: self.visible;",

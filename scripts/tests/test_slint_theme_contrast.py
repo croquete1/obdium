@@ -14,6 +14,7 @@ HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}(?![0-9A-Fa-f])")
 # this static check because their value belongs to the operating system.
 
 TEXT_PAIRS = (
+    ("foreground", "section-fill"),
     ("plot", "accent"),
     ("header-text", "header"),
     ("header-secondary", "header"),
@@ -32,6 +33,8 @@ TEXT_PAIRS = (
 )
 GRAPHIC_PAIRS = (
     ("chart-grid", "plot"),
+    ("accent", "section-fill"),
+    ("control-border", "section-fill"),
     ("control-border", "panel"),
     ("control-border", "surface"),
     ("control-border", "plot"),

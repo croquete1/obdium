@@ -1012,6 +1012,15 @@ msgstr "Geral"
 msgid "Migration"
 msgstr "Migração"
 
+msgid "Enter code"
+msgstr "Introduzir código"
+
+msgid "Response"
+msgstr "Resposta"
+
+msgid "Available codes"
+msgstr "Códigos disponíveis"
+
 msgid "Read codes"
 msgstr "Códigos de leitura"
 

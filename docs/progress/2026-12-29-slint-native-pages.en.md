@@ -111,3 +111,7 @@ Actions remain disabled. Independent review, human accessibility and system pale
 Each of the seven pages has one full-row target. A leading bar, heavier text and a tinted background identify selection. A double outline identifies focus. Selected text and icons measure 6.58∶1 in light mode and 9.09∶1 in dark mode. Inactive rows measure 11.21∶1 and 11.68∶1 respectively. Automatic palette values depend on the system.
 
 Local Windows validation with Rust 1.100.0 and debug symbols disabled passed 230 test-support tests, 144 Slint script tests, 197 captures and the UI Automation smoke test. The geometry regression measures selection and focus after pointer exit before clicking the next icon. This separates the hover outline from selection after resizing. Revert this batch first to restore the previous buttons. Linux and packaging evidence above applies to the earlier revision.
+
+## Sections and console · #498 · #530
+
+Diagnostics, vehicle, settings and console sections now use a selected fill, underline and separate focus ring. Selected text reaches 10.12∶1 in light mode and 8.62∶1 in dark mode. The outline reaches at least 3.39∶1. Console jumps between entry, response and available codes preserve drafts without sending requests. The console_sections_preserve_drafts_and_move_focus_without_sending_a_read regression failed before the change and passed on Windows in the local composition with #531. Independent review and Linux validation remain pending.
