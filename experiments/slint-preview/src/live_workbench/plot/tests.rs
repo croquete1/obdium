@@ -93,6 +93,10 @@ fn histogram_includes_both_extremes_and_omits_gaps_without_rewriting_history() {
     );
     assert!(row.cursor.is_empty());
     assert_eq!(row.bins.iter().collect::<Vec<_>>(), [1, 1, 1, 1, 1, 2]);
+    assert_eq!(
+        row.cumulative.iter().collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5, 7]
+    );
     let mut prefs = UnitPreferences::default();
     prefs.set_speed(Unit::MilesPerHour);
     let (rows, _) = project(&[lane(at)], &data, prefs, &view, at, false);
@@ -126,6 +130,7 @@ fn stale_missing_and_real_zero_remain_distinct_on_the_same_series() {
     assert_eq!(observed[0].status, ReadingState::Observed);
     assert_eq!(observed[0].value, "0");
     assert_eq!(observed[0].bins.iter().collect::<Vec<_>>(), [1]);
+    assert_eq!(observed[0].cumulative.iter().collect::<Vec<_>>(), [1]);
     let now = start + Duration::from_secs(5);
     let (stale, _) = project(&[lane(start)], &first, Default::default(), &view, now, true);
     assert_eq!(stale[0].status, ReadingState::Stale);
@@ -997,6 +1002,10 @@ fn interval_navigation_skips_gaps_and_empty_bins_and_wraps_through_genuine_zeroe
     };
     let first = inspect(&mut view);
     assert_eq!(first.bins.iter().collect::<Vec<_>>(), [3, 0, 1, 0, 0, 1]);
+    assert_eq!(
+        first.cumulative.iter().collect::<Vec<_>>(),
+        [3, 3, 4, 4, 4, 5]
+    );
     assert_eq!(first.occupied_bins.iter().collect::<Vec<_>>(), [0, 2, 5]);
     assert_eq!(
         first.bin_targets.iter().collect::<Vec<_>>(),

@@ -99,3 +99,9 @@ The previous capture failed the 41 km/h guide check between positions 2 and 5. T
 The live and recorded difference plots show a dashed signed mean and a band extending one mean absolute difference either side of zero. Every unique observation pair has equal weight regardless of time spacing. Equal values count as zero. Instants without a unique pair are excluded.
 
 the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_inventing_gap_times checks 0, +2 and −4, giving a mean of −0.667 and a mean absolute difference of 2. The previous screenshot failed the dashed line check. The height regression test caught a layout issue fixed by retaining the 100 px side plot. Local checks passed 375 Windows Rust tests with #530 and 453 Linux script tests. Linux GUI validation remains open.
+
+### Cumulative distribution · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Expanded histograms with at least four samples and multiple bins can switch between counts and cumulative percentages. In compact mode Σ % opens the cumulative distribution and n restores counts. Steps use the table boundaries. Empty intervals preserve the previous share and missing samples stay out of the denominator. The table and export retain interval counts.
+
+compact_cumulative_step_ends_at_full_share_without_changing_the_cursor checks the steps, cursor and absence of requests. Windows automation switches views in a recording. Local checks passed 377 Rust tests together with #530, 453 Linux script tests and 805 automated captures. Linux GUI validation remains open.

@@ -73,6 +73,7 @@ export struct WatchTrace {
     marker-y: float,
     has-marker: bool,
     bins: [int],
+    cumulative: [int],
     bin-targets: [int],
     occupied-bins: [int],
     cursor-rank: int,
@@ -880,6 +881,11 @@ component PositionCaption inherits HorizontalLayout {
 }
 
 component MetricsPlot inherits Rectangle {
+    private property <bool> cumulative-requested;
+    private property <bool> cumulative: root.cumulative-requested && root.mode == 2 && root.enlarged
+        && !root.print-mode && root.trace.count >= 4 && root.trace.bins.length > 1;
+    changed mode => { root.cumulative-requested = false; }
+    changed enlarged => { root.cumulative-requested = false; }
     in property <bool> timed;
     in property <bool> compact-panels;
     in property <WatchTrace> trace;
@@ -1112,7 +1118,7 @@ component MetricsPlot inherits Rectangle {
                 private property <int> guide: floor(root.trace.peak / 2);
                 // An integer step must leave enough room for the label on
                 // the bar below it, even when the peak count is large.
-                if limits.guide > 0 && limits.baseline - 22px > 22px * root.trace.peak : Rectangle {
+                if !root.cumulative && limits.guide > 0 && limits.baseline - 22px > 22px * root.trace.peak : Rectangle {
                     y: limits.baseline - (limits.baseline - 22px) * limits.guide / max(1, root.trace.peak);
                     height: 1px;
                     background: WorkbenchTheme.chart-grid;
@@ -1132,6 +1138,7 @@ component MetricsPlot inherits Rectangle {
                     background: WorkbenchTheme.chart-grid;
                 }
                 for count[i] in root.trace.bins : Rectangle {
+                    private property <int> running: root.trace.cumulative[i];
                     private property <bool> selected: root.trace.cursor-bin == i + 1;
                     private property <string> low: WatchPanel.number(root.trace.edges[i]);
                     private property <string> high: WatchPanel.number(root.trace.edges[i + 1]);
@@ -1143,21 +1150,39 @@ component MetricsPlot inherits Rectangle {
                         x: 0px;
                         y: parent.height - self.height;
                         width: parent.width;
-                        height: (parent.height - 22px) * count / max(1, root.trace.peak);
+                        height: (parent.height - 22px) * (root.cumulative
+                            ? parent.running / max(1, root.trace.count) : count / max(1, root.trace.peak));
                         border-radius: 3px;
-                        background: parent.selected ? WorkbenchTheme.warning : root.ink;
+                        background: parent.selected ? WorkbenchTheme.warning : root.cumulative ? WorkbenchTheme.chart-violet : root.ink;
+                        opacity: root.cumulative && !parent.selected ? 0.18 : 1;
                         border-width: parent.selected ? 2px : 0px;
                         border-color: WorkbenchTheme.foreground;
                     }
+                    if root.cumulative : Rectangle {
+                        x: -2px;
+                        y: bar.y;
+                        width: limits.step;
+                        height: 3px;
+                        background: WorkbenchTheme.chart-violet;
+                        if i > 0 && count > 0 : Rectangle {
+                            x: 0px;
+                            width: 2px;
+                            height: (limits.baseline - 22px) * count / max(1, root.trace.count);
+                            background: WorkbenchTheme.chart-violet;
+                        }
+                    }
                     Text {
                         y: bar.y - 20px;
-                        text: (parent.selected ? "[" + count + "]" : "" + count)
+                        text: root.cumulative ? (limits.step >= 65px ? WatchPanel.share(parent.running, root.trace.count)
+                            : round(100 * parent.running / max(1, root.trace.count)) + "%")
+                            : (parent.selected ? "[" + count + "]" : "" + count)
                             + ((root.enlarged || root.print-mode) && limits.step > 104px
                                 ? "  ·  " + WatchPanel.share(count, root.trace.count) : "");
                         font-size: 13px;
                         font-weight: parent.selected ? 800 : 500;
                         accessible-role: text;
-                        accessible-label: (parent.selected ? @tr("Cursor") + " · " : "")
+                        accessible-label: (root.cumulative ? @tr("Cumulative {} of {}", parent.running, root.trace.count) + " · " : "")
+                            + (parent.selected ? @tr("Cursor") + " · " : "")
                             + (i + 1 == root.trace.bins.length
                                 ? @tr("{} to {} inclusive · {} samples", parent.low, parent.high, count)
                                 : @tr("{} to under {} · {} samples", parent.low, parent.high, count)) + " · " + root.trace.unit;
@@ -1282,7 +1307,15 @@ component MetricsPlot inherits Rectangle {
         }
         if root.mode == 2 && root.enlarged && !root.print-mode && root.trace.count >= 4 : HorizontalLayout {
             spacing: WorkbenchTheme.space-1;
-            if root.page-width >= 680px : MetricLabel {
+            if root.trace.bins.length > 1 : Button {
+                text: root.page-width < 680px ? (root.cumulative ? "n" : "Σ %")
+                    : root.cumulative ? @tr("Counts") : @tr("Cumulative %");
+                preferred-width: root.page-width < 680px ? 60px : 132px;
+                accessible-label: WatchPanel.identify(root.trace, root.cumulative ? @tr("Show interval counts") : @tr("Show cumulative percentages"));
+                preferred-height: WorkbenchTheme.control-height;
+                clicked => { root.cumulative-requested = !root.cumulative-requested; }
+            }
+            if root.page-width >= 850px : MetricLabel {
                 text: @tr("Observed percentiles") + " · " + root.trace.unit;
                 font-weight: 600;
                 horizontal-stretch: 1;

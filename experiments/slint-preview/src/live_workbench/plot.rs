@@ -200,6 +200,17 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: us
     trace.percentiles = percentiles(points, scale);
     trace.sample_marks = marks.into();
     trace.peak = bins.iter().copied().max().unwrap_or_default();
+    // Accumulate the same bins used by navigation. An empty interval is a
+    // plateau, while a missing observation contributes to neither count.
+    let mut total = 0;
+    let cumulative = bins
+        .iter()
+        .map(|count| {
+            total += count;
+            total
+        })
+        .collect::<Vec<i32>>();
+    trace.cumulative = ModelRc::new(VecModel::from(cumulative));
     trace.bins = ModelRc::new(VecModel::from(bins));
 }
 

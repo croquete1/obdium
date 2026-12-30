@@ -741,6 +741,55 @@ fn compact_histogram_keeps_the_table_beside_the_bars_without_the_readings_pane()
     check_histogram_at(960., 540., false);
 }
 
+#[test]
+fn compact_cumulative_step_ends_at_full_share_without_changing_the_cursor() {
+    use slint::platform::WindowEvent;
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 2, 0);
+    panel.invoke_control(WatchAction::Detail, 1, 0);
+    // The newest observation in the first interval is 11 slots back.
+    panel.invoke_control(WatchAction::BinAt, 11, 0);
+    assert_eq!(panel.get_cursor(), 11);
+    slint::platform::update_timers_and_animations();
+    let steps = || {
+        let snapshot = ui.window().take_snapshot().unwrap();
+        let mut heights = Vec::new();
+        for (y, row) in snapshot.as_bytes().chunks_exact(960 * 4).enumerate() {
+            if row[530 * 4..910 * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| **p == [0x51, 0x45, 0xac, 255])
+                .count()
+                > 35
+            {
+                heights.push(y);
+            }
+        }
+        heights
+    };
+    assert!(steps().is_empty());
+    click_at(ui, 530., 499.);
+    let levels = steps();
+    assert!(levels.len() >= 12, "missing cumulative steps: {levels:?}");
+    assert_eq!(panel.get_cursor(), 11);
+    let trace = panel.get_traces().row_data(0).unwrap();
+    assert_eq!(trace.cumulative.row_data(5), Some(trace.count));
+    click_at(ui, 530., 499.);
+    assert!(steps().is_empty());
+    assert_eq!(panel.get_cursor(), 11);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+}
+
 fn check_histogram_at(w: f32, h: f32, sidebars: bool) {
     use slint::platform::{Key, WindowEvent};
     let f = Fixture::simulated(29);

@@ -99,3 +99,9 @@ A captura anterior falhou a verificação de 41 km/h entre as posições 2 e 5. 
 O gráfico de diferenças do monitor e das gravações mostra a média com sinal a tracejado e uma faixa simétrica em torno de zero com a diferença absoluta média. São médias por par de observações, sem ponderação temporal. Leituras iguais contam como zero. Os instantes sem par único ficam excluídos.
 
 O teste the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_inventing_gap_times verifica 0, +2 e −4, com média de −0,667 e diferença absoluta média de 2. A imagem anterior falhou a verificação do tracejado. O teste de altura detetou uma regressão corrigida mantendo 100 px no painel lateral. Passaram 375 testes Rust com #530 em Windows e 453 testes de scripts em Linux. A interface Linux continua por validar.
+
+### Distribuição acumulada · #514 · #531 · F08/F22 · IN_PROGRESS
+
+O histograma ampliado permite alternar entre contagens e percentagens acumuladas com quatro ou mais amostras e vários intervalos. Na vista compacta, Σ % abre a distribuição acumulada e n repõe as contagens. Os degraus usam os mesmos limites da tabela. Intervalos vazios mantêm a percentagem anterior e as lacunas não entram no denominador. A tabela e a exportação mantêm as contagens por intervalo.
+
+compact_cumulative_step_ends_at_full_share_without_changing_the_cursor verifica os degraus, a posição e a ausência de pedidos. A automação Windows alterna a vista numa gravação. Passaram 377 testes Rust em conjunto com #530, 453 testes de scripts Linux e 805 capturas automáticas. A interface Linux continua por validar.

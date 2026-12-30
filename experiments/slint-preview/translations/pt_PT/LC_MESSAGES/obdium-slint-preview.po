@@ -1012,6 +1012,21 @@ msgstr "Diferença média com sinal {} {}"
 msgid "Mean absolute difference {} {}"
 msgstr "Diferença absoluta média {} {}"
 
+msgid "Counts"
+msgstr "Contagens"
+
+msgid "Cumulative %"
+msgstr "% acumulada"
+
+msgid "Show interval counts"
+msgstr "Mostrar contagens por intervalo"
+
+msgid "Show cumulative percentages"
+msgstr "Mostrar percentagens acumuladas"
+
+msgid "Cumulative {} of {}"
+msgstr "Acumulado de {} em {}"
+
 msgid "Mean"
 msgstr "Média"
 
