@@ -762,7 +762,13 @@ fn compact_cumulative_step_ends_at_full_share_without_changing_the_cursor() {
     let steps = || {
         let snapshot = ui.window().take_snapshot().unwrap();
         let mut heights = Vec::new();
-        for (y, row) in snapshot.as_bytes().chunks_exact(960 * 4).enumerate() {
+        for (y, row) in snapshot
+            .as_bytes()
+            .as_chunks::<{ 960 * 4 }>()
+            .0
+            .iter()
+            .enumerate()
+        {
             if row[530 * 4..910 * 4]
                 .as_chunks::<4>()
                 .0
