@@ -995,7 +995,10 @@ component MetricsPlot inherits Rectangle {
             compact: true;
             mean-y: root.enlarged && !root.print-mode && root.trace.deviation != "" ? root.trace.mean-y : -1;
             show-latest: root.inspecting && root.cursor == 0;
-            height: root.print-mode || root.enlarged ? (self.mean-y >= 0 ? max(104px, root.detail-height - WorkbenchTheme.control-height - 4px) : root.detail-height)
+            // The compact F11 timeline has only 120px for the plot and
+            // the mean controls together when the connection pane is open.
+            height: root.print-mode || root.enlarged
+                ? root.detail-height - (self.mean-y >= 0 ? WorkbenchTheme.control-height + contents.spacing : 0px)
                 : max(108px, 82px + root.extra-plot-height);
             marks: root.trace.marks;
             selected-label: WatchPanel.number(root.trace.cursor);
