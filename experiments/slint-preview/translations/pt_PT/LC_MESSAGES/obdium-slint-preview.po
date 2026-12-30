@@ -1810,6 +1810,24 @@ msgstr "{} intervalos"
 msgid "{} gaps"
 msgstr "{} lacunas"
 
+msgid "No reading · #{}"
+msgstr "Sem leitura · #{}"
+
+msgid "No reading · #{}–{}"
+msgstr "Sem leitura · #{}–{}"
+
+msgid "{} interruptions · {} gap markers"
+msgstr "Interrupções: {} · Marcadores: {}"
+
+msgid "Find gap · {}"
+msgstr "Ver lacuna · {}"
+
+msgid "Gap · {} slots"
+msgstr "Lacuna · {} pos."
+
+msgid "Go to missing readings"
+msgstr "Ir para leituras em falta"
+
 msgid "Reading order"
 msgstr "Ordem de leitura"
 

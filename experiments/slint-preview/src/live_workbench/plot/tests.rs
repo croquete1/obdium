@@ -1156,6 +1156,77 @@ fn histogram_streak_uses_bins_breaks_at_gaps_and_prefers_the_latest_tie() {
 }
 
 #[test]
+fn histogram_gap_navigation_visits_runs_without_counting_a_real_zero_as_missing() {
+    let start = Instant::now();
+    let data = history(
+        start,
+        &[Some(3.), None, Some(0.), None, None, Some(1.), None],
+    );
+    let at = start + Duration::from_secs(6);
+    let mut view = View {
+        mode: 2,
+        isolated: 1,
+        max_cursor: 6,
+        ..Default::default()
+    };
+    // Live history coalesces consecutive missing requests into a single marker.
+    for (offset, length, next, elapsed) in
+        [(0, 0, 0, ""), (0, 1, 2, ""), (2, 1, 4, "3"), (4, 1, 0, "2")]
+    {
+        let (rows, _) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+        assert_eq!(rows[0].gap_elapsed, elapsed);
+        assert_eq!((rows[0].count, rows[0].gaps, rows[0].gap_runs), (3, 3, 3));
+        assert_eq!(
+            (rows[0].gap_offset, rows[0].gap_length, rows[0].next_gap),
+            (offset, length, next)
+        );
+        assert_eq!(rows[0].bin_history.row_data(3), Some(1));
+        assert!(view.request(crate::WatchAction::HistoryAt, next, 1, || {
+            slint::ModelRc::new(slint::VecModel::from(rows))
+        }));
+    }
+    // A replay window can instead carry multiple consecutive empty slots.
+    view.clear_cursor();
+    let sample = |i, value| {
+        Some(LiveHistorySample {
+            observed_at: start + Duration::from_secs(i),
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    let slots = vec![
+        sample(0, 3.),
+        None,
+        sample(2, 0.),
+        None,
+        None,
+        sample(5, 1.),
+        None,
+    ];
+    for (offset, length, next) in [(0, 0, 0), (0, 1, 2), (2, 2, 5), (5, 1, 0)] {
+        let (rows, _) = project_windows(
+            &[lane(at)],
+            vec![Some(slots.clone())],
+            &view,
+            at,
+            false,
+            Some(start),
+        );
+        let trace = &rows[0];
+        assert_eq!((trace.count, trace.gaps, trace.gap_runs), (3, 4, 3));
+        assert_eq!(
+            (trace.gap_offset, trace.gap_length, trace.next_gap),
+            (offset, length, next)
+        );
+        assert_eq!(trace.bin_history.row_data(4), Some(1));
+        assert!(view.request(crate::WatchAction::HistoryAt, next, 1, || {
+            slint::ModelRc::new(slint::VecModel::from(rows))
+        }));
+        assert_eq!(view.cursor, next as usize);
+    }
+}
+
+#[test]
 fn histogram_visits_count_only_observations_in_the_selected_bin() {
     let start = Instant::now();
     let data = history(start, &[Some(0.), Some(1.), None, Some(30.), Some(0.)]);

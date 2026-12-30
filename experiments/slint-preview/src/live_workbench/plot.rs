@@ -151,7 +151,8 @@ fn percentiles(
 
 // Count and select from the same unrounded observations. Offset zero is
 // the most recent slot. Missing slots count for time, never for a bar.
-fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: usize) {
+fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &View) {
+    let cursor = view.cursor;
     let count = if scale.high == scale.low {
         1
     } else {
@@ -224,13 +225,40 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: us
     // Most recent run wins a tie. Missing slots split runs, including
     // repeated visits to the same interval on either side of a gap.
     let mut offset = 0;
+    let mut newest_gap = None;
+    let mut older_gap = None;
     for run in order.chunk_by(|a, b| a == b) {
-        if run[0] != 0 && run.len() > 1 && run.len() as i32 > trace.streak_count {
+        if run[0] == 0 {
+            let end = offset + run.len() as i32;
+            trace.gap_runs += 1;
+            newest_gap.get_or_insert(offset);
+            if view.inspecting() {
+                if (offset as usize..end as usize).contains(&cursor) {
+                    trace.gap_offset = offset;
+                    trace.gap_length = end - offset;
+                    // A marker may stand for several failed requests. Only
+                    // timestamped neighbours can bound the observation interval.
+                    let start = points.len() - end as usize;
+                    let before = start.checked_sub(1).and_then(|i| points[i]);
+                    let after = points.get(start + run.len()).copied().flatten();
+                    if let (Some(a), Some(b)) = (before, after) {
+                        if b.observed_at > a.observed_at {
+                            trace.gap_elapsed =
+                                seconds(b.observed_at.duration_since(a.observed_at)).into();
+                        }
+                    }
+                } else if offset as usize > cursor {
+                    older_gap.get_or_insert(offset);
+                }
+            }
+        } else if run.len() > 1 && run.len() as i32 > trace.streak_count {
             trace.streak_count = run.len() as i32;
             trace.streak_end = offset;
         }
         offset += run.len() as i32;
     }
+    // Visit each interruption once, newest to oldest, wrapping at the edge.
+    trace.next_gap = older_gap.or(newest_gap).unwrap_or(-1);
     trace.bin_history = ModelRc::new(VecModel::from(order));
     trace.bins = ModelRc::new(VecModel::from(bins));
 }
@@ -623,7 +651,7 @@ fn row<S>(
             }
         }
     } else if view.mode == 2 {
-        histogram(&mut result, points, measured, view.cursor);
+        histogram(&mut result, points, measured, view);
     } else if let Some(plot) =
         diagnostic_view::chart_slots(points.iter().map(|p| p.map(|s| s.value)))
     {

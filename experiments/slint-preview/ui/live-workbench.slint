@@ -82,6 +82,11 @@ export struct WatchTrace {
     has-marker: bool,
     bins: [int],
     bin-history: [int],
+    gap-elapsed: string,
+    gap-runs: int,
+    gap-offset: int,
+    gap-length: int,
+    next-gap: int,
     streak-count: int,
     streak-end: int,
     cumulative: [int],
@@ -906,6 +911,14 @@ component PositionCaption inherits HorizontalLayout {
 component MetricsPlot inherits Rectangle {
     private property <bool> can-inspect-order: root.mode == 2 && root.enlarged && !root.print-mode
         && root.trace.bin-history.length > 1 && root.trace.count > 0;
+    private property <string> gap-description: root.trace.gap-elapsed != ""
+        ? @tr("Gap · {} s between readings", WatchPanel.number(root.trace.gap-elapsed))
+        : root.trace.gap-length == 1
+        ? @tr("No reading · #{}", root.trace.bin-history.length - root.trace.gap-offset)
+        : root.trace.gap-length > 0
+        ? @tr("No reading · #{}–{}", root.trace.bin-history.length - root.trace.gap-offset - root.trace.gap-length + 1,
+            root.trace.bin-history.length - root.trace.gap-offset)
+        : @tr("{} interruptions · {} gap markers", root.trace.gap-runs, root.trace.gaps);
     private property <bool> order-requested;
     private property <bool> order-view: root.can-inspect-order && root.order-requested;
     private property <bool> show-history: root.can-inspect-order
@@ -1366,13 +1379,26 @@ component MetricsPlot inherits Rectangle {
                     color: WorkbenchTheme.accent;
                     font-weight: 600;
                 }
-                if root.order-view : MetricLabel {
+                if root.order-view && (root.trace.gaps == 0 || root.detail-height >= 185px) : MetricLabel {
                     text: @tr("{} intervals", root.trace.bins.length);
                     color: WorkbenchTheme.foreground;
                 }
-                if root.order-view : MetricLabel {
+                if root.order-view && root.trace.gaps == 0 : MetricLabel {
                     text: @tr("{} gaps", root.trace.gaps);
-                    color: root.trace.gaps > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                }
+                if root.order-view && root.trace.gaps > 0 : Button {
+                    height: 32px;
+                    text: root.trace.gap-length > 0 && root.trace.gap-runs == 1
+                        ? @tr("Gap · {} slots", root.trace.gap-length) : @tr("Find gap · {}", root.trace.gap-runs);
+                    accessible-label: WatchPanel.identify(root.trace, @tr("Go to missing readings") + " · " + root.gap-description);
+                    enabled: root.trace.next-gap >= 0 && !(root.trace.gap-runs == 1 && root.trace.gap-length == 1);
+                    clicked => {
+                        if root.trace.gap-runs == 1 && root.trace.gap-length > 1 && root.cursor == root.trace.gap-offset {
+                            root.control(WatchAction.history-at, root.trace.gap-offset + root.trace.gap-length - 1);
+                        } else {
+                            root.control(WatchAction.history-at, root.trace.next-gap);
+                        }
+                    }
                 }
                 if root.trace.streak-count > 1 : Button {
                     private property <int> first: root.trace.streak-end + root.trace.streak-count - 1;
@@ -1386,64 +1412,86 @@ component MetricsPlot inherits Rectangle {
                     clicked => { root.control(WatchAction.history-at, self.at-first ? root.trace.streak-end : self.first); }
                 }
             }
-            Rectangle {
+            VerticalLayout {
                 horizontal-stretch: 1;
-                background: WorkbenchTheme.plot;
-                if root.order-view : Rectangle {
-                    width: parent.width;
-                    height: parent.height;
-                    for edge[i] in root.trace.edges : Rectangle {
+                if root.order-view && root.trace.gaps > 0 : Text {
+                    text: root.gap-description;
+                    height: 22px;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: WorkbenchTheme.warning;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                    accessible-live-region: polite;
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: WorkbenchTheme.plot;
+                    if root.order-view : Rectangle {
                         width: parent.width;
-                        height: 1px;
-                        y: parent.height - 5px - (parent.height - 10px) * i / max(1, root.trace.bins.length);
-                        background: WorkbenchTheme.chart-grid;
+                        height: parent.height;
+                        for edge[i] in root.trace.edges : Rectangle {
+                            width: parent.width;
+                            height: 1px;
+                            y: parent.height - 5px - (parent.height - 10px) * i / max(1, root.trace.bins.length);
+                            background: WorkbenchTheme.chart-grid;
+                        }
                     }
-                }
-                if root.trace.streak-count > 1 : Rectangle {
-                    private property <length> step: parent.width / max(1, root.trace.bin-history.length);
-                    x: parent.width - (root.trace.streak-end + root.trace.streak-count) * self.step;
-                    y: parent.height - self.height;
-                    width: self.step * root.trace.streak-count;
-                    height: 3px;
-                    background: WorkbenchTheme.foreground;
-                }
-                for bin[back] in root.trace.bin-history : Rectangle {
-                    width: parent.width / max(1, root.trace.bin-history.length);
-                    x: parent.width - (back + 1) * self.width;
-                    private property <bool> current: root.inspecting && back == root.cursor;
-                    border-width: self.current ? 2px : 0px;
-                    border-color: WorkbenchTheme.foreground;
-                    if bin > 0 : Rectangle {
-                        width: clamp(parent.width * 0.6, 1px, 14px);
-                        height: (parent.height - 10px) * bin / max(1, root.trace.bins.length);
-                        y: parent.height - self.height - 5px;
-                        background: root.inspecting && bin == root.trace.cursor-bin
-                            ? WorkbenchTheme.warning : WorkbenchTheme.accent;
-                    }
-                    if root.order-view && bin > 0 && root.inspecting && bin == root.trace.cursor-bin : Rectangle {
-                        width: min(parent.width, 16px);
+                    if root.trace.streak-count > 1 : Rectangle {
+                        private property <length> step: parent.width / max(1, root.trace.bin-history.length);
+                        x: parent.width - (root.trace.streak-end + root.trace.streak-count) * self.step;
+                        y: parent.height - self.height;
+                        width: self.step * root.trace.streak-count;
                         height: 3px;
-                        y: parent.height - 5px - (parent.height - 10px) * bin / max(1, root.trace.bins.length);
                         background: WorkbenchTheme.foreground;
                     }
-                    if bin == 0 : Text {
-                        text: "×";
-                        font-size: clamp(parent.width, 8px, 18px);
-                        color: WorkbenchTheme.warning;
+                    if root.order-view && root.trace.gap-length > 0 : Rectangle {
+                        private property <length> step: parent.width / max(1, root.trace.bin-history.length);
+                        x: parent.width - (root.trace.gap-offset + root.trace.gap-length) * self.step;
+                        width: self.step * root.trace.gap-length;
+                        height: parent.height;
+                        background: WorkbenchTheme.panel;
+                        border-color: WorkbenchTheme.warning;
+                        border-width: 2px;
                     }
-                }
-                TimeInspector {
-                    width: parent.width;
-                    height: parent.height;
-                    span: self.width;
-                    count: root.trace.bin-history.length;
-                    back: root.cursor + 1;
-                    accept-current: !root.inspecting;
-                    label: WatchPanel.identify(root.trace, @tr("Reading order"))
-                        + (root.inspecting ? " · " + WatchPanel.inspected(root.trace) : "");
-                    locate(x) => { return clamp(self.count - floor(x * self.count / 100), 1, self.count); }
-                    select(back) => { root.control(WatchAction.history-at, back - 1); }
-                    close => { root.control(WatchAction.cursor, 0); }
+                    for bin[back] in root.trace.bin-history : Rectangle {
+                        width: parent.width / max(1, root.trace.bin-history.length);
+                        x: parent.width - (back + 1) * self.width;
+                        private property <bool> current: root.inspecting && back == root.cursor;
+                        border-width: self.current ? 2px : 0px;
+                        border-color: WorkbenchTheme.foreground;
+                        if bin > 0 : Rectangle {
+                            width: clamp(parent.width * 0.6, 1px, 14px);
+                            height: (parent.height - 10px) * bin / max(1, root.trace.bins.length);
+                            y: parent.height - self.height - 5px;
+                            background: root.inspecting && bin == root.trace.cursor-bin
+                                ? WorkbenchTheme.warning : WorkbenchTheme.accent;
+                        }
+                        if root.order-view && bin > 0 && root.inspecting && bin == root.trace.cursor-bin : Rectangle {
+                            width: min(parent.width, 16px);
+                            height: 3px;
+                            y: parent.height - 5px - (parent.height - 10px) * bin / max(1, root.trace.bins.length);
+                            background: WorkbenchTheme.foreground;
+                        }
+                        if bin == 0 : Text {
+                            text: "×";
+                            font-size: clamp(parent.width, 8px, 18px);
+                            color: WorkbenchTheme.warning;
+                        }
+                    }
+                    TimeInspector {
+                        width: parent.width;
+                        height: parent.height;
+                        span: self.width;
+                        count: root.trace.bin-history.length;
+                        back: root.cursor + 1;
+                        accept-current: !root.inspecting;
+                        label: WatchPanel.identify(root.trace, @tr("Reading order"))
+                            + (root.inspecting ? " · " + WatchPanel.inspected(root.trace) : "");
+                        locate(x) => { return clamp(self.count - floor(x * self.count / 100), 1, self.count); }
+                        select(back) => { root.control(WatchAction.history-at, back - 1); }
+                        close => { root.control(WatchAction.cursor, 0); }
+                    }
                 }
             }
         }
