@@ -155,3 +155,9 @@ A Demonstração não assinalava os avisos como o Diagnóstico. O componente com
 A Consola e a Demonstração apresentavam respostas em falta como leituras comuns. Agora partilham a lista de medições com a leitura manual. A reprodução também distingue avisos de erros. O filtro de bytes originais só aparece quando há medições elegíveis. A apresentação completa continua a ser a predefinida. A seleção não muda a gravação, o pedido ou a evidência guardada.
 
 A verificação de apresentação foi atualizada para confirmar o percurso completo e o compacto. O teste compact_readings_keep_zero_and_never_hide_negative_or_unattributed_bytes preserva o zero, o NRC e a resposta sem origem. Passaram 237 testes Rust em Windows e 419 testes de scripts em Linux. F07.01 em curso.
+
+### 30 de dezembro · Limites do Modo 06 · #498 / #530
+
+Nas Gravações, os valores convertidos e os limites confundiam-se com os códigos e bytes originais. A barra acompanha os limites numéricos que o núcleo já calcula. O losango localiza a leitura e o texto indica a sua posição. A escala inclui valores exteriores ao intervalo. Quando os limites coincidem, a barra representa um ponto. Escalas desconhecidas e limites invertidos conservam a evidência textual sem desenhar um intervalo enganador.
+
+O teste numeric_bands_include_outliers_and_keep_unusable_limits_off_the_scale cobre valores com sinal, zeros, extremos e escalas indisponíveis. O indicador não determina se o teste terminou nem se foi aprovado. F07.01 em curso.

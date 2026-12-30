@@ -439,10 +439,68 @@ export enum MonitorKind { missing, no-data, raw }
 export enum MonitorSupport { advertised, not-advertised, page-missing, unknown-ecu }
 export enum MonitorStatus { idle, pending, input, observed, sequence, unsupported, empty, no-data, negative, response-pending, invalid }
 export enum MonitorDisplayUnit { unknown, count, millivolt, volt, millisecond, celsius }
+export enum LimitPosition { unavailable, below, within, above }
 export struct MonitorRow {
+    relation: LimitPosition, low-x: float, high-x: float, value-x: float,
     source: string, support: MonitorSupport, kind: MonitorKind,
     tid: string, scaling: string, words: string,
     unit: MonitorDisplayUnit, value: string, minimum: string, maximum: string, inverted: bool,
+}
+
+component MonitorBand inherits VerticalLayout {
+    in property <MonitorRow> data;
+    private property <brush> ink: root.data.relation == LimitPosition.within ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        Text {
+            text: root.data.relation == LimitPosition.below ? @tr("Below minimum")
+                : root.data.relation == LimitPosition.above ? @tr("Above maximum") : @tr("Within numerical limits");
+            color: root.ink;
+            font-weight: 600;
+            accessible-role: text;
+            accessible-label: root.data.source + " · TID " + root.data.tid + " · " + self.text;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            min-width: 100px;
+            horizontal-stretch: 1;
+            height: 28px;
+            track := Rectangle {
+                x: 10px;
+                width: parent.width - 20px;
+                y: 13px;
+                height: 2px;
+                background: WorkbenchTheme.control-border;
+                Rectangle {
+                    x: track.width * root.data.low-x - 1px;
+                    width: track.width * (root.data.high-x - root.data.low-x) + 2px;
+                    y: -3px;
+                    height: 8px;
+                    background: WorkbenchTheme.accent;
+                }
+                for edge in [root.data.low-x, root.data.high-x] : Rectangle {
+                    x: track.width * edge - 1px;
+                    y: -7px;
+                    width: 2px;
+                    height: 16px;
+                    background: WorkbenchTheme.foreground;
+                }
+                Path {
+                    x: track.width * root.data.value-x - 9px;
+                    y: -8px;
+                    width: 18px;
+                    height: 18px;
+                    viewbox-width: 18;
+                    viewbox-height: 18;
+                    commands: "M 9 1 L 17 9 L 9 17 L 1 9 Z";
+                    stroke: WorkbenchTheme.plot;
+                    stroke-width: 2px;
+                    fill: root.ink;
+                }
+            }
+        }
+    }
 }
 
 export enum DemoReading { unavailable, pending, timeout, invalid-clock, stale, no-data, invalid, source-timeout, disconnected, unsupported, failed, rpm }
@@ -4812,10 +4870,21 @@ export component PreviewWindow inherits Window {
                                 accessible-role: text;
                                 accessible-label: self.text;
                             }
-                            for row in root.monitor-rows : ResponseRow {
-                                text: root.monitor-row-text(row);
-                                caution: row.kind != MonitorKind.raw || row.support != MonitorSupport.advertised
-                                    || row.unit == MonitorDisplayUnit.unknown || row.inverted;
+                            if root.monitor-rows.length > 0 : Text {
+                                text: @tr("The bar shows numerical limits and the diamond marks the reading. These do not establish test completion or outcome.");
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            for row in root.monitor-rows : VerticalLayout {
+                                spacing: WorkbenchTheme.space-1;
+                                ResponseRow {
+                                    text: root.monitor-row-text(row);
+                                    caution: row.kind != MonitorKind.raw || row.support != MonitorSupport.advertised
+                                        || row.relation != LimitPosition.within;
+                                }
+                                if row.relation != LimitPosition.unavailable : MonitorBand { data: row; }
                             }
                             if root.monitor-limited : Text {
                                 text: @tr("Partial view. Further ECU groups exceed the 32-row limit.");

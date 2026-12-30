@@ -155,3 +155,9 @@ Demo lacked the warning treatment used by Diagnostics. Console and Recordings no
 Console and Demo presented missing replies like ordinary readings. Both now share the manual reading list. Replay also distinguishes warnings from errors. The byte filter only appears for eligible readings. Full detail remains the default. Selection does not change the file, the request or stored evidence.
 
 The presentation check now covers the full and compact paths. The compact_readings_keep_zero_and_never_hide_negative_or_unattributed_bytes regression retains zero, the NRC and the reply without a source. Local checks passed for 237 Windows Rust tests and 419 Linux script tests. F07.01 remains in progress.
+
+### 30 December · Mode 06 limits · #498 / #530
+
+In Recordings, scaled readings and limits were difficult to distinguish from identifiers and raw bytes. The bar follows the numerical limits already provided by the core. A diamond locates the reading and text describes its position. The domain includes outliers. Coincident limits mark one point. Unknown scales and inverted limits retain textual evidence without drawing a misleading interval.
+
+The numeric_bands_include_outliers_and_keep_unusable_limits_off_the_scale test covers signed readings, zero, extremes and unavailable scaling. The indicator establishes neither completion nor test outcome. F07.01 remains in progress.

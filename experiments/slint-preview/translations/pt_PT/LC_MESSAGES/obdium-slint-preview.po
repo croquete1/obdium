@@ -1775,6 +1775,18 @@ msgstr "contagem"
 msgid "Value / minimum / maximum ({}) {} / {} / {}"
 msgstr "Valor / mínimo / máximo ({}) {} / {} / {}"
 
+msgid "The bar shows numerical limits and the diamond marks the reading. These do not establish test completion or outcome."
+msgstr "A barra indica os limites numéricos e o losango marca a leitura. Estes dados não confirmam a conclusão nem o resultado do teste."
+
+msgid "Below minimum"
+msgstr "Abaixo do mínimo"
+
+msgid "Above maximum"
+msgstr "Acima do máximo"
+
+msgid "Within numerical limits"
+msgstr "Dentro dos limites numéricos"
+
 msgid "Minimum exceeds maximum"
 msgstr "O mínimo é superior ao máximo"
 
