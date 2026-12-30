@@ -1330,6 +1330,27 @@ msgstr "Filtrar identificação por ECU"
 msgid "General results and the selected ECU only"
 msgstr "Apenas resultados gerais e da ECU selecionada"
 
+msgid "Supported {} · Unsupported {} · Unknown {} · Unverified scale {}"
+msgstr "Suportados {} · Não suportados {} · Desconhecidos {} · Escala por validar {}"
+
+msgid "Filter PID support status"
+msgstr "Filtrar por estado de suporte do PID"
+
+msgid "All PID results"
+msgstr "Todos os resultados de PID"
+
+msgid "Supported"
+msgstr "Suportado"
+
+msgid "Unsupported"
+msgstr "Não suportado"
+
+msgid "Unverified scale"
+msgstr "Escala por validar"
+
+msgid "No PID matches this status. Choose another filter."
+msgstr "Nenhum PID com este estado. Escolha outro filtro."
+
 msgid "ECU capabilities"
 msgstr "Capacidades das ECU"
 

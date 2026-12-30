@@ -167,3 +167,9 @@ O teste numeric_bands_include_outliers_and_keep_unusable_limits_off_the_scale co
 A identificação permite isolar uma ECU quando há várias. Os resultados gerais permanecem visíveis e uma nova pesquisa repõe a lista completa. A identificação e os perfis OEM gravados distinguem versões inválidas ou contraditórias de dados em falta. Contraste mínimo calculado dos avisos e erros no fundo das linhas em ambos os temas de 6,27:1.
 
 scan_selection_preserves_general_evidence_and_resets_on_replacement verifica grupos, estados e renovação. Passaram 239 testes Rust no Windows e 419 testes de scripts em Linux. A revisão visual completa continua pendente.
+
+### F07.01 · #498 · #530 · IN_PROGRESS
+
+Veículo e ECU, demonstração e consola agrupam os resultados PID 00 por estado. O filtro conserva o protocolo e a origem. Os totais contam respostas por ECU, sem inferir leituras válidas. A escala por validar e o estado desconhecido têm texto e realce de aviso, também no suporte dos sensores.
+
+capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales cobre as quatro opções e o regresso à lista completa. Passaram 240 testes Rust no Windows e 419 testes de scripts em Linux. Falta a revisão visual integral.

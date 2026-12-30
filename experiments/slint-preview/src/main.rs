@@ -372,7 +372,39 @@ fn select_frames<T: Clone + 'static>(
     ModelRc::new(rows.filter(move |row| key(row).is_empty() || *key(row) == source))
 }
 
+fn filter_capabilities(rows: ModelRc<CapabilityDetailRow>, selection: i32) -> CapabilityView {
+    use CapabilitySupportStatus as Status;
+    let mut result = CapabilityView::default();
+    let mut visible = Vec::new();
+    let filtered = (1..=4).contains(&selection);
+    for row in rows.iter() {
+        // Keep the source, protocol and any fixture error in every view.
+        if row.kind == CapabilityDetailKind::EcuSupport {
+            let (index, count) = match row.status {
+                Status::Supported => (1, &mut result.supported),
+                Status::Unsupported => (2, &mut result.unsupported),
+                Status::Unknown => (3, &mut result.unknown),
+                Status::ScaleUnverified => (4, &mut result.unverified),
+            };
+            *count += 1;
+            if index != selection {
+                continue;
+            }
+        }
+        if filtered {
+            visible.push(row);
+        }
+    }
+    result.rows = if filtered {
+        ModelRc::new(VecModel::from(visible))
+    } else {
+        rows
+    };
+    result
+}
+
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_filter_capabilities(filter_capabilities);
     ui.on_scan_sources(|rows, all, legacy| {
         frame_sources(
             rows.iter()

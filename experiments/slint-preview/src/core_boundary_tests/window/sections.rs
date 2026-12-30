@@ -538,3 +538,49 @@ fn scan_selection_preserves_general_evidence_and_resets_on_replacement() {
     assert_eq!(ui.get_visible_scan_rows().row_count(), 1);
     ui.hide().unwrap();
 }
+
+#[test]
+fn capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales() {
+    use crate::{
+        CapabilityDetailKind as Kind, CapabilityDetailRow, CapabilitySupportStatus as Status,
+    };
+    use slint::{Model, ModelRc, VecModel};
+    let ui = open(3);
+    crate::configure_measurements(&ui);
+    let mut rows = vec![CapabilityDetailRow {
+        kind: Kind::UnsupportedProtocol,
+        ..Default::default()
+    }];
+    let statuses = [
+        Status::Supported,
+        Status::Unsupported,
+        Status::Unknown,
+        Status::ScaleUnverified,
+    ];
+    rows.extend(statuses.map(|status| CapabilityDetailRow {
+        kind: Kind::EcuSupport,
+        status,
+        ..Default::default()
+    }));
+    let rows = ModelRc::new(VecModel::from(rows));
+    for (i, status) in statuses.into_iter().enumerate() {
+        let view = ui.invoke_filter_capabilities(rows.clone(), i as i32 + 1);
+        assert_eq!(
+            (
+                view.supported,
+                view.unsupported,
+                view.unknown,
+                view.unverified
+            ),
+            (1, 1, 1, 1)
+        );
+        assert_eq!(view.rows.row_count(), 2);
+        assert_eq!(
+            view.rows.row_data(0).unwrap().kind,
+            Kind::UnsupportedProtocol
+        );
+        assert_eq!(view.rows.row_data(1).unwrap().status, status);
+    }
+    assert_eq!(ui.invoke_filter_capabilities(rows, 0).rows.row_count(), 5);
+    ui.hide().unwrap();
+}

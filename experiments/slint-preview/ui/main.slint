@@ -736,6 +736,51 @@ export struct ReplayRow {
 }
 
 // Keep warnings and their evidence visible even in the condensed view.
+export struct CapabilityView {
+    rows: [CapabilityDetailRow],
+    supported: int, unsupported: int, unknown: int, unverified: int,
+}
+
+component CapabilityList inherits VerticalLayout {
+    in property <[CapabilityDetailRow]> rows;
+    pure callback filter([CapabilityDetailRow], int) -> CapabilityView;
+    pure callback describe(CapabilityDetailRow) -> string;
+    private property <int> selection;
+    changed rows => { root.selection = 0; }
+    private property <CapabilityView> result: root.filter(root.rows, root.selection);
+    private property <int> total: root.result.supported + root.result.unsupported + root.result.unknown + root.result.unverified;
+    spacing: WorkbenchTheme.space-2;
+    if root.total > 0 : Text {
+        text: @tr("Supported {} · Unsupported {} · Unknown {} · Unverified scale {}", root.result.supported,
+            root.result.unsupported, root.result.unknown, root.result.unverified);
+        color: WorkbenchTheme.foreground;
+        font-weight: 600;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if root.total > 1 : ComboBox {
+        preferred-height: WorkbenchTheme.control-height;
+        accessible-label: @tr("Filter PID support status");
+        model: [@tr("All PID results"), @tr("Supported"), @tr("Unsupported"), @tr("Unknown"), @tr("Unverified scale")];
+        current-index <=> root.selection;
+    }
+    if root.selection > 0 && root.result.rows.length + root.total == root.rows.length : Text {
+        text: @tr("No PID matches this status. Choose another filter.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    for row in root.result.rows : ResponseRow {
+        text: root.describe(row);
+        invalid: row.kind == CapabilityDetailKind.synthetic-fixture-error;
+        caution: self.invalid || row.kind == CapabilityDetailKind.unsupported-protocol
+            || (row.kind == CapabilityDetailKind.ecu-support && (row.status == CapabilitySupportStatus.unknown
+                || row.status == CapabilitySupportStatus.scale-unverified));
+    }
+}
+
 component ReadingList inherits VerticalLayout {
     in property <[LiveResultRow]> rows;
     in property <bool> has-bytes;
@@ -1340,6 +1385,7 @@ export component PreviewWindow inherits Window {
             row.supported == "" ? @tr("None") : row.supported, row.unsupported == "" ? @tr("None") : row.unsupported);
     }
 
+    pure callback filter-capabilities([CapabilityDetailRow], int) -> CapabilityView;
     in property <[CapabilityDetailRow]> native-capability-rows;
     out property <int> native-capability-row-count: root.native-capability-rows.length;
     out property <string> native-capability-row-zero: root.native-capability-rows.length > 0 ? capability-detail-row-text(root.native-capability-rows[0]) : "";
@@ -4256,7 +4302,11 @@ export component PreviewWindow inherits Window {
                             text: @tr("No capability results in this session.");
                         }
                         if root.native-capability-rows.length > 0 : WorkbenchResultCard {
-                            for row in root.native-capability-rows : ResponseRow { text: root.capability-detail-row-text(row); }
+                            CapabilityList {
+                                rows: root.native-capability-rows;
+                                filter(rows, selection) => { return root.filter-capabilities(rows, selection); }
+                                describe(row) => { return root.capability-detail-row-text(row); }
+                            }
                             if root.native-capability-age-present : Text {
                                 text: root.native-capability-age-description;
                                 wrap: word-wrap;
@@ -4498,7 +4548,10 @@ export component PreviewWindow inherits Window {
                                 text: root.sensor-detail-heading;
                                 wrap: word-wrap;
                             }
-                            for row in root.sensor-support-rows : ResponseRow { text: root.sensor-support-row-text(row); }
+                            for row in root.sensor-support-rows : ResponseRow {
+                                text: root.sensor-support-row-text(row);
+                                caution: row.status == CapabilitySupportStatus.unknown || row.status == CapabilitySupportStatus.scale-unverified;
+                            }
                         }
                         if root.demo-active && root.dtc-service-index >= 0 : WorkbenchResultCard {
                             Text {
@@ -4531,7 +4584,11 @@ export component PreviewWindow inherits Window {
                             text: @tr("ECU support");
                         }
                         if root.demo-active : WorkbenchResultCard {
-                            for row in root.demo-capability-rows : ResponseRow { text: root.capability-detail-row-text(row); }
+                            CapabilityList {
+                                rows: root.demo-capability-rows;
+                                filter(rows, selection) => { return root.filter-capabilities(rows, selection); }
+                                describe(row) => { return root.capability-detail-row-text(row); }
+                            }
                         }
                     }
                 }
@@ -5262,7 +5319,11 @@ export component PreviewWindow inherits Window {
                         }
                         if root.console-reply-code == "0100" : WorkbenchResultCard {
                             Text { text: root.native-capability-age-description; wrap: word-wrap; }
-                            for row in root.native-capability-rows : ResponseRow { text: root.capability-detail-row-text(row); }
+                            CapabilityList {
+                                rows: root.native-capability-rows;
+                                filter(rows, selection) => { return root.filter-capabilities(rows, selection); }
+                                describe(row) => { return root.capability-detail-row-text(row); }
+                            }
                         }
                         if root.console-reply-code != "" && root.live-result-present : WorkbenchResultCard {
                             Text { text: root.live-result-safety-heading; wrap: word-wrap; }
