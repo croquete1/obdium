@@ -469,6 +469,10 @@ export struct MonitorRow {
     unit: MonitorDisplayUnit, value: string, minimum: string, maximum: string, inverted: bool,
 }
 
+export struct LimitSummary {
+    below: int, within: int, above: int, unavailable: int, attention: [MonitorRow],
+}
+
 component MonitorBand inherits VerticalLayout {
     in property <MonitorRow> data;
     private property <brush> ink: root.data.relation == LimitPosition.within ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
@@ -1102,6 +1106,18 @@ export component PreviewWindow inherits Window {
     in property <MonitorStatus> monitor-status;
     in property <string> monitor-identity;
     in property <[MonitorRow]> monitor-rows;
+    pure callback monitor-sources([MonitorRow], string, string) -> FrameChoices;
+    pure callback select-monitor([MonitorRow], int, FrameChoices) -> [MonitorRow];
+    pure callback limit-summary([MonitorRow]) -> LimitSummary;
+    in-out property <int> monitor-source-index;
+    in-out property <bool> monitor-attention-only;
+    changed monitor-rows => { root.monitor-source-index = 0; root.monitor-attention-only = false; }
+    changed monitor-source-index => { root.monitor-attention-only = false; }
+    out property <FrameChoices> monitor-choices: root.monitor-sources(root.monitor-rows, @tr("All test sources"), @tr("Legacy"));
+    out property <[MonitorRow]> selected-monitor: root.select-monitor(root.monitor-rows, root.monitor-source-index, root.monitor-choices);
+    out property <LimitSummary> limit-counts: root.limit-summary(root.selected-monitor);
+    out property <[MonitorRow]> visible-monitor: root.monitor-attention-only && root.limit-counts.attention.length > 0
+        ? root.limit-counts.attention : root.selected-monitor;
     in property <bool> monitor-limited;
     in property <string> monitor-index-text;
     in property <bool> monitor-index-limited;
@@ -5021,16 +5037,39 @@ export component PreviewWindow inherits Window {
                                 accessible-role: text;
                                 accessible-label: self.text;
                             }
-                            for row in root.monitor-rows : VerticalLayout {
+                            if root.monitor-choices.keys.length > 2 : ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: root.monitor-choices.labels;
+                                current-index <=> root.monitor-source-index;
+                                accessible-label: @tr("Filter Mode 06 tests by ECU");
+                            }
+                            if root.selected-monitor.length > 0 : Text {
+                                text: @tr("Below {} · Within limits {} · Above {} · Cannot compare {}",
+                                    root.limit-counts.below, root.limit-counts.within, root.limit-counts.above, root.limit-counts.unavailable);
+                                color: root.limit-counts.attention.length > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.limit-counts.attention.length > 0 && root.limit-counts.attention.length < root.selected-monitor.length : WorkbenchCheckBox {
+                                text: @tr("Only out-of-range readings and warnings ({})", root.limit-counts.attention.length);
+                                accessible-label: self.text;
+                                checked <=> root.monitor-attention-only;
+                            }
+                            for row in root.visible-monitor : VerticalLayout {
                                 spacing: WorkbenchTheme.space-1;
                                 ResponseRow {
                                     text: root.monitor-row-text(row);
-                                    caution: row.kind != MonitorKind.raw || row.support != MonitorSupport.advertised
+                                    invalid: row.inverted;
+                                    caution: row.inverted || row.kind != MonitorKind.raw || row.support != MonitorSupport.advertised
                                         || row.relation != LimitPosition.within;
                                 }
                                 if row.relation != LimitPosition.unavailable : MonitorBand { data: row; }
                             }
                             if root.monitor-limited : Text {
+                                color: WorkbenchTheme.warning;
+                                font-weight: 600;
                                 text: @tr("Partial view. Further ECU groups exceed the 32-row limit.");
                                 wrap: word-wrap;
                                 accessible-role: text;

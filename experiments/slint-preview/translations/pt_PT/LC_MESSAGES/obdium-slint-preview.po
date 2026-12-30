@@ -1372,6 +1372,18 @@ msgstr "As respostas em falta e por validar continuam visíveis para todas as EC
 msgid "All responding ECUs"
 msgstr "Todas as ECU que responderam"
 
+msgid "All test sources"
+msgstr "Todas as origens dos testes"
+
+msgid "Filter Mode 06 tests by ECU"
+msgstr "Filtrar testes do modo 06 por ECU"
+
+msgid "Below {} · Within limits {} · Above {} · Cannot compare {}"
+msgstr "Abaixo {} · Dentro dos limites {} · Acima {} · Sem comparação {}"
+
+msgid "Only out-of-range readings and warnings ({})"
+msgstr "Apenas leituras fora dos limites e avisos ({})"
+
 msgid "ECU capabilities"
 msgstr "Capacidades das ECU"
 

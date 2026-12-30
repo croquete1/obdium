@@ -404,6 +404,31 @@ fn filter_capabilities(rows: ModelRc<CapabilityDetailRow>, selection: i32) -> Ca
 }
 
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_monitor_sources(|rows, all, legacy| {
+        frame_sources(rows.iter().map(|r| r.source), all, legacy)
+    });
+    ui.on_select_monitor(|rows, index, sources| select_frames(rows, index, sources, |r| &r.source));
+    ui.on_limit_summary(|rows| {
+        let mut summary = LimitSummary::default();
+        let mut attention = Vec::new();
+        for row in rows.iter() {
+            match row.relation {
+                LimitPosition::Within => summary.within += 1,
+                LimitPosition::Below => summary.below += 1,
+                LimitPosition::Above => summary.above += 1,
+                LimitPosition::Unavailable => summary.unavailable += 1,
+            }
+            if row.relation != LimitPosition::Within
+                || row.support != MonitorSupport::Advertised
+                || row.kind != MonitorKind::Raw
+                || row.inverted
+            {
+                attention.push(row);
+            }
+        }
+        summary.attention = ModelRc::new(VecModel::from(attention));
+        summary
+    });
     ui.on_filter_capabilities(filter_capabilities);
     ui.on_scan_sources(|rows, all, legacy| {
         frame_sources(

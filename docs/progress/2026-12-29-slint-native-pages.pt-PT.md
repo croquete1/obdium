@@ -185,3 +185,9 @@ replay_filters_preserve_unattributed_responses_and_negative_bytes verifica a sel
 Uma resposta com cinco códigos ocupava duas linhas e contava como duas respostas. Cada linha adicional passa a indicar que pertence à mesma resposta. Diagnóstico, demonstração, gravações e consola permitem selecionar uma ECU sem ocultar as respostas em falta ou por validar. O filtro de zero códigos é reposto ao mudar de origem.
 
 dtc_display_rows_preserve_source_codes_omitted_count_and_missing_reply verifica as linhas de continuação. dtc_source_filter_counts_replies_once_and_keeps_missing_sources cobre a contagem e os filtros. Passaram 242 testes Rust no Windows e 419 testes de scripts em Linux. A interface Linux continua por validar.
+
+### Triagem do modo 06 · F07.01 · #498 · #530 · IN_PROGRESS
+
+A gravação permite escolher a ECU e ver totais por posição numérica nos resultados disponíveis. A vista de avisos conserva testes fora dos limites, leituras não comparáveis, suporte incerto e respostas em falta da seleção. Os limites invertidos e a lista parcial têm destaque textual. Estar dentro do intervalo não comprova a conclusão do teste.
+
+mode06_filters_preserve_repeated_tests_and_uncertain_support verifica testes repetidos, origens, suporte incerto e reposição dos filtros. Passaram 243 testes Rust no Windows e 419 testes de scripts em Linux. A interface Linux continua por validar.

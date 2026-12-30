@@ -664,3 +664,61 @@ fn dtc_source_filter_counts_replies_once_and_keeps_missing_sources() {
     assert_eq!(counts.attention.row_data(0).unwrap().source, "7EA");
     ui.hide().unwrap();
 }
+
+#[test]
+fn mode06_filters_preserve_repeated_tests_and_uncertain_support() {
+    use crate::{LimitPosition as Limit, MonitorKind, MonitorRow, MonitorSupport as Support};
+    use slint::{Model, ModelRc, VecModel};
+    let ui = open(5);
+    crate::configure_measurements(&ui);
+    let row = |source: &str, relation, support| MonitorRow {
+        source: source.into(),
+        relation,
+        support,
+        kind: MonitorKind::Raw,
+        tid: "01".into(),
+        ..Default::default()
+    };
+    ui.set_monitor_rows(ModelRc::new(VecModel::from(vec![
+        row("7E8", Limit::Within, Support::Advertised),
+        row("7E8", Limit::Above, Support::Advertised),
+        row("7E8", Limit::Within, Support::PageMissing),
+        row("7E9", Limit::Below, Support::Advertised),
+        MonitorRow {
+            source: "7E9".into(),
+            kind: MonitorKind::NoData,
+            ..Default::default()
+        },
+    ])));
+    slint::platform::update_timers_and_animations();
+    let totals = ui.get_limit_counts();
+    assert_eq!(
+        (
+            totals.below,
+            totals.within,
+            totals.above,
+            totals.unavailable
+        ),
+        (1, 2, 1, 1)
+    );
+    ui.set_monitor_source_index(1);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_selected_monitor().row_count(), 3);
+    ui.set_monitor_attention_only(true);
+    let visible = ui.get_visible_monitor();
+    assert_eq!(visible.row_count(), 2);
+    assert_eq!(visible.row_data(0).unwrap().relation, Limit::Above);
+    assert_eq!(visible.row_data(1).unwrap().support, Support::PageMissing);
+    ui.set_monitor_source_index(2);
+    slint::platform::update_timers_and_animations();
+    assert!(!ui.get_monitor_attention_only());
+    assert_eq!(
+        ui.get_visible_monitor().row_data(1).unwrap().kind,
+        MonitorKind::NoData
+    );
+    ui.set_monitor_rows(ModelRc::default());
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_monitor_source_index(), 0);
+    assert_eq!(ui.get_visible_monitor().row_count(), 0);
+    ui.hide().unwrap();
+}

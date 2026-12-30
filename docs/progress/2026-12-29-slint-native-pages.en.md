@@ -185,3 +185,9 @@ replay_filters_preserve_unattributed_responses_and_negative_bytes checks selecti
 One reply with five codes occupied two rows and counted as two replies. Extra rows now carry a continuation flag. Diagnostics, demo, recordings and console can select one responding ECU while retaining missing or unverified replies. Changing source resets the zero-code filter.
 
 dtc_display_rows_preserve_source_codes_omitted_count_and_missing_reply covers continuation flags. dtc_source_filter_counts_replies_once_and_keeps_missing_sources checks totals and filters. Local checks passed 242 Windows Rust tests and 419 Linux script tests. Linux GUI validation remains open.
+
+### Mode 06 triage · F07.01 · #498 · #530 · IN_PROGRESS
+
+Recorded results can be filtered by ECU with counts by numeric position in the available rows. The warnings view retains outliers, incomparable readings, uncertain support and missing replies for the selection. Inverted limits and partial lists receive text emphasis. A reading inside the range does not establish completion.
+
+mode06_filters_preserve_repeated_tests_and_uncertain_support covers repeated tests, sources, uncertain support and filter reset. Local checks passed 243 Windows Rust tests and 419 Linux script tests. Linux GUI validation remains open.
