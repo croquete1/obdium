@@ -14,6 +14,10 @@ export struct ChartPair {
     unit: string,
     points: [PairPoint],
     matched: int,
+    mean: string,
+    mean-absolute: string,
+    mean-level: float,
+    absolute-level: float,
     positive: int,
     peak: int,
     peak-value: string,
@@ -43,6 +47,8 @@ export component PairTrend inherits VerticalLayout {
     in property <int> cursor;
     in property <string> extent;
     in property <string> peak-label;
+    in property <string> mean-label;
+    in property <string> absolute-label;
     in property <string> selected-value;
     private property <int> negative: root.pair.matched - root.pair.equal - root.pair.positive;
     in property <string> first;
@@ -53,7 +59,7 @@ export component PairTrend inherits VerticalLayout {
     callback close();
     private property <int> missing: root.pair.points.length - root.pair.matched;
     private property <int> current: root.positions.length - root.cursor;
-    spacing: WorkbenchTheme.space-1;
+    spacing: root.graph-height <= 100px ? 1px : WorkbenchTheme.space-1;
     vertical-stretch: 0;
     HorizontalLayout {
         spacing: WorkbenchTheme.space-2;
@@ -83,6 +89,24 @@ export component PairTrend inherits VerticalLayout {
             font-weight: 700;
         }
     }
+    if root.pair.matched > 0 : HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
+        Caption {
+            horizontal-stretch: 1;
+            text: "– – " + @tr("Mean Δ {}", root.mean-label);
+            accessible-label: @tr("Mean signed difference {} {}", root.mean-label, root.pair.unit);
+            color: WorkbenchTheme.observed;
+            font-weight: 600;
+        }
+        Caption {
+            horizontal-stretch: 1;
+            horizontal-alignment: right;
+            text: @tr("Mean |Δ| {}", root.absolute-label);
+            accessible-label: @tr("Mean absolute difference {} {}", root.absolute-label, root.pair.unit);
+            font-weight: 600;
+            color: WorkbenchTheme.chart-violet;
+        }
+    }
     if root.pair.matched > 0 : Rectangle {
         height: root.graph-height;
         border-width: WorkbenchTheme.border-width;
@@ -109,6 +133,13 @@ export component PairTrend inherits VerticalLayout {
             height: parent.height;
             private property <length> baseline: (root.graph-height - 22px) / 2;
             private property <length> amplitude: self.baseline - 9px;
+            // The shaded interval is symmetric about zero, not the signed mean.
+            if root.pair.absolute-level > 0 : Rectangle {
+                height: 2 * field.amplitude * root.pair.absolute-level;
+                y: field.baseline - self.height / 2;
+                background: WorkbenchTheme.chart-violet;
+                opacity: 0.13;
+            }
             Rectangle {
                 y: field.baseline;
                 height: 1px;
@@ -166,6 +197,16 @@ export component PairTrend inherits VerticalLayout {
                     font-weight: 700;
                     font-size: 16px;
                     accessible-role: none;
+                }
+            }
+            if root.pair.matched > 1 && root.pair.extent != "" : Rectangle {
+                y: field.baseline - field.amplitude * root.pair.mean-level - 1px;
+                height: 2px;
+                private property <int> steps: clamp(floor(self.width / 14px), 1, 96);
+                for i in self.steps : Rectangle {
+                    x: parent.width * i / parent.steps;
+                    width: parent.width * 0.55 / parent.steps;
+                    background: WorkbenchTheme.observed;
                 }
             }
             if field.valid && root.missing == 0 && root.selected-value != "" : Rectangle {

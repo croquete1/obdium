@@ -93,3 +93,9 @@ the_expanded_panel_inspects_a_gap_and_a_real_zero_at_the_rendered_positions cobr
 As curvas de leituras manuais e gravadas mostram a média entre A e o cursor e a distribuição abaixo, igual e acima da média. Os cálculos usam as observações antes de arredondar. As lacunas interrompem a curva e ficam fora da média. Shift+↑ e Shift+↓ deslocam o cursor para o máximo e mínimo da seleção. Os botões mostram as posições.
 
 A captura anterior falhou a verificação de 41 km/h entre as posições 2 e 5. A versão compacta passou a matriz de 805 capturas. O teste largest_steps_pin_only_consecutive_observations_and_keep_existing_references detetou a colisão das setas sem modificador. Após a correção passaram os 374 testes Rust com #530 em Windows e 453 testes de scripts desta branch em Linux. A interface Linux continua por validar.
+
+### Diferenças entre ECU · F08/F22 · #514 · #531 · IN_PROGRESS
+
+O gráfico de diferenças do monitor e das gravações mostra a média com sinal a tracejado e uma faixa simétrica em torno de zero com a diferença absoluta média. São médias por par de observações, sem ponderação temporal. Leituras iguais contam como zero. Os instantes sem par único ficam excluídos.
+
+O teste the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_inventing_gap_times verifica 0, +2 e −4, com média de −0,667 e diferença absoluta média de 2. A imagem anterior falhou a verificação do tracejado. O teste de altura detetou uma regressão corrigida mantendo 100 px no painel lateral. Passaram 375 testes Rust com #530 em Windows e 453 testes de scripts em Linux. A interface Linux continua por validar.

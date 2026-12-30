@@ -652,6 +652,12 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing peak"):
                 CAPTURE.validate_file_peak(pixels, theme)
             mark(605)
+            with self.assertRaisesRegex(ValueError, "missing signed mean"):
+                CAPTURE.validate_file_peak(pixels, theme)
+            guide = bytes.fromhex("24613d" if theme == 1 else "8dd4ab")
+            for x in range(270, 460, 14):
+                offset = 3 * (960 * 380 + x)
+                pixels[offset:offset + 21] = guide * 7
             CAPTURE.validate_file_peak(pixels, theme)
 
     def test_difference_plot_leaves_room_for_the_jump_controls_in_both_themes(self):

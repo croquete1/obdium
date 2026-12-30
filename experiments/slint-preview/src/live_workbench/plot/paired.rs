@@ -87,8 +87,12 @@ pub(super) fn project<S: PartialEq>(
     // sign for the annotation and the chronological index for navigation.
     let values = slots.into_iter().map(difference).collect::<Vec<_>>();
     let mut extent = 0.;
+    let mut signed_sum = 0.;
+    let mut absolute_sum = 0.;
     for (index, value) in values.iter().enumerate() {
         let Some(value) = value else { continue };
+        signed_sum += value;
+        absolute_sum += value.abs();
         if value.abs() > extent {
             extent = value.abs();
             pair.peak = (instants.len() - index) as i32;
@@ -127,6 +131,18 @@ pub(super) fn project<S: PartialEq>(
             pair.later = cursor as i32;
         }
         marks.push(point);
+    }
+    // Equal readings contribute zero. Unpaired instants have no weight.
+    if pair.matched > 0 {
+        let count = f64::from(pair.matched);
+        let mean = signed_sum / count;
+        let magnitude = absolute_sum / count;
+        pair.mean = super::number(mean).into();
+        pair.mean_absolute = super::number(magnitude).into();
+        if extent > 0. {
+            pair.mean_level = (mean / extent) as f32;
+            pair.absolute_level = (magnitude / extent) as f32;
+        }
     }
     pair.points = ModelRc::new(VecModel::from(marks));
     pair

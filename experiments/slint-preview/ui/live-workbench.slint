@@ -607,6 +607,8 @@ component DifferencePlot inherits PairTrend {
     positions: root.data.cursor-positions;
     cursor: root.data.cursor;
     extent: WatchPanel.number(root.pair.extent);
+    mean-label: WatchPanel.number(root.pair.mean);
+    absolute-label: WatchPanel.number(root.pair.mean-absolute);
     peak-label: WatchPanel.number(root.pair.peak-value) + " " + root.pair.unit;
     selected-value: root.pair.difference == "" ? "" : WatchPanel.number(root.pair.difference) + " " + root.pair.unit;
     first: root.data.time-ticks.length > 0 ? WatchPanel.number(root.data.time-ticks[0]) + " s" : "";
@@ -1541,7 +1543,7 @@ component Overlay inherits VerticalLayout {
     if root.show-differences : DifferencePlot {
         data: root.data;
         close => { inspect-button.focus(); root.control(WatchAction.cursor, 0); }
-        graph-height: max(86px, root.plot-height - 56px);
+        graph-height: max(86px, root.plot-height - 76px);
         select(position) => { root.control(WatchAction.cursor-at, position); }
     }
     if !root.show-differences : VerticalLayout {

@@ -849,6 +849,11 @@ fn the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_i
     assert_eq!(pair.matched, 3);
     assert_eq!(pair.equal, 1);
     assert_eq!(pair.extent, "4");
+    // Unique differences 0, +2 and -4. Four other slots have no pair.
+    assert_eq!(pair.mean, "-0.667");
+    assert_eq!(pair.mean_absolute, "2");
+    assert!((pair.mean_level + 1. / 6.).abs() < 1e-6);
+    assert_eq!(pair.absolute_level, 0.5);
     assert_eq!(pair.positive, 1);
     assert_eq!((pair.peak, pair.peak_value.as_str()), (4, "-4"));
     assert_eq!((pair.previous_difference, pair.next_difference), (0, 4));
@@ -915,6 +920,10 @@ fn equal_values_have_a_flat_difference_but_absent_pairs_have_no_zero() {
         assert!(axis.pair.extent.is_empty());
         assert_eq!(axis.pair.peak, 0);
         assert!(axis.pair.peak_value.is_empty());
+        let expected = if other.is_some() { "0" } else { "" };
+        assert_eq!(axis.pair.mean, expected);
+        assert_eq!(axis.pair.mean_absolute, expected);
+        assert_eq!(axis.pair.absolute_level, 0.);
         assert_eq!(
             (axis.pair.previous_difference, axis.pair.next_difference),
             (0, 0)

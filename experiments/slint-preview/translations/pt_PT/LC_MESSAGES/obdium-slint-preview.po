@@ -1000,6 +1000,18 @@ msgstr "Abaixo {} · Igual {} · Acima {}"
 msgid "Selected readings compared with their mean"
 msgstr "Leituras selecionadas em relação à média"
 
+msgid "Mean Δ {}"
+msgstr "Média Δ {}"
+
+msgid "Mean |Δ| {}"
+msgstr "Média |Δ| {}"
+
+msgid "Mean signed difference {} {}"
+msgstr "Diferença média com sinal {} {}"
+
+msgid "Mean absolute difference {} {}"
+msgstr "Diferença absoluta média {} {}"
+
 msgid "Mean"
 msgstr "Média"
 

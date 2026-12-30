@@ -207,6 +207,14 @@ def validate_file_peak(pixels, appearance):
         hits = [y for y in range(310, 500)
                 if pixels[3 * (960 * y + x):3 * (960 * y + x + 1)] == ink]
         if sum(b - a >= 4 for a, b in zip(hits, hits[1:])) >= 12:
+            # The signed mean uses a horizontal guide in the readings pane.
+            # Require enough ink to exclude a short text label or a single bar.
+            guide = bytes.fromhex("24613d" if appearance == 1 else "8dd4ab")
+            if not any(
+                pixels[3 * (960 * y + 260):3 * (960 * y + 470)].count(guide) >= 60
+                for y in range(340, 450)
+            ):
+                raise ValueError("missing signed mean in difference plot")
             return
     raise ValueError("missing peak at the first maximum difference")
 

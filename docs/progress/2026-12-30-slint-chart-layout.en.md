@@ -93,3 +93,9 @@ the_expanded_panel_inspects_a_gap_and_a_real_zero_at_the_rendered_positions cove
 Manual and recorded trends show the selection mean between A and the cursor and the distribution below, at and above it. Calculations use unrounded observations. Gaps interrupt the curve and do not enter the mean. Shift+↑ and Shift+↓ move to the maximum and minimum within the selection. Buttons identify their positions.
 
 The previous capture failed the 41 km/h guide check between positions 2 and 5. The compact layout passed the 805 capture matrix. largest_steps_pin_only_consecutive_observations_and_keep_existing_references caught a conflict with unmodified arrows. After correction all 374 Windows Rust tests with #530 and 453 Linux script tests on this branch passed. Linux GUI validation remains open.
+
+### ECU differences · F08/F22 · #514 · #531 · IN_PROGRESS
+
+The live and recorded difference plots show a dashed signed mean and a band extending one mean absolute difference either side of zero. Every unique observation pair has equal weight regardless of time spacing. Equal values count as zero. Instants without a unique pair are excluded.
+
+the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_inventing_gap_times checks 0, +2 and −4, giving a mean of −0.667 and a mean absolute difference of 2. The previous screenshot failed the dashed line check. The height regression test caught a layout issue fixed by retaining the 100 px side plot. Local checks passed 375 Windows Rust tests with #530 and 453 Linux script tests. Linux GUI validation remains open.
