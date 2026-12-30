@@ -220,3 +220,9 @@ O botão ECU mostra duas linhas na mesma escala temporal, com símbolos para lei
 Na vista ECU, cada botão indica quantas leituras faltam e quantas são múltiplas nessa origem. Avança para a próxima ocorrência e regressa à primeira no fim. Sem outro destino, os totais aparecem como texto de alto contraste. Os testes de comparação verificam o percurso de 44 s para 12 s e de volta a 44 s e a separação de duplicados e ausências.
 
 Árvore conjunta antes das notas finais. Dados simulados. Faltam produção, atualização, reversão, revisão e aceitação com veículo. 91376718b67baf9c982c16ff3e074fb68f5f28bb · cargo test --locked --offline --features test-support · Windows 404 · Linux 409.
+
+### Ordem das leituras · #514 · #531 · F08/F22 · IN_PROGRESS
+
+A vista expandida representa os valores observados, separa 25 e 30 km/h no mesmo intervalo e interrompe a linha nas lacunas. A faixa e os quadrados identificam o intervalo selecionado.
+
+64967d812ae441326c8ae83837eee4f4ee72ef80 · cargo test --locked --offline --features test-support · Windows 404 · Linux 409 · Dados simulados. A aceitação F22.09 continua pendente.

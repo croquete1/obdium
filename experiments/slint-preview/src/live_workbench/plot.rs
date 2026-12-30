@@ -160,12 +160,18 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
     };
     // Same reverse offsets as the cursor. Zero denotes a missing reply.
     let mut order = vec![0; points.len()];
+    let mut levels = vec![0_f32; points.len()];
+    let mut path = String::new();
+    let mut connected = false;
     let mut bins = vec![0; count];
     let mut targets = vec![-1; count];
     let mut seek_older = trace.cursor_bin;
     let mut marks = String::new();
     for (back, sample) in points.iter().rev().enumerate() {
-        let Some(sample) = sample else { continue };
+        let Some(sample) = sample else {
+            connected = false;
+            continue;
+        };
         let bin = bin_index(f64::from(sample.value), scale.low, scale.high);
         order[back] = bin as i32 + 1;
         bins[bin] += 1;
@@ -173,6 +179,13 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
         // Tied measurements coincide. Only bar heights count repetitions.
         let position = histogram_position(f64::from(sample.value), scale);
         let _ = write!(marks, "M {position:.3} 0 V 10 ");
+        // Align with the hit area of each slot. This axis is read order,
+        // not elapsed time. Gaps start a new subpath, including at zero.
+        levels[back] = position as f32;
+        let x = 100. - (back as f64 + 0.5) * 100. / points.len() as f64;
+        let op = if connected { 'L' } else { 'M' };
+        let _ = write!(path, "{op} {x:.3} {:.3} ", 100. - position);
+        connected = true;
         if back == cursor && trace.cursor_bin == bin as i32 + 1 {
             // Repeated clicks go backwards from the newest reading in this bar.
             trace.bin_visit = bins[bin];
@@ -259,6 +272,8 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
     }
     // Visit each interruption once, newest to oldest, wrapping at the edge.
     trace.next_gap = older_gap.or(newest_gap).unwrap_or(-1);
+    trace.order_levels = ModelRc::new(VecModel::from(levels));
+    trace.order_path = path.into();
     trace.bin_history = ModelRc::new(VecModel::from(order));
     trace.bins = ModelRc::new(VecModel::from(bins));
 }

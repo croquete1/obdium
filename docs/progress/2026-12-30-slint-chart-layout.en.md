@@ -220,3 +220,9 @@ Combined code tree `6986ea5aa43872ef7786ccb4111caea834ecbda7` before the evidenc
 In ECU view each button counts missing and multiple readings for one source. It advances to the next occurrence, wraps to the first and becomes a high-contrast label when no other target exists. Comparison tests cover the 44 s to 12 s round trip and distinguish duplicates from missing observations.
 
 Combined tree before the final notes. Synthetic data only. Release, upgrade, rollback, review and vehicle acceptance remain pending. 91376718b67baf9c982c16ff3e074fb68f5f28bb · cargo test --locked --offline --features test-support · Windows 404 · Linux 409.
+
+### Reading order · #514 · #531 · F08/F22 · IN_PROGRESS
+
+The expanded view plots observed values, separates 25 and 30 km/h in the same bin and breaks the line at gaps. A band and square markers identify the selected interval.
+
+64967d812ae441326c8ae83837eee4f4ee72ef80 · cargo test --locked --offline --features test-support · Windows 404 · Linux 409 · Synthetic data. F22.09 acceptance remains pending.

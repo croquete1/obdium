@@ -83,6 +83,17 @@ fn histogram_includes_both_extremes_and_omits_gaps_without_rewriting_history() {
     assert_eq!(row.mean, "15");
     assert_eq!(row.latency, "42");
     assert_eq!(row.bin_width, "5");
+    // 25 and 30 share a bin, but have different heights. The missing
+    // slot between 5 and 10 cannot be bridged by the reading-order line.
+    let levels = row.order_levels.iter().collect::<Vec<_>>();
+    assert_eq!(levels.len(), 8);
+    assert_eq!(levels[0], 100.);
+    assert!((levels[1] - 83.3333).abs() < 0.001);
+    assert_eq!(levels[7], 0.);
+    assert_eq!(row.order_path.matches('M').count(), 2);
+    assert!(row
+        .order_path
+        .contains("L 43.750 66.667 M 18.750 83.333 L 6.250 100.000"));
     assert_eq!(row.peak, 2);
     assert_eq!(
         row.edges
