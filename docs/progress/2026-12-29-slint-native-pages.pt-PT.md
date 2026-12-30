@@ -197,3 +197,9 @@ mode06_filters_preserve_repeated_tests_and_uncertain_support verifica testes rep
 Nas leituras manuais, demonstração, consola e PID personalizados, o resumo distingue leituras, valores inválidos, falta de resposta e outros casos a rever. O filtro é reposto quando chegam novas respostas. As respostas sem origem mantêm os bytes e a conversão indisponível conserva o valor de origem com destaque de aviso.
 
 response_review_keeps_unknown_sources_and_conversion_failures_separate_from_zero cobre o zero, a ausência de origem, a conversão e os erros. Passaram 244 testes Rust no Windows e 419 testes de scripts Linux. Falta validar a interface Linux e concluir a revisão de contraste.
+
+### Avisos das gravações · F07.01 · #498 · #530 · IN_PROGRESS
+
+O filtro por ECU já distinguia avisos de leituras. Agora é possível escolher respostas negativas, pendentes, vazias ou NO DATA, detalhes de escala e leituras sem origem. Cada opção mostra a contagem. Uma seleção vazia explica como recuperar as restantes respostas. Trocar de origem ou gravação repõe a seleção.
+
+replay_filters_preserve_unattributed_responses_and_negative_bytes cobre os filtros combinados, as gravações só com avisos e a reposição. O teste de altura dos controlos detetou a falta da altura partilhada e passou após a correção. Passaram 419 testes de scripts Linux. A validação gráfica Linux continua pendente.

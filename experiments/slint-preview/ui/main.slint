@@ -760,6 +760,14 @@ export struct ReplayRow {
     nrc: string,
 }
 
+export struct ReplayIssues {
+    negative: [ReplayRow],
+    pending: [ReplayRow],
+    missing: [ReplayRow],
+    scale: [ReplayRow],
+    anonymous: [ReplayRow],
+}
+
 // Keep warnings and their evidence visible even in the condensed view.
 export struct CapabilityView {
     rows: [CapabilityDetailRow],
@@ -1338,12 +1346,23 @@ export component PreviewWindow inherits Window {
     pure callback replay-warnings([ReplayRow]) -> [ReplayRow];
     in-out property <int> replay-source-index;
     in-out property <bool> replay-warnings-only;
-    changed recording-replay-rows => { root.replay-source-index = 0; root.replay-warnings-only = false; }
-    changed replay-source-index => { root.replay-warnings-only = false; }
+    in-out property <int> replay-category;
+    pure callback group-replay([ReplayRow]) -> ReplayIssues;
+    private property <ReplayIssues> issues: root.group-replay(root.replay-alerts);
+    private property <bool> reviewing: root.replay-alerts.length > 0
+        && (root.replay-warnings-only || root.sourced-replay.length == root.replay-alerts.length);
+    changed replay-warnings-only => { root.replay-category = 0; }
+    changed recording-replay-rows => { root.replay-source-index = 0; root.replay-warnings-only = false; root.replay-category = 0; }
+    changed replay-source-index => { root.replay-warnings-only = false; root.replay-category = 0; }
     out property <FrameChoices> replay-choices: root.replay-sources(root.recording-replay-rows, @tr("All recorded sources"), @tr("Legacy"));
     out property <[ReplayRow]> sourced-replay: root.select-replay(root.recording-replay-rows, root.replay-source-index, root.replay-choices);
     out property <[ReplayRow]> replay-alerts: root.replay-warnings(root.sourced-replay);
-    out property <[ReplayRow]> visible-replay: root.replay-warnings-only && root.replay-alerts.length > 0 ? root.replay-alerts : root.sourced-replay;
+    out property <[ReplayRow]> visible-replay: !root.reviewing ? root.sourced-replay
+        : root.replay-category == 1 ? root.issues.negative
+        : root.replay-category == 2 ? root.issues.pending
+        : root.replay-category == 3 ? root.issues.missing
+        : root.replay-category == 4 ? root.issues.scale
+        : root.replay-category == 5 ? root.issues.anonymous : root.replay-alerts;
     pure callback has-replay-bytes([ReplayRow]) -> bool;
     public pure function displayed-replay(row: ReplayRow, compact: bool) -> string {
         if compact && row.kind == ReplayKind.measurement && row.sample.source != "" && row.payload != "" {
@@ -4834,6 +4853,26 @@ export component PreviewWindow inherits Window {
                                 if root.replay-alerts.length > 0 && root.replay-alerts.length < root.sourced-replay.length : WorkbenchCheckBox {
                                     checked <=> root.replay-warnings-only;
                                     text: @tr("Only warnings and replies without a source");
+                                    accessible-label: self.text;
+                                }
+                                if root.reviewing && root.replay-alerts.length > 1 : ComboBox {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    accessible-label: @tr("Recorded warning type");
+                                    current-index <=> root.replay-category;
+                                    model: [
+                                        @tr("All warnings ({})", root.replay-alerts.length),
+                                        @tr("Negative replies ({})", root.issues.negative.length),
+                                        @tr("Pending replies ({})", root.issues.pending.length),
+                                        @tr("Empty or NO DATA ({})", root.issues.missing.length),
+                                        @tr("Scale details ({})", root.issues.scale.length),
+                                        @tr("Readings without source ({})", root.issues.anonymous.length)
+                                    ];
+                                }
+                                if root.reviewing && root.visible-replay.length == 0 : Text {
+                                    text: @tr("No warnings of this type. Select all warnings to review the other replies.");
+                                    wrap: word-wrap;
+                                    color: WorkbenchTheme.foreground;
+                                    accessible-role: text;
                                     accessible-label: self.text;
                                 }
                                 replay-compact := WorkbenchCheckBox {

@@ -528,6 +528,32 @@ fn configure_measurements(ui: &PreviewWindow) {
             rows.filter(|row| row.kind != ReplayKind::Measurement || row.sample.source.is_empty()),
         )
     });
+    ui.on_group_replay(|rows| {
+        let mut negative = Vec::new();
+        let mut pending = Vec::new();
+        let mut missing = Vec::new();
+        let mut scale = Vec::new();
+        let mut anonymous = Vec::new();
+        for row in rows.iter() {
+            match row.kind {
+                ReplayKind::Negative => negative.push(row),
+                ReplayKind::ResponsePending => pending.push(row),
+                ReplayKind::Empty | ReplayKind::NoData => missing.push(row),
+                ReplayKind::Measurement if row.sample.source.is_empty() => anonymous.push(row),
+                ReplayKind::Measurement => {}
+                // Includes scale-specific readings in the chart branch.
+                _ => scale.push(row),
+            }
+        }
+        let model = |rows: Vec<ReplayRow>| ModelRc::new(VecModel::from(rows));
+        ReplayIssues {
+            negative: model(negative),
+            pending: model(pending),
+            missing: model(missing),
+            scale: model(scale),
+            anonymous: model(anonymous),
+        }
+    });
     ui.on_has_replay_bytes(|rows| {
         rows.iter().any(|r| {
             r.kind == ReplayKind::Measurement

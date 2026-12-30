@@ -1390,6 +1390,30 @@ msgstr "Leituras {} · Inválidas {} · Sem resposta {} · Outras {}"
 msgid "Only responses requiring attention"
 msgstr "Apenas respostas que exigem atenção"
 
+msgid "Recorded warning type"
+msgstr "Tipo de aviso gravado"
+
+msgid "All warnings ({})"
+msgstr "Todos os avisos ({})"
+
+msgid "Negative replies ({})"
+msgstr "Respostas negativas ({})"
+
+msgid "Pending replies ({})"
+msgstr "Respostas pendentes ({})"
+
+msgid "Empty or NO DATA ({})"
+msgstr "Vazias ou NO DATA ({})"
+
+msgid "Scale details ({})"
+msgstr "Detalhes da escala ({})"
+
+msgid "Readings without source ({})"
+msgstr "Leituras sem origem ({})"
+
+msgid "No warnings of this type. Select all warnings to review the other replies."
+msgstr "Sem avisos deste tipo. Selecione todos os avisos para consultar as restantes respostas."
+
 msgid "ECU capabilities"
 msgstr "Capacidades das ECU"
 

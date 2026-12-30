@@ -620,6 +620,38 @@ fn replay_filters_preserve_unattributed_responses_and_negative_bytes() {
         .contains("7F 01 22"));
     assert_eq!(warnings.row_data(1).unwrap().payload, "02");
     assert_eq!(warnings.row_data(2).unwrap().kind, Kind::NoData);
+    slint::platform::update_timers_and_animations();
+    ui.set_replay_category(1);
+    assert_eq!(ui.get_visible_replay().row_count(), 1);
+    assert_eq!(
+        ui.get_visible_replay().row_data(0).unwrap().payload,
+        "7F 01 22"
+    );
+    ui.set_replay_category(2);
+    assert_eq!(ui.get_visible_replay().row_count(), 0);
+    ui.set_replay_category(5);
+    assert_eq!(ui.get_visible_replay().row_data(0).unwrap().payload, "02");
+    ui.set_recording_replay_rows(ModelRc::new(VecModel::from(vec![
+        row(Kind::ResponsePending, "7E8", "7F 01 78"),
+        row(Kind::ScaleRequired, "7E8", "01"),
+        row(Kind::Empty, "", ""),
+        row(Kind::NoData, "", ""),
+    ])));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_replay_category(), 0);
+    assert_eq!(ui.get_visible_replay().row_count(), 4);
+    ui.set_replay_category(2);
+    assert_eq!(
+        ui.get_visible_replay().row_data(0).unwrap().payload,
+        "7F 01 78"
+    );
+    ui.set_replay_category(3);
+    assert_eq!(ui.get_visible_replay().row_count(), 2);
+    ui.set_replay_category(4);
+    assert_eq!(
+        ui.get_visible_replay().row_data(0).unwrap().kind,
+        Kind::ScaleRequired
+    );
     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(vec![row(
         Kind::Measurement,
         "7EA",

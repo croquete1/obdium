@@ -197,3 +197,9 @@ mode06_filters_preserve_repeated_tests_and_uncertain_support covers repeated tes
 Manual readings, demo, console and custom PIDs now distinguish readings, invalid measurements, missing replies and other responses needing review. New responses reset the filter. Unattributed responses keep their bytes. Failed conversions retain the original value with warning emphasis.
 
 response_review_keeps_unknown_sources_and_conversion_failures_separate_from_zero covers zero, missing sources, conversions and errors. 244 Windows Rust tests and 419 Linux script tests passed. Linux UI validation and contrast review remain open.
+
+### Recorded warnings · F07.01 · #498 · #530 · IN_PROGRESS
+
+The ECU filter already separated warnings from readings. Reviewers can now select negative replies, pending replies, empty or NO DATA responses, scale details and readings without a source. Each option shows a count. Empty selections explain how to restore other responses. Changing source or recording resets the selection.
+
+replay_filters_preserve_unattributed_responses_and_negative_bytes covers combined filters, recordings with only warnings and reset. The control height test caught the missing shared height and passed after correction. 419 Linux script tests passed. Linux GUI validation remains open.
