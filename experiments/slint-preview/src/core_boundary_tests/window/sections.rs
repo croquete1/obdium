@@ -418,6 +418,7 @@ fn dtc_focus_only_excludes_explicit_zero_replies() {
             kind: Kind::Codes,
             source: "CAN 7E9".into(),
             codes: "P0310".into(),
+            lookup_codes: ModelRc::new(VecModel::from(vec!["P0310".into()])),
             omitted: "2".into(),
             continuation: false,
         },
@@ -441,6 +442,8 @@ fn dtc_focus_only_excludes_explicit_zero_replies() {
         ),
         (1, 1, 1, 1)
     );
+    assert_eq!(counts.lookup_codes.row_count(), 1);
+    assert_eq!(counts.lookup_codes.row_data(0).unwrap(), "P0310");
     assert_eq!(counts.attention.row_count(), 3);
     for index in 0..3 {
         assert_eq!(counts.attention.row_data(index), rows.row_data(index + 1));
@@ -717,8 +720,18 @@ fn dtc_source_filter_counts_replies_once_and_keeps_missing_sources() {
         ..Default::default()
     };
     let rows = ModelRc::new(VecModel::from(vec![
-        row("7E8", Kind::Codes, false),
-        row("7E8", Kind::Codes, true),
+        DtcResultRow {
+            lookup_codes: ModelRc::new(VecModel::from(vec!["P0310".into()])),
+            ..row("7E8", Kind::Codes, false)
+        },
+        DtcResultRow {
+            lookup_codes: ModelRc::new(VecModel::from(vec![
+                "P0310".into(),
+                "P0300".into(),
+                "invalid".into(),
+            ])),
+            ..row("7E8", Kind::Codes, true)
+        },
         row("7E9", Kind::ZeroCodes, false),
         row("7EA", Kind::NoReply, false),
     ]));
@@ -726,12 +739,21 @@ fn dtc_source_filter_counts_replies_once_and_keeps_missing_sources() {
     assert_eq!(choices.keys.row_count(), 3);
     let counts = ui.invoke_dtc_breakdown(rows.clone());
     assert_eq!((counts.reported, counts.zero, counts.missing), (1, 1, 1));
+    assert_eq!(
+        counts
+            .lookup_codes
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>(),
+        ["P0300", "P0310"]
+    );
     let codes = ui.invoke_select_dtc(rows.clone(), 1, choices.clone());
     assert_eq!(codes.row_count(), 3);
     assert!(codes.row_data(1).unwrap().continuation);
     assert_eq!(codes.row_data(2).unwrap().source, "7EA");
     let zero = ui.invoke_select_dtc(rows, 2, choices);
     let counts = ui.invoke_dtc_breakdown(zero);
+    assert_eq!(counts.lookup_codes.row_count(), 0);
     assert_eq!((counts.reported, counts.zero, counts.missing), (0, 1, 1));
     assert_eq!(counts.attention.row_data(0).unwrap().source, "7EA");
     ui.hide().unwrap();
@@ -1003,5 +1025,54 @@ fn console_description_fills_the_draft_without_submitting() {
     press(&ui, Key::End.into());
     press(&ui, Key::Backspace.into());
     assert_eq!(ui.get_console_code(), "010");
+    ui.hide().unwrap();
+}
+
+#[test]
+fn reported_code_lookup_uses_the_local_catalogue_without_reading_again() {
+    use crate::{DtcLookupStatus, DtcResultKind, DtcResultRow, RuntimePaths};
+    use slint::{ModelRc, VecModel};
+    let ui = open(2);
+    crate::configure_measurements(&ui);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let paths = RuntimePaths::new(
+        root.join("../../backend/data"),
+        root.join("target/reference-test"),
+    )
+    .unwrap();
+    let _lookup = crate::dtc_lookup::configure(&ui, paths);
+    ui.on_read_dtcs(|_| panic!("lookup must not request vehicle data"));
+    ui.set_native_dtc_result_present(true);
+    ui.set_native_dtc_rows(ModelRc::new(VecModel::from(vec![DtcResultRow {
+        source: "CAN 7E8".into(),
+        codes: "P1000".into(),
+        lookup_codes: ModelRc::new(VecModel::from(vec!["P1000".into()])),
+        omitted: "0".into(),
+        kind: DtcResultKind::Codes,
+        ..Default::default()
+    }])));
+    jump(&ui, 286);
+    // Find the narrow action at the right of the selector, excluding
+    // full-width vehicle actions and the section navigation.
+    let image = ui.window().take_snapshot().unwrap();
+    let border = [0x63, 0x7c, 0x87, 255];
+    let y = image
+        .as_bytes()
+        .chunks_exact(image.width() as usize * 4)
+        .enumerate()
+        .skip(150)
+        .find_map(|(y, row)| {
+            let pixels = row.as_chunks::<4>().0;
+            pixels[680..]
+                .split(|p| *p != border)
+                .any(|run| (65..=140).contains(&run.len()))
+                .then_some(y)
+        })
+        .expect("visible lookup button");
+    click(&ui, slint::LogicalPosition::new(870., (y + 14) as f32));
+    assert_eq!(ui.get_dtc_search_input(), "P1000");
+    assert_eq!(ui.get_dtc_lookup_status(), DtcLookupStatus::Context);
+    assert!(ui.get_dtc_reference_description().is_empty());
+    assert!(ui.get_native_frame_panel_active());
     ui.hide().unwrap();
 }

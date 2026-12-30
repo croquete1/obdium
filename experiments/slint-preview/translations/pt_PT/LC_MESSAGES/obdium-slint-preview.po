@@ -634,6 +634,24 @@ msgstr "Códigos de avaria pendentes — respostas observadas"
 msgid "Permanent DTCs — observed responses"
 msgstr "Códigos de avaria permanentes — respostas observadas"
 
+msgid "Look up {} in the local catalogue"
+msgstr "Consultar {} no catálogo local"
+
+msgid "Local lookup"
+msgstr "Consulta local"
+
+msgid "Reported DTC for local lookup"
+msgstr "DTC recebido para consulta local"
+
+msgid "Unverified replies"
+msgstr "Respostas por validar"
+
+msgid "Zero codes"
+msgstr "Zero códigos"
+
+msgid "With codes"
+msgstr "Com códigos"
+
 msgid "Replies with codes {} · Zero codes {} · No reply {} · Unverified {}"
 msgstr "Com códigos {} · Sem códigos {} · Sem resposta {} · Não validadas {}"
 

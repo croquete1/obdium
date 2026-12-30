@@ -241,3 +241,9 @@ O teste `console_description_fills_the_draft_without_submitting` clica na descri
 Os resultados de suporte, leituras e prontidão usam a mesma escala em quatro colunas. Em áreas estreitas, uma faixa proporcional acompanha o resumo textual. A largura vem do painel de deslocamento para evitar dependências circulares. As contagens mantêm o significado original com os filtros ativos.
 
 A regressão `capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales` verifica as quatro proporções com o painel de ligação aberto e fechado. Nos dois temas explícitos, o contraste mínimo é 5,34:1 no texto sobre o cartão e 4,82:1 nas barras sobre o fundo. A aceitação nativa Windows e a revisão independente estão pendentes.
+
+### Consulta de DTC nos resultados · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+O diagnóstico, a demonstração, as gravações e a consola permitem consultar os códigos recebidos no catálogo local. A ação atualiza a pesquisa de diagnóstico e mostra o resultado no próprio ecrã. O seletor elimina repetições, preservando as linhas de continuação, a origem e os avisos na lista. O resumo distingue respostas com códigos, zero códigos, ausência de resposta e resultados por validar.
+
+`dtc_source_filter_counts_replies_once_and_keeps_missing_sources` verifica que o seletor respeita o filtro, exclui entradas inválidas e preserva respostas em falta. A validação Windows e a revisão independente continuam pendentes.

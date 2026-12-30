@@ -174,6 +174,7 @@ struct RecordedNrcRow {
 }
 
 export struct DtcResultRow {
+    lookup-codes: [string],
     source: string,
     codes: string,
     omitted: string,
@@ -182,13 +183,92 @@ export struct DtcResultRow {
 }
 
 export struct DtcBreakdown {
+    lookup-codes: [string],
     reported: int, zero: int, missing: int, unverified: int,
     attention: [DtcResultRow],
 }
 
 export struct FrameChoices { keys: [string], labels: [string] }
 
+// Four comparable counts. In narrow panes keep the original wrapping
+// summary and use the same order for the proportional strip below it.
+component StatusSummary inherits VerticalLayout {
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    in property <string> summary;
+    in property <[string]> labels;
+    in property <[int]> counts;
+    in property <[brush]> inks;
+    private property <int> total: root.counts[0] + root.counts[1] + root.counts[2] + root.counts[3];
+    in property <bool> wide;
+    spacing: WorkbenchTheme.space-1;
+    accessible-role: text;
+    accessible-label: root.summary;
+    if !root.wide : Text {
+        text: root.summary;
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        font-weight: 600;
+        accessible-role: none;
+    }
+    if !root.wide && root.total > 0 : Rectangle {
+        height: 5px;
+        for count[i] in root.counts : Rectangle {
+            private property <int> before: i == 0 ? 0 : i == 1 ? root.counts[0]
+                : i == 2 ? root.counts[0] + root.counts[1] : root.total - count;
+            x: parent.width * self.before / max(1, root.total);
+            width: parent.width * count / max(1, root.total);
+            background: root.inks[i];
+        }
+    }
+    if root.wide : HorizontalLayout {
+        spacing: WorkbenchTheme.space-3;
+        for count[i] in root.counts : VerticalLayout {
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
+            spacing: WorkbenchTheme.space-1;
+            HorizontalLayout {
+                spacing: WorkbenchTheme.space-1;
+                Text {
+                    text: root.labels[i];
+                    color: WorkbenchTheme.foreground;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    accessible-role: none;
+                }
+                Text {
+                    text: count;
+                    font-weight: 700;
+                    color: count > 0 ? root.inks[i] : WorkbenchTheme.foreground;
+                    accessible-role: none;
+                }
+            }
+            Rectangle {
+                height: 5px;
+                background: WorkbenchTheme.section-fill;
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * count / max(1, root.total);
+                    background: root.inks[i];
+                }
+            }
+        }
+    }
+}
+
 component DtcResponses inherits VerticalLayout {
+    in property <bool> wide;
+    in property <string> query;
+    in property <string> reference;
+    in property <bool> busy;
+    callback lookup(string);
+    private property <string> requested;
+    private property <int> code-index;
+    private property <string> code: root.code-index >= 0 && root.code-index < root.counts.lookup-codes.length
+        ? root.counts.lookup-codes[root.code-index] : "";
+    changed code => { root.requested = ""; }
     in property <[DtcResultRow]> rows;
     in property <DtcBreakdown> counts;
     in property <FrameChoices> sources;
@@ -197,8 +277,8 @@ component DtcResponses inherits VerticalLayout {
     out property <[DtcResultRow]> selected: root.filter(root.rows, root.selection, root.sources);
     pure callback describe(DtcResultRow) -> string;
     spacing: WorkbenchTheme.space-1;
-    changed rows => { hide.checked = false; root.selection = 0; }
-    changed selection => { hide.checked = false; }
+    changed rows => { hide.checked = false; root.selection = 0; root.code-index = 0; root.requested = ""; }
+    changed selection => { hide.checked = false; root.code-index = 0; root.requested = ""; }
     if root.sources.keys.length > 2 : ComboBox {
         preferred-height: WorkbenchTheme.control-height;
         accessible-label: @tr("Filter trouble codes by responding ECU");
@@ -212,14 +292,37 @@ component DtcResponses inherits VerticalLayout {
         accessible-role: text;
         accessible-label: self.text;
     }
-    if root.rows.length > 1 : Text {
-        text: @tr("Replies with codes {} · Zero codes {} · No reply {} · Unverified {}",
+    if root.rows.length > 1 : StatusSummary {
+        wide: root.wide;
+        labels: [@tr("With codes"), @tr("Zero codes"), @tr("No reply"), @tr("Unverified replies")];
+        counts: [root.counts.reported, root.counts.zero, root.counts.missing, root.counts.unverified];
+        inks: [WorkbenchTheme.foreground, WorkbenchTheme.accent, WorkbenchTheme.warning, WorkbenchTheme.error];
+        summary: @tr("Replies with codes {} · Zero codes {} · No reply {} · Unverified {}",
             root.counts.reported, root.counts.zero, root.counts.missing, root.counts.unverified);
-        color: root.counts.missing + root.counts.unverified > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
-        font-weight: 600;
+    }
+    if root.counts.lookup-codes.length > 0 : HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        ComboBox {
+            preferred-height: WorkbenchTheme.control-height;
+            model: root.counts.lookup-codes;
+            current-index <=> root.code-index;
+            accessible-label: @tr("Reported DTC for local lookup");
+        }
+        Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: @tr("Local lookup");
+            accessible-label: @tr("Look up {} in the local catalogue", root.code);
+            enabled: root.code != "" && !root.busy;
+            clicked => { root.requested = root.code; root.lookup(root.code); }
+        }
+    }
+    if root.requested != "" && root.requested == root.query && root.requested == root.code && root.reference != "" : Text {
+        text: root.reference;
+        color: WorkbenchTheme.foreground;
         wrap: word-wrap;
         accessible-role: text;
         accessible-label: self.text;
+        accessible-live-region: polite;
     }
     hide := WorkbenchCheckBox {
         visible: root.counts.zero > 0 && root.counts.attention.length > 0;
@@ -774,74 +877,6 @@ export struct ReplayIssues {
 export struct CapabilityView {
     rows: [CapabilityDetailRow],
     supported: int, unsupported: int, unknown: int, unverified: int,
-}
-
-// Four comparable counts. In narrow panes keep the original wrapping
-// summary and use the same order for the proportional strip below it.
-component StatusSummary inherits VerticalLayout {
-    min-width: 0px;
-    preferred-width: 0px;
-    horizontal-stretch: 1;
-    in property <string> summary;
-    in property <[string]> labels;
-    in property <[int]> counts;
-    in property <[brush]> inks;
-    private property <int> total: root.counts[0] + root.counts[1] + root.counts[2] + root.counts[3];
-    in property <bool> wide;
-    spacing: WorkbenchTheme.space-1;
-    accessible-role: text;
-    accessible-label: root.summary;
-    if !root.wide : Text {
-        text: root.summary;
-        color: WorkbenchTheme.foreground;
-        wrap: word-wrap;
-        font-weight: 600;
-        accessible-role: none;
-    }
-    if !root.wide && root.total > 0 : Rectangle {
-        height: 5px;
-        for count[i] in root.counts : Rectangle {
-            private property <int> before: i == 0 ? 0 : i == 1 ? root.counts[0]
-                : i == 2 ? root.counts[0] + root.counts[1] : root.total - count;
-            x: parent.width * self.before / max(1, root.total);
-            width: parent.width * count / max(1, root.total);
-            background: root.inks[i];
-        }
-    }
-    if root.wide : HorizontalLayout {
-        spacing: WorkbenchTheme.space-3;
-        for count[i] in root.counts : VerticalLayout {
-            min-width: 0px;
-            preferred-width: 0px;
-            horizontal-stretch: 1;
-            spacing: WorkbenchTheme.space-1;
-            HorizontalLayout {
-                spacing: WorkbenchTheme.space-1;
-                Text {
-                    text: root.labels[i];
-                    color: WorkbenchTheme.foreground;
-                    wrap: word-wrap;
-                    horizontal-stretch: 1;
-                    accessible-role: none;
-                }
-                Text {
-                    text: count;
-                    font-weight: 700;
-                    color: count > 0 ? root.inks[i] : WorkbenchTheme.foreground;
-                    accessible-role: none;
-                }
-            }
-            Rectangle {
-                height: 5px;
-                background: WorkbenchTheme.section-fill;
-                Rectangle {
-                    x: 0px;
-                    width: parent.width * count / max(1, root.total);
-                    background: root.inks[i];
-                }
-            }
-        }
-    }
 }
 
 component CapabilityList inherits VerticalLayout {
@@ -1705,6 +1740,14 @@ export component PreviewWindow inherits Window {
         : "";
     callback edit-dtc-search(string);
     callback find-dtc();
+    function lookup-reported(code: string) {
+        if root.dtc-lookup-status == DtcLookupStatus.loading || code == "" { return; }
+        root.dtc-search-input = code;
+        root.edit-dtc-search(code);
+        root.find-dtc();
+    }
+    private property <string> reported-reference: root.dtc-reference-text
+        + (root.dtc-lookup-status == DtcLookupStatus.found ? "\n" + root.dtc-reference-description : "");
     in property <bool> native-dtc-result-present: false;
     callback dtc-code-index(string) -> int;
     in-out property <int> dtc-selection;
@@ -4050,6 +4093,11 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                             DtcResponses {
+                                wide: diagnostics-scroll.visible-width >= root.summary-breakpoint;
+                                busy: root.dtc-lookup-status == DtcLookupStatus.loading;
+                                query: root.dtc-search-input;
+                                reference: root.reported-reference;
+                                lookup(code) => { root.lookup-reported(code); }
                                 rows: root.native-dtc-rows;
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
@@ -4822,6 +4870,11 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                             DtcResponses {
+                                wide: demo-scroll.visible-width >= root.summary-breakpoint;
+                                busy: root.dtc-lookup-status == DtcLookupStatus.loading;
+                                query: root.dtc-search-input;
+                                reference: root.reported-reference;
+                                lookup(code) => { root.lookup-reported(code); }
                                 rows: root.dtc-rows;
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
@@ -5164,6 +5217,11 @@ export component PreviewWindow inherits Window {
                                 caution: true;
                             }
                             DtcResponses {
+                                wide: recordings-scroll.visible-width >= root.summary-breakpoint;
+                                busy: root.dtc-lookup-status == DtcLookupStatus.loading;
+                                query: root.dtc-search-input;
+                                reference: root.reported-reference;
+                                lookup(code) => { root.lookup-reported(code); }
                                 rows: root.recorded-dtc-rows;
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
@@ -5705,6 +5763,11 @@ export component PreviewWindow inherits Window {
                             Text { text: root.native-dtc-heading; wrap: word-wrap; }
                             Text { text: root.native-dtc-age-description; wrap: word-wrap; }
                             DtcResponses {
+                                wide: console-scroll.visible-width >= root.summary-breakpoint;
+                                busy: root.dtc-lookup-status == DtcLookupStatus.loading;
+                                query: root.dtc-search-input;
+                                reference: root.reported-reference;
+                                lookup(code) => { root.lookup-reported(code); }
                                 rows: root.native-dtc-rows;
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }

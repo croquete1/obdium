@@ -591,14 +591,23 @@ fn configure_measurements(ui: &PreviewWindow) {
     ui.on_dtc_breakdown(|rows| {
         use slint::ModelExt;
         let mut counts = DtcBreakdown::default();
+        let mut codes = std::collections::BTreeSet::new();
         for row in rows.iter() {
             match row.kind {
-                DtcResultKind::Codes => counts.reported += i32::from(!row.continuation),
+                DtcResultKind::Codes => {
+                    counts.reported += i32::from(!row.continuation);
+                    codes.extend(
+                        row.lookup_codes
+                            .iter()
+                            .filter(|code| obdium::dtc_reference::DtcKey::parse(code).is_some()),
+                    );
+                }
                 DtcResultKind::ZeroCodes => counts.zero += 1,
                 DtcResultKind::NoReply => counts.missing += 1,
                 DtcResultKind::NoValidatedReplies => counts.unverified += 1,
             }
         }
+        counts.lookup_codes = ModelRc::new(VecModel::from(codes.into_iter().collect::<Vec<_>>()));
         counts.attention = ModelRc::new(rows.filter(|r| r.kind != DtcResultKind::ZeroCodes));
         counts
     });
@@ -2447,7 +2456,13 @@ fn slint_dtc_rows(read: &DtcRead) -> Vec<DtcResultRow> {
         .into_iter()
         .map(|row| DtcResultRow {
             source: row.source.into(),
-            codes: row.codes.into(),
+            codes: row.codes.join(", ").into(),
+            lookup_codes: ModelRc::new(VecModel::from(
+                row.codes
+                    .into_iter()
+                    .map(slint::SharedString::from)
+                    .collect::<Vec<_>>(),
+            )),
             omitted: row.omitted.to_string().into(),
             continuation: row.continuation,
             kind: match row.kind {
@@ -2938,6 +2953,7 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
     ui.set_dtc_rows(ModelRc::new(VecModel::from(vec![DtcResultRow {
         source: "".into(),
         codes: "".into(),
+        lookup_codes: Default::default(),
         omitted: "".into(),
         continuation: false,
         kind: DtcResultKind::NoValidatedReplies,

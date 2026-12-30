@@ -241,3 +241,9 @@ Code and description share one button. A tick identifies the current draft. Mini
 Support, reading and readiness results use four columns on the same scale. In narrow panes a proportional strip accompanies the text. Reading the scroll viewport width avoids a layout cycle. Counts keep their original meaning with active filters.
 
 `capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales` checks all four proportions with the connection pane open and closed. Both explicit themes provide at least 5.34:1 text contrast on the card and 4.82:1 for bars against the track. Windows native acceptance and independent review remain open.
+
+### Looking up reported DTCs · F07.01/F22 · #498 · #530 · IN_PROGRESS
+
+Diagnostics, demo, recordings and console can look up reported codes in the offline catalogue. The action updates the diagnostic search and displays the reference in place. The selector removes duplicates while preserving continuation rows, source and warnings in the results. The summary distinguishes replies with codes, zero codes, missing replies and unverified results.
+
+`dtc_source_filter_counts_replies_once_and_keeps_missing_sources` verifies that the selector respects the source filter, excludes invalid entries and retains missing replies. Windows acceptance and independent review remain open.
