@@ -145,3 +145,9 @@ No Linux, as legendas e os títulos longos cortavam o gráfico ampliado a 960 ×
 ### Instalação privada Debian · F22.08 · #530 e #531 · IN_PROGRESS
 
 `slint_package.check_debian` passou em Linux sem privilégios com executáveis Slint de desenvolvimento distintos (SHA-256 anterior `bbb55ab225bf3b9fb0bd46e98a342f797e62437204dfb63add755dce83487afd`, atual `05af3a55738870982eb31614bdeb8b4707de3b67a4da2897cdc237ce47026dcc`). Verificou arranque, perfil sintético, rejeição de atualização inválida, atualização, recuperação por reinstalação e remoção com preservação de ficheiros externos. A distribuição final e o instalador Windows carecem de validação própria.
+
+### Identificação de duas curvas · F08/F22 · #514 · #531 · IN_PROGRESS
+
+Os símbolos da legenda repetem-se nas curvas e no cursor. Cada série utiliza até seis leituras reais em intervalos alternados do eixo temporal. Não há interpolação de marcadores. As vistas isoladas conservam a média e as lacunas.
+
+`coincident_pair_symbols_stagger_real_samples_without_annotating_gaps` verifica as posições de duas curvas coincidentes, incluindo um zero e uma lacuna. Com a #530 passaram 395 testes Rust, 457 testes de scripts e 817 capturas Linux. A atualização privada Debian entre executáveis de desenvolvimento, a rejeição de atualização inválida e a recuperação por reinstalação passaram. Faltam os pacotes finais, a validação Windows e a aceitação independente.

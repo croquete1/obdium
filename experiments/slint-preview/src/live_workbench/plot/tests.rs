@@ -1253,3 +1253,54 @@ fn gap_bands_require_two_observed_boundaries_and_keep_flat_zeroes() {
     assert_eq!(band.elapsed, "3");
     assert!(row.above_area.is_empty() && row.below_area.is_empty());
 }
+
+#[test]
+fn coincident_pair_symbols_stagger_real_samples_without_annotating_gaps() {
+    let start = Instant::now();
+    let end = start + Duration::from_secs(12);
+    let lanes = [
+        lane(end),
+        Lane {
+            source: EcuSource::Can11(0x7E9),
+            ..lane(end)
+        },
+    ];
+    let samples = (0..=12)
+        .map(|i| {
+            (i != 4).then_some(LiveHistorySample {
+                observed_at: start + Duration::from_secs(i),
+                value: 0.,
+                unit: Unit::KilometersPerHour,
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut view = View {
+        mode: 1,
+        ..View::default()
+    };
+    let rows = |view: &View| {
+        project_windows(
+            &lanes,
+            vec![Some(samples.clone()); 2],
+            view,
+            end,
+            false,
+            None,
+        )
+        .0
+    };
+    let pair = rows(&view);
+    let positions = |row: &WatchTrace| {
+        row.symbols
+            .iter()
+            .map(|point| {
+                assert_eq!(point.y, 50.);
+                point.x
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(positions(&pair[0]), [2., 18., 50., 66., 82.]);
+    assert_eq!(positions(&pair[1]), [10., 26., 42., 58., 74., 90.]);
+    view.isolated = 1;
+    assert!(rows(&view).iter().all(|row| row.symbols.row_count() == 0));
+}

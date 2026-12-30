@@ -145,3 +145,9 @@ Linux clipped the expanded chart at 960 × 540 and playback at 1024 × 768 when 
 ### Private Debian installation · F22.08 · #530 and #531 · IN_PROGRESS
 
 `slint_package.check_debian` passed on unprivileged Linux with distinct Slint development executables (previous SHA-256 `bbb55ab225bf3b9fb0bd46e98a342f797e62437204dfb63add755dce83487afd`, current `05af3a55738870982eb31614bdeb8b4707de3b67a4da2897cdc237ce47026dcc`). It verified startup, synthetic profile, rejection of an invalid upgrade, upgrade, recovery by reinstall and removal while preserving unmanaged files. Release builds and the Windows installer still need separate validation.
+
+### Identifying two traces · F08/F22 · #514 · #531 · IN_PROGRESS
+
+Legend shapes recur along both traces and at the cursor. Each trace uses up to six real observations in alternating time slots. No marker is interpolated. Isolated views retain the mean and gaps.
+
+`coincident_pair_symbols_stagger_real_samples_without_annotating_gaps` verifies the positions of two coincident traces including zero and a gap. With #530, 395 Rust tests, 457 script tests and 817 Linux captures passed. Private Debian upgrade between development executables, invalid update rejection and recovery by reinstall passed. Release packaging, Windows validation and independent acceptance remain open.

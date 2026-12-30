@@ -4,7 +4,7 @@ mod axis;
 mod paired;
 
 use super::{Lane, View};
-use crate::{diagnostic_view, ObservationGap, ReadingState, WatchTrace};
+use crate::{diagnostic_view, ObservationGap, ReadingState, TraceSymbol, WatchTrace};
 use obdium::live_history::{LiveHistory, LiveHistorySample};
 use obdium::scalar::UnitPreferences;
 use slint::{ModelRc, VecModel};
@@ -262,6 +262,40 @@ fn overlay(samples: &[Sample], scale: Scale, start: Instant, span: Duration) -> 
     path
 }
 
+// Alternate time slots so coincident traces retain both identities.
+// Empty slots stay empty. Symbols are always plotted at real sample coordinates.
+fn comparison_symbols(
+    points: &[Sample],
+    scale: Scale,
+    start: Instant,
+    span: Duration,
+    lane: usize,
+) -> ModelRc<TraceSymbol> {
+    const SLOTS: usize = 12;
+    const SLOT_WIDTH: f64 = 96.0 / SLOTS as f64;
+    let mut slots: [Option<(f64, f64)>; SLOTS] = [None; SLOTS];
+    for point in points.iter().flatten() {
+        let (x, y) = coordinates(point, scale, start, span);
+        let slot = (((x - 2.) / SLOT_WIDTH) as usize).min(SLOTS - 1);
+        if slot % 2 != lane {
+            continue;
+        }
+        let centre = 2. + (slot as f64 + 0.5) * SLOT_WIDTH;
+        if slots[slot].is_none_or(|(old, _)| (x - centre).abs() < (old - centre).abs()) {
+            slots[slot] = Some((x, y));
+        }
+    }
+    let symbols = slots
+        .into_iter()
+        .flatten()
+        .map(|(x, y)| TraceSymbol {
+            x: x as f32,
+            y: y as f32,
+        })
+        .collect::<Vec<_>>();
+    ModelRc::new(VecModel::from(symbols))
+}
+
 // A missing response has no timestamp. Only mark an interval if both
 // neighbouring readings exist on the displayed time axis.
 fn observation_gaps(points: &[Sample], start: Instant, span: Duration) -> ModelRc<ObservationGap> {
@@ -394,6 +428,7 @@ struct Projection<'a> {
     bounds: Option<Bounds>,
     vertical: Option<Scale>,
     marker_slot: f64,
+    pair_lane: Option<usize>,
     single_trace: bool,
 }
 
@@ -410,6 +445,7 @@ fn row<S>(
         bounds,
         vertical,
         marker_slot,
+        pair_lane,
         single_trace,
     } = projection;
     let mut result = WatchTrace {
@@ -531,6 +567,9 @@ fn row<S>(
             }
             if single_trace && measured.low < measured.high {
                 shade_deviations(&mut result, points, vertical, stats.mean, start, span);
+            }
+            if let Some(index) = pair_lane.filter(|_| !span.is_zero()) {
+                result.symbols = comparison_symbols(points, vertical, start, span, index);
             }
             result.overlay = overlay(points, vertical, start, span).into();
             result.ticks = ModelRc::new(VecModel::from(
@@ -736,6 +775,7 @@ pub(super) fn project_windows<S: PartialEq>(
                 bounds: axis.bounds.filter(|_| view.displays(i)),
                 vertical: vertical.get(i).copied().flatten(),
                 marker_slot: target,
+                pair_lane: (lanes.len() == 2 && !single_trace).then_some(i),
             };
             let mut trace = row(lane, values.as_deref(), view, now, running, projection);
             if trace.has_marker {

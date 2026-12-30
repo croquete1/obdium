@@ -24,7 +24,10 @@ export struct Percentile { value: string, position: float, offset: int }
 
 export struct ObservationGap { left: float, right: float, elapsed: string }
 
+export struct TraceSymbol { x: float, y: float }
+
 export struct WatchTrace {
+    symbols: [TraceSymbol],
     breaks: [ObservationGap],
     percentiles: [Percentile],
     title: string,
@@ -179,6 +182,9 @@ export global WatchPanel {
         : status == ReadingState.waiting ? @tr("Waiting")
         : @tr("Observed");
     }
+    public pure function symbol-radius(key: int, size: length) -> length {
+        return Math.mod(key, 2) == 0 ? 1px : size / 2;
+    }
     public pure function trace-ink(key: int) -> brush {
         if key == 1 { return WorkbenchTheme.accent; }
         if key == 2 { return WorkbenchTheme.warning; }
@@ -271,7 +277,7 @@ component TraceKey inherits Rectangle {
     in property <brush> ink;
     height: 21px;
     width: 21px;
-    border-radius: 11px;
+    border-radius: WatchPanel.symbol-radius(root.number, self.width);
     border-width: 2px;
     border-color: root.ink;
     background: WorkbenchTheme.plot;
@@ -1807,6 +1813,25 @@ component Overlay inherits VerticalLayout {
                 height: parent.height - 16px;
                 background: WorkbenchTheme.foreground;
             }
+            // Match the source badge, trace and cursor even in greyscale.
+            for trace[i] in root.data.traces : Rectangle {
+                x: canvas.inset;
+                y: 8px;
+                width: canvas.graph-width;
+                height: canvas.height - 16px;
+                for mark in trace.symbols : Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    x: parent.width * mark.x / 100 - self.width / 2;
+                    y: parent.height * mark.y / 100 - self.height / 2;
+                    visible: !root.inspecting || abs(canvas.inset + self.x + self.width / 2 - canvas.cursor-left) > 12px;
+                    border-radius: WatchPanel.symbol-radius(root.first-line + i, self.width);
+                    border-width: 2px;
+                    border-color: root.ink(i);
+                    background: WorkbenchTheme.plot;
+                    accessible-role: none;
+                }
+            }
             for trace[i] in root.data.traces : Rectangle {
                 visible: trace.has-marker && (root.isolated == 0 || root.isolated == i + 1)
                     && (!root.inspecting || abs(self.x + self.width / 2 - canvas.cursor-left) > 16px);
@@ -1814,7 +1839,7 @@ component Overlay inherits VerticalLayout {
                 y: 8px + (parent.height - 16px) * trace.marker-y / 100 - self.height / 2;
                 width: 20px;
                 height: 20px;
-                border-radius: 10px;
+                border-radius: WatchPanel.symbol-radius(root.first-line + i, self.width);
                 border-width: 2px;
                 border-color: root.ink(i);
                 background: WorkbenchTheme.plot;
@@ -1833,7 +1858,7 @@ component Overlay inherits VerticalLayout {
                 y: 8px + (parent.height - 16px) * trace.cursor-y / 100 - self.height / 2;
                 width: canvas.close-readings ? (i == 0 ? 17px : 8px) : 10px;
                 height: self.width;
-                border-radius: self.width / 2;
+                border-radius: WatchPanel.symbol-radius(root.first-line + i, self.width);
                 background: WorkbenchTheme.plot;
                 border-width: canvas.close-readings ? 2px : 3px;
                 border-color: root.ink(i);
