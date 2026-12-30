@@ -1,3 +1,4 @@
+import { TimeInspector } from "chart-interaction.slint";
 import { Button } from "std-widgets.slint";
 import { WorkbenchTheme } from "workbench-theme.slint";
 
@@ -39,7 +40,9 @@ export component PairTrend inherits VerticalLayout {
     in property <string> first;
     in property <string> last;
     callback select(int);
-    callback inspect(float);
+    in property <string> time-label;
+    callback locate(float) -> int;
+    callback close();
     private property <int> missing: root.pair.points.length - root.pair.matched;
     private property <int> current: root.positions.length - root.cursor;
     spacing: WorkbenchTheme.space-1;
@@ -122,9 +125,14 @@ export component PairTrend inherits VerticalLayout {
                     accessible-role: none;
                 }
             }
-            TouchArea {
-                mouse-cursor: crosshair;
-                clicked => { root.inspect(100 * self.mouse-x / max(1px, self.width)); }
+            TimeInspector {
+                span: field.width;
+                count: root.positions.length;
+                back: root.cursor;
+                label: root.time-label;
+                locate(x) => { return root.locate(x); }
+                select(position) => { root.select(position); }
+                close => { root.close(); }
             }
         }
     }

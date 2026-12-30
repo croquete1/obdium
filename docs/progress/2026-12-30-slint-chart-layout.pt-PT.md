@@ -27,3 +27,9 @@ git diff --check
 ```
 
 Windows local, Rust 1.100.0, perfil de desenvolvimento sem símbolos de depuração, Cargo offline. Passaram o formatador, o Clippy, 335 testes Rust com test-support, 177 testes de scripts Slint, a compilação, 549 capturas e as verificações estruturais. A composição temporária com a #530 em 121be154 passou 179 testes de scripts Slint e 793 capturas, incluindo os dois temas e idiomas. A matriz foi dividida em quatro grupos com os mesmos validadores. A verificação automática não equivale à revisão humana de cada imagem. Ficam pendentes Linux, distribuição, CI e revisão independente desta revisão.
+
+## Inspeção da comparação · #514 · #531
+
+A legenda permite isolar a curva de uma ECU. O painel apresenta as estatísticas da janela e o gráfico assinala o valor observado nos dois eixos. A mudança de série redefine o cursor porque os instantes disponíveis podem mudar. Arrastar ou usar as setas percorre instantes distintos, incluindo lacunas, sem mover o relógio da gravação. Home e End saltam para os extremos. O gráfico de diferenças partilha estas ações e mantém o foco dentro da moldura.
+
+A seleção pela legenda e o avanço pelo teclado falharam antes da alteração. Na composição local com a #530 passaram 352 testes Rust e o ensaio Windows UI Automation. A regressão dragging_the_recorded_cursor_keeps_the_playhead_paused confirma que a gravação permanece em pausa aos 42 s. Ficam pendentes Linux, CI e revisão independente.

@@ -27,3 +27,9 @@ git diff --check
 ```
 
 Local Windows, Rust 1.100.0, development profile without debug symbols, offline Cargo. Formatting, Clippy, 335 test-support tests, 177 Slint script tests, the build, 549 captures and structural checks passed. A temporary composition with #530 at 121be154 passed 179 Slint script tests and 793 captures across both themes and languages. The matrix ran in four groups using the same validators. Automated checks do not establish human review of every image. Linux, distribution, CI and independent review remain pending for this revision.
+
+## Comparison inspection · #514 · #531
+
+Select a legend row to isolate one ECU. The sidebar reports window statistics and both axes mark the observed point. Switching series resets the cursor because available instants can change. Dragging or pressing arrows visits distinct times, including gaps, without moving the playback clock. Home and End reach the endpoints. The difference plot shares these actions and keeps focus inside its frame.
+
+Legend selection and keyboard stepping failed before the change. The local composition with #530 passed 352 Rust tests and Windows UI Automation. The dragging_the_recorded_cursor_keeps_the_playhead_paused regression verifies that playback stays paused at 42 s. Linux, CI and independent review remain pending.

@@ -130,3 +130,80 @@ export component IntervalPicker inherits IntervalNavigation {
         }
     }
 }
+
+// The model is ordered oldest first. The controller counts backwards,
+// starting at one for the newest distinct instant. Never scrub a live
+// source before the owner explicitly pauses and opens the inspector.
+export component TimeInspector inherits FocusScope {
+    in property <int> count;
+    in property <int> back;
+    in property <string> label;
+    in property <length> inset;
+    in property <length> span;
+    callback select(int);
+    callback locate(float) -> int;
+    callback close();
+    private property <int> current: root.count - root.back + 1;
+    enabled: root.back >= 1 && root.back <= root.count;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-orientation: horizontal;
+    accessible-value-minimum: 1;
+    accessible-value-maximum: root.count;
+    accessible-value: root.current;
+    accessible-value-step: 1;
+    accessible-action-increment => { root.choose(root.current + 1); }
+    accessible-action-decrement => { root.choose(root.current - 1); }
+    accessible-action-set-value(value) => {
+        if value.is-float() && value.to-float() >= 1 && value.to-float() <= root.count
+            && value.to-float() == round(value.to-float()) {
+            root.choose(round(value.to-float()));
+        }
+    }
+    function choose(position: int) {
+        if root.enabled && position >= 1 && position <= root.count && position != root.current {
+            root.select(root.count - position + 1);
+        }
+    }
+    function point() {
+        if root.enabled && root.span > 0px {
+            let offset = root.locate(clamp(100 * hit.mouse-x / root.span, 0, 100));
+            root.choose(root.count - offset + 1);
+        }
+    }
+    key-pressed(event) => {
+        if !root.enabled || event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
+            return reject;
+        }
+        if event.text == Key.LeftArrow { root.choose(root.current - 1); }
+        else if event.text == Key.RightArrow { root.choose(root.current + 1); }
+        else if event.text == Key.Home { root.choose(1); }
+        else if event.text == Key.End { root.choose(root.count); }
+        else if event.text == Key.Escape { root.close(); }
+        else { return reject; }
+        return accept;
+    }
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: max(0px, parent.width - 6px);
+        height: max(0px, parent.height - 6px);
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: WorkbenchTheme.accent;
+        border-radius: WorkbenchTheme.radius-sm;
+    }
+    hit := TouchArea {
+        x: root.inset;
+        width: root.span;
+        enabled: root.enabled;
+        mouse-cursor: crosshair;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                root.focus();
+                root.point();
+            }
+        }
+        moved => { if self.pressed { root.point(); } }
+    }
+}

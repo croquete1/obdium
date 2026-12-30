@@ -1657,6 +1657,15 @@ msgstr "Não foi indicado nenhum parâmetro suportado pelo monitor."
 msgid "Selected"
 msgstr "Selecionada"
 
+msgid "Drag the cursor or use ← →. Home and End go to the first and last readings."
+msgstr "Arraste o cursor ou use ← →. Home e End levam à primeira e à última leitura."
+
+msgid "Show all traces"
+msgstr "Mostrar todas as curvas"
+
+msgid "Show only {} from {}"
+msgstr "Mostrar apenas {} de {}"
+
 msgid "Show a single trace"
 msgstr "Mostrar uma única série"
 

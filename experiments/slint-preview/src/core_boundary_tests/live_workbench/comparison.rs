@@ -166,10 +166,31 @@ fn clicking_the_chart_selects_one_instant_for_all_traces() {
     let reading = |i| panel.invoke_inspected(panel.get_traces().row_data(i).unwrap());
     assert_eq!(reading(1), "54 km/h");
     assert_eq!(reading(2), "Sem amostra");
+    use slint::platform::Key;
+    let key = |k: Key| crate::test_window::press_key(ui, k.into());
+    key(Key::RightArrow);
+    assert_eq!(panel.get_cursor_time(), "14");
+    key(Key::LeftArrow);
+    assert_eq!(panel.get_cursor_time(), "12");
+    key(Key::End);
+    assert_eq!(panel.get_cursor_time(), "56");
+    key(Key::Home);
+    assert_eq!(panel.get_cursor_time(), "0");
+    let button = slint::platform::PointerEventButton::Left;
+    let position = slint::LogicalPosition::new(left as f32 + 10., y as f32);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    let position = slint::LogicalPosition::new((left + right) as f32 / 2., y as f32);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    assert_eq!(panel.get_cursor_time(), "28");
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
     click(0.);
     assert_eq!(panel.get_cursor_time(), "0");
     assert_eq!(reading(2), "0 km/h");
-    panel.invoke_control(WatchAction::Cursor, 0, 0);
+    key(Key::Escape);
+    assert!(panel.get_cursor_time().is_empty());
     click(0.5);
     assert!(panel.get_cursor_time().is_empty());
     assert_eq!(panel.get_state(), WatchState::Paused);
@@ -670,6 +691,10 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
     click_at(ui, a, y - 12.);
     assert_eq!(panel.get_cursor_time(), "12");
     assert!(panel.get_pair().difference.is_empty());
+    crate::test_window::press_key(ui, slint::platform::Key::RightArrow.into());
+    assert_eq!(panel.get_cursor_time(), "14");
+    crate::test_window::press_key(ui, slint::platform::Key::LeftArrow.into());
+    assert_eq!(panel.get_cursor_time(), "12");
     let (_, _, bottom) = plot();
     click_at(ui, 182., bottom + 42.);
     assert_eq!(panel.get_cursor_time(), "44");
@@ -967,4 +992,42 @@ fn the_interval_table_visits_real_samples_and_skips_empty_rows() {
     assert_eq!(rpm().cursor_bin, 0);
     assert_eq!(panel.get_state(), WatchState::Paused);
     assert_eq!(f.worker.borrow().submitted_requests, 0);
+}
+
+#[test]
+fn comparison_sidebar_isolates_the_exact_ecu_and_returns_without_resuming() {
+    use slint::platform::WindowEvent;
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 1, 0);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    panel.invoke_control(WatchAction::CursorAt, 23, 0);
+    // Find the green third key in either sidebar width. The two
+    // speed traces share a PID but have different ECU addresses.
+    let select_third = || {
+        slint::platform::update_timers_and_animations();
+        let pixels = ui.window().take_snapshot().unwrap();
+        let y = pixels
+            .as_bytes()
+            .chunks_exact(pixels.width() as usize * 4)
+            .position(|row| row.as_chunks::<4>().0[200..250].contains(&[0x24, 0x61, 0x3d, 255]))
+            .expect("third key");
+        click_at(ui, 295., y as f32 + 9.);
+    };
+    select_third();
+    assert_eq!(panel.get_isolated(), 3);
+    assert!(panel.get_cursor_time().is_empty());
+    assert_eq!(panel.get_traces().row_data(2).unwrap().gaps, 2);
+    select_third();
+    assert_eq!(panel.get_isolated(), 0);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
 }

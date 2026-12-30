@@ -1,6 +1,6 @@
 import { Button, CheckBox, ScrollView, Palette } from "std-widgets.slint";
 import { ComboBox, WorkbenchCheckBox } from "choice.slint";
-import { TraceLink, IntervalPicker, IntervalNavigation } from "chart-interaction.slint";
+import { TimeInspector, TraceLink, IntervalPicker, IntervalNavigation } from "chart-interaction.slint";
 import { PanelLegend } from "chart-legend.slint";
 import { PairPoint, ChartPair, PairTrend } from "paired-trend.slint";
 export { PairPoint, ChartPair }
@@ -160,6 +160,10 @@ export global WatchPanel {
         if key == 3 { return WorkbenchTheme.observed; }
         if key == 4 { return WorkbenchTheme.error; }
         return key == 5 ? WorkbenchTheme.chart-violet : WorkbenchTheme.chart-magenta;
+    }
+    public pure function trace-action(trace: WatchTrace, isolated: bool) -> string {
+        return isolated ? @tr("Show all traces")
+            : @tr("Show only {} from {}", trace.title, trace.source);
     }
     public pure function range-label(trace: WatchTrace) -> string {
         if trace.status == ReadingState.invalid { return WatchPanel.status-label(trace.status); }
@@ -334,7 +338,7 @@ component TraceFacts inherits VerticalLayout {
     in property <bool> wide-chart;
     in property <length> available-width;
     in property <int> mode;
-    private property <bool> rows: root.beside && root.mode == 0;
+    private property <bool> rows: root.beside && root.mode != 2;
     private property <bool> histogram: root.beside && root.mode == 2;
     spacing: root.compact ? 3px : 5px;
     if root.rows && root.trace.count > 0 : VerticalLayout {
@@ -554,7 +558,8 @@ component DifferencePlot inherits PairTrend {
     extent: WatchPanel.number(root.pair.extent);
     first: root.data.time-ticks.length > 0 ? WatchPanel.number(root.data.time-ticks[0]) + " s" : "";
     last: root.data.time-ticks.length > 1 ? WatchPanel.number(root.data.time-ticks[root.data.time-ticks.length - 1]) + " s" : "";
-    inspect(x) => { root.select(WatchPanel.nearest-position(root.positions, x)); }
+    time-label: @tr("Difference at cursor") + " · " + WatchPanel.number(root.data.cursor-time) + " s";
+    locate(x) => { return WatchPanel.nearest-position(root.positions, x); }
 }
 
 component PairReading inherits VerticalLayout {
@@ -645,9 +650,15 @@ export component MonitorSummary inherits ScrollView {
         }
         Rectangle { height: 1px; background: WorkbenchTheme.border; }
         for trace[i] in root.visible-traces : TraceLink {
-            interactive: root.actions-available && !root.keyed && root.isolated == 0 && trace.count > 0;
-            action: @tr("Open chart for {} from {}", trace.title, trace.source);
-            open-chart => { root.control(WatchAction.detail, i + 1); }
+            interactive: root.actions-available && (root.keyed
+                ? root.isolated > 0 || (root.traces.length > 1 && trace.count > 0)
+                : root.isolated == 0 && trace.count > 0);
+            action: root.keyed ? WatchPanel.trace-action(trace, root.isolated > 0)
+                : @tr("Open chart for {} from {}", trace.title, trace.source);
+            open-chart => {
+                if root.keyed { root.control(WatchAction.isolate, root.isolated > 0 ? 0 : i + 1); }
+                else { root.control(WatchAction.detail, i + 1); }
+            }
             spacing: root.tight-rows ? 0px : 2px;
             if !root.keyed : HorizontalLayout {
                 spacing: 6px;
@@ -695,7 +706,7 @@ export component MonitorSummary inherits ScrollView {
                     font-weight: 700;
                 }
             }
-            if root.keyed && (root.fits-both || root.ranges-only) : MetricLabel {
+            if root.keyed && (root.fits-both || root.ranges-only) && (root.isolated == 0 || trace.count == 0) : MetricLabel {
                 text: WatchPanel.range-label(trace);
             }
             if !root.keyed : MetricLabel { text: trace.source + " · " + trace.code; }
@@ -734,7 +745,7 @@ export component MonitorSummary inherits ScrollView {
         }
         // Selection replaces the projected trace model. Keep the table's
         // focus scope mounted while the selected observation changes.
-        if !root.keyed && root.isolated > 0 && root.isolated <= root.traces.length : VerticalLayout {
+        if root.isolated > 0 && root.isolated <= root.traces.length : VerticalLayout {
             spacing: 2px;
             TraceFacts {
                 trace: root.traces[root.isolated - 1];
@@ -751,7 +762,19 @@ export component MonitorSummary inherits ScrollView {
                 control(action, value) => { root.control(action, value); }
                 available-width: root.detail-width;
             }
-            TraceGuide { mode: root.mode; table: true; }
+            if !root.keyed : TraceGuide { mode: root.mode; table: true; }
+            if root.keyed : VerticalLayout {
+                spacing: WorkbenchTheme.space-2;
+                if root.inspecting : MetricLabel {
+                    text: @tr("Drag the cursor or use ← →. Home and End go to the first and last readings.");
+                }
+                Button {
+                    text: @tr("Show all traces");
+                    preferred-height: WorkbenchTheme.control-height;
+                    enabled: root.actions-available;
+                    clicked => { root.control(WatchAction.isolate, 0); }
+                }
+            }
         }
         if root.paired : VerticalLayout {
             spacing: root.tight-rows ? WorkbenchTheme.space-1 : 6px;
@@ -761,6 +784,7 @@ export component MonitorSummary inherits ScrollView {
             }
             DifferencePlot {
                 data: root.data;
+                close => { root.control(WatchAction.cursor, 0); }
                 select(position) => { root.control(WatchAction.cursor-at, position); }
             }
         }
@@ -1260,7 +1284,8 @@ component Overlay inherits VerticalLayout {
             : root.timed ? @tr("Time from start of file · Same PID and unit share a scale. Select a trace to inspect overlaps.")
             : @tr("Elapsed time · Same PID and unit share a scale. Select a trace to inspect overlaps.");
     }
-    if !root.print-mode : HorizontalLayout {
+    HorizontalLayout {
+        visible: !root.print-mode;
         spacing: 8px;
         if !root.narrow && !root.grid : MetricLabel { text: @tr("Displayed series"); }
         ComboBox {
@@ -1270,7 +1295,7 @@ component Overlay inherits VerticalLayout {
             accessible-label: @tr("Show a single trace");
             selected(value) => { root.control(WatchAction.isolate, self.current-index); }
         }
-        Button {
+        inspect-button := Button {
             text: root.inspecting ? @tr("Close cursor") : root.moving ? @tr("Pause and inspect") : @tr("Inspect readings");
             preferred-height: WorkbenchTheme.control-height;
             accessible-label: self.text;
@@ -1306,6 +1331,7 @@ component Overlay inherits VerticalLayout {
     }
     if root.show-differences : DifferencePlot {
         data: root.data;
+        close => { inspect-button.focus(); root.control(WatchAction.cursor, 0); }
         graph-height: max(86px, root.plot-height - 56px);
         select(position) => { root.control(WatchAction.cursor-at, position); }
     }
@@ -1325,6 +1351,14 @@ component Overlay inherits VerticalLayout {
                     font-size: 12px;
                 }
             }
+            // Only a single series has an unambiguous ordinate at the cursor.
+            // Keep the plot geometry fixed while scrubbing across missing values.
+            private property <int> single: root.isolated > 0 ? root.isolated - 1
+                : root.data.traces.length == 1 ? 0 : -1;
+            private property <bool> observed: root.inspecting && self.single >= 0
+                && self.single < root.data.traces.length && root.data.traces[self.single].cursor != "";
+            private property <length> ordinate: self.observed
+                ? 8px + (self.height - 16px) * root.data.traces[self.single].cursor-y / 100 : 0px;
             private property <length> inset: self.levels.length == 3 ? max(52px, measure.preferred-width + 12px) : 8px;
             private property <length> graph-width: max(1px, self.width - self.inset - 8px);
             private property <length> cursor-left: self.inset + self.graph-width * root.data.cursor-x / 100;
@@ -1338,7 +1372,9 @@ component Overlay inherits VerticalLayout {
             border-radius: 6px;
             clip: true;
             for value[i] in canvas.levels : Text {
-                visible: i == 1 || canvas.levels[0] != canvas.levels[2];
+                visible: (i == 1 || canvas.levels[0] != canvas.levels[2])
+                    && (!value-pin.visible || abs(self.y + self.height / 2 - value-pin.y - value-pin.height / 2)
+                        > (self.height + value-pin.height) / 2 + 2px);
                 text: WatchPanel.number(value);
                 x: 4px;
                 width: canvas.inset - 10px;
@@ -1366,6 +1402,20 @@ component Overlay inherits VerticalLayout {
                 stroke: WorkbenchTheme.chart-grid;
                 stroke-width: 1px;
                 fill: transparent;
+            }
+            if canvas.observed : Rectangle {
+                x: canvas.inset;
+                width: max(0px, canvas.cursor-left - self.x);
+                height: 1px;
+                y: canvas.ordinate;
+                background: WorkbenchTheme.foreground;
+            }
+            value-pin := AxisSelection {
+                visible: canvas.observed && self.width + 3px <= canvas.inset;
+                available: canvas.inset - 2px;
+                anchor: canvas.inset / 2;
+                label: canvas.observed ? WatchPanel.number(root.data.traces[canvas.single].cursor) : "";
+                y: clamp(canvas.ordinate - self.height / 2, 2px, canvas.height - self.height - 2px);
             }
             for trace[i] in root.data.traces : Path {
                 x: canvas.inset;
@@ -1431,14 +1481,15 @@ component Overlay inherits VerticalLayout {
                 border-width: 3px;
                 border-color: root.ink(i);
             }
-            if root.inspecting && !root.print-mode : TouchArea {
-                x: canvas.inset;
-                width: canvas.graph-width;
-                mouse-cursor: crosshair;
-                clicked => {
-                    root.control(WatchAction.cursor-at, WatchPanel.nearest-position(
-                        root.data.cursor-positions, 100 * self.mouse-x / max(1px, self.width)));
-                }
+            if root.inspecting && !root.print-mode : TimeInspector {
+                inset: canvas.inset;
+                span: canvas.graph-width;
+                count: root.data.cursor-positions.length;
+                back: root.data.cursor;
+                label: @tr("Cursor · {} s", WatchPanel.number(root.data.cursor-time));
+                locate(x) => { return WatchPanel.nearest-position(root.data.cursor-positions, x); }
+                select(position) => { root.control(WatchAction.cursor-at, position); }
+                close => { inspect-button.focus(); root.control(WatchAction.cursor, 0); }
             }
         }
         Rectangle {
@@ -1461,20 +1512,27 @@ component Overlay inherits VerticalLayout {
     }
     for row in Math.ceil(root.legend-rows.length / root.key-columns) : HorizontalLayout {
         spacing: 12px;
-        for column in min(root.key-columns, root.legend-rows.length - row * root.key-columns) : ComparisonRow {
+        for column in min(root.key-columns, root.legend-rows.length - row * root.key-columns) : TraceLink {
             private property <int> index: row * root.key-columns + column;
-            trace: root.legend-rows[self.index];
-            number: root.isolated > 0 ? root.isolated : root.first-line + self.index;
-            ink: root.ink(root.isolated > 0 ? root.isolated - 1 : self.index);
-            selected: root.isolated > 0;
-            timed: root.timed;
-            narrow: root.narrow;
-            grid: root.grid;
-            print-mode: root.print-mode;
-            inspecting: root.inspecting;
+            interactive: !root.print-mode && (root.isolated > 0
+                || (root.data.traces.length > 1 && root.legend-rows[self.index].count > 0));
+            action: WatchPanel.trace-action(root.legend-rows[self.index], root.isolated > 0);
+            open-chart => { root.control(WatchAction.isolate, root.isolated > 0 ? 0 : self.index + 1); }
             min-width: 0px;
             preferred-width: 0px;
             horizontal-stretch: 1;
+            ComparisonRow {
+                private property <int> series: row * root.key-columns + column;
+                trace: root.legend-rows[self.series];
+                number: root.isolated > 0 ? root.isolated : root.first-line + self.series;
+                ink: root.ink(root.isolated > 0 ? root.isolated - 1 : self.series);
+                selected: root.isolated > 0;
+                timed: root.timed;
+                narrow: root.narrow;
+                grid: root.grid;
+                print-mode: root.print-mode;
+                inspecting: root.inspecting;
+            }
         }
         // Use the third legend column without taking height from the plot.
         if root.grid && root.paired-key : PairReading {
