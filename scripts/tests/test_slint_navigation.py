@@ -21,10 +21,10 @@ def assert_navigation(test, source):
     for index, (button_id, label) in enumerate(PAGES, 1):
         with test.subTest(page=label):
             pattern = (
-                rf"{button_id} := Button\s*\{{\s*"
-                r"(?:horizontal-stretch: 1;\s*)?"
+                rf"{button_id} := WorkbenchNavigation\s*\{{\s*"
+                r"min-height: root\.navigation-row-height;\s*icon: @image-url\(\"[^\"]+\"\);\s*"
                 rf'text: @tr\("{re.escape(label)}"\);\s*'
-                rf"primary: root\.workbench-page == {index};\s*"
+                rf"selected: root\.workbench-page == {index};\s*"
                 r"enabled: root\.workbench-navigation-open;\s*"
                 r"accessible-role: button;\s*accessible-label: self\.text;\s*"
                 r"accessible-checkable: true;\s*"

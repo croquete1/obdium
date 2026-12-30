@@ -65,7 +65,7 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
     def test_navigation_and_toolbar_use_shared_layouts(self):
         self.assertEqual(self.ui.count("WorkbenchNavigation {"), 7)
         self.assertEqual(self.ui.count("WorkbenchToolbar {"), 2)
-        self.assertIn("root.selected ? WorkbenchTheme.accent : transparent", self.theme)
+        self.assertIn("root.selected ? root.ink : transparent", self.theme)
         self.assertEqual(self.ui.count("root.cancel-operation();"), 1)
         self.assertEqual(self.ui.count("root.disconnect-adapter();"), 1)
 

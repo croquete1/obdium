@@ -105,3 +105,9 @@ Repetiram-se as verificações locais com Rust 1.100.0. Passaram formatação, C
 As alterações desta PR abrangem o Slint, a validação e a documentação. Mantêm os dados, o transporte e a autorização. Para reverter a apresentação, reverter `99c2b156`, `9f709799`, `2a806725`, `0d4e05f1` e `83da0dcf` por esta ordem. O painel adaptável e os gráficos completos são validados em conjunto numa árvore temporária separada.
 
 As Actions permanecem desativadas. A revisão independente, a avaliação humana da acessibilidade e da paleta do sistema, a validação de DPI físico, os instaladores Windows, a CI aplicável e a integração continuam pendentes. Não houve ensaio em veículo nem aprovação de lançamento.
+
+## 30 de dezembro · Navegação e contraste (#498)
+
+Os sete destinos usam agora uma única área de interação por linha. A seleção tem uma barra, texto a negrito e fundo de destaque. O foco acrescenta um contorno duplo. A medição das cores explícitas dá 6,58∶1 no tema claro e 9,09∶1 no escuro para o texto e ícone selecionados. Nas linhas inativas, o contraste é 11,21∶1 e 11,68∶1. A paleta automática depende do sistema.
+
+Validação local no Windows com Rust 1.100.0 e perfil de desenvolvimento sem símbolos de depuração. Passaram 230 testes com test-support, 144 testes de scripts Slint, 197 capturas e o ensaio de UI Automation. A regressão de geometria mede a linha selecionada e o foco com o ponteiro fora do menu antes de clicar no ícone seguinte. Assim, o contorno de passagem do rato não altera a medição ao redimensionar. Reverter primeiro este lote para repor os botões anteriores. Os resultados Linux e de distribuição acima pertencem à versão anterior.

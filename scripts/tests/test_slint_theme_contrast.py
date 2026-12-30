@@ -14,6 +14,7 @@ HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}(?![0-9A-Fa-f])")
 # this static check because their value belongs to the operating system.
 
 TEXT_PAIRS = (
+    ("plot", "accent"),
     ("header-text", "header"),
     ("header-secondary", "header"),
     ("foreground", "surface"),
@@ -29,7 +30,12 @@ TEXT_PAIRS = (
     ("error", "surface"),
     ("error", "panel"),
 )
-GRAPHIC_PAIRS = (("chart-grid", "plot"),)
+GRAPHIC_PAIRS = (
+    ("chart-grid", "plot"),
+    ("control-border", "panel"),
+    ("control-border", "surface"),
+    ("control-border", "plot"),
+)
 
 
 def theme_colors(source: str) -> dict[str, tuple[str, str]]:

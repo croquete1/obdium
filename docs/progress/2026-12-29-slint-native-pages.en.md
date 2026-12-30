@@ -105,3 +105,9 @@ Repeated the local checks with Rust 1.100.0. Formatting, strict Clippy in both c
 This PR covers Slint, verification and documentation. Storage, transport and authorization are unchanged. Revert `99c2b156`, `9f709799`, `2a806725`, `0d4e05f1` and `83da0dcf` in this order, to restore the previous presentation. The adaptive pane and chart changes are tested together in a separate temporary tree.
 
 Actions remain disabled. Independent review, human accessibility and system palette evaluation, physical DPI checks, Windows installers, applicable CI and integration remain open. No vehicle test or release approval.
+
+## December 30 · Navigation contrast (#498)
+
+Each of the seven pages has one full-row target. A leading bar, heavier text and a tinted background identify selection. A double outline identifies focus. Selected text and icons measure 6.58∶1 in light mode and 9.09∶1 in dark mode. Inactive rows measure 11.21∶1 and 11.68∶1 respectively. Automatic palette values depend on the system.
+
+Local Windows validation with Rust 1.100.0 and debug symbols disabled passed 230 test-support tests, 144 Slint script tests, 197 captures and the UI Automation smoke test. The geometry regression measures selection and focus after pointer exit before clicking the next icon. This separates the hover outline from selection after resizing. Revert this batch first to restore the previous buttons. Linux and packaging evidence above applies to the earlier revision.

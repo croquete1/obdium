@@ -2739,7 +2739,7 @@ export component PreviewWindow inherits Window {
     out property <length> appearance-top: appearance-choice.absolute-position.y;
     out property <length> appearance-center-x: appearance-choice.absolute-position.x + appearance-choice.width / 2;
     // Reserve both insets, seven gaps and two lines of shortcut text.
-    // Use the rest for equal native hit targets, up to the desktop size.
+    // Use the rest for equal navigation targets, up to the desktop size.
     private property <length> navigation-row-height: clamp(
         floor((menu-scroll.height - 9 * WorkbenchTheme.space-2 - WorkbenchTheme.control-height) / 7px) * 1px,
         WorkbenchTheme.toolbar-height, WorkbenchTheme.navigation-height);
@@ -2940,124 +2940,89 @@ export component PreviewWindow inherits Window {
                         // right inset leaves room for the narrow overlay thumb.
                         padding-right: self.padding;
                         WorkbenchEmptyState { text: @tr("Navigation shortcuts: Ctrl+1 to Ctrl+7"); }
-                        WorkbenchNavigation {
+                        nav-live := WorkbenchNavigation {
                             min-height: root.navigation-row-height;
-                            activated => { if nav-live.enabled { nav-live.clicked(); } }
-                            selected: root.workbench-page == 1;
                             icon: @image-url("icons/gauge.svg");
-                            nav-live := Button {
-                                horizontal-stretch: 1;
-                                text: @tr("Live data");
-                                primary: root.workbench-page == 1;
-                                enabled: root.workbench-navigation-open;
-                                accessible-role: button;
-                                accessible-label: self.text;
-                                accessible-checkable: true;
-                                accessible-checked: root.workbench-page == 1;
-                                clicked => { root.select-workbench-page(1); }
-                            }
+                            text: @tr("Live data");
+                            selected: root.workbench-page == 1;
+                            enabled: root.workbench-navigation-open;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            accessible-checkable: true;
+                            accessible-checked: root.workbench-page == 1;
+                            clicked => { root.select-workbench-page(1); }
                         }
-                        WorkbenchNavigation {
+                        nav-diagnostics := WorkbenchNavigation {
                             min-height: root.navigation-row-height;
-                            activated => { if nav-diagnostics.enabled { nav-diagnostics.clicked(); } }
-                            selected: root.workbench-page == 2;
                             icon: @image-url("icons/diagnostics.svg");
-                            nav-diagnostics := Button {
-                                horizontal-stretch: 1;
-                                text: @tr("Diagnostics");
-                                primary: root.workbench-page == 2;
-                                enabled: root.workbench-navigation-open;
-                                accessible-role: button;
-                                accessible-label: self.text;
-                                accessible-checkable: true;
-                                accessible-checked: root.workbench-page == 2;
-                                clicked => { root.select-workbench-page(2); }
-                            }
+                            text: @tr("Diagnostics");
+                            selected: root.workbench-page == 2;
+                            enabled: root.workbench-navigation-open;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            accessible-checkable: true;
+                            accessible-checked: root.workbench-page == 2;
+                            clicked => { root.select-workbench-page(2); }
                         }
-                        WorkbenchNavigation {
+                        nav-vehicle := WorkbenchNavigation {
                             min-height: root.navigation-row-height;
-                            activated => { if nav-vehicle.enabled { nav-vehicle.clicked(); } }
-                            selected: root.workbench-page == 3;
                             icon: @image-url("icons/vehicle.svg");
-                            nav-vehicle := Button {
-                                horizontal-stretch: 1;
-                                text: @tr("Vehicle and ECUs");
-                                primary: root.workbench-page == 3;
-                                enabled: root.workbench-navigation-open;
-                                accessible-role: button;
-                                accessible-label: self.text;
-                                accessible-checkable: true;
-                                accessible-checked: root.workbench-page == 3;
-                                clicked => { root.select-workbench-page(3); }
-                            }
+                            text: @tr("Vehicle and ECUs");
+                            selected: root.workbench-page == 3;
+                            enabled: root.workbench-navigation-open;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            accessible-checkable: true;
+                            accessible-checked: root.workbench-page == 3;
+                            clicked => { root.select-workbench-page(3); }
                         }
-                        WorkbenchNavigation {
+                        nav-demo := WorkbenchNavigation {
                             min-height: root.navigation-row-height;
-                            activated => { if nav-demo.enabled { nav-demo.clicked(); } }
-                            selected: root.workbench-page == 4;
                             icon: @image-url("icons/demo.svg");
-                            nav-demo := Button {
-                                horizontal-stretch: 1;
-                                text: @tr("Synthetic demo");
-                                primary: root.workbench-page == 4;
-                                enabled: root.workbench-navigation-open;
-                                accessible-role: button;
-                                accessible-label: self.text;
-                                accessible-checkable: true;
-                                accessible-checked: root.workbench-page == 4;
-                                clicked => { root.select-workbench-page(4); }
-                            }
+                            text: @tr("Synthetic demo");
+                            selected: root.workbench-page == 4;
+                            enabled: root.workbench-navigation-open;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            accessible-checkable: true;
+                            accessible-checked: root.workbench-page == 4;
+                            clicked => { root.select-workbench-page(4); }
                         }
-                        WorkbenchNavigation {
+                        nav-recordings := WorkbenchNavigation {
                             min-height: root.navigation-row-height;
-                            activated => { if nav-recordings.enabled { nav-recordings.clicked(); } }
-                            selected: root.workbench-page == 5;
                             icon: @image-url("icons/recordings.svg");
-                            nav-recordings := Button {
-                                horizontal-stretch: 1;
-                                text: @tr("Offline recordings");
-                                primary: root.workbench-page == 5;
-                                enabled: root.workbench-navigation-open;
-                                accessible-role: button;
-                                accessible-label: self.text;
-                                accessible-checkable: true;
-                                accessible-checked: root.workbench-page == 5;
-                                clicked => { root.select-workbench-page(5); }
-                            }
+                            text: @tr("Offline recordings");
+                            selected: root.workbench-page == 5;
+                            enabled: root.workbench-navigation-open;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            accessible-checkable: true;
+                            accessible-checked: root.workbench-page == 5;
+                            clicked => { root.select-workbench-page(5); }
                         }
-                        WorkbenchNavigation {
+                        nav-settings := WorkbenchNavigation {
                             min-height: root.navigation-row-height;
-                            activated => { if nav-settings.enabled { nav-settings.clicked(); } }
-                            selected: root.workbench-page == 6;
                             icon: @image-url("icons/settings.svg");
-                            nav-settings := Button {
-                                horizontal-stretch: 1;
-                                text: @tr("Settings");
-                                primary: root.workbench-page == 6;
-                                enabled: root.workbench-navigation-open;
-                                accessible-role: button;
-                                accessible-label: self.text;
-                                accessible-checkable: true;
-                                accessible-checked: root.workbench-page == 6;
-                                clicked => { root.select-workbench-page(6); }
-                            }
+                            text: @tr("Settings");
+                            selected: root.workbench-page == 6;
+                            enabled: root.workbench-navigation-open;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            accessible-checkable: true;
+                            accessible-checked: root.workbench-page == 6;
+                            clicked => { root.select-workbench-page(6); }
                         }
-                        WorkbenchNavigation {
+                        nav-console := WorkbenchNavigation {
                             min-height: root.navigation-row-height;
-                            activated => { if nav-console.enabled { nav-console.clicked(); } }
-                            selected: root.workbench-page == 7;
                             icon: @image-url("icons/console.svg");
-                            nav-console := Button {
-                                horizontal-stretch: 1;
-                                text: @tr("Read-only console");
-                                primary: root.workbench-page == 7;
-                                enabled: root.workbench-navigation-open;
-                                accessible-role: button;
-                                accessible-label: self.text;
-                                accessible-checkable: true;
-                                accessible-checked: root.workbench-page == 7;
-                                clicked => { root.select-workbench-page(7); }
-                            }
+                            text: @tr("Read-only console");
+                            selected: root.workbench-page == 7;
+                            enabled: root.workbench-navigation-open;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            accessible-checkable: true;
+                            accessible-checked: root.workbench-page == 7;
+                            clicked => { root.select-workbench-page(7); }
                         }
                     }
                 }

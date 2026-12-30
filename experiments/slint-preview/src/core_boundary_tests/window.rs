@@ -328,20 +328,29 @@ fn navigation_centres_icons_and_accepts_the_whole_row_at_both_sizes() {
     ui.show().unwrap();
     for (width, height) in [(960., 540.), (1440., 880.)] {
         ui.window().set_size(slint::LogicalSize::new(width, height));
+        // The previous click leaves a one-pixel hover outline on row two.
+        ui.window().dispatch_event(WindowEvent::PointerExited);
         ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+        ui.window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
         slint::platform::update_timers_and_animations();
         let image = ui.window().take_snapshot().unwrap();
         let stride = image.width() as usize * 4;
         let pixel = |x: usize, y: usize| &image.as_bytes()[y * stride + 4 * x..][..3];
-        let rows: Vec<_> = (0..image.height() as usize)
-            .filter(|&y| pixel(9, y) == [22, 102, 117])
+        // The focus ring and its inset each occupy two pixels.
+        let fill: Vec<_> = (0..image.height() as usize)
+            .filter(|&y| pixel(190, y) == [22, 102, 117] && pixel(45, y) == [22, 102, 117])
             .collect();
-        assert!(rows.len() >= 32);
-        let top = rows[0];
-        let bottom = *rows.last().unwrap();
-        assert_eq!(rows.len(), bottom - top + 1);
-        let ink: Vec<_> = (top..=bottom)
-            .filter(|&y| (19..39).any(|x| pixel(x, y)[0] < 145))
+        let top = fill[0] - 4;
+        let bottom = *fill.last().unwrap() + 4;
+        let target_height = bottom - top + 1;
+        assert!(target_height >= 32);
+        assert_eq!(fill.len() + 8, target_height);
+        for edge in [top, top + 1, bottom - 1, bottom] {
+            assert_eq!(pixel(190, edge), [37, 50, 58]);
+        }
+        let ink: Vec<_> = (top + 4..=bottom - 4)
+            .filter(|&y| (24..44).any(|x| pixel(x, y)[0] > 145))
             .collect();
         assert!(ink.len() >= 10);
         assert!(
@@ -349,10 +358,13 @@ fn navigation_centres_icons_and_accepts_the_whole_row_at_both_sizes() {
             "gauge at {ink:?}, selected row {top}..{bottom}"
         );
         if height > 540. {
-            assert_eq!(rows.len(), 46, "use the full target height on tall windows");
+            assert_eq!(
+                target_height, 46,
+                "use the full target height on tall windows"
+            );
         }
-        // Click the warning icon in the next row, outside the label button.
-        let position = slint::LogicalPosition::new(29., (bottom + 8 + rows.len() / 2) as f32);
+        // Click the warning icon in the next row, outside the label.
+        let position = slint::LogicalPosition::new(29., (bottom + 8 + target_height / 2) as f32);
         let button = PointerEventButton::Left;
         assert!(!ui.get_native_frame_panel_active());
         for event in [

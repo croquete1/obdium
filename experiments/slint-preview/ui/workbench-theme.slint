@@ -155,31 +155,75 @@ export component WorkbenchFieldLabel inherits Text {
 }
 
 // Layout wrappers keep child controls and bindings owned by the caller.
-export component WorkbenchNavigation inherits HorizontalLayout {
-    in property <bool> selected: false;
-    in property <image> icon;
+export component WorkbenchNavigation inherits FocusScope {
     preferred-height: WorkbenchTheme.navigation-height;
-    callback activated();
-    spacing: WorkbenchTheme.space-0;
+    in property <bool> selected;
+    in property <image> icon;
+    in property <string> text;
+    callback clicked();
+    accessible-role: button;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    key-pressed(event) => {
+        if !root.enabled || event.modifiers.alt || event.modifiers.control || event.modifiers.meta {
+            return reject;
+        }
+        if event.text == " " || event.text == Key.Return {
+            root.clicked();
+            return accept;
+        }
+        return reject;
+    }
+    private property <brush> ink: root.selected ? WorkbenchTheme.plot : WorkbenchTheme.foreground;
     Rectangle {
-        width: 20px + 2 * WorkbenchTheme.space-2 + 3px;
-        Rectangle { width: 3px; x: 0px; background: root.selected ? WorkbenchTheme.accent : transparent; }
+        background: root.selected ? WorkbenchTheme.accent
+            : hit.has-hover ? WorkbenchTheme.plot : WorkbenchTheme.panel;
+        border-width: root.has-focus ? 2px : WorkbenchTheme.border-width;
+        border-color: root.has-focus ? WorkbenchTheme.foreground
+            : hit.has-hover ? WorkbenchTheme.accent : transparent;
+        border-radius: WorkbenchTheme.radius-md;
+        // Separate keyboard focus from the selected fill.
+        if root.has-focus : Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-width: 2px;
+            border-color: WorkbenchTheme.plot;
+            border-radius: WorkbenchTheme.radius-md - 2px;
+        }
+        Rectangle {
+            x: 6px;
+            y: 8px;
+            width: 3px;
+            height: parent.height - 16px;
+            background: root.selected ? root.ink : transparent;
+        }
         Image {
-            x: WorkbenchTheme.space-2 + 3px;
+            x: WorkbenchTheme.space-4;
             y: (parent.height - self.height) / 2;
             width: 20px;
             height: 20px;
             source: root.icon;
-            colorize: root.selected || hit.has-hover ? WorkbenchTheme.accent : WorkbenchTheme.foreground;
+            colorize: root.ink;
             accessible-role: none;
         }
-        // Extend the same native button, with one accessible name and focus stop.
+        Text {
+            x: 46px;
+            width: parent.width - self.x - WorkbenchTheme.space-2;
+            text: root.text;
+            color: root.ink;
+            font-size: WorkbenchTheme.body-font-size;
+            font-weight: root.selected ? 700 : 500;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
         hit := TouchArea {
+            enabled: root.enabled;
             mouse-cursor: pointer;
-            clicked => { root.activated(); }
+            clicked => { root.clicked(); }
         }
     }
-    @children
 }
 
 export component WorkbenchToolbar inherits HorizontalLayout {
