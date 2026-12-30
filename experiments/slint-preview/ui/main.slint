@@ -1115,6 +1115,10 @@ component ReadinessList inherits VerticalLayout {
     in property <bool> wide;
     in property <[ReadinessResultRow]> rows;
     in property <[ReadinessResultRow]> attention;
+    in property <FrameChoices> sources;
+    out property <int> selection: chooser.current-index;
+    in property <[ReadinessResultRow]> focused-rows;
+    changed rows => { chooser.current-index = 0; }
     pure callback source-name(string) -> string;
     pure callback describe(ReadinessResultRow) -> string;
     pure callback caution(ReadinessResultRow) -> bool;
@@ -1128,7 +1132,22 @@ component ReadinessList inherits VerticalLayout {
         text: @tr("Hide complete and unsupported monitors");
         accessible-label: self.text;
     }
-    for row in filter.checked && root.reducible ? root.attention : root.rows : VerticalLayout {
+    chooser := ComboBox {
+        preferred-height: WorkbenchTheme.control-height;
+        visible: root.sources.keys.length > 2 && !(filter.checked && root.reducible);
+        enabled: self.visible;
+        model: root.sources.labels;
+        accessible-label: @tr("Show monitor details for ECU");
+    }
+    if chooser.visible && root.selection > 0 : Text {
+        text: @tr("All ECU summaries, incomplete monitors and unresolved replies remain visible.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-live-region: polite;
+        accessible-label: self.text;
+    }
+    for row in filter.checked && root.reducible ? root.attention : root.focused-rows : VerticalLayout {
         spacing: WorkbenchTheme.space-1;
         if row.kind == ReadinessDisplayKind.ecu-summary : VerticalLayout {
             spacing: WorkbenchTheme.space-1;
@@ -2188,6 +2207,8 @@ export component PreviewWindow inherits Window {
     pure callback dtc-reporters([DtcResultRow], string, string) -> string;
     pure callback dtc-breakdown([DtcResultRow]) -> DtcBreakdown;
 
+    pure callback readiness-sources([ReadinessResultRow], string, string) -> FrameChoices;
+    pure callback focus-readiness([ReadinessResultRow], int, FrameChoices) -> [ReadinessResultRow];
     pure callback readiness-attention([ReadinessResultRow]) -> [ReadinessResultRow];
     pure function readiness-caution(row: ReadinessResultRow) -> bool {
         return row.kind == ReadinessDisplayKind.no-reply || row.kind == ReadinessDisplayKind.no-validated-replies
@@ -2195,7 +2216,7 @@ export component PreviewWindow inherits Window {
             || (row.kind == ReadinessDisplayKind.monitor && !row.can-hide);
     }
 
-    pure function dtc-origin(source: string) -> string {
+    pure function diagnostic-origin(source: string) -> string {
         return source == "" ? @tr("Unknown source") : root.source-text(source);
     }
 
@@ -2204,19 +2225,19 @@ export component PreviewWindow inherits Window {
             return @tr("No validated ECU replies");
         }
         if (row.kind == DtcResultKind.zero-codes) {
-            return @tr("{}: Zero codes reported", root.dtc-origin(row.source));
+            return @tr("{}: Zero codes reported", root.diagnostic-origin(row.source));
         }
         if (row.kind == DtcResultKind.codes) {
             if (row.omitted == "0") {
-                return @tr("{}: {}", root.dtc-origin(row.source), row.codes);
+                return @tr("{}: {}", root.diagnostic-origin(row.source), row.codes);
             }
             if (row.omitted == "1") {
-                return @tr("{}: {} (+1 more)", root.dtc-origin(row.source), row.codes);
+                return @tr("{}: {} (+1 more)", root.diagnostic-origin(row.source), row.codes);
             }
-            return @tr("{}: {} (+{} more)", root.dtc-origin(row.source), row.codes, row.omitted);
+            return @tr("{}: {} (+{} more)", root.diagnostic-origin(row.source), row.codes, row.omitted);
         }
         if (row.kind == DtcResultKind.no-reply) {
-            return @tr("{}: no reply", root.dtc-origin(row.source));
+            return @tr("{}: no reply", root.diagnostic-origin(row.source));
         }
         return "";
     }
@@ -2319,7 +2340,7 @@ export component PreviewWindow inherits Window {
         if (row.kind == ReadinessDisplayKind.ecu-summary) {
             return @tr(
                 "{}: MIL {}; reported DTC count {} · Raw bytes {}",
-                root.source-text(row.source),
+                root.diagnostic-origin(row.source),
                 row.mil-on ? @tr("ON") : @tr("OFF"),
                 row.dtc-count, row.payload
             );
@@ -2327,17 +2348,17 @@ export component PreviewWindow inherits Window {
         if (row.kind == ReadinessDisplayKind.monitor) {
             return @tr(
                 "{} · {}: {}, {}",
-                root.source-text(row.source),
+                root.diagnostic-origin(row.source),
                 readiness-monitor-name-text(row.monitor),
                 readiness-availability-text(row.availability),
                 readiness-completeness-text(row.completeness)
             );
         }
         if (row.kind == ReadinessDisplayKind.no-reply) {
-            return @tr("{}: no reply", root.source-text(row.source));
+            return @tr("{}: no reply", root.diagnostic-origin(row.source));
         }
         if (row.kind == ReadinessDisplayKind.pid-unsupported) {
-            return @tr("{}: PID 01 unsupported", root.source-text(row.source));
+            return @tr("{}: PID 01 unsupported", root.diagnostic-origin(row.source));
         }
         return "";
     }
@@ -4296,7 +4317,9 @@ export component PreviewWindow inherits Window {
                                 rows: root.native-readiness-rows;
                                 reduced <=> root.native-readiness-reduced;
                                 attention: root.readiness-attention(self.rows);
-                                source-name(value) => { return root.source-text(value); }
+                                sources: root.readiness-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
+                                focused-rows: root.focus-readiness(self.rows, self.selection, self.sources);
+                                source-name(value) => { return root.diagnostic-origin(value); }
                                 describe(row) => { return root.readiness-row-text(row); }
                                 caution(row) => { return root.readiness-caution(row); }
                             }
@@ -5516,7 +5539,9 @@ export component PreviewWindow inherits Window {
                                 rows: root.recorded-readiness-rows;
                                 reduced <=> root.recorded-readiness-reduced;
                                 attention: root.readiness-attention(self.rows);
-                                source-name(value) => { return root.source-text(value); }
+                                sources: root.readiness-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
+                                focused-rows: root.focus-readiness(self.rows, self.selection, self.sources);
+                                source-name(value) => { return root.diagnostic-origin(value); }
                                 describe(row) => { return root.readiness-row-text(row); }
                                 caution(row) => { return root.readiness-caution(row); }
                             }
@@ -6045,7 +6070,9 @@ export component PreviewWindow inherits Window {
                                 rows: root.native-readiness-rows;
                                 reduced <=> root.native-readiness-reduced;
                                 attention: root.readiness-attention(self.rows);
-                                source-name(value) => { return root.source-text(value); }
+                                sources: root.readiness-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
+                                focused-rows: root.focus-readiness(self.rows, self.selection, self.sources);
+                                source-name(value) => { return root.diagnostic-origin(value); }
                                 describe(row) => { return root.readiness-row-text(row); }
                                 caution(row) => { return root.readiness-caution(row); }
                             }

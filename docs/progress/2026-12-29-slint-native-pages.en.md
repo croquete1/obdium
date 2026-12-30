@@ -297,3 +297,9 @@ Combined tree before the final notes. Synthetic data only. Release, upgrade, rol
 Diagnostics, demo, recordings and console identify the sources of each selected code without counting continuations twice or attributing missing replies. Replies without an identifier show an unknown source. Contrast is 10.12:1 in light mode and 8.62:1 in dark mode.
 
 64967d812ae441326c8ae83837eee4f4ee72ef80 · cargo test --locked --offline --features test-support · Windows 404 · Linux 409 · Synthetic data. F22.09 acceptance remains pending.
+
+### Readiness by ECU · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Diagnostics, recordings and console can focus monitor details on one ECU. Other summaries, incomplete or unknown monitors and missing replies remain visible. Invalid selection restores all rows. Unknown sources are explicit.
+
+c641708c01c477b6029c68059becc3324939a6c2 · cargo test --locked --offline --features test-support · Windows 405 · Linux 410. The startup test with --verify-upgrade preserved five synthetic files and rejected an inconsistent backup on both systems. Development builds without installation. F22.09 acceptance remains pending.

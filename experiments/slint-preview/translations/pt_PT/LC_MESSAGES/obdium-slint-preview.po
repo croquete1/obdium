@@ -1117,6 +1117,12 @@ msgstr "Resposta"
 msgid "Available codes"
 msgstr "Códigos disponíveis"
 
+msgid "Show monitor details for ECU"
+msgstr "Mostrar detalhes dos monitores da ECU"
+
+msgid "All ECU summaries, incomplete monitors and unresolved replies remain visible."
+msgstr "Continuam visíveis todos os resumos das ECU, monitores incompletos e respostas por esclarecer."
+
 msgid "Unknown source"
 msgstr "Origem desconhecida"
 

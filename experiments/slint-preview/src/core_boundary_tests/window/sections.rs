@@ -445,6 +445,30 @@ fn readiness_focus_keeps_each_ecu_missing_reply_and_incomplete_monitor() {
     assert!(!ui.get_recorded_readiness_reduced());
     let all = ui.get_native_readiness_rows();
     assert_eq!(all.row_count(), 26);
+    let sources = ui.invoke_readiness_sources(all.clone(), "All".into(), "Legacy".into());
+    assert_eq!(sources.keys.row_count(), 3);
+    for index in [1, 2] {
+        let focused = ui.invoke_focus_readiness(all.clone(), index, sources.clone());
+        let target = sources.keys.row_data(index as usize).unwrap();
+        assert!(focused.row_count() < all.row_count());
+        assert!(focused.iter().any(|r| r.can_hide && r.source == target));
+        assert!(focused.iter().all(|r| !r.can_hide || r.source == target));
+        assert_eq!(
+            ui.invoke_readiness_attention(focused)
+                .iter()
+                .collect::<Vec<_>>(),
+            ui.invoke_readiness_attention(all.clone())
+                .iter()
+                .collect::<Vec<_>>()
+        );
+    }
+    for index in [0, -1, 3] {
+        assert_eq!(
+            ui.invoke_focus_readiness(all.clone(), index, sources.clone())
+                .row_count(),
+            26
+        );
+    }
     let visible = ui
         .invoke_readiness_attention(all)
         .iter()

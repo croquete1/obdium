@@ -297,3 +297,9 @@ A consola cruza a categoria com a pesquisa nos 13 códigos sem alterar o rascunh
 Diagnóstico, demonstração, gravações e consola identificam as ECU que comunicaram o código selecionado sem duplicar continuações nem atribuir respostas ausentes. As respostas sem identificação indicam origem desconhecida. Contraste de 10,12:1 no tema claro e 8,62:1 no escuro.
 
 64967d812ae441326c8ae83837eee4f4ee72ef80 · cargo test --locked --offline --features test-support · Windows 404 · Linux 409 · Dados simulados. A aceitação F22.09 continua pendente.
+
+### Prontidão por ECU · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+O diagnóstico, as gravações e a consola permitem escolher uma ECU para ver em detalhe. As restantes mantêm os resumos, os monitores incompletos ou desconhecidos e os avisos de falta de resposta. A seleção inválida mostra todas as linhas. A origem desconhecida é explícita.
+
+c641708c01c477b6029c68059becc3324939a6c2 · cargo test --locked --offline --features test-support · Windows 405 · Linux 410. O teste de arranque com --verify-upgrade preservou cinco ficheiros sintéticos e rejeitou uma cópia inconsistente nos dois sistemas. Compilação de desenvolvimento, sem instalação. A aceitação F22.09 continua pendente.

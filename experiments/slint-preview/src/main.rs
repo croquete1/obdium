@@ -712,6 +712,32 @@ fn configure_measurements(ui: &PreviewWindow) {
         counts.attention = ModelRc::new(rows.filter(|r| r.kind != DtcResultKind::ZeroCodes));
         counts
     });
+    ui.on_readiness_sources(|rows, all, legacy| {
+        frame_sources(
+            rows.iter()
+                .filter(|r| r.kind == ReadinessDisplayKind::EcuSummary && !r.source.is_empty())
+                .map(|r| r.source),
+            all,
+            legacy,
+        )
+    });
+    ui.on_focus_readiness(|rows, index, sources| {
+        use slint::ModelExt;
+        let Some(source) = usize::try_from(index)
+            .ok()
+            .and_then(|i| sources.keys.row_data(i))
+            .filter(|s| !s.is_empty())
+        else {
+            return rows;
+        };
+        // Keep every summary and every unresolved monitor in its ECU group.
+        ModelRc::new(rows.filter(move |row| {
+            row.kind != ReadinessDisplayKind::Monitor
+                || !row.can_hide
+                || row.source.is_empty()
+                || row.source == source
+        }))
+    });
     ui.on_readiness_attention(|rows| {
         use slint::ModelExt;
         ModelRc::new(rows.filter(|row| !row.can_hide))
