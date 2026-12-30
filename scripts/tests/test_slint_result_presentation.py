@@ -144,8 +144,9 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("text: root.recorded-trend-summary(trend);", card)
         self.assertIn("commands: trend.commands;", card)
         self.assertIn("compact: root.height < 640px;", card)
-        self.assertEqual(card.count("accessible-role: text;"), 3)
-        self.assertEqual(card.count("accessible-label: self.text;"), 3)
+        self.assertIn("text: root.distribution-summary(file-controls.interval, trend.unit);", card)
+        self.assertEqual(card.count("accessible-role: text;"), 4)
+        self.assertEqual(card.count("accessible-label: self.text;"), 4)
         self.assertNotIn("root.read-live", card)
 
     def test_chart_is_bounded_and_preserves_summary(self):

@@ -5,6 +5,8 @@ import { WorkbenchTheme } from "workbench-theme.slint";
 // The value stays available to assistive technology even for a missing reading.
 export struct TrendChanges { first: int, last: int, rise-at: int, fall-at: int, rise: string, fall: string }
 export struct TrendRange {
+    q1: string, median: string, q3: string,
+    q1-y: float, median-y: float, q3-y: float,
     elapsed: string, samples: int, gaps: int, low: string, high: string, mean: string,
     low-at: int, high-at: int, mean-y: float, above: int, below: int,
 }
@@ -215,7 +217,7 @@ export component TrendControls inherits FocusScope {
                 horizontal-stretch: 1;
                 spacing: 1px;
                 Text {
-                    text: root.summary + (root.interval.samples > 1 ? " · " +
+                    text: root.summary + (root.interval.samples > 1 ? (root.interval.median == "" ? " · " : "\n") +
                         @tr("Below {} · Equal {} · Above {}", root.interval.below,
                             root.interval.samples - root.interval.above - root.interval.below, root.interval.above) : "");
                     color: WorkbenchTheme.foreground;

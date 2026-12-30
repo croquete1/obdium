@@ -351,7 +351,8 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         self.assertTrue(set(actual).isdisjoint(CAPTURE.cases()))
         self.assertEqual(set(actual), {
             (page, appearance, language, *size, "closed", 1.0, fixture)
-            for page, fixture in ((1, "chart-cursor"), (5, "recorded-chart-cursor"), (5, "recorded-chart-reference"))
+            for page, fixture in ((1, "chart-cursor"), (5, "recorded-chart-cursor"), (5, "recorded-chart-reference"),
+                                  (5, "recorded-chart-distribution"))
             for appearance in (1, 2)
             for language in ("en", "pt_PT")
             for size in CAPTURE.SIZES

@@ -307,6 +307,17 @@ fn interval_follows_the_cursor_in_both_directions_and_keeps_real_zero() {
     assert_eq!(data.high, "50");
     // (0 + 42 + 31 + 50) / 4. File entry 4 has no reading.
     assert_eq!(data.mean, "30.75");
+    assert_eq!(
+        (data.q1.as_str(), data.median.as_str(), data.q3.as_str()),
+        ("23.25", "36.5", "44")
+    );
+    let forward = ui.invoke_trend_interval(row.marks.clone(), 1, 5);
+    assert_eq!(forward.median, data.median);
+    assert!(data.q1_y > data.median_y && data.median_y > data.q3_y);
+    assert!(ui
+        .invoke_trend_interval(row.marks.clone(), 1, 4)
+        .median
+        .is_empty());
     assert_eq!((data.below, data.above), (1, 3));
     let expected_y = [0, 1, 3, 4]
         .map(|i| row.marks.readings.row_data(i).unwrap().y)
@@ -327,6 +338,9 @@ fn interval_follows_the_cursor_in_both_directions_and_keeps_real_zero() {
         text: Key::Shift.into(),
     });
     apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+    assert!(ui
+        .invoke_distribution_summary(data.clone(), row.unit.clone())
+        .contains("36,5"));
     assert!(ui.invoke_interval_summary(data, row.unit).contains("30,75"));
     press_key(&ui, Key::Escape.into());
     assert_eq!(interval().samples, 0);

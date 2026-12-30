@@ -266,6 +266,9 @@ export component WorkbenchChart inherits Rectangle {
     in property <int> high-position;
     in property <[int]> run-lengths;
     in property <[int]> run-offsets;
+    in property <float> q1-y: -1;
+    in property <float> median-y: -1;
+    in property <float> q3-y: -1;
     in property <float> mean-y: -1;
     in property <bool> show-latest;
     in property <int> rise-at;
@@ -407,6 +410,30 @@ export component WorkbenchChart inherits Rectangle {
         height: root.graph-height;
         background: WorkbenchTheme.accent;
         opacity: 0.09;
+    }
+    if root.anchored && root.median-y >= 0 && root.median-y <= 100 : Rectangle {
+        x: min(root.anchor-x, root.cursor-x);
+        width: abs(root.cursor-x - root.anchor-x);
+        y: 8px;
+        height: root.graph-height;
+        Rectangle {
+            y: parent.height * min(root.q1-y, root.q3-y) / 100;
+            height: parent.height * abs(root.q1-y - root.q3-y) / 100;
+            background: WorkbenchTheme.chart-violet;
+            opacity: 0.16;
+        }
+        Rectangle {
+            y: parent.height * root.median-y / 100 - 1px;
+            height: 2px;
+            background: WorkbenchTheme.chart-violet;
+            for side in 2 : Rectangle {
+                x: side * parent.width - 2px;
+                y: -3px;
+                width: 4px;
+                height: 8px;
+                background: WorkbenchTheme.chart-violet;
+            }
+        }
     }
     for index in root.marks.missing : ChartGapBand {
         width: clamp(root.graph-width * 0.96 / max(1, root.positions - 1), 2px, 16px);

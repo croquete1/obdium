@@ -155,6 +155,23 @@ pub(crate) fn changes(marks: ChartMarks) -> crate::TrendChanges {
     result
 }
 
+// Linear interpolation at (n - 1) * p. Select ranks without sorting
+// the whole interval on every cursor movement. Keep the paired axis height.
+fn quartile(points: &mut [(f32, f32)], quarter: usize) -> (slint::SharedString, f32) {
+    let rank = (points.len() - 1) * quarter;
+    let (_, lower, tail) = points.select_nth_unstable_by(rank / 4, |a, b| a.0.total_cmp(&b.0));
+    let upper = tail
+        .iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap_or(lower);
+    let fraction = (rank % 4) as f64 / 4.;
+    let interpolate = |a: f32, b: f32| f64::from(a) * (1. - fraction) + f64::from(b) * fraction;
+    (
+        crate::diagnostic_view::chart_label(interpolate(lower.0, upper.0), 0.).into(),
+        interpolate(lower.1, upper.1) as f32,
+    )
+}
+
 pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::TrendRange {
     let mut result = crate::TrendRange::default();
     let start = anchor.min(current);
@@ -180,6 +197,7 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
     let mut sum = 0.;
     let mut low = f32::INFINITY;
     let mut high = f32::NEG_INFINITY;
+    let mut distribution = Vec::with_capacity(slice.len());
     let mut y_sum = 0.;
     for (offset, &(value, _, height)) in slice.iter().enumerate() {
         let Some(value) = value else {
@@ -197,8 +215,16 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
         }
         sum += f64::from(value);
         // inspectable validates paired values and heights on the same linear axis.
-        y_sum += f64::from(height.unwrap_or_default());
+        if let Some(y) = height {
+            distribution.push((value, y));
+            y_sum += f64::from(y);
+        }
         result.samples += 1;
+    }
+    if distribution.len() >= 4 && distribution.len() == result.samples as usize {
+        (result.q1, result.q1_y) = quartile(&mut distribution, 1);
+        (result.median, result.median_y) = quartile(&mut distribution, 2);
+        (result.q3, result.q3_y) = quartile(&mut distribution, 3);
     }
     if result.samples > 0 {
         let n = f64::from(result.samples);

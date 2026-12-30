@@ -117,3 +117,9 @@ segment_selection_stops_at_gaps_and_only_live_offsets_supply_elapsed_time and re
 In the difference chart, ↑ and ↓ move to the start of the previous or next run. The band marks consecutive pairs with the same sign before rounding. Equalities form separate runs and gaps break the count. Duration uses observed instants. The accessible heading stays separate from the duration.
 
 runs_split_on_gaps_equality_and_unrounded_reversals, keyboard navigation and playback passed in 382 joint Rust tests with #530. Windows UI Automation, 805 automated captures and 453 Linux script tests passed. Linux UI validation remains open.
+
+### Distribution within a selection · F08/F22 · #514 · #531 · IN_PROGRESS
+
+With at least four readings the solid line marks the median and the violet band spans the first and third quartiles. The mean stays dashed. Rank selection interpolates at (n − 1) × p. There is no time interpolation or zero substitution for gaps. The text summary sits alongside the history totals.
+
+interval_follows_the_cursor_in_both_directions_and_keeps_real_zero verifies reversed selection, quartiles, gaps and localization. The recorded-chart-distribution fixture detected a card exceeding the 960 × 540 viewport before the summary moved. 817 captures passed after repositioning and 453 Linux script tests passed. Linux GUI validation remains open.

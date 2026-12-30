@@ -117,3 +117,9 @@ segment_selection_stops_at_gaps_and_only_live_offsets_supply_elapsed_time e reco
 No gráfico de diferenças, ↑ e ↓ levam ao início da série anterior ou seguinte. A faixa assinala os pares consecutivos com o mesmo sinal antes do arredondamento. Igualdades formam séries próprias e lacunas interrompem a contagem. A duração usa os instantes observados. O título acessível mantém-se separado da duração.
 
 runs_split_on_gaps_equality_and_unrounded_reversals, navegação por teclado e reprodução passaram nos 382 testes Rust conjuntos com a #530. Passaram Windows UI Automation, 805 capturas automáticas e 453 testes de scripts Linux. Falta validar a interface Linux.
+
+### Distribuição no intervalo selecionado · F08/F22 · #514 · #531 · IN_PROGRESS
+
+A partir de quatro leituras, a linha contínua marca a mediana e a faixa violeta vai do primeiro ao terceiro quartil. A média continua tracejada. A seleção de ordens interpola em (n − 1) × p. Não há interpolação temporal nem substituição de lacunas por zero. O resumo textual fica junto aos valores globais do histórico.
+
+interval_follows_the_cursor_in_both_directions_and_keeps_real_zero verifica seleção inversa, quartis, lacunas e localização. O cenário recorded-chart-distribution detetou um cartão demasiado alto a 960 × 540 antes da mudança de posição do resumo. Passaram 817 capturas após a correção e 453 testes de scripts Linux. Validação gráfica Linux pendente.

@@ -1048,6 +1048,9 @@ msgstr "Seta acima ou abaixo para percorrer séries de diferenças do mesmo sina
 msgid "{} consecutive pairs"
 msgstr "{} pares consecutivos"
 
+msgid "Median {} · Middle 50% from {} to {}"
+msgstr "Mediana {} · 50% centrais de {} a {}"
+
 msgid "Mean"
 msgstr "Média"
 

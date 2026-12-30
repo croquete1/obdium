@@ -67,6 +67,7 @@ def trend_inspection_cases():
         yield 1, appearance, language, *size, "closed", 1.0, "chart-cursor"
         yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart-cursor"
         yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart-reference"
+        yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart-distribution"
 
 
 def local_workspace_cases():
@@ -526,7 +527,7 @@ def validate_comparison_viewport(pixels, width, height, appearance, fixture, men
             raise ValueError(f"clipped comparison time scale: {fixture}, column {left}")
 
 
-def validate_trend_cursor(pixels, width, height, appearance, recorded, reference=False):
+def validate_trend_cursor(pixels, width, height, appearance, recorded, reference=False, distribution=False):
     """Check the real 1× plot, including the distinction between a gap and a point."""
     stride = width * 3
     if len(pixels) != stride * height:
@@ -558,6 +559,16 @@ def validate_trend_cursor(pixels, width, height, appearance, recorded, reference
     # The recorded reading is 50 on a 0–60 scale with a small plot inset.
     if recorded and not any(abs((y - start) / (end - start) - 0.2212) < 0.04 for y in ring):
         raise ValueError("missing marker at the measured value")
+    if distribution:
+        # Median 36.5 on the 0–60 axis, across four of seven slot widths.
+        violet = bytes.fromhex("5145ac" if appearance == 1 else "b7adff")
+        span = round(0.96 * (width - 142) * 4 / 7)
+        if not any(
+            pixels[y * stride + (column - span) * 3:y * stride + column * 3].count(violet) > span * 0.45
+            for y in range(start, end)
+            if abs((y - start) / (end - start) - 0.41) < 0.04
+        ):
+            raise ValueError("missing median across the selected interval")
     if reference:
         # A is the second of eight recorded responses. Measure its own
         # vertical rule separately from the orange inspection cursor.
@@ -690,8 +701,9 @@ def capture_matrix(binary, directory):
             side_panel=fixture in ("monitor-export", "playback-connected", "playback-session-pending")
             or fixture.startswith("monitor-session-"),
             menu_open=panels == "open",
-            trend=(appearance, page == 5, fixture == "recorded-chart-reference") if fixture in (
-                "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference",
+            trend=(appearance, page == 5, fixture == "recorded-chart-reference",
+                   fixture == "recorded-chart-distribution") if fixture in (
+                "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference", "recorded-chart-distribution",
             ) else None,
             expanded=expanded_checks(fixture, panels, appearance),
             file_peak=fixture == "playback-ecu" and panels == "open" and (width, height, scale) == (960, 540, 1.0),

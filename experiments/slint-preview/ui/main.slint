@@ -1302,6 +1302,13 @@ export component PreviewWindow inherits Window {
     pure callback trend-changes(ChartMarks) -> TrendChanges;
     pure callback trend-interval(ChartMarks, int, int) -> TrendRange;
     pure callback adjacent-gap(ChartMarks, int, bool) -> int;
+    public pure function distribution-summary(data: TrendRange, unit: string) -> string {
+        if data.median == "" { return ""; }
+        return @tr("Median {} · Middle 50% from {} to {}",
+            root.measurement-text(data.median, root.language-index),
+            root.measurement-text(data.q1, root.language-index),
+            root.measurement-text(data.q3, root.language-index)) + " " + root.unit-text(unit);
+    }
     public pure function interval-summary(data: TrendRange, unit: string) -> string {
         if data.samples + data.gaps == 0 { return ""; }
         let count = @tr("A ↔ cursor · Samples {} · Gaps {}", data.samples, data.gaps);
@@ -3627,6 +3634,9 @@ export component PreviewWindow inherits Window {
                                     segment-end: manual-controls.segment-end;
                                     low-position: manual-controls.interval.low-at;
                                     high-position: manual-controls.interval.high-at;
+                                    q1-y: manual-controls.interval.median != "" ? manual-controls.interval.q1-y : -1;
+                                    median-y: manual-controls.interval.median != "" ? manual-controls.interval.median-y : -1;
+                                    q3-y: manual-controls.interval.median != "" ? manual-controls.interval.q3-y : -1;
                                     mean-y: manual-controls.interval.samples > 1 ? manual-controls.interval.mean-y : -1;
                                     rise-at: manual-controls.changes.rise-at;
                                     fall-at: manual-controls.changes.fall-at;
@@ -3679,11 +3689,23 @@ export component PreviewWindow inherits Window {
                                     accessible-role: text;
                                     accessible-label: self.text;
                                 }
-                                Text {
-                                    text: root.live-trend-summary(trend);
-                                    wrap: word-wrap;
-                                    accessible-role: text;
-                                    accessible-label: self.text;
+                                HorizontalLayout {
+                                    spacing: WorkbenchTheme.space-2;
+                                    Text {
+                                        text: root.live-trend-summary(trend);
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                    }
+                                    if manual-controls.interval.median != "" : Text {
+                                        text: root.distribution-summary(manual-controls.interval, trend.unit);
+                                        horizontal-alignment: right;
+                                        color: WorkbenchTheme.chart-violet;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                    }
                                 }
                             }
                         }
@@ -4718,6 +4740,9 @@ export component PreviewWindow inherits Window {
                                     segment-end: file-controls.segment-end;
                                     low-position: file-controls.interval.low-at;
                                     high-position: file-controls.interval.high-at;
+                                    q1-y: file-controls.interval.median != "" ? file-controls.interval.q1-y : -1;
+                                    median-y: file-controls.interval.median != "" ? file-controls.interval.median-y : -1;
+                                    q3-y: file-controls.interval.median != "" ? file-controls.interval.q3-y : -1;
                                     mean-y: file-controls.interval.samples > 1 ? file-controls.interval.mean-y : -1;
                                     rise-at: file-controls.changes.rise-at;
                                     fall-at: file-controls.changes.fall-at;
@@ -4750,11 +4775,23 @@ export component PreviewWindow inherits Window {
                                     caption: root.trend-reading(self.selection, trend.marks, trend.unit, true);
                                     select(position) => { root.inspect-recorded(position); }
                                 }
-                                Text {
-                                    text: root.recorded-trend-summary(trend);
-                                    wrap: word-wrap;
-                                    accessible-role: text;
-                                    accessible-label: self.text;
+                                HorizontalLayout {
+                                    spacing: WorkbenchTheme.space-2;
+                                    Text {
+                                        text: root.recorded-trend-summary(trend);
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                    }
+                                    if file-controls.interval.median != "" : Text {
+                                        text: root.distribution-summary(file-controls.interval, trend.unit);
+                                        horizontal-alignment: right;
+                                        color: WorkbenchTheme.chart-violet;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                    }
                                 }
                             }
                         }
