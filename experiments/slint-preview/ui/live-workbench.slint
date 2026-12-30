@@ -904,8 +904,13 @@ component PositionCaption inherits HorizontalLayout {
 }
 
 component MetricsPlot inherits Rectangle {
-    private property <bool> show-history: root.mode == 2 && root.enlarged && !root.print-mode
-        && root.detail-height >= 270px && root.page-width >= 500px && root.trace.bin-history.length > 1;
+    private property <bool> can-inspect-order: root.mode == 2 && root.enlarged && !root.print-mode
+        && root.trace.bin-history.length > 1 && root.trace.count > 0;
+    private property <bool> order-requested;
+    private property <bool> order-view: root.can-inspect-order && root.order-requested;
+    private property <bool> show-history: root.can-inspect-order
+        && (root.order-view || (root.detail-height >= 270px && root.page-width >= 500px));
+    changed can-inspect-order => { if !root.can-inspect-order { root.order-requested = false; } }
     private property <bool> panel-quartiles: root.enlarged && root.mode == 0 && !root.print-mode
         && root.trace.percentiles.length == 3 && root.detail-height >= 210px && root.page-width >= 500px;
     private property <bool> cumulative-requested;
@@ -937,7 +942,7 @@ component MetricsPlot inherits Rectangle {
     // Keep the table in the same viewport as the selected time and value.
     // Reserve room for six bars plus their tick labels before splitting.
     private property <bool> inline-table: root.mode == 2 && root.enlarged
-        && !root.has-summary && !root.print-mode && root.trace.count > 0;
+        && !root.order-view && !root.has-summary && !root.print-mode && root.trace.count > 0;
     private property <bool> beside-plot: root.inline-table && root.page-width >= 648px;
     private property <bool> beside-facts: root.beside-plot && root.detail-height >= 352px;
     private property <length> table-width: root.beside-plot
@@ -1121,9 +1126,9 @@ component MetricsPlot inherits Rectangle {
                 clicked => { root.control(WatchAction.deviation-at, root.trace.deviation-offset); }
             }
         }
-        if root.trace.count > 0 && root.mode == 2 : Rectangle {
+        if root.trace.count > 0 && root.mode == 2 && !root.order-view : Rectangle {
             private property <length> plot-height: root.print-mode || root.enlarged
-                ? (root.print-mode || root.trace.count < 4 ? root.detail-height : max(128px, root.detail-height - WorkbenchTheme.control-height - 4px)) - (root.show-history ? 48px + contents.spacing : 0px) : 100px + root.extra-plot-height;
+                ? (root.print-mode || (root.trace.count < 4 && !root.can-inspect-order) ? root.detail-height : max(128px, root.detail-height - WorkbenchTheme.control-height - 4px)) - (root.show-history ? 48px + contents.spacing : 0px) : 100px + root.extra-plot-height;
             private property <length> table-space: root.beside-plot ? root.table-width + 12px : 0px;
             // Keep space for the position from the first frame so clicks on
             // the same bar remain valid when the cursor appears.
@@ -1346,7 +1351,8 @@ component MetricsPlot inherits Rectangle {
             }
         }
         if root.show-history : HorizontalLayout {
-            height: 48px;
+            height: root.order-view ? max(128px, root.detail-height
+                - WorkbenchTheme.control-height - contents.spacing) : 48px;
             spacing: WorkbenchTheme.space-2;
             VerticalLayout {
                 width: 140px;
@@ -1354,6 +1360,19 @@ component MetricsPlot inherits Rectangle {
                     text: @tr("Reading order") + " →";
                     color: WorkbenchTheme.foreground;
                     vertical-alignment: center;
+                }
+                if root.order-view : MetricLabel {
+                    text: WatchPanel.number(root.trace.minimum) + " – " + WatchPanel.number(root.trace.maximum) + " " + root.trace.unit;
+                    color: WorkbenchTheme.accent;
+                    font-weight: 600;
+                }
+                if root.order-view : MetricLabel {
+                    text: @tr("{} intervals", root.trace.bins.length);
+                    color: WorkbenchTheme.foreground;
+                }
+                if root.order-view : MetricLabel {
+                    text: @tr("{} gaps", root.trace.gaps);
+                    color: root.trace.gaps > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
                 }
                 if root.trace.streak-count > 1 : Button {
                     private property <int> first: root.trace.streak-end + root.trace.streak-count - 1;
@@ -1370,6 +1389,16 @@ component MetricsPlot inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
                 background: WorkbenchTheme.plot;
+                if root.order-view : Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    for edge[i] in root.trace.edges : Rectangle {
+                        width: parent.width;
+                        height: 1px;
+                        y: parent.height - 5px - (parent.height - 10px) * i / max(1, root.trace.bins.length);
+                        background: WorkbenchTheme.chart-grid;
+                    }
+                }
                 if root.trace.streak-count > 1 : Rectangle {
                     private property <length> step: parent.width / max(1, root.trace.bin-history.length);
                     x: parent.width - (root.trace.streak-end + root.trace.streak-count) * self.step;
@@ -1390,6 +1419,12 @@ component MetricsPlot inherits Rectangle {
                         y: parent.height - self.height - 5px;
                         background: root.inspecting && bin == root.trace.cursor-bin
                             ? WorkbenchTheme.warning : WorkbenchTheme.accent;
+                    }
+                    if root.order-view && bin > 0 && root.inspecting && bin == root.trace.cursor-bin : Rectangle {
+                        width: min(parent.width, 16px);
+                        height: 3px;
+                        y: parent.height - 5px - (parent.height - 10px) * bin / max(1, root.trace.bins.length);
+                        background: WorkbenchTheme.foreground;
                     }
                     if bin == 0 : Text {
                         text: "×";
@@ -1412,9 +1447,9 @@ component MetricsPlot inherits Rectangle {
                 }
             }
         }
-        if root.panel-quartiles || (root.mode == 2 && root.enlarged && !root.print-mode && root.trace.count >= 4) : HorizontalLayout {
+        if root.panel-quartiles || root.can-inspect-order || (root.mode == 2 && root.enlarged && !root.print-mode && root.trace.count >= 4) : HorizontalLayout {
             spacing: WorkbenchTheme.space-1;
-            if root.mode == 2 && root.trace.bins.length > 1 : Button {
+            if root.mode == 2 && root.trace.count >= 4 && !root.order-view && root.trace.bins.length > 1 : Button {
                 text: root.page-width < 680px ? (root.cumulative ? "n" : "Σ %")
                     : root.cumulative ? @tr("Counts") : @tr("Cumulative %");
                 preferred-width: root.page-width < 680px ? 60px : 132px;
@@ -1422,7 +1457,7 @@ component MetricsPlot inherits Rectangle {
                 preferred-height: WorkbenchTheme.control-height;
                 clicked => { root.cumulative-requested = !root.cumulative-requested; }
             }
-            if root.page-width >= 850px : MetricLabel {
+            if root.page-width >= 850px && root.trace.count >= 4 : MetricLabel {
                 text: @tr("Observed percentiles") + " · " + root.trace.unit;
                 color: root.panel-quartiles ? WorkbenchTheme.chart-violet : WorkbenchTheme.foreground;
                 font-weight: 600;
@@ -1432,7 +1467,8 @@ component MetricsPlot inherits Rectangle {
             for mark[i] in root.trace.percentiles : Rectangle {
                 private property <bool> current: root.selected && root.cursor == mark.offset;
                 height: WorkbenchTheme.control-height;
-                min-width: jump.min-width + 4px;
+                private property <bool> tight: root.can-inspect-order && root.page-width < 650px;
+                min-width: self.tight ? 64px : jump.min-width + 4px;
                 // Only cap the buttons when the caption can absorb the rest.
                 // Otherwise three capped buttons constrain the whole plot.
                 max-width: root.page-width >= 850px ? max(176px, self.min-width) : 680px;
@@ -1446,11 +1482,33 @@ component MetricsPlot inherits Rectangle {
                     width: parent.width - 4px;
                     height: parent.height - 4px;
                     private property <string> label: "P" + (25 * (i + 1)) + " · " + WatchPanel.number(mark.value);
-                    text: parent.current ? "[" + self.label + "]" : self.label;
+                    text: parent.tight ? "" : parent.current ? "[" + self.label + "]" : self.label;
                     accessible-label: WatchPanel.identify(root.trace, @tr("Go to observed percentile {}",
                         self.label + " " + root.trace.unit));
                     clicked => { root.control(WatchAction.percentile-at, mark.offset); }
                 }
+                // Native padding on three full labels can push the last
+                // action off screen. Keep the native focus and hit area.
+                if self.tight : Text {
+                    width: parent.width - 6px;
+                    height: parent.height - 4px;
+                    text: "P" + (25 * (i + 1)) + " " + WatchPanel.number(mark.value);
+                    font-size: 12px;
+                    font-weight: parent.current ? 700 : 400;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    color: WorkbenchTheme.foreground;
+                    accessible-role: none;
+                }
+            }
+            if root.can-inspect-order : Button {
+                text: root.page-width < 680px ? (root.order-view ? "Σ" : "1 → n")
+                    : root.order-view ? @tr("Histogram") : @tr("Reading order");
+                accessible-label: WatchPanel.identify(root.trace,
+                    root.order-view ? @tr("Histogram") : @tr("Reading order"));
+                width: root.page-width < 680px ? 62px : 148px;
+                preferred-height: WorkbenchTheme.control-height;
+                clicked => { root.order-requested = !root.order-requested; }
             }
         }
         // Keep the chart's origin fixed when a selection appears.

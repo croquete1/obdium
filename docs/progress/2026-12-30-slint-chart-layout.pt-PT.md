@@ -196,3 +196,9 @@ Com espaço disponível, a reprodução mostra a distribuição dos instantes di
 - Linux, desenvolvimento com test-support, SHA-256 `0a4866360aabc2b7aecce56126dd9ca25e53ff1dafe13adf2500b2573f3c2f12`. Passaram X11, Wayland, AT-SPI, cinco diálogos e o ciclo DEB privado. A navegação para Definições após cancelar a pasta OEM expôs botões duplicados numa execução anterior e também na versão de referência. Causa por confirmar.
 
 Continuam pendentes a matriz de distribuição, os instaladores Windows em ambiente descartável, a comparação de desempenho, a revisão e os restantes critérios da ADR-001.
+
+### Ordem de leitura em histogramas compactos · F08/F22 · #514 · #531 · IN_PROGRESS
+
+O histograma ampliado permite ver a sequência dos intervalos. Cada posição tem a mesma largura, independentemente do tempo decorrido. As cruzes indicam lacunas e um traço destaca as leituras do intervalo selecionado. A 960 × 540, a primeira versão deslocava o gráfico e as margens dos botões cortavam a última ação no Linux. O rodapé compacto centra os rótulos dos percentis sem alterar as áreas de clique nativas. O teste seleciona o centro de 29 posições e verifica a continuidade do cursor sem novos pedidos.
+
+Validação local conjunta (árvore `03c3428457c539609a28c5e802dab08cb09b07c0` antes das notas). No preview, `cargo test --locked --offline --features test-support` passou 402 testes no Windows e 407 no Linux. Passaram os 457 testes Python no Linux e cinco diálogos em ambiente isolado. A duplicação intermitente no AT-SPI não se reproduziu aqui. Evidência simulada. Faltam versão de produção, instalador, comparação de desempenho, revisão independente e aceitação com veículo.

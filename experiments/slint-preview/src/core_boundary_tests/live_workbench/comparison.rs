@@ -816,6 +816,35 @@ fn compact_cumulative_step_ends_at_full_share_without_changing_the_cursor() {
     ui.hide().unwrap();
 }
 
+#[test]
+fn compact_histogram_inspects_reading_order_without_losing_the_selection() {
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 2, 0);
+    panel.invoke_control(WatchAction::Detail, 1, 0);
+    panel.invoke_control(WatchAction::BinAt, 11, 0);
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    click_at(ui, 900., 499.);
+    assert_eq!(panel.get_cursor(), 11);
+    ui.window().take_snapshot().unwrap();
+    // The middle of 29 chronological slots is 14 positions back.
+    click_at(ui, 793., 399.);
+    assert_eq!(panel.get_cursor(), 14);
+    click_at(ui, 900., 499.);
+    assert_eq!(panel.get_cursor(), 14);
+    assert_eq!(panel.get_mode(), 2);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+}
+
 fn check_histogram_at(w: f32, h: f32, sidebars: bool) {
     use slint::platform::{Key, WindowEvent};
     let f = Fixture::simulated(29);

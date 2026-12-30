@@ -455,6 +455,11 @@ function Assert-OfflineTimeline {
             $null = Get-TestControl 'Engine speed · CAN 7E8 · Show interval counts' ([Windows.Automation.ControlType]::Button)
             $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
             Invoke-MonitorButton 'Engine speed · CAN 7E8 · Show interval counts'
+            Invoke-MonitorButton 'Engine speed · CAN 7E8 · Reading order'
+            $null = Get-TestControl 'Engine speed · CAN 7E8 · Reading order · 1430.25 RPM' ([Windows.Automation.ControlType]::Slider)
+            $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+            Invoke-MonitorButton 'Engine speed · CAN 7E8 · Histogram'
+            $null = Get-TestControl 'Instant 15 of 29' $textRole
             $bins = Get-TestControl 'Histogram for Engine speed from CAN 7E8' ([Windows.Automation.ControlType]::Slider)
             $intervals = $bins.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
             if ($intervals.Current.IsReadOnly -or $intervals.Current.Value -ne 2 -or

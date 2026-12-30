@@ -196,3 +196,9 @@ Code tree `1061347760fd5f94d06a0e4c8015950b9f3dd0fd`, Rust 1.100.0. In the previ
 - Linux development with test-support, SHA-256 `0a4866360aabc2b7aecce56126dd9ca25e53ff1dafe13adf2500b2573f3c2f12`. X11, Wayland, AT-SPI, five dialogs and the private DEB cycle passed. Navigation to Settings after cancelling the OEM folder exposed duplicate buttons on an earlier run and on the baseline. Cause unconfirmed.
 
 Release builds, disposable Windows installer validation, comparative performance, review and remaining ADR-001 acceptance criteria are pending.
+
+### Reading order in compact histograms · F08/F22 · #514 · #531 · IN_PROGRESS
+
+The expanded histogram switches to a chronological view of interval membership. Each slot has equal width regardless of elapsed time. Crosses mark gaps. A cap identifies readings in the selected interval. At 960 × 540 the first layout shifted the plot and native button padding then clipped the last action on Linux. The compact footer keeps native hit areas and centres percentile labels independently. The regression selects the middle of 29 slots and checks cursor continuity without new requests.
+
+Local combined validation (tree `03c3428457c539609a28c5e802dab08cb09b07c0` before notes). In the preview, `cargo test --locked --offline --features test-support` passed 402 tests on Windows and 407 on Linux. All 457 Python tests passed on Linux, as did five private portal dialogs. The intermittent AT-SPI duplication did not reproduce here. Simulated evidence only. Release, installer, comparative performance, independent review and vehicle acceptance remain pending.
