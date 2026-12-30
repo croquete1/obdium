@@ -41,6 +41,7 @@ impl TimeAxis {
         windows: &[Option<Vec<Sample>>],
         view: &View,
         epoch: Option<Instant>,
+        scale: Option<super::Scale>,
     ) -> Self {
         let mut times = windows
             .iter()
@@ -73,7 +74,7 @@ impl TimeAxis {
                 .copied();
             let steps = instants.len();
             if selected.is_some() {
-                pair = super::paired::project(lanes, windows, &instants, view);
+                pair = super::paired::project(lanes, windows, &instants, view, scale);
                 let span = end.saturating_duration_since(start);
                 positions = ModelRc::new(VecModel::from(
                     instants

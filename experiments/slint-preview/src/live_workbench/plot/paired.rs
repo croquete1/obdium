@@ -45,6 +45,7 @@ pub(super) fn project<S: PartialEq>(
     windows: &[Option<Vec<Sample>>],
     instants: &[Instant],
     view: &View,
+    scale: Option<super::Scale>,
 ) -> ChartPair {
     let ([first, second], [Some(left), Some(right)]) = (lanes, windows) else {
         return Default::default();
@@ -85,6 +86,23 @@ pub(super) fn project<S: PartialEq>(
     };
     // Choose the earliest absolute maximum, before rounding. Keep the
     // sign for the annotation and the chronological index for navigation.
+    if let (Some(scale), Some(&start), Some(&end)) = (scale, instants.first(), instants.last()) {
+        use std::fmt::Write;
+        let span = end.saturating_duration_since(start);
+        let mut spread = String::new();
+        // Each stem belongs to one exact instant. Never connect across gaps.
+        for slot in &slots {
+            let [Observation::Unique(a), Observation::Unique(b)] = slot else {
+                continue;
+            };
+            if a.value != b.value {
+                let (x, y) = super::coordinates(a, scale, start, span);
+                let (_, other) = super::coordinates(b, scale, start, span);
+                let _ = write!(spread, "M{x:.3} {y:.3} V{other:.3} ");
+            }
+        }
+        pair.spread = spread.into();
+    }
     let values = slots.into_iter().map(difference).collect::<Vec<_>>();
     mark_runs(&mut pair, &values, instants, view.cursor);
     let mut extent = 0.;

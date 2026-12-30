@@ -2,7 +2,7 @@ import { Button, CheckBox, ScrollView, Palette } from "std-widgets.slint";
 import { ComboBox, WorkbenchCheckBox } from "choice.slint";
 import { TimeInspector, TraceLink, IntervalPicker, IntervalNavigation } from "chart-interaction.slint";
 import { PanelLegend } from "chart-legend.slint";
-import { PairPoint, ChartPair, PairTrend } from "paired-trend.slint";
+import { PairPoint, ChartPair, PairTrend, PairMarks } from "paired-trend.slint";
 export { PairPoint, ChartPair }
 import { ChartGapBand, AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
@@ -1619,7 +1619,8 @@ component Overlay inherits VerticalLayout {
     if !root.show-differences : VerticalLayout {
         spacing: 8px;
         canvas := Rectangle {
-            height: root.plot-height;
+            private property <bool> strip: self.paired && root.plot-height >= 212px && self.inset >= 32px;
+            height: root.plot-height - (self.strip ? 46px : 0px);
             // A numeric ruler is meaningful for a single source. Multi-unit
             // overlays keep their individual ranges beside the labelled curves.
             private property <[string]> levels: (root.isolated > 0 && root.isolated <= root.data.traces.length)
@@ -1780,6 +1781,18 @@ component Overlay inherits VerticalLayout {
                     background: WorkbenchTheme.accent;
                 }
             }
+            if canvas.paired && root.data.pair.spread != "" : Path {
+                x: canvas.inset;
+                y: 8px;
+                width: canvas.graph-width;
+                height: parent.height - 16px;
+                fit: fill;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                commands: root.data.pair.spread;
+                stroke: WorkbenchTheme.chart-grid;
+                stroke-width: 1.5px;
+            }
             for trace[i] in root.data.traces : Path {
                 x: canvas.inset;
                 y: 8px;
@@ -1876,6 +1889,48 @@ component Overlay inherits VerticalLayout {
                 close => { inspect-button.focus(); root.control(WatchAction.cursor, 0); }
             }
         }
+        if canvas.strip : Rectangle {
+            height: 38px;
+            background: WorkbenchTheme.plot;
+            Text {
+                x: 0px;
+                width: canvas.inset;
+                text: "Δ";
+                color: WorkbenchTheme.foreground;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-weight: 700;
+            }
+            Rectangle {
+                x: canvas.inset;
+                width: canvas.graph-width;
+                y: 19px;
+                height: 1px;
+                background: WorkbenchTheme.chart-grid;
+            }
+            PairMarks {
+                x: canvas.inset;
+                width: canvas.graph-width;
+                pair: root.data.pair;
+                positions: root.data.cursor-positions;
+                baseline: 19px;
+                amplitude: 13px;
+                missing-y: 10px;
+            }
+            Rectangle {
+                x: canvas.cursor-left - 1px;
+                width: 2px;
+                background: WorkbenchTheme.foreground;
+            }
+            TouchArea {
+                x: canvas.inset;
+                width: canvas.graph-width;
+                clicked => {
+                    root.control(WatchAction.cursor-at, WatchPanel.nearest-position(root.data.cursor-positions,
+                        clamp(100 * self.mouse-x / canvas.graph-width, 0, 100)));
+                }
+            }
+        }
         Rectangle {
             height: 20px;
             time-pin := AxisSelection {
@@ -1883,7 +1938,9 @@ component Overlay inherits VerticalLayout {
                 available: parent.width;
                 anchor: canvas.cursor-left;
                 label: WatchPanel.number(root.data.cursor-time) + " s"
-                    + (canvas.has-peak && root.data.cursor == root.data.pair.peak ? " · " + canvas.peak-text : "");
+                    + (!canvas.paired ? "" : canvas.has-peak && root.data.cursor == root.data.pair.peak
+                        ? " · " + canvas.peak-text : root.data.pair.difference == "" ? " · Δ ×"
+                        : " · Δ " + WatchPanel.number(root.data.pair.difference) + " " + root.data.pair.unit);
                 y: 0px;
             }
             peak-pin := AxisSelection {

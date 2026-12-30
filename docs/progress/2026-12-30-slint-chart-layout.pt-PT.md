@@ -151,3 +151,9 @@ No Linux, as legendas e os títulos longos cortavam o gráfico ampliado a 960 ×
 Os símbolos da legenda repetem-se nas curvas e no cursor. Cada série utiliza até seis leituras reais em intervalos alternados do eixo temporal. Não há interpolação de marcadores. As vistas isoladas conservam a média e as lacunas.
 
 `coincident_pair_symbols_stagger_real_samples_without_annotating_gaps` verifica as posições de duas curvas coincidentes, incluindo um zero e uma lacuna. Com a #530 passaram 395 testes Rust, 457 testes de scripts e 817 capturas Linux. A atualização privada Debian entre executáveis de desenvolvimento, a rejeição de atualização inválida e a recuperação por reinstalação passaram. Faltam os pacotes finais, a validação Windows e a aceitação independente.
+
+### Diferença no eixo temporal · F08/F22 · #514 · #531 · IN_PROGRESS
+
+A etiqueta temporal mostra a diferença entre as duas fontes na ordem da legenda. Δ × indica ausência de par único. As linhas verticais unem apenas valores diferentes no mesmo instante. A partir de 212 px de altura com régua comum, uma faixa selecionável partilha o eixo e os símbolos da vista de diferenças. O contraste mínimo da grelha é 3,18:1.
+
+`paired_difference_requires_unambiguous_contemporaneous_peers_in_display_units` verifica a geometria, igualdade, duplicados e tempos distintos. Com a #530 passaram 396 testes Rust e 457 testes de scripts em Linux. Em Windows passaram 178 testes de scripts. A aceitação nativa em Windows e a revisão independente continuam pendentes.

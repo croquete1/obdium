@@ -151,3 +151,9 @@ Linux clipped the expanded chart at 960 × 540 and playback at 1024 × 768 when 
 Legend shapes recur along both traces and at the cursor. Each trace uses up to six real observations in alternating time slots. No marker is interpolated. Isolated views retain the mean and gaps.
 
 `coincident_pair_symbols_stagger_real_samples_without_annotating_gaps` verifies the positions of two coincident traces including zero and a gap. With #530, 395 Rust tests, 457 script tests and 817 Linux captures passed. Private Debian upgrade between development executables, invalid update rejection and recovery by reinstall passed. Release packaging, Windows validation and independent acceptance remain open.
+
+### Difference on the time axis · F08/F22 · #514 · #531 · IN_PROGRESS
+
+The time label shows the difference in legend order. Δ × means there is no unique pair. Vertical stems connect distinct readings only at the same instant. At 212 px or taller with a shared ruler, a selectable strip shares the time axis and symbols of the difference view. Minimum grid contrast is 3.18:1.
+
+`paired_difference_requires_unambiguous_contemporaneous_peers_in_display_units` checks geometry, equality, duplicates and different timestamps. With #530, Linux passed 396 Rust and 457 script tests. Windows passed 178 script tests. Native Windows acceptance and independent review remain open.

@@ -9,6 +9,7 @@ export struct PairPoint {
 }
 
 export struct ChartPair {
+    spread: string,
     applicable: bool,
     difference: string,
     unit: string,
@@ -32,6 +33,59 @@ export struct ChartPair {
     extent: string,
     earlier: int,
     later: int,
+}
+
+export component PairMarks inherits Rectangle {
+    in property <ChartPair> pair;
+    in property <[float]> positions;
+    in property <length> amplitude;
+    in property <length> baseline;
+    in property <length> missing-y;
+    for point[i] in (root.positions.length == root.pair.points.length ? root.pair.points : []) : Rectangle {
+        x: parent.width * root.positions[i] / 100;
+        width: 0px;
+        height: parent.height;
+        if point.paired && !point.equal : Rectangle {
+            width: clamp(0.54 * root.width / max(1, root.positions.length), 2px, 12px);
+            height: max(1px, abs(point.level) * root.amplitude);
+            x: -self.width / 2;
+            y: root.baseline - (point.level > 0 ? self.height : 0px);
+            background: point.level > 0 ? WorkbenchTheme.accent : WorkbenchTheme.warning;
+            if root.pair.peak == root.positions.length - i : Rectangle {
+                width: 9px;
+                height: 9px;
+                x: (parent.width - self.width) / 2;
+                y: (point.level > 0 ? 0px : parent.height) - self.height / 2;
+                border-width: 2px;
+                border-radius: 1px;
+                border-color: WorkbenchTheme.foreground;
+                background: WorkbenchTheme.plot;
+            }
+        }
+        if point.equal : Rectangle {
+            x: -3px;
+            y: root.baseline - 3px;
+            width: 7px;
+            height: 7px;
+            border-radius: 4px;
+            border-color: WorkbenchTheme.accent;
+            border-width: 2px;
+            background: WorkbenchTheme.plot;
+        }
+        if !point.paired : Text {
+            text: "×";
+            x: -7px;
+            y: root.missing-y;
+            width: 14px;
+            height: 19px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: WorkbenchTheme.warning;
+            font-weight: 700;
+            font-size: 16px;
+            accessible-role: none;
+        }
+    }
 }
 
 component Caption inherits Text {
@@ -173,50 +227,12 @@ export component PairTrend inherits VerticalLayout {
                 height: root.graph-height - 27px;
                 background: WorkbenchTheme.foreground;
             }
-            for point[i] in (root.positions.length == root.pair.points.length ? root.pair.points : []) : Rectangle {
-                x: parent.width * root.positions[i] / 100;
-                width: 0px;
-                height: parent.height;
-                if point.paired && !point.equal : Rectangle {
-                    width: clamp(0.54 * field.width / max(1, root.positions.length), 2px, 12px);
-                    height: max(1px, abs(point.level) * field.amplitude);
-                    x: -self.width / 2;
-                    y: field.baseline - (point.level > 0 ? self.height : 0px);
-                    background: point.level > 0 ? WorkbenchTheme.accent : WorkbenchTheme.warning;
-                    if root.pair.peak == root.positions.length - i : Rectangle {
-                        width: 9px;
-                        height: 9px;
-                        x: (parent.width - self.width) / 2;
-                        y: (point.level > 0 ? 0px : parent.height) - self.height / 2;
-                        border-width: 2px;
-                        border-radius: 1px;
-                        border-color: WorkbenchTheme.foreground;
-                        background: WorkbenchTheme.plot;
-                    }
-                }
-                if point.equal : Rectangle {
-                    x: -3px;
-                    y: field.baseline - 3px;
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 4px;
-                    border-color: WorkbenchTheme.accent;
-                    border-width: 2px;
-                    background: WorkbenchTheme.plot;
-                }
-                if !point.paired : Text {
-                    text: "×";
-                    x: -7px;
-                    y: root.graph-height - 23px;
-                    width: 14px;
-                    height: 19px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    color: WorkbenchTheme.warning;
-                    font-weight: 700;
-                    font-size: 16px;
-                    accessible-role: none;
-                }
+            PairMarks {
+                pair: root.pair;
+                positions: root.positions;
+                amplitude: field.amplitude;
+                baseline: field.baseline;
+                missing-y: root.graph-height - 23px;
             }
             if root.pair.matched > 1 && root.pair.extent != "" : Rectangle {
                 y: field.baseline - field.amplitude * root.pair.mean-level - 1px;

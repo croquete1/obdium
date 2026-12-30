@@ -745,14 +745,20 @@ pub(super) fn project_windows<S: PartialEq>(
             }
         }
     }
-    let axis = TimeAxis::new(lanes, &windows, view, epoch);
+    let vertical = comparison_scales(lanes, &windows, view);
+    let axis = TimeAxis::new(
+        lanes,
+        &windows,
+        view,
+        epoch,
+        vertical.first().copied().flatten(),
+    );
     // An expanded trace may have fewer slots than the previous grid.
     // Keep an in-range position and close an out-of-range inspection before
     // building any labels or markers for the new viewport.
     let mut visible = *view;
     visible.update_limit(axis.steps);
     let view = &visible;
-    let vertical = comparison_scales(lanes, &windows, view);
     let mut placed = Vec::<(f32, f32)>::new();
     let rows = lanes
         .iter()

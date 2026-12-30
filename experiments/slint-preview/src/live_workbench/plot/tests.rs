@@ -729,6 +729,13 @@ fn paired_difference_requires_unambiguous_contemporaneous_peers_in_display_units
     let actual = pair(&lanes, vec![speed(10.25)], vec![speed(11.5)]);
     assert!(actual.applicable);
     assert_eq!(actual.difference, "-1.25");
+    assert_eq!(actual.spread, "M50.000 95.000 V5.000 ");
+    assert!(pair(&lanes, vec![speed(10.)], vec![speed(10.)])
+        .spread
+        .is_empty());
+    assert!(pair(&lanes, vec![speed(10.), speed(12.)], vec![speed(11.)])
+        .spread
+        .is_empty());
     assert_eq!(actual.unit, "km/h");
     let unequal = pair(
         &lanes,
@@ -736,6 +743,7 @@ fn paired_difference_requires_unambiguous_contemporaneous_peers_in_display_units
         vec![sample(earlier, 10., Unit::KilometersPerHour)],
     );
     assert!(unequal.applicable);
+    assert!(unequal.spread.is_empty());
     assert!(unequal.difference.is_empty());
     assert!(pair(&lanes, vec![speed(1.), speed(2.)], vec![speed(0.)])
         .difference
