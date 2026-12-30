@@ -7,7 +7,7 @@ export { PairPoint, ChartPair }
 import { AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
-export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at }
+export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at }
 export enum WatchFormat { csv, json, txt, png }
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 
@@ -20,7 +20,10 @@ export struct WatchChoice {
     sources: string,
 }
 
+export struct Percentile { value: string, position: float, offset: int }
+
 export struct WatchTrace {
+    percentiles: [Percentile],
     title: string,
     code: string,
     source: string,
@@ -1000,7 +1003,7 @@ component MetricsPlot inherits Rectangle {
         }
         if root.trace.count > 0 && root.mode == 2 : Rectangle {
             private property <length> plot-height: root.print-mode || root.enlarged
-                ? root.detail-height : 100px + root.extra-plot-height;
+                ? (root.print-mode || root.trace.count < 4 ? root.detail-height : max(128px, root.detail-height - WorkbenchTheme.control-height - 4px)) : 100px + root.extra-plot-height;
             private property <length> table-space: root.beside-plot ? root.table-width + 12px : 0px;
             // Keep space for the position from the first frame so clicks on
             // the same bar remain valid when the cursor appears.
@@ -1029,7 +1032,9 @@ component MetricsPlot inherits Rectangle {
                 private property <int> lines: clamp(ceil((measure.preferred-width + 8px) / self.step), 1, 3);
                 private property <length> edge-top: self.height - (3px + 17px * self.lines);
                 private property <length> strip: self.edge-top >= 84px && (root.enlarged || root.print-mode) ? 16px : 0px;
-                private property <length> baseline: self.edge-top - self.strip;
+                private property <length> band: self.edge-top >= 98px && self.strip > 0px
+                    && root.trace.percentiles.length == 3 && root.trace.count >= 4 ? 16px : 0px;
+                private property <length> baseline: self.edge-top - self.strip - self.band;
                 private property <int> guide: floor(root.trace.peak / 2);
                 // An integer step must leave enough room for the label on
                 // the bar below it, even when the peak count is large.
@@ -1085,6 +1090,35 @@ component MetricsPlot inherits Rectangle {
                         width: parent.width;
                         horizontal-alignment: center;
                         color: WorkbenchTheme.foreground;
+                    }
+                }
+                if limits.band > 0px : Rectangle {
+                    y: limits.baseline + limits.strip;
+                    height: limits.band;
+                    accessible-role: text;
+                    accessible-label: @tr("Observed percentiles") + " · " + root.trace.unit + " · "
+                        + "P25 " + WatchPanel.number(root.trace.percentiles[0].value)
+                        + " · P50 " + WatchPanel.number(root.trace.percentiles[1].value)
+                        + " · P75 " + WatchPanel.number(root.trace.percentiles[2].value);
+                    Rectangle {
+                        y: 7px;
+                        height: 2px;
+                        background: WorkbenchTheme.chart-grid;
+                    }
+                    Rectangle {
+                        x: parent.width * root.trace.percentiles[0].position / 100;
+                        width: max(2px, parent.width * (root.trace.percentiles[2].position - root.trace.percentiles[0].position) / 100);
+                        y: 3px;
+                        height: 10px;
+                        background: WorkbenchTheme.plot;
+                        border-width: 2px;
+                        border-color: root.ink;
+                    }
+                    Rectangle {
+                        x: parent.width * root.trace.percentiles[1].position / 100 - 2px;
+                        width: 4px;
+                        height: parent.height;
+                        background: WorkbenchTheme.foreground;
                     }
                 }
                 if limits.strip > 0px : Rectangle {
@@ -1169,6 +1203,36 @@ component MetricsPlot inherits Rectangle {
                     available-width: root.table-width;
                     interactive: true;
                     control(action, value) => { root.control(action, value); }
+                }
+            }
+        }
+        if root.mode == 2 && root.enlarged && !root.print-mode && root.trace.count >= 4 : HorizontalLayout {
+            spacing: WorkbenchTheme.space-1;
+            if root.page-width >= 680px : MetricLabel {
+                text: @tr("Observed percentiles") + " · " + root.trace.unit;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            for mark[i] in root.trace.percentiles : Rectangle {
+                private property <bool> current: root.selected && root.cursor == mark.offset;
+                height: WorkbenchTheme.control-height;
+                min-width: jump.min-width + 4px;
+                max-width: root.page-width >= 680px ? max(176px, self.min-width) : 680px;
+                horizontal-stretch: 2;
+                border-radius: WorkbenchTheme.radius-sm;
+                border-color: self.current ? WorkbenchTheme.warning : WorkbenchTheme.accent;
+                border-width: self.current ? 2px : 1px;
+                jump := Button {
+                    x: 2px;
+                    y: 2px;
+                    width: parent.width - 4px;
+                    height: parent.height - 4px;
+                    private property <string> label: "P" + (25 * (i + 1)) + " · " + WatchPanel.number(mark.value);
+                    text: parent.current ? "[" + self.label + "]" : self.label;
+                    accessible-label: WatchPanel.identify(root.trace, @tr("Go to observed percentile {}",
+                        self.label + " " + root.trace.unit));
+                    clicked => { root.control(WatchAction.percentile-at, mark.offset); }
                 }
             }
         }

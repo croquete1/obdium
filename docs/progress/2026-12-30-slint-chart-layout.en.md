@@ -59,3 +59,9 @@ The interval_follows_the_cursor_in_both_directions_and_keeps_real_zero regressio
 Closely overlapping lines obscured the largest deviation. For the same PID and unit, signed bars, equality rings and missing-pair crosses distinguish three cases. Peak selects the earliest nonzero absolute maximum before rounding. Page Up and Page Down visit unequal valid pairs. Playback stays in place.
 
 Windows UI Automation confirmed selection at 4 s without seeking the recording. The test_recorded_peak_marks_the_first_tie_at_four_seconds_instead_of_the_cursor regression checks the dashed guide separately from the cursor at 12 s. All 453 Linux script tests passed. F08/F22 remains in progress pending Linux GUI checks and independent review.
+
+### 30 December · Histogram percentiles · #514 / #531
+
+Binned counts did not identify the observation at each percentile. In an expanded histogram with at least four samples, P25, P50 and P75 select actual readings. The box spans P25 to P75 on the bar axis. The central line marks P50. When vertical space is limited the controls remain available even if the box cannot fit.
+
+Only valid samples in the window are sorted. The one-based rank is the ceiling of n × p. Ties select the newest observation of the same value. The observed_percentiles_skip_gaps_keep_the_newest_tie_and_reject_other_offsets regression covers ties, gaps, constant values and invalid targets. Windows automation checks P50 at 18 s with playback still paused at 28 s. F08/F22 remains in progress pending Linux GUI checks and independent review.

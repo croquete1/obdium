@@ -1657,6 +1657,12 @@ msgstr "A aguardar"
 msgid "All traces"
 msgstr "Todas as séries"
 
+msgid "Observed percentiles"
+msgstr "Percentis observados"
+
+msgid "Go to observed percentile {}"
+msgstr "Ir para o percentil observado {}"
+
 msgid "Interval width {}"
 msgstr "Amplitude do intervalo {}"
 

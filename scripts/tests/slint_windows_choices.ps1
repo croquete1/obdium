@@ -484,6 +484,9 @@ function Assert-OfflineTimeline {
             $null = Get-TestControl 'Engine speed · CAN 7E8 · Latest · 1120.25 RPM · Read at 28 s' $textRole
             $intervals.SetValue(1)
             $null = Get-TestControl 'Cursor at 0 s · 810.25 RPM' $textRole
+            Invoke-MonitorButton 'Engine speed · CAN 7E8 · Go to observed percentile P50 · 1840.25 RPM'
+            $null = Get-TestControl 'Cursor at 18 s · 1840.25 RPM' $textRole
+            $null = Get-TestControl 'Instant 15 of 29' $textRole
             $rows.SetValue(2)
             $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
             if ($intervals.Current.Value -ne 2) { throw 'Interval selection did not reach the bars' }

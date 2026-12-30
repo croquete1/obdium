@@ -59,3 +59,9 @@ A regressão interval_follows_the_cursor_in_both_directions_and_keeps_real_zero 
 Na sobreposição, duas curvas próximas escondiam o maior desvio. Para o mesmo PID e unidade, as barras com sinal, os círculos de igualdade e as cruzes de amostra sem par distinguem três situações. Pico seleciona o primeiro máximo absoluto não nulo antes do arredondamento. Page Up e Page Down percorrem diferenças não nulas entre pares válidos. A reprodução mantém a posição.
 
 Em Windows, a automação confirmou a seleção aos 4 s sem deslocar a gravação. A regressão test_recorded_peak_marks_the_first_tie_at_four_seconds_instead_of_the_cursor verifica o guia tracejado separado do cursor aos 12 s. Passaram 453 testes de scripts em Linux. F08/F22 continua em curso, com validação gráfica em Linux e revisão independente pendentes.
+
+### 30 de dezembro · Percentis nos histogramas · #514 / #531
+
+As barras agrupam observações em intervalos e não identificavam a leitura correspondente a cada percentil. No histograma ampliado com quatro ou mais amostras, P25, P50 e P75 selecionam uma leitura real. A caixa entre P25 e P75 usa o eixo das barras. O traço central marca P50. Em alturas reduzidas, os botões continuam disponíveis mesmo quando a caixa não cabe.
+
+Ordenam-se apenas as amostras válidas da janela. A posição é o arredondamento por excesso de n × p, a contar de um. Em caso de empate, o cursor seleciona a leitura mais recente com esse valor. O teste observed_percentiles_skip_gaps_keep_the_newest_tie_and_reject_other_offsets cobre empates, lacunas, valores constantes e destinos inválidos. A automação em Windows verifica P50 aos 18 s com a gravação parada aos 28 s. F08/F22 em curso, com validação gráfica em Linux e revisão independente pendentes.

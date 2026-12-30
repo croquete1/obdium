@@ -66,6 +66,39 @@ fn statistics(points: &[Sample]) -> Option<Stats> {
     })
 }
 
+fn histogram_position(value: f64, scale: Scale) -> f64 {
+    if scale.low == scale.high {
+        50.
+    } else {
+        100. * (value - scale.low) / (scale.high - scale.low)
+    }
+}
+
+// Nearest rank keeps every target on an actual observation. Equal values
+// always jump to the newest occurrence, even across a gap.
+fn percentiles(points: &[Sample], scale: Scale) -> ModelRc<crate::Percentile> {
+    let mut ranked = points
+        .iter()
+        .rev()
+        .enumerate()
+        .filter_map(|(offset, sample)| sample.map(|s| (f64::from(s.value), offset)))
+        .collect::<Vec<_>>();
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let marks = (1..=3)
+        .filter_map(|quarter| {
+            let rank = (quarter * ranked.len()).div_ceil(4);
+            let &(value, _) = ranked.get(rank.checked_sub(1)?)?;
+            let offset = ranked.iter().find(|p| p.0 == value)?.1;
+            Some(crate::Percentile {
+                value: scale.label(value).into(),
+                position: histogram_position(value, scale) as f32,
+                offset: offset as i32,
+            })
+        })
+        .collect::<Vec<_>>();
+    ModelRc::new(VecModel::from(marks))
+}
+
 // Count and select from the same unrounded observations. Offset zero is
 // the most recent slot. Missing slots count for time, never for a bar.
 fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: usize) {
@@ -84,11 +117,7 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: us
         bins[bin] += 1;
         // A rug shares the continuous horizontal scale with the bin edges.
         // Tied measurements coincide. Only bar heights count repetitions.
-        let position = if count == 1 {
-            50.0
-        } else {
-            100.0 * (f64::from(sample.value) - scale.low) / (scale.high - scale.low)
-        };
+        let position = histogram_position(f64::from(sample.value), scale);
         let _ = write!(marks, "M {position:.3} 0 V 10 ");
         if back == cursor && trace.cursor_bin == bin as i32 + 1 {
             // Repeated clicks go backwards from the newest reading in this bar.
@@ -125,6 +154,7 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, cursor: us
         .collect::<Vec<_>>();
     edges.push(trace.maximum.clone());
     trace.edges = ModelRc::new(VecModel::from(edges));
+    trace.percentiles = percentiles(points, scale);
     trace.sample_marks = marks.into();
     trace.peak = bins.iter().copied().max().unwrap_or_default();
     trace.bins = ModelRc::new(VecModel::from(bins));

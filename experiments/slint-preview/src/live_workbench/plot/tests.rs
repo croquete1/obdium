@@ -927,6 +927,49 @@ fn equal_values_have_a_flat_difference_but_absent_pairs_have_no_zero() {
 }
 
 #[test]
+fn observed_percentiles_skip_gaps_keep_the_newest_tie_and_reject_other_offsets() {
+    let start = Instant::now();
+    let data = history(
+        start,
+        &[Some(0.), Some(30.), Some(10.), None, Some(20.), Some(10.)],
+    );
+    let at = start + Duration::from_secs(5);
+    let mut view = View {
+        mode: 2,
+        ..Default::default()
+    };
+    let (rows, axis) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+    view.update_limit(axis.steps);
+    let marks = rows[0].percentiles.iter().collect::<Vec<_>>();
+    assert_eq!(
+        marks
+            .iter()
+            .map(|m| (m.value.as_str(), m.offset))
+            .collect::<Vec<_>>(),
+        [("10", 0), ("10", 0), ("20", 1)]
+    );
+    assert!((marks[2].position - 200. / 3.).abs() < 0.001);
+    for offset in [-1, 2, 3, 4, 5, 6, 1, 0] {
+        let changed = view.request(crate::WatchAction::PercentileAt, offset, 1, || {
+            ModelRc::new(VecModel::from(rows.clone()))
+        });
+        assert_eq!(changed, matches!(offset, 0 | 1));
+        if changed {
+            let (after, _) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+            assert_eq!(after[0].cursor, if offset == 0 { "10" } else { "20" });
+            assert_eq!(view.inspect_latest, offset == 0);
+        }
+    }
+    let flat = history(start, &[Some(0.); 6]);
+    let (rows, _) = project(&[lane(at)], &flat, Default::default(), &view, at, false);
+    assert_eq!(rows[0].percentiles.row_count(), 3);
+    assert!(rows[0]
+        .percentiles
+        .iter()
+        .all(|m| m.value == "0" && m.position == 50. && m.offset == 0));
+}
+
+#[test]
 fn interval_navigation_skips_gaps_and_empty_bins_and_wraps_through_genuine_zeroes() {
     let start = Instant::now();
     let data = history(
