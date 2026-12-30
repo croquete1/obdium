@@ -403,6 +403,34 @@ fn filter_capabilities(rows: ModelRc<CapabilityDetailRow>, selection: i32) -> Ca
     result
 }
 
+enum ResponseCategory {
+    Valid,
+    Invalid,
+    Missing,
+    Other,
+}
+
+fn review_readings<T: Clone + 'static>(
+    rows: ModelRc<T>,
+    classify: impl Fn(&T) -> ResponseCategory,
+) -> (ReadingCounts, ModelRc<T>) {
+    let mut counts = ReadingCounts::default();
+    let mut attention = Vec::new();
+    for row in rows.iter() {
+        match classify(&row) {
+            ResponseCategory::Valid => {
+                counts.valid += 1;
+                continue;
+            }
+            ResponseCategory::Invalid => counts.invalid += 1,
+            ResponseCategory::Missing => counts.missing += 1,
+            ResponseCategory::Other => counts.unresolved += 1,
+        }
+        attention.push(row);
+    }
+    (counts, ModelRc::new(VecModel::from(attention)))
+}
+
 fn configure_measurements(ui: &PreviewWindow) {
     ui.on_monitor_sources(|rows, all, legacy| {
         frame_sources(rows.iter().map(|r| r.source), all, legacy)
@@ -460,9 +488,33 @@ fn configure_measurements(ui: &PreviewWindow) {
             .collect::<Vec<_>>();
         ModelRc::new(VecModel::from(visible))
     });
+    ui.on_reading_summary(|rows| {
+        let (counts, attention) = review_readings(rows, |row| match row.kind {
+            LiveResultKind::Value if !row.source.is_empty() => ResponseCategory::Valid,
+            LiveResultKind::InvalidMeasurement => ResponseCategory::Invalid,
+            LiveResultKind::NoReply => ResponseCategory::Missing,
+            _ => ResponseCategory::Other,
+        });
+        ReadingSummary { counts, attention }
+    });
+    ui.on_custom_summary(|rows| {
+        let (counts, attention) = review_readings(rows, |row| match row.kind {
+            CustomPidResultKind::Value
+                if !row.source.is_empty()
+                    && (row.equivalent_unit.is_empty() || !row.equivalent_value.is_empty()) =>
+            {
+                ResponseCategory::Valid
+            }
+            CustomPidResultKind::InvalidMeasurement => ResponseCategory::Invalid,
+            CustomPidResultKind::NoReply => ResponseCategory::Missing,
+            _ => ResponseCategory::Other,
+        });
+        CustomSummary { counts, attention }
+    });
     ui.on_has_reading_bytes(|rows| {
-        rows.iter()
-            .any(|r| r.kind == LiveResultKind::Value && !r.payload.is_empty())
+        rows.iter().any(|r| {
+            r.kind == LiveResultKind::Value && !r.source.is_empty() && !r.payload.is_empty()
+        })
     });
     ui.on_replay_sources(|rows, all, legacy| {
         frame_sources(rows.iter().map(|r| r.sample.source), all, legacy)

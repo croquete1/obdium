@@ -806,21 +806,45 @@ component CapabilityList inherits VerticalLayout {
     }
 }
 
+export struct ReadingCounts { valid: int, invalid: int, missing: int, unresolved: int }
+export struct ReadingSummary { counts: ReadingCounts, attention: [LiveResultRow] }
+export struct CustomSummary { counts: ReadingCounts, attention: [CustomPidResultRow] }
+
+component ReadingTriage inherits VerticalLayout {
+    in property <ReadingCounts> counts;
+    out property <bool> filtered: focus.visible && focus.checked;
+    changed counts => { focus.checked = false; }
+    public function reset() { focus.checked = false; }
+    if root.counts.valid + root.counts.invalid + root.counts.missing + root.counts.unresolved > 1 : Text {
+        text: @tr("Readings {} · Invalid {} · No reply {} · Other {}", root.counts.valid, root.counts.invalid, root.counts.missing, root.counts.unresolved);
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+    }
+    focus := WorkbenchCheckBox {
+        visible: root.counts.valid > 0 && root.counts.invalid + root.counts.missing + root.counts.unresolved > 0;
+        enabled: self.visible;
+        text: @tr("Only responses requiring attention");
+        accessible-label: self.text;
+    }
+}
+
 component ReadingList inherits VerticalLayout {
     in property <[LiveResultRow]> rows;
     in property <bool> has-bytes;
     pure callback describe(LiveResultRow, bool) -> string;
     spacing: WorkbenchTheme.space-1;
-    changed rows => { compact.checked = false; }
+    in property <ReadingSummary> summary;
+    changed rows => { compact.checked = false; triage.reset(); }
+    triage := ReadingTriage { counts: root.summary.counts; }
     compact := WorkbenchCheckBox {
-        visible: root.has-bytes;
+        visible: root.has-bytes && !triage.filtered;
         enabled: self.visible;
         text: @tr("Hide raw bytes for valid readings");
         accessible-label: self.text;
     }
-    for row in root.rows : ResponseRow {
+    for row in (triage.filtered ? root.summary.attention : root.rows) : ResponseRow {
         text: root.describe(row, compact.visible && compact.checked);
-        caution: row.kind != LiveResultKind.value;
+        caution: row.kind != LiveResultKind.value || row.source == "";
         invalid: row.kind == LiveResultKind.invalid-measurement;
     }
 }
@@ -2182,9 +2206,12 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
+    pure callback reading-summary([LiveResultRow]) -> ReadingSummary;
+    pure callback custom-summary([CustomPidResultRow]) -> CustomSummary;
+    private property <CustomSummary> custom-review: root.custom-summary(root.custom-pid-result-rows);
     pure callback has-reading-bytes([LiveResultRow]) -> bool;
     public pure function displayed-reading(row: LiveResultRow, compact: bool) -> string {
-        if compact && row.kind == LiveResultKind.value && row.payload != "" {
+        if compact && row.source != "" && row.kind == LiveResultKind.value && row.payload != "" {
             return @tr("{}: {} {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit));
         }
         return root.live-result-row-text(row);
@@ -3620,6 +3647,7 @@ export component PreviewWindow inherits Window {
                             ReadingList {
                                 rows: root.live-result-rows;
                                 has-bytes: root.has-reading-bytes(self.rows);
+                                summary: root.reading-summary(self.rows);
                                 describe(row, compact) => { return root.displayed-reading(row, compact); }
                             }
                             if root.live-age-present : Text {
@@ -4135,7 +4163,8 @@ export component PreviewWindow inherits Window {
                             }
                             for row in entry.result-rows : ResponseRow {
                                 text: root.custom-pid-result-row-text(row);
-                                caution: row.kind != CustomPidResultKind.value;
+                                caution: row.kind != CustomPidResultKind.value || row.source == "" || (row.equivalent-unit != "" && row.equivalent-value == "");
+                                invalid: row.kind == CustomPidResultKind.invalid-measurement;
                             }
                             if entry.age-present : Text {
                                 text: root.response-age-text(entry.age-present, entry.age-value, entry.age-singular);
@@ -4167,9 +4196,15 @@ export component PreviewWindow inherits Window {
                             }
                             Text { text: root.custom-pid-result-definition; wrap: word-wrap; }
                             Text { text: root.custom-pid-result-provenance; wrap: word-wrap; }
-                            for row in root.custom-pid-result-rows : ResponseRow {
+                            custom-triage := ReadingTriage {
+                                counts: root.custom-review.counts;
+                                private property <[CustomPidResultRow]> responses: root.custom-pid-result-rows;
+                                changed responses => { self.reset(); }
+                            }
+                            for row in (custom-triage.filtered ? root.custom-review.attention : root.custom-pid-result-rows) : ResponseRow {
                                 text: root.custom-pid-result-row-text(row);
-                                caution: row.kind != CustomPidResultKind.value;
+                                caution: row.kind != CustomPidResultKind.value || row.source == "" || (row.equivalent-unit != "" && row.equivalent-value == "");
+                                invalid: row.kind == CustomPidResultKind.invalid-measurement;
                             }
                             if root.custom-pid-age-present : Text {
                                 text: root.custom-pid-age-description;
@@ -4630,6 +4665,7 @@ export component PreviewWindow inherits Window {
                             ReadingList {
                                 rows: root.demo-live-rows;
                                 has-bytes: root.has-reading-bytes(self.rows);
+                                summary: root.reading-summary(self.rows);
                                 describe(row, compact) => { return root.displayed-reading(row, compact); }
                             }
                         }
@@ -5430,6 +5466,7 @@ export component PreviewWindow inherits Window {
                             ReadingList {
                                 rows: root.live-result-rows;
                                 has-bytes: root.has-reading-bytes(self.rows);
+                                summary: root.reading-summary(self.rows);
                                 describe(row, compact) => { return root.displayed-reading(row, compact); }
                             }
                         }

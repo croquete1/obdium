@@ -722,3 +722,54 @@ fn mode06_filters_preserve_repeated_tests_and_uncertain_support() {
     assert_eq!(ui.get_visible_monitor().row_count(), 0);
     ui.hide().unwrap();
 }
+
+#[test]
+fn response_review_keeps_unknown_sources_and_conversion_failures_separate_from_zero() {
+    use crate::{CustomPidResultKind, CustomPidResultRow, LiveResultKind, LiveResultRow};
+    use slint::{Model, ModelRc, VecModel};
+    let ui = open(2);
+    crate::configure_measurements(&ui);
+    let zero = LiveResultRow {
+        kind: LiveResultKind::Value,
+        value: "0".into(),
+        source: "7E8".into(),
+        payload: "41 0D 00".into(),
+        ..Default::default()
+    };
+    let legacy = LiveResultRow {
+        source: Default::default(),
+        ..zero.clone()
+    };
+    assert!(ui
+        .invoke_displayed_reading(legacy.clone(), true)
+        .contains("41 0D 00"));
+    let review = ui.invoke_reading_summary(ModelRc::new(VecModel::from(vec![
+        zero,
+        legacy,
+        LiveResultRow {
+            kind: LiveResultKind::NoReply,
+            ..Default::default()
+        },
+        LiveResultRow {
+            kind: LiveResultKind::InvalidMeasurement,
+            ..Default::default()
+        },
+    ])));
+    let c = review.counts;
+    assert_eq!((c.valid, c.missing, c.invalid, c.unresolved), (1, 1, 1, 1));
+    assert_eq!(review.attention.row_count(), 3);
+    assert_eq!(review.attention.row_data(0).unwrap().payload, "41 0D 00");
+    let original = CustomPidResultRow {
+        kind: CustomPidResultKind::Value,
+        source: "7E8".into(),
+        value: "0".into(),
+        ..Default::default()
+    };
+    let failed = CustomPidResultRow {
+        equivalent_unit: "mph".into(),
+        ..original.clone()
+    };
+    let custom = ui.invoke_custom_summary(ModelRc::new(VecModel::from(vec![original, failed])));
+    assert_eq!((custom.counts.valid, custom.counts.unresolved), (1, 1));
+    assert_eq!(custom.attention.row_data(0).unwrap().value, "0");
+}

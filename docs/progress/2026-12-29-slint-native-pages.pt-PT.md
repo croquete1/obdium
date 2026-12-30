@@ -191,3 +191,9 @@ dtc_display_rows_preserve_source_codes_omitted_count_and_missing_reply verifica 
 A gravação permite escolher a ECU e ver totais por posição numérica nos resultados disponíveis. A vista de avisos conserva testes fora dos limites, leituras não comparáveis, suporte incerto e respostas em falta da seleção. Os limites invertidos e a lista parcial têm destaque textual. Estar dentro do intervalo não comprova a conclusão do teste.
 
 mode06_filters_preserve_repeated_tests_and_uncertain_support verifica testes repetidos, origens, suporte incerto e reposição dos filtros. Passaram 243 testes Rust no Windows e 419 testes de scripts em Linux. A interface Linux continua por validar.
+
+### Triagem de respostas · F07.01 · #498 · #530 · IN_PROGRESS
+
+Nas leituras manuais, demonstração, consola e PID personalizados, o resumo distingue leituras, valores inválidos, falta de resposta e outros casos a rever. O filtro é reposto quando chegam novas respostas. As respostas sem origem mantêm os bytes e a conversão indisponível conserva o valor de origem com destaque de aviso.
+
+response_review_keeps_unknown_sources_and_conversion_failures_separate_from_zero cobre o zero, a ausência de origem, a conversão e os erros. Passaram 244 testes Rust no Windows e 419 testes de scripts Linux. Falta validar a interface Linux e concluir a revisão de contraste.

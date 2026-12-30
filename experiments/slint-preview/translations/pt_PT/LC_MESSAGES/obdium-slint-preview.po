@@ -1384,6 +1384,12 @@ msgstr "Abaixo {} · Dentro dos limites {} · Acima {} · Sem comparação {}"
 msgid "Only out-of-range readings and warnings ({})"
 msgstr "Apenas leituras fora dos limites e avisos ({})"
 
+msgid "Readings {} · Invalid {} · No reply {} · Other {}"
+msgstr "Leituras {} · Inválidas {} · Sem resposta {} · Outras {}"
+
+msgid "Only responses requiring attention"
+msgstr "Apenas respostas que exigem atenção"
+
 msgid "ECU capabilities"
 msgstr "Capacidades das ECU"
 

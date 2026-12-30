@@ -191,3 +191,9 @@ dtc_display_rows_preserve_source_codes_omitted_count_and_missing_reply covers co
 Recorded results can be filtered by ECU with counts by numeric position in the available rows. The warnings view retains outliers, incomparable readings, uncertain support and missing replies for the selection. Inverted limits and partial lists receive text emphasis. A reading inside the range does not establish completion.
 
 mode06_filters_preserve_repeated_tests_and_uncertain_support covers repeated tests, sources, uncertain support and filter reset. Local checks passed 243 Windows Rust tests and 419 Linux script tests. Linux GUI validation remains open.
+
+### Response triage · F07.01 · #498 · #530 · IN_PROGRESS
+
+Manual readings, demo, console and custom PIDs now distinguish readings, invalid measurements, missing replies and other responses needing review. New responses reset the filter. Unattributed responses keep their bytes. Failed conversions retain the original value with warning emphasis.
+
+response_review_keeps_unknown_sources_and_conversion_failures_separate_from_zero covers zero, missing sources, conversions and errors. 244 Windows Rust tests and 419 Linux script tests passed. Linux UI validation and contrast review remain open.
