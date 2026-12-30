@@ -677,6 +677,26 @@ export struct ReplayRow {
     nrc: string,
 }
 
+// Keep warnings and their evidence visible even in the condensed view.
+component ReadingList inherits VerticalLayout {
+    in property <[LiveResultRow]> rows;
+    in property <bool> has-bytes;
+    pure callback describe(LiveResultRow, bool) -> string;
+    spacing: WorkbenchTheme.space-1;
+    changed rows => { compact.checked = false; }
+    compact := WorkbenchCheckBox {
+        visible: root.has-bytes;
+        enabled: self.visible;
+        text: @tr("Hide raw bytes for valid readings");
+        accessible-label: self.text;
+    }
+    for row in root.rows : ResponseRow {
+        text: root.describe(row, compact.visible && compact.checked);
+        caution: row.kind != LiveResultKind.value;
+        invalid: row.kind == LiveResultKind.invalid-measurement;
+    }
+}
+
 // Sections remain mounted. Moving through a long form must not clear edits,
 // reset a selection, grant consent or issue a vehicle request.
 component SectionLinks inherits HorizontalLayout {
@@ -1149,6 +1169,13 @@ export component PreviewWindow inherits Window {
             root.unit-text(trend.unit), trend.latest-entry);
     }
     in property <[ReplayRow]> recording-replay-rows: [];
+    pure callback has-replay-bytes([ReplayRow]) -> bool;
+    public pure function displayed-replay(row: ReplayRow, compact: bool) -> string {
+        if compact && row.kind == ReplayKind.measurement && row.sample.source != "" && row.payload != "" {
+            return @tr("Entry {} · {} · {}", row.sample.entry, row.sample.source, root.recorded-measurement(row.sample));
+        }
+        return root.replay-row-text(row);
+    }
     public pure function replay-row-text(row: ReplayRow) -> string {
         if row.kind == ReplayKind.empty { return @tr("Entry {} · Empty recorded response", row.sample.entry); }
         if row.kind == ReplayKind.no-data { return @tr("Entry {} · Adapter reported NO DATA", row.sample.entry); }
@@ -1995,6 +2022,13 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
+    pure callback has-reading-bytes([LiveResultRow]) -> bool;
+    public pure function displayed-reading(row: LiveResultRow, compact: bool) -> string {
+        if compact && row.kind == LiveResultKind.value && row.payload != "" {
+            return @tr("{}: {} {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit));
+        }
+        return root.live-result-row-text(row);
+    }
     public pure function live-result-row-text(row: LiveResultRow) -> string {
         if (row.kind == LiveResultKind.no-validated-readings) {
             return @tr("No validated ECU readings");
@@ -3415,10 +3449,10 @@ export component PreviewWindow inherits Window {
                                 font-size: 16px;
                                 wrap: word-wrap;
                             }
-                            for row in root.live-result-rows: Text {
-                                text: root.live-result-row-text(row);
-                                    color: row.kind == LiveResultKind.no-reply ? WorkbenchTheme.warning : row.kind == LiveResultKind.invalid-measurement ? WorkbenchTheme.error : WorkbenchTheme.foreground;
-                                wrap: word-wrap;
+                            ReadingList {
+                                rows: root.live-result-rows;
+                                has-bytes: root.has-reading-bytes(self.rows);
+                                describe(row, compact) => { return root.displayed-reading(row, compact); }
                             }
                             if root.live-age-present : Text {
                                 text: root.live-age-description;
@@ -4400,7 +4434,11 @@ export component PreviewWindow inherits Window {
                                 text: root.demo-live-heading;
                                 wrap: word-wrap;
                             }
-                            for row in root.demo-live-rows : ResponseRow { text: root.live-result-row-text(row); }
+                            ReadingList {
+                                rows: root.demo-live-rows;
+                                has-bytes: root.has-reading-bytes(self.rows);
+                                describe(row, compact) => { return root.displayed-reading(row, compact); }
+                            }
                         }
                         demo-support := SectionTitle {
                             visible: root.demo-active;
@@ -4546,7 +4584,17 @@ export component PreviewWindow inherits Window {
                                 alignment: start;
                                 spacing: WorkbenchTheme.space-1;
                                 Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
-                                for row in root.recording-replay-rows : ResponseRow { text: root.replay-row-text(row); }
+                                replay-compact := WorkbenchCheckBox {
+                                    visible: root.has-replay-bytes(root.recording-replay-rows);
+                                    enabled: self.visible;
+                                    text: @tr("Hide raw bytes for valid readings");
+                                    accessible-label: self.text;
+                                }
+                                for row in root.recording-replay-rows : ResponseRow {
+                                    text: root.displayed-replay(row, replay-compact.visible && replay-compact.checked);
+                                    caution: row.kind != ReplayKind.measurement || row.sample.source == "";
+                                    invalid: row.kind == ReplayKind.negative;
+                                }
                             }
                             if root.recorded-history.anonymous : WorkbenchAlert {
                                 text: @tr("Measurements without a CAN address appear only in the response text.");
@@ -5122,7 +5170,11 @@ export component PreviewWindow inherits Window {
                             Text { text: root.live-result-safety-heading; wrap: word-wrap; }
                             Text { text: root.live-result-heading; wrap: word-wrap; }
                             Text { text: root.live-age-description; wrap: word-wrap; }
-                            for row in root.live-result-rows : ResponseRow { text: root.live-result-row-text(row); }
+                            ReadingList {
+                                rows: root.live-result-rows;
+                                has-bytes: root.has-reading-bytes(self.rows);
+                                describe(row, compact) => { return root.displayed-reading(row, compact); }
+                            }
                         }
                         if root.console-reply-code != "" && root.native-dtc-result-present : WorkbenchResultCard {
                             Text { text: root.native-dtc-safety-heading; wrap: word-wrap; }

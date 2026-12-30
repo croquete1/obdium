@@ -149,3 +149,9 @@ The each_frame_keeps_its_request_and_query_time_across_settings_and_navigation t
 ### 30 December · DTC replies · #498 / #530
 
 Demo lacked the warning treatment used by Diagnostics. Console and Recordings now share the same component. Counts distinguish rows with codes, explicit zero, missing replies and unverified results. The optional filter hides only explicit zero replies and resets on model replacement. Category, source and omitted code counts remain intact. The dtc_focus_only_excludes_explicit_zero_replies test checks row order, retained evidence and the original model. F07.01 remains in progress. Local synthetic checks only.
+
+### 30 December · Readings and original bytes · #498 / #530
+
+Console and Demo presented missing replies like ordinary readings. Both now share the manual reading list. Replay also distinguishes warnings from errors. The byte filter only appears for eligible readings. Full detail remains the default. Selection does not change the file, the request or stored evidence.
+
+The presentation check now covers the full and compact paths. The compact_readings_keep_zero_and_never_hide_negative_or_unattributed_bytes regression retains zero, the NRC and the reply without a source. Local checks passed for 237 Windows Rust tests and 419 Linux script tests. F07.01 remains in progress.

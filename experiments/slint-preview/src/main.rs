@@ -373,6 +373,17 @@ fn select_frames<T: Clone + 'static>(
 }
 
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_has_reading_bytes(|rows| {
+        rows.iter()
+            .any(|r| r.kind == LiveResultKind::Value && !r.payload.is_empty())
+    });
+    ui.on_has_replay_bytes(|rows| {
+        rows.iter().any(|r| {
+            r.kind == ReplayKind::Measurement
+                && !r.sample.source.is_empty()
+                && !r.payload.is_empty()
+        })
+    });
     ui.on_dtc_breakdown(|rows| {
         use slint::ModelExt;
         let mut counts = DtcBreakdown::default();

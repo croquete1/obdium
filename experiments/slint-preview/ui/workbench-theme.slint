@@ -81,6 +81,8 @@ export component WorkbenchResultCard inherits Rectangle {
 export component ResponseRow inherits Rectangle {
     in property <string> text;
     in property <bool> caution;
+    in property <bool> invalid;
+    private property <brush> ink: root.invalid ? WorkbenchTheme.error : WorkbenchTheme.warning;
     background: WorkbenchTheme.plot;
     border-radius: WorkbenchTheme.radius-sm;
     vertical-stretch: 0;
@@ -91,7 +93,7 @@ export component ResponseRow inherits Rectangle {
         height: parent.height - 2 * WorkbenchTheme.space-1;
         x: 0px;
         y: WorkbenchTheme.space-1;
-        background: WorkbenchTheme.warning;
+        background: root.ink;
         border-radius: WorkbenchTheme.radius-sm;
         accessible-role: none;
     }
@@ -99,7 +101,7 @@ export component ResponseRow inherits Rectangle {
         padding: WorkbenchTheme.space-2;
         Text {
             text: root.text;
-            color: root.caution ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+            color: root.caution ? root.ink : WorkbenchTheme.foreground;
             font-size: WorkbenchTheme.body-font-size;
             wrap: word-wrap;
             accessible-role: AccessibleRole.text;

@@ -697,6 +697,12 @@ msgstr "Caudal mássico de ar — respostas observadas"
 msgid "Throttle position — observed responses"
 msgstr "Posição do acelerador — respostas observadas"
 
+msgid "Hide raw bytes for valid readings"
+msgstr "Ocultar bytes originais das leituras válidas"
+
+msgid "Entry {} · {} · {}"
+msgstr "Registo {} · {} · {}"
+
 msgid "No validated ECU readings"
 msgstr "Não foram validadas leituras da ECU"
 

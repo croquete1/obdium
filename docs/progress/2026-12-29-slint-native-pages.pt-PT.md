@@ -149,3 +149,9 @@ O teste each_frame_keeps_its_request_and_query_time_across_settings_and_navigati
 ### 30 de dezembro · Respostas DTC · #498 / #530
 
 A Demonstração não assinalava os avisos como o Diagnóstico. O componente comum também cobre a Consola e as Gravações. Os totais distinguem linhas com códigos, zero explícito, falta de resposta e resultados não validados. O filtro opcional oculta apenas o zero explícito e é reposto quando o modelo muda. A categoria, a origem e os códigos omitidos mantêm-se. O teste dtc_focus_only_excludes_explicit_zero_replies verifica a ordem, a preservação das linhas e o modelo original. F07.01 em curso. Validação local com dados sintéticos, sem veículo.
+
+### 30 de dezembro · Leituras e bytes originais · #498 / #530
+
+A Consola e a Demonstração apresentavam respostas em falta como leituras comuns. Agora partilham a lista de medições com a leitura manual. A reprodução também distingue avisos de erros. O filtro de bytes originais só aparece quando há medições elegíveis. A apresentação completa continua a ser a predefinida. A seleção não muda a gravação, o pedido ou a evidência guardada.
+
+A verificação de apresentação foi atualizada para confirmar o percurso completo e o compacto. O teste compact_readings_keep_zero_and_never_hide_negative_or_unattributed_bytes preserva o zero, o NRC e a resposta sem origem. Passaram 237 testes Rust em Windows e 419 testes de scripts em Linux. F07.01 em curso.

@@ -443,3 +443,49 @@ fn dtc_focus_only_excludes_explicit_zero_replies() {
     assert_eq!(rows.row_count(), 4);
     ui.hide().unwrap();
 }
+
+#[test]
+fn compact_readings_keep_zero_and_never_hide_negative_or_unattributed_bytes() {
+    use crate::{LiveResultKind, LiveResultRow, RecordedFrame, ReplayKind, ReplayRow};
+    let ui = open(2);
+    crate::configure_measurements(&ui);
+    let reading = LiveResultRow {
+        kind: LiveResultKind::Value,
+        source: "CAN 7E8".into(),
+        value: "0".into(),
+        unit: "km/h".into(),
+        payload: "41 0D 00".into(),
+    };
+    assert_eq!(
+        ui.invoke_displayed_reading(reading.clone(), true),
+        "CAN 7E8: 0 km/h"
+    );
+    assert!(ui
+        .invoke_displayed_reading(reading, false)
+        .contains("41 0D 00"));
+    let mut replay = ReplayRow {
+        kind: ReplayKind::Negative,
+        nrc: "22".into(),
+        payload: "7F 01 22".into(),
+        sample: RecordedFrame {
+            entry: "4".into(),
+            source: "CAN 7E9".into(),
+            ..Default::default()
+        },
+    };
+    assert!(ui
+        .invoke_displayed_replay(replay.clone(), true)
+        .contains("7F 01 22"));
+    replay.kind = ReplayKind::Measurement;
+    replay.payload = "41 0D 00".into();
+    replay.sample.value = "0".into();
+    replay.sample.unit = "km/h".into();
+    assert!(!ui
+        .invoke_displayed_replay(replay.clone(), true)
+        .contains("41 0D 00"));
+    replay.sample.source = "".into();
+    assert!(ui
+        .invoke_displayed_replay(replay, true)
+        .contains("41 0D 00"));
+    ui.hide().unwrap();
+}

@@ -153,7 +153,9 @@ class SlintResultPresentationTests(unittest.TestCase):
         replay = self.ui.split("if root.recording-replay-available : VerticalBox {", 1)[1]
         before, charts = replay.split("recorded-charts := VerticalLayout {", 1)
         self.assertIn("visible: root.recording-replay-available && root.recorded-history.charts.length > 0;", charts)
-        self.assertIn("text: root.replay-row-text(row);", before)
+        self.assertIn("text: root.displayed-replay(row, replay-compact.visible && replay-compact.checked);", before)
+        self.assertIn("return root.replay-row-text(row);", self.ui)
+        self.assertIn('caution: row.kind != ReplayKind.measurement || row.sample.source == "";', before)
         self.assertIn("if root.recorded-history.anonymous : WorkbenchAlert {", before)
         self.assertIn("if root.recorded-history.too-many-sources : WorkbenchAlert {", before)
         self.assertIn("if root.recorded-history.conversion-failed : WorkbenchAlert {", before)
