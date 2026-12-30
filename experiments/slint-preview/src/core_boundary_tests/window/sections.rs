@@ -211,3 +211,22 @@ fn console_sections_preserve_drafts_and_move_focus_without_sending_a_read() {
     assert_eq!(ui.get_console_code(), "010");
     ui.hide().unwrap();
 }
+
+#[test]
+fn demo_sections_preserve_choices_without_requesting_another_sample() {
+    let ui = open(4);
+    ui.set_demo_active(true);
+    ui.set_demo_available(true);
+    ui.set_sample_available(true);
+    ui.set_sensor_index(2);
+    ui.set_dtc_service_index(1);
+    ui.on_toggle_demo(|| panic!("section navigation changed the demo"));
+    ui.on_request_sample(|| panic!("section navigation requested a sample"));
+    jump(&ui, 805);
+    press(&ui, Key::Return.into());
+    jump(&ui, 480);
+    jump(&ui, 125);
+    assert_eq!(ui.get_sensor_index(), 2);
+    assert_eq!(ui.get_dtc_service_index(), 1);
+    ui.hide().unwrap();
+}

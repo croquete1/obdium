@@ -115,3 +115,9 @@ Validação local no Windows com Rust 1.100.0 e perfil de desenvolvimento sem s�
 ## Secções e consola · #498 · #530
 
 A seleção de secções em Diagnóstico, Veículo e ECU, Definições e Consola tem agora fundo, sublinhado e um contorno de foco independente. O contraste do texto selecionado é de 10,12∶1 no tema claro e 8,62∶1 no escuro. O contorno atinge pelo menos 3,39∶1. A consola permite saltar entre a edição, a resposta e a lista de códigos sem enviar pedidos. O teste console_sections_preserve_drafts_and_move_focus_without_sending_a_read falhou antes da alteração e passou na composição local com a #531 no Windows. A revisão independente e a validação em Linux continuam pendentes.
+
+## Demonstração e respostas por ECU · #498 · #530
+
+A demonstração ativa mantém três destinos visíveis enquanto se percorrem os resultados. A navegação preserva as escolhas e não repete o pedido. A regressão demo_sections_preserve_choices_without_requesting_another_sample falhou antes da alteração e passou na composição local com a #531.
+
+A demonstração, a ficha do veículo e a consola usam ResponseRow para separar respostas extensas sem truncar o identificador, o valor ou a unidade. O texto atinge 13,16∶1 no tema claro e 14,37∶1 no escuro. O tema automático depende do sistema. O ensaio Windows UI Automation abrange a seleção de exemplos e a consola. Linux e revisão independente continuam pendentes.

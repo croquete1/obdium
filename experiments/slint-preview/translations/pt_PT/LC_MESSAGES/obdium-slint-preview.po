@@ -1006,6 +1006,9 @@ msgstr "Ler VIN"
 msgid "Local VIN"
 msgstr "VIN local"
 
+msgid "Sensors and codes"
+msgstr "Sensores e códigos"
+
 msgid "Overview"
 msgstr "Geral"
 

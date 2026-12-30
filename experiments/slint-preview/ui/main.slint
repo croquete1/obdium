@@ -1,5 +1,5 @@
 import { Palette, Button, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
-import { SectionButton, SectionTitle, WorkbenchActionCard, WorkbenchLineEdit } from "workbench-theme.slint";
+import { ResponseRow, SectionButton, SectionTitle, WorkbenchActionCard, WorkbenchLineEdit } from "workbench-theme.slint";
 import { ChoiceLookup, ComboBox, WorkbenchCheckBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
@@ -3956,10 +3956,7 @@ export component PreviewWindow inherits Window {
                             text: @tr("No capability results in this session.");
                         }
                         if root.native-capability-rows.length > 0 : WorkbenchResultCard {
-                            for row in root.native-capability-rows : Text {
-                                text: root.capability-detail-row-text(row);
-                                wrap: word-wrap;
-                            }
+                            for row in root.native-capability-rows : ResponseRow { text: root.capability-detail-row-text(row); }
                             if root.native-capability-age-present : Text {
                                 text: root.native-capability-age-description;
                                 wrap: word-wrap;
@@ -4078,12 +4075,25 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                demo-scroll := ScrollView {
-                    visible: root.workbench-page == 4;
+                demo-links := SectionLinks {
+                    visible: root.workbench-page == 4 && root.demo-active;
+                    active: self.visible;
                     x: 0px;
                     y: 0px;
                     width: parent.width;
-                    height: parent.height;
+                    height: self.visible ? self.preferred-height : 0px;
+                    position: -demo-scroll.content-y;
+                    limit: demo-scroll.content-height - demo-scroll.visible-height;
+                    titles: [@tr("Overview"), @tr("Sensors and codes"), @tr("ECU support")];
+                    offsets: [0px, demo-choices.y, demo-support.y];
+                    jump(index, offset) => { demo-scroll.content-y = -offset; }
+                }
+                demo-scroll := ScrollView {
+                    visible: root.workbench-page == 4;
+                    x: 0px;
+                    y: demo-links.height;
+                    width: parent.width;
+                    height: parent.height - self.y;
                     WorkbenchColumn {
                         padding: WorkbenchTheme.space-4;
                         spacing: WorkbenchTheme.space-2;
@@ -4135,6 +4145,10 @@ export component PreviewWindow inherits Window {
                                 text: root.sample-identity;
                             }
                         }
+                        demo-choices := SectionTitle {
+                            visible: root.demo-active;
+                            text: @tr("Sensors and codes");
+                        }
                         if root.demo-active : HorizontalLayout {
                             spacing: WorkbenchTheme.space-2;
                             WorkbenchFormField {
@@ -4167,10 +4181,7 @@ export component PreviewWindow inherits Window {
                                 text: root.sensor-detail-heading;
                                 wrap: word-wrap;
                             }
-                            for row in root.sensor-support-rows : Text {
-                                text: root.sensor-support-row-text(row);
-                                wrap: word-wrap;
-                            }
+                            for row in root.sensor-support-rows : ResponseRow { text: root.sensor-support-row-text(row); }
                         }
                         if root.demo-active && root.dtc-service-index >= 0 : WorkbenchResultCard {
                             Text {
@@ -4181,26 +4192,21 @@ export component PreviewWindow inherits Window {
                                 text: root.dtc-heading;
                                 wrap: word-wrap;
                             }
-                            for row in root.dtc-rows : Text {
-                                text: root.dtc-row-text(row);
-                                wrap: word-wrap;
-                            }
+                            for row in root.dtc-rows : ResponseRow { text: root.dtc-row-text(row); }
                         }
                         if root.demo-active : WorkbenchResultCard {
                             Text {
                                 text: root.demo-live-heading;
                                 wrap: word-wrap;
                             }
-                            for row in root.demo-live-rows : Text {
-                                text: root.live-result-row-text(row);
-                                wrap: word-wrap;
-                            }
+                            for row in root.demo-live-rows : ResponseRow { text: root.live-result-row-text(row); }
+                        }
+                        demo-support := SectionTitle {
+                            visible: root.demo-active;
+                            text: @tr("ECU support");
                         }
                         if root.demo-active : WorkbenchResultCard {
-                            for row in root.demo-capability-rows : Text {
-                                text: root.capability-detail-row-text(row);
-                                wrap: word-wrap;
-                            }
+                            for row in root.demo-capability-rows : ResponseRow { text: root.capability-detail-row-text(row); }
                         }
                     }
                 }
@@ -4899,36 +4905,24 @@ export component PreviewWindow inherits Window {
                         }
                         if root.console-reply-code == "0100" : WorkbenchResultCard {
                             Text { text: root.native-capability-age-description; wrap: word-wrap; }
-                            for row in root.native-capability-rows : Text {
-                                text: root.capability-detail-row-text(row);
-                                wrap: word-wrap;
-                            }
+                            for row in root.native-capability-rows : ResponseRow { text: root.capability-detail-row-text(row); }
                         }
                         if root.console-reply-code != "" && root.live-result-present : WorkbenchResultCard {
                             Text { text: root.live-result-safety-heading; wrap: word-wrap; }
                             Text { text: root.live-result-heading; wrap: word-wrap; }
                             Text { text: root.live-age-description; wrap: word-wrap; }
-                            for row in root.live-result-rows : Text {
-                                text: root.live-result-row-text(row);
-                                wrap: word-wrap;
-                            }
+                            for row in root.live-result-rows : ResponseRow { text: root.live-result-row-text(row); }
                         }
                         if root.console-reply-code != "" && root.native-dtc-result-present : WorkbenchResultCard {
                             Text { text: root.native-dtc-safety-heading; wrap: word-wrap; }
                             Text { text: root.native-dtc-heading; wrap: word-wrap; }
                             Text { text: root.native-dtc-age-description; wrap: word-wrap; }
-                            for row in root.native-dtc-rows : Text {
-                                text: root.dtc-row-text(row);
-                                wrap: word-wrap;
-                            }
+                            for row in root.native-dtc-rows : ResponseRow { text: root.dtc-row-text(row); }
                         }
                         if root.console-reply-code == "0101" : WorkbenchResultCard {
                             Text { text: root.native-readiness-heading; wrap: word-wrap; }
                             Text { text: root.native-readiness-age-description; wrap: word-wrap; }
-                            for row in root.native-readiness-rows : Text {
-                                text: root.readiness-row-text(row);
-                                wrap: word-wrap;
-                            }
+                            for row in root.native-readiness-rows : ResponseRow { text: root.readiness-row-text(row); }
                         }
                         if root.console-reply-code == "0900" || root.console-reply-code == "0901" : WorkbenchAlert {
                             text: root.vin-outcome + " · " + root.vin-age-description;
