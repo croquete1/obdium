@@ -272,6 +272,7 @@ function Assert-Migration($Fixture) {
     Invoke-WorkspaceButton 'Review backup'
     $null = Get-TestControl 'Cancel preference review' $button
     $null = Get-DisabledControl $restore $button
+    $null = Get-TestControl 'Quantity · Current · Backup · After applying' $text
     $check = Get-TestControl $consent ([Windows.Automation.ControlType]::CheckBox)
     $toggle = $check.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
     if ($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) { throw 'Old consent survived' }

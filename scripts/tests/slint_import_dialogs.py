@@ -5,7 +5,7 @@ Use the isolated command in scripts/benchmarks/README.md. Add x11-utils,
 xdg-desktop-portal and xdg-desktop-portal-gtk to the image. Pass
 XDG_CURRENT_DESKTOP=GNOME GDK_BACKEND=x11 to env before xvfb-run, replace
 the probe with /probe/tests/slint_import_dialogs.py and supply only the
-Slint SHA-256 argument. Require exit status zero and nine verified dialogs.
+Slint SHA-256 argument. Require a zero exit status and every dialog verification.
 """
 
 from __future__ import annotations
@@ -243,7 +243,7 @@ class ImportDialogs:
                 raise RuntimeError("the import exposed a saved serial port")
 
         choose(json.dumps(first).encode(), "Review import")
-        self.require("Cancel preference review")
+        self.require("Cancel preference review", present="Quantity · Current · File · After applying")
         # A stray Return after closing the file picker must cancel, never save.
         for until in self.wait():
             if ("Cancel preference review", self.api.Role.PUSH_BUTTON) in self.smoke.focused_names(
@@ -283,7 +283,7 @@ class ImportDialogs:
         if json.loads(saved.read_bytes()) != second or backup.read_bytes() != original:
             raise RuntimeError("the previous profile was not backed up")
         self.activate("Review backup")
-        self.require(consent)
+        self.require(consent, present="Quantity · Current · Backup · After applying")
         self.smoke.wait_for_button(
             self.reader.application, restore, time.monotonic() + 4, enabled=False, reader=self.reader,
         )
