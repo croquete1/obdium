@@ -229,6 +229,16 @@ impl From<PreferencesError> for SaveError {
 }
 
 impl PreferencesStore {
+    pub(super) fn with_unit_lock<T>(
+        &self,
+        action: impl FnOnce() -> Result<T, PreferencesError>,
+    ) -> Result<T, PreferencesError> {
+        let _lock = self
+            .try_unit_lock()
+            .map_err(|_| PreferencesError::StorageUnavailable)?;
+        action()
+    }
+
     pub(crate) fn load_display_units(&self) -> Result<DisplayUnits, PreferencesError> {
         match fs::symlink_metadata(&self.config_directory) {
             Ok(meta) if meta.is_dir() => {}

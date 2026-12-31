@@ -557,6 +557,17 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Frame results outside the expected viewport",
         ));
     }
+    if ui.get_review_active() {
+        ui.invoke_focus_review();
+        if !ui.get_preference_review_fits() {
+            return Err(io::Error::other(format!(
+                "Preference review or confirmation exceeds the viewport (table overflow {} px, notice overflow {} px, reference overflow {} px)",
+                ui.get_review_table_overflow(),
+                ui.get_review_notice_overflow(),
+                ui.get_review_reference_overflow(),
+            )));
+        }
+    }
     if ui.get_live_trend_count() > 0 && !ui.get_live_chart_fits() {
         return Err(io::Error::other("Live chart outside the expected viewport"));
     }
@@ -816,11 +827,14 @@ pub(super) fn run(
                 | "capture-active"
                 | "capture-unsaved"
                 | "imported"
+                | "preference-import"
+                | "preference-restore"
                 | "catalogue"
                 | "catalogue-install"
         )
         || (matches!(fixture.as_str(), "catalogue" | "catalogue-install")
             && (page != 3 || panels != "open"))
+        || (fixture.starts_with("preference-") && (page != 6 || panels != "open"))
         || (fixture.starts_with("capture-") && (page != 6 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || (fixture == "chart" && page != 1)
@@ -874,6 +888,19 @@ pub(super) fn run(
                 ui.set_native_status_key(super::UiStatus::NativeOperationFailed);
             }
         }
+    }
+    if matches!(fixture.as_str(), "preference-import" | "preference-restore") {
+        let candidate = super::imported_connection::synthetic_preferences()?;
+        let overrides = super::preferences::display_units::DisplayUnits::from_indices(1, 1)
+            .ok_or_else(|| io::Error::other("Invalid local display choices"))?;
+        ui.set_preferences_import_available(true);
+        ui.set_preferences_backup_available(true);
+        ui.set_preference_review(super::preference_migration::impact(
+            super::UnitPreferences::default(),
+            &candidate,
+            Some(overrides),
+            fixture == "preference-restore",
+        ));
     }
     if fixture == "imported" {
         let preferences = super::imported_connection::synthetic_preferences()?;

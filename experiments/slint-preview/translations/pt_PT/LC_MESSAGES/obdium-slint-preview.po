@@ -206,8 +206,89 @@ msgstr "Validar seleção de ligação"
 msgid "Preference migration"
 msgstr "Migração de preferências"
 
-msgid "Select a settings file exported by the previous version. Importing or restoring it keeps your display choices and never connects an adapter."
-msgstr "Selecione o ficheiro de definições exportado pela versão anterior. A importação e o restauro mantêm as unidades escolhidas e nunca iniciam uma ligação ao adaptador."
+msgid "{} · local"
+msgstr "{} · local"
+
+msgid "{} · Current {} · Proposed {} · After applying {}"
+msgstr "{} · Atual {} · Proposta {} · Após aplicar {}"
+
+msgid "Speed"
+msgstr "Velocidade"
+
+msgid "Temperature"
+msgstr "Temperatura"
+
+msgid "Distance"
+msgstr "Distância"
+
+msgid "Torque"
+msgstr "Binário"
+
+msgid "Pressure"
+msgstr "Pressão"
+
+msgid "Fuel flow"
+msgstr "Caudal"
+
+msgid "Unit"
+msgstr "Unidade"
+
+msgid "Current"
+msgstr "Atual"
+
+msgid "Backup"
+msgstr "Cópia"
+
+msgid "After applying"
+msgstr "Após aplicar"
+
+msgid "The stored settings changed. Review them again before applying."
+msgstr "As definições guardadas mudaram. Reveja-as antes de aplicar."
+
+msgid "Preferences imported and verified."
+msgstr "Preferências importadas e verificadas."
+
+msgid "Previous preferences restored and verified."
+msgstr "Preferências anteriores restauradas e verificadas."
+
+msgid "Review an export from the previous version or return to your backup. Local display choices take priority."
+msgstr "Reveja um ficheiro da versão anterior ou recupere uma cópia. As unidades locais têm prioridade."
+
+msgid "Review backup"
+msgstr "Rever cópia"
+
+msgid "Review import"
+msgstr "Rever importação"
+
+msgid "Unit changes: {} of 6"
+msgstr "Unidades a alterar · {} de 6"
+
+msgid "Local units could not be read. The preview uses the units in the snapshot."
+msgstr "Não foi possível ler as unidades locais. A pré-visualização usa as unidades da cópia."
+
+msgid "Unsaved unit changes are excluded from this preview."
+msgstr "Esta pré-visualização exclui as alterações de unidades por guardar."
+
+msgid "Port hidden. Auto-connect off."
+msgstr "Porta oculta. Ligação automática desativada."
+
+msgid "For reference only · {}"
+msgstr "Para consulta · {}"
+
+msgid "The current profile becomes the backup when the import differs."
+msgstr "Se houver diferenças, o perfil atual passa a ser a cópia de segurança."
+
+msgid "Nothing changes until you apply the import."
+msgstr "As definições só mudam ao aplicar a importação."
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Cancel preference review"
+msgstr "Cancelar revisão das preferências"
+
+msgid "Apply import"
+msgstr "Aplicar importação"
 
 msgid "Import legacy preferences…"
 msgstr "Importar preferências da versão anterior…"
@@ -1688,7 +1769,7 @@ msgid "Show navigation"
 msgstr "Mostrar menu"
 
 msgid "Restoring replaces the current preference snapshot."
-msgstr "O restauro substitui o conjunto atual de preferências."
+msgstr "O restauro substitui as preferências atuais."
 
 msgid "Confirm restore"
 msgstr "Confirmar restauro"

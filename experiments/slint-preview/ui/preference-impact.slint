@@ -1,0 +1,101 @@
+import { WorkbenchTheme } from "workbench-theme.slint";
+
+export struct UnitImpact {
+    before: string,
+    imported: string,
+    after: string,
+    local: bool,
+}
+
+component ImpactCell inherits Text {
+    color: WorkbenchTheme.foreground;
+    font-size: 13px;
+    wrap: word-wrap;
+    vertical-alignment: center;
+    accessible-role: none;
+}
+
+component ImpactRow inherits Rectangle {
+    in property <bool> heading;
+    in property <length> row-height;
+    in property <string> label;
+    in property <string> before;
+    in property <string> imported;
+    in property <string> after;
+    in property <bool> local;
+    in property <int> ordinal;
+    private property <bool> changed-unit: !root.heading && root.before != root.after;
+    private property <string> effective: root.local ? @tr("{} · local", root.after) : root.after;
+    min-height: max(root.row-height, cells.min-height);
+    preferred-height: max(root.row-height, cells.preferred-height);
+    vertical-stretch: 0;
+    background: root.heading || Math.mod(root.ordinal, 2) == 1 ? WorkbenchTheme.panel : transparent;
+    accessible-role: text;
+    accessible-label: root.heading ? root.label + " · " + root.before + " · " + root.imported + " · " + root.after
+        : @tr("{} · Current {} · Proposed {} · After applying {}", root.label, root.before, root.imported, root.effective);
+    if root.changed-unit : Rectangle {
+        x: 0px;
+        width: 3px;
+        background: WorkbenchTheme.accent;
+    }
+    cells := HorizontalLayout {
+        x: 0px;
+        width: parent.width;
+        padding-left: WorkbenchTheme.space-2;
+        padding-right: self.padding-left;
+        spacing: WorkbenchTheme.space-1;
+        ImpactCell {
+            width: parent.width * 0.30;
+            text: root.label;
+            font-weight: 600;
+        }
+        ImpactCell {
+            width: parent.width * 0.18;
+            text: root.before;
+            font-weight: root.heading ? 600 : 400;
+            horizontal-alignment: right;
+        }
+        ImpactCell {
+            width: parent.width * 0.18;
+            text: root.imported;
+            font-weight: root.heading ? 600 : 400;
+            horizontal-alignment: right;
+        }
+        ImpactCell {
+            horizontal-stretch: 1;
+            color: root.changed-unit ? WorkbenchTheme.accent : WorkbenchTheme.foreground;
+            font-weight: root.heading || root.changed-unit ? 700 : 500;
+            text: root.effective;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+export component PreferenceImpactTable inherits VerticalLayout {
+    in property <[UnitImpact]> rows;
+    in property <length> row-height;
+    in property <bool> restore;
+    pure callback display-unit(string) -> string;
+    private property <[string]> labels: [
+        @tr("Speed"), @tr("Temperature"), @tr("Distance"),
+        @tr("Torque"), @tr("Pressure"), @tr("Fuel flow")
+    ];
+    spacing: WorkbenchTheme.border-width;
+    ImpactRow {
+        heading: true;
+        row-height: root.row-height;
+        label: @tr("Unit");
+        before: @tr("Current");
+        imported: root.restore ? @tr("Backup") : @tr("File");
+        after: @tr("After applying");
+    }
+    for unit[i] in root.rows : ImpactRow {
+        ordinal: i;
+        row-height: root.row-height;
+        label: root.labels[i];
+        before: root.display-unit(unit.before);
+        imported: root.display-unit(unit.imported);
+        after: root.display-unit(unit.after);
+        local: unit.local;
+    }
+}

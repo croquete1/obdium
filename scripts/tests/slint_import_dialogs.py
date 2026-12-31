@@ -5,7 +5,7 @@ Use the isolated command in scripts/benchmarks/README.md. Add x11-utils,
 xdg-desktop-portal and xdg-desktop-portal-gtk to the image. Pass
 XDG_CURRENT_DESKTOP=GNOME GDK_BACKEND=x11 to env before xvfb-run, replace
 the probe with /probe/tests/slint_import_dialogs.py and supply only the
-Slint SHA-256 argument. Require exit status zero and five verified dialogs.
+Slint SHA-256 argument. Require exit status zero and nine verified dialogs.
 """
 
 from __future__ import annotations
@@ -21,6 +21,12 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 try:
     from slint_startup_linux import RELEASE, checked_file, private_profile, require_container
+finally:
+    sys.path.pop(0)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+try:
+    from slint_package import _legacy_preferences
 finally:
     sys.path.pop(0)
 
@@ -110,7 +116,7 @@ class ImportDialogs:
                     raise RuntimeError("wrong parent for native chooser")
                 return app, window
 
-    def select_recording(self, chooser, fixture: Path) -> None:
+    def select_fixture(self, chooser, fixture: Path) -> None:
         api = self.api
         for _ in self.wait():
             if any(node.get_state_set().contains(api.StateType.FOCUSED)
@@ -140,7 +146,7 @@ class ImportDialogs:
                     raise RuntimeError("selection failed")
                 return
 
-    def choose(self, label: str, title: str, fixture: Path | None = None) -> None:
+    def activate(self, label: str) -> None:
         smoke = self.smoke
         until = time.monotonic() + 10
         smoke.wait_for_visible_name(
@@ -150,19 +156,23 @@ class ImportDialogs:
             self.reader.application, label, until, enabled=True, reader=self.reader,
         )
         if not isinstance(observation, smoke.ControlSnapshot):
-            raise RuntimeError("expected an observed import button")
+            raise RuntimeError("expected an observed import control")
         # Only the read-only snapshot can be reacquired. Never repeat an action.
         button = observation.target
         if button.get_process_id() != self.child.pid:
-            raise RuntimeError("unrelated import button")
+            raise RuntimeError("unrelated import control")
         if button.get_n_actions() != 1 or not button.do_action(0):
-            raise RuntimeError("could not open the import dialog")
+            raise RuntimeError("could not activate the import control")
+
+    def choose(self, label: str, title: str, fixture: Path | None = None) -> None:
+        self.activate(label)
+        smoke = self.smoke
         chooser, window = self.find_chooser(title)
         smoke.focus_window(window)
         if fixture is None:
             smoke.send_key("Escape")
         else:
-            self.select_recording(chooser, fixture)
+            self.select_fixture(chooser, fixture)
         for _ in self.wait():
             if smoke.window_status(window) == "missing":
                 break
@@ -183,6 +193,80 @@ class ImportDialogs:
         self.navigate(6)
         self.choose("Import legacy preferences…", "Open legacy preferences")
         self.require(NO_FILE)
+
+    def review_preferences(self, source: Path, saved: Path) -> None:
+        # The portal sees one private fixture. Compare the selected bytes
+        # and both stored profiles after each completed transition.
+        backup = saved.with_suffix(".json.bak")
+        first = _legacy_preferences(True)
+        second = _legacy_preferences(False)
+        select = "Import legacy preferences…", "Open legacy preferences"
+        restore = "Restore previous preference snapshot"
+        consent = "Confirm restore. I understand that restoring replaces the current preference snapshot"
+
+        with source.open("xb"):
+            pass
+
+        def choose(payload: bytes, result: str) -> None:
+            if source.is_symlink() or not source.is_file():
+                raise RuntimeError("expected the private preference fixture")
+            source.write_bytes(payload)
+            self.choose(*select, fixture=source)
+            self.require(result)
+            if source.read_bytes() != payload:
+                raise RuntimeError("the import changed the source")
+            if any("hidden-fixture-port" in name for name, _ in self.reader.read(time.monotonic() + 3) if name):
+                raise RuntimeError("the import exposed a saved serial port")
+
+        choose(json.dumps(first).encode(), "Review import")
+        self.require("Cancel preference review")
+        # A stray Return after closing the file picker must cancel, never save.
+        for until in self.wait():
+            if ("Cancel preference review", self.api.Role.PUSH_BUTTON) in self.smoke.focused_names(
+                self.smoke.read_names(self.reader.application, until, self.reader),
+            ):
+                break
+        self.smoke.send_key("Return")
+        self.require("No valid preference backup is available")
+        if saved.exists() or backup.exists():
+            raise RuntimeError("cancelling an import must leave the profile empty")
+        choose(json.dumps(first).encode(), "Review import")
+        self.activate("Apply import")
+        self.require("Preferences imported and verified.")
+        original = saved.read_bytes()
+        if json.loads(original) != first or backup.exists():
+            raise RuntimeError("wrong first preference snapshot")
+        choose(b"{", "Error · The preference file is not valid JSON")
+        self.require("Preference snapshot loaded")
+        if not any("Save DTCs" in name for name, _ in self.reader.read(time.monotonic() + 3) if name):
+            raise RuntimeError("an invalid selection hid the verified profile")
+        if saved.read_bytes() != original or backup.exists():
+            raise RuntimeError("an invalid selection changed the profile")
+
+        choose(json.dumps(second).encode(), "Review import")
+        self.activate("Apply import")
+        self.require("Preferences imported and verified.")
+        if json.loads(saved.read_bytes()) != second or backup.read_bytes() != original:
+            raise RuntimeError("the previous profile was not backed up")
+        self.activate("Review backup")
+        self.require(consent)
+        self.smoke.wait_for_button(
+            self.reader.application, restore, time.monotonic() + 4, enabled=False, reader=self.reader,
+        )
+        checkboxes = [
+            node for label, node in self.reader.read(time.monotonic() + 3)
+            if label == consent and node.get_role() == self.api.Role.CHECK_BOX
+        ]
+        if len(checkboxes) != 1 or checkboxes[0].get_process_id() != self.child.pid:
+            raise RuntimeError("missing restore consent")
+        check = checkboxes[0]
+        if check.get_n_actions() != 1 or not check.do_action(0):
+            raise RuntimeError("restore consent did not activate")
+        self.activate(restore)
+        self.require("Previous preferences restored and verified.")
+        if json.loads(saved.read_bytes()) != first or json.loads(backup.read_bytes()) != second:
+            raise RuntimeError("restoring did not preserve the displaced profile")
+        print("Verified cancel, apply, invalid input, backup, explicit consent and restoration", flush=True)
 
 
 def run(digest: str) -> None:
@@ -211,11 +295,19 @@ def run(digest: str) -> None:
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     try:
-        ImportDialogs(smoke, desktop, child).exercise(fixture)
+        dialogs = ImportDialogs(smoke, desktop, child)
+        dialogs.exercise(fixture)
         if child.poll() is not None or fixture.read_bytes() != payload:
             raise RuntimeError("import modified the fixture or closed the app")
         if (Path(env["XDG_CONFIG_HOME"]) / "obdium/preferences.json").exists():
             raise RuntimeError("no preference file was selected")
+        # Retain the checked recording outside the chooser's directory.
+        fixture.rename(home / "verified-recording.json")
+        dialogs.review_preferences(
+            Path("/tmp/user/profile.json"), Path(env["XDG_CONFIG_HOME"]) / "obdium/preferences.json",
+        )
+        if child.poll() is not None:
+            raise RuntimeError("the preference review closed the app")
     finally:
         if child.poll() is None:
             child.terminate()

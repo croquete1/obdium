@@ -14,6 +14,7 @@ mod native_ages;
 mod oem_profiles;
 mod pid_inventory;
 mod ports;
+mod preference_migration;
 mod preferences;
 mod recorded_dtc;
 mod recorded_nrc;
@@ -316,6 +317,7 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
         | PreferencesError::CorruptSavedState => UiStatus::LanguageSavedPreferenceInvalid,
         PreferencesError::Read
         | PreferencesError::StorageUnavailable
+        | PreferencesError::ReviewChanged
         | PreferencesError::BackupUnavailable
         | PreferencesError::Write => UiStatus::LanguageSavedPreferenceUnavailable,
     }
@@ -3985,6 +3987,10 @@ mod localization_tests {
                 PreferencesError::BackupUnavailable,
                 UiStatus::PreferencesBackupUnavailable,
             ),
+            (
+                PreferencesError::ReviewChanged,
+                UiStatus::PreferencesReviewChanged,
+            ),
             (PreferencesError::Write, UiStatus::PreferencesWriteFailed),
         ];
         for (error, expected) in cases {
@@ -4833,6 +4839,7 @@ fn preferences_error_status(error: PreferencesError) -> UiStatus {
         PreferencesError::CorruptSavedState => UiStatus::PreferencesSnapshotCorrupt,
         PreferencesError::StorageUnavailable => UiStatus::PreferencesStorageUnavailable,
         PreferencesError::BackupUnavailable => UiStatus::PreferencesBackupUnavailable,
+        PreferencesError::ReviewChanged => UiStatus::PreferencesReviewChanged,
         PreferencesError::Write => UiStatus::PreferencesWriteFailed,
     }
 }
@@ -6920,61 +6927,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     render_session(&ui, &state.borrow());
 
-    let weak = ui.as_weak();
-    let callback_preferences_store = Rc::clone(&preferences_store);
-    let callback_unit_preferences = Rc::clone(&unit_preferences);
-    ui.on_import_preferences(move || {
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        ui.set_restore_preferences_confirmed(false);
-        if !ui.get_preferences_import_available() {
-            return;
-        }
-        let Some(store) = callback_preferences_store.as_ref() else {
-            ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
-            ui.set_preference_summary(PreferenceSummary::default());
-            return;
-        };
-        let Some(path) = import_dialog::pick(&ui, ImportPicker::Preferences) else {
-            return;
-        };
-        match store.import_file(&path) {
-            Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
-            Err(error) => {
-                ui.set_preferences_status_key(preferences_error_status(error));
-                ui.set_preference_summary(PreferenceSummary::default());
-            }
-        }
-    });
-
-    let weak = ui.as_weak();
-    let callback_preferences_store = Rc::clone(&preferences_store);
-    let callback_unit_preferences = Rc::clone(&unit_preferences);
-    ui.on_restore_preferences(move || {
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        if !ui.get_restore_preferences_confirmed() || !ui.get_preferences_backup_available() {
-            return;
-        }
-        ui.set_restore_preferences_confirmed(false);
-        let Some(store) = callback_preferences_store.as_ref() else {
-            ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
-            ui.set_preference_summary(PreferenceSummary::default());
-            return;
-        };
-        if ui.get_empty_import() == ImportPicker::Preferences {
-            ui.set_empty_import(ImportPicker::None);
-        }
-        match store.restore_backup() {
-            Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
-            Err(error) => {
-                render_preferences(&ui, Some(store), true, &callback_unit_preferences);
-                ui.set_preferences_status_key(preferences_error_status(error));
-            }
-        }
-    });
+    preference_migration::configure(&ui, &preferences_store, &unit_preferences);
 
     let recording_entries = Rc::new(RefCell::new(None::<recording::Entries>));
     let clear_entries = Rc::clone(&recording_entries);

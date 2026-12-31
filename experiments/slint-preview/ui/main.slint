@@ -9,6 +9,8 @@ import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard,
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
+import { PreferenceImpactTable, UnitImpact } from "preference-impact.slint";
+export { UnitImpact }
 import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueReview, CatalogueRow, CatalogueScope, CatalogueStatus } from "vehicle-catalogue.slint";
 export { CatalogueAttribute, CatalogueProblem, CatalogueReview, CatalogueRow, CatalogueScope, CatalogueStatus }
 
@@ -678,6 +680,14 @@ export struct PreferenceSummary {
     flow-rate: string,
 }
 
+export struct PreferenceReview {
+    restore: bool,
+    rows: [UnitImpact],
+    candidate: PreferenceSummary,
+    changes: int,
+    overrides-unreadable: bool,
+}
+
 export struct OemRow {
     payload: string,
     kind: OemRowKind,
@@ -977,6 +987,9 @@ export enum UiStatus {
     preferences-values-invalid,
     preferences-backup-unavailable,
     preferences-write-failed,
+    preferences-review-changed,
+    preferences-imported,
+    preferences-restored,
     recording-not-imported,
     recording-loading,
     recording-imported,
@@ -1611,7 +1624,7 @@ export component PreviewWindow inherits Window {
     in property <string> display-torque-unit: "Nm";
     in property <string> display-pressure-unit: "kPa";
     in property <string> display-flow-rate-unit: "L/h";
-    out property <bool> unit-controls-enabled: root.workbench-page == 6 && root.unit-editable;
+    out property <bool> unit-controls-enabled: root.workbench-page == 6 && !root.review-active && root.unit-editable;
     out property <length> unit-save-overflow: unit-save.absolute-position.y + unit-save.height
         - unit-actions.absolute-position.y - unit-actions.height;
     out property <bool> unit-actions-visible: unit-actions.visible && unit-save.visible
@@ -1690,12 +1703,49 @@ export component PreviewWindow inherits Window {
     in property <UiStatus> preferences-status-key: UiStatus.preferences-storage-unavailable;
     out property <string> preferences-status: preferences-status-text(root.preferences-status-key);
     in property <PreferenceSummary> preference-summary;
+    in property <PreferenceReview> preference-review;
+    in property <UiStatus> preference-operation: UiStatus.none;
+    out property <bool> review-active: root.workbench-page == 6 && root.preference-review.candidate.loaded;
+    private property <bool> preference-applied: root.preference-operation == UiStatus.preferences-imported
+        || root.preference-operation == UiStatus.preferences-restored;
+    private property <string> operation-message: root.preferences-status-text(root.preference-operation);
+    out property <length> review-table-left: impact.absolute-position.x;
+    out property <length> review-table-top: impact.absolute-position.y;
+    out property <length> review-table-height: impact.height;
+    out property <length> review-reference-overflow: review-reference.absolute-position.y + review-reference.height - decision-bar.absolute-position.y;
+    out property <length> review-notice-overflow: review-notice.absolute-position.y + review-notice.height - decision-bar.absolute-position.y;
+    out property <length> review-table-overflow: impact.absolute-position.y + impact.height - decision-bar.absolute-position.y;
+    out property <bool> preference-review-fits: root.review-active
+        && root.preference-review.rows.length == 6
+        && root.review-table-overflow <= 1px && root.review-notice-overflow <= 1px
+        && root.review-reference-overflow <= 1px
+        && review-scroll.content-width <= review-scroll.visible-width + 1px
+        && cancel-review.absolute-position.x >= decision-bar.absolute-position.x
+        && apply-review.absolute-position.x + apply-review.width <= decision-bar.absolute-position.x + decision-bar.width + 1px
+        && apply-review.absolute-position.y + apply-review.height <= decision-bar.absolute-position.y + decision-bar.height + 1px
+        && (!root.preference-review.restore || consent-row.height >= 28px);
+    public function focus-review() {
+        if root.review-active {
+            review-scroll.content-y = 0px;
+            cancel-review.focus();
+        }
+    }
+    public function focus-migration() {
+        if root.workbench-page == 6 && !root.review-active {
+            settings-scroll.content-y = -min(migration.y, max(0px, settings-scroll.content-height - settings-scroll.visible-height));
+            if import-button.enabled { import-button.focus(); }
+        }
+    }
     pure function preference-answer(value: bool) -> string {
         return value ? @tr("yes") : @tr("no");
     }
+    pure function reference-settings(profile: PreferenceSummary, separator: string) -> string {
+        return
+            @tr("Save DTCs: {}. Check codes automatically: {}.", root.preference-answer(profile.save-dtcs), root.preference-answer(profile.auto-check-codes)) + separator +
+            @tr("Hide notifications: {}. Show partial VIN: {}. Delete logs on exit: {}.", root.preference-answer(profile.hide-notifications), root.preference-answer(profile.show-partial-vin), root.preference-answer(profile.delete-logs-on-exit));
+    }
     out property <string> preferences-detail: !root.preference-summary.loaded ? "" :
-        @tr("Save DTCs: {}. Check codes automatically: {}.", root.preference-answer(root.preference-summary.save-dtcs), root.preference-answer(root.preference-summary.auto-check-codes)) + "\n" +
-        @tr("Hide notifications: {}. Show partial VIN: {}. Delete logs on exit: {}.", root.preference-answer(root.preference-summary.hide-notifications), root.preference-answer(root.preference-summary.show-partial-vin), root.preference-answer(root.preference-summary.delete-logs-on-exit)) + "\n" +
+        root.reference-settings(root.preference-summary, "\n") + "\n" +
         @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.", root.preference-summary.speed, root.preference-summary.distance, root.preference-summary.temperature, root.unit-text(root.preference-summary.torque), root.preference-summary.pressure, root.flow-unit-text(root.preference-summary.flow-rate)) + "\n" +
         @tr("Local choices take priority over each of the six imported units. Apply the imported baud rate and protocol in Connection. Other settings are for reference only.") + "\n" +
         @tr("Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden.", root.preference-answer(root.preference-summary.auto-connect));
@@ -2458,15 +2508,19 @@ export component PreviewWindow inherits Window {
     in property <[string]> baud-choices;
     in-out property <int> baud-index: 0;
     in-out property <int> protocol-index: 0;
-    out property <bool> has-imported-connection: root.preference-summary.loaded
-        && root.preference-summary.baud-index >= 0
-        && root.preference-summary.baud-index < root.baud-choices.length
-        && root.preference-summary.protocol-index >= 0
-        && root.preference-summary.protocol-index < root.protocol-choices.length;
-    out property <string> imported-connection: !root.preference-summary.loaded ? ""
-        : root.has-imported-connection
-            ? @tr("Imported settings · {} Bd · {}", root.baud-choices[root.preference-summary.baud-index], root.protocol-choices[root.preference-summary.protocol-index])
-            : @tr("The imported connection settings are unavailable. Choose the baud rate and protocol manually.");
+    pure function connection-supported(profile: PreferenceSummary) -> bool {
+        return profile.loaded && profile.baud-index >= 0 && profile.baud-index < root.baud-choices.length
+            && profile.protocol-index >= 0 && profile.protocol-index < root.protocol-choices.length;
+    }
+    pure function connection-description(profile: PreferenceSummary) -> string {
+        if !profile.loaded { return ""; }
+        if !root.connection-supported(profile) {
+            return @tr("The imported connection settings are unavailable. Choose the baud rate and protocol manually.");
+        }
+        return @tr("Imported settings · {} Bd · {}", root.baud-choices[profile.baud-index], root.protocol-choices[profile.protocol-index]);
+    }
+    out property <bool> has-imported-connection: root.connection-supported(root.preference-summary);
+    out property <string> imported-connection: root.connection-description(root.preference-summary);
     out property <bool> can-apply-imported-connection: root.workbench-connection-open
         && root.has-imported-connection && root.selection-available
         && !root.native-active && !root.demo-active;
@@ -3021,6 +3075,15 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.preferences-backup-unavailable) {
             return @tr("No valid preference backup is available");
+        }
+        if status == UiStatus.preferences-review-changed {
+            return @tr("The stored settings changed. Review them again before applying.");
+        }
+        if status == UiStatus.preferences-imported {
+            return @tr("Preferences imported and verified.");
+        }
+        if status == UiStatus.preferences-restored {
+            return @tr("Previous preferences restored and verified.");
         }
         if (status == UiStatus.preferences-write-failed) {
             return @tr("Preferences could not be saved; the previous file was preserved");
@@ -3788,6 +3851,9 @@ export component PreviewWindow inherits Window {
     callback scan-vehicle();
     callback forget-capabilities();
     callback read-next-recorded-response(int);
+    callback review-backup();
+    callback cancel-preferences();
+    callback apply-preferences();
     callback restore-preferences();
     callback select-language(int);
 
@@ -3894,6 +3960,7 @@ export component PreviewWindow inherits Window {
         if (page >= 1 && page <= 7) {
             root.workbench-navigation-open = true;
             if page != root.workbench-page {
+                if root.review-active { root.cancel-preferences(); }
                 root.restore-preferences-confirmed = false;
                 root.capture-consent = false;
                 root.capture-confirm-discard = false;
@@ -6268,7 +6335,7 @@ export component PreviewWindow inherits Window {
                     }
                 }
                 settings-links := SectionLinks {
-                    visible: root.workbench-page == 6;
+                    visible: root.workbench-page == 6 && !root.review-active;
                     active: self.visible;
                     x: 0px;
                     y: 0px;
@@ -6286,10 +6353,11 @@ export component PreviewWindow inherits Window {
                         let overview = root.capture-visible ? 1 : 0;
                         if index == overview { appearance-choice.focus(); }
                         else if index == overview + 1 && root.unit-controls-enabled { speed-unit.focus(); }
+                        else if index == overview + 2 && import-button.enabled { import-button.focus(); }
                     }
                 }
                 settings-scroll := ScrollView {
-                    visible: root.workbench-page == 6;
+                    visible: root.workbench-page == 6 && !root.review-active;
                     x: 0px;
                     y: settings-links.height;
                     width: parent.width;
@@ -6440,47 +6508,58 @@ export component PreviewWindow inherits Window {
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         migration := SectionTitle { text: @tr("Preference migration"); }
                         Text {
-                            text: @tr("Select a settings file exported by the previous version. Importing or restoring it keeps your display choices and never connects an adapter.");
+                            text: @tr("Review an export from the previous version or return to your backup. Local display choices take priority.");
                             wrap: word-wrap;
                         }
-                        Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Import legacy preferences…");
-                            enabled: (root.workbench-page == 6) && (root.preferences-import-available);
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.import-preferences(); }
+                        HorizontalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            import-button := Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Import legacy preferences…");
+                                enabled: settings-scroll.visible && root.preferences-import-available;
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.import-preferences(); }
+                            }
+                            if root.preferences-backup-available : Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Review backup");
+                                enabled: settings-scroll.visible;
+                                accessible-label: self.text;
+                                clicked => { root.review-backup(); }
+                            }
                         }
                         if root.empty-import == ImportPicker.preferences : WorkbenchAlert {
                             text: root.import-notice;
                             accessible-role: text;
                         }
-                        WorkbenchAlert {
-                            text: @tr("Restoring replaces the current preference snapshot.");
-                        }
-                        restore-consent := WorkbenchCheckBox {
-                            visible: self.enabled;
-                            text: @tr("Confirm restore");
-                            checked <=> root.restore-preferences-confirmed;
-                            enabled: (root.workbench-page == 6) && (root.preferences-backup-available);
-                            accessible-label: self.text + ". " + root.restore-description;
-                        }
-                        if !restore-consent.enabled : UnavailableChoice {
-                            text: restore-consent.text;
-                            checked: restore-consent.checked;
-                            accessible-label: self.text + ". " + root.restore-description;
-                        }
-                        Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Restore previous preference snapshot");
-                            enabled: (root.workbench-page == 6) && (root.preferences-backup-available && root.restore-preferences-confirmed);
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.restore-preferences(); }
+                        if root.operation-message != "" && !root.preference-applied : WorkbenchAlert {
+                            text: root.operation-message;
+                            error: true;
+                            accessible-live-region: assertive;
                         }
                         Text {
-                            text: root.preferences-status;
+                            text: root.preference-applied ? root.operation-message : root.preferences-status;
+                            color: root.preference-applied ? WorkbenchTheme.observed : WorkbenchTheme.foreground;
+                            font-weight: 600;
                             wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                            accessible-live-region: polite;
+                        }
+                        if !root.preferences-backup-available : HorizontalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            UnavailableChoice {
+                                text: @tr("Confirm restore");
+                                checked: false;
+                                accessible-label: self.text + ". " + root.restore-description;
+                            }
+                            Text {
+                                text: @tr("No valid preference backup is available");
+                                color: WorkbenchTheme.inactive-ink;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
                         }
                         Text {
                             visible: root.preferences-detail != "";
@@ -6489,10 +6568,134 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                // Keep the entire consent form in view at the recording destination.
-                // The unit bar reserves space outside the scrolling settings form.
+                // Confirmation stays outside the scroller even with a long export.
+                review-scroll := ScrollView {
+                    visible: root.review-active;
+                    width: parent.width;
+                    height: max(1px, parent.height - decision-bar.height);
+                    y: 0px;
+                    WorkbenchColumn {
+                        padding: WorkbenchTheme.space-2;
+                        padding-top: WorkbenchTheme.space-1;
+                        padding-right: WorkbenchTheme.space-4;
+                        spacing: review-scroll.visible-height < 350px ? 2px : WorkbenchTheme.space-1;
+                        HorizontalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            Text {
+                                text: root.preference-review.restore ? @tr("Review backup") : @tr("Review import");
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: WorkbenchTheme.accent;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: @tr("Unit changes: {} of 6", root.preference-review.changes);
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                color: WorkbenchTheme.foreground;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                                accessible-live-region: polite;
+                            }
+                        }
+                        impact := PreferenceImpactTable {
+                            rows: root.preference-review.rows;
+                            row-height: clamp((review-scroll.visible-height - 179px) / 7, 20px, 36px);
+                            restore: root.preference-review.restore;
+                            display-unit(value) => { return root.flow-unit-text(root.unit-text(value)); }
+                        }
+                        if root.preference-review.overrides-unreadable : WorkbenchAlert {
+                            text: @tr("Local units could not be read. The preview uses the units in the snapshot.");
+                        }
+                        if root.units-dirty : WorkbenchAlert {
+                            text: @tr("Unsaved unit changes are excluded from this preview.");
+                        }
+                        Text {
+                            text: root.connection-description(root.preference-review.candidate);
+                            color: WorkbenchTheme.foreground;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        review-notice := Text {
+                            text: @tr("Port hidden. Auto-connect off.");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
+                        review-reference := Text {
+                            text: @tr("For reference only · {}", root.reference-settings(root.preference-review.candidate, " "));
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                    }
+                }
+                decision-bar := Rectangle {
+                    visible: root.review-active;
+                    width: parent.width;
+                    height: self.visible ? decisions.preferred-height : 0px;
+                    y: parent.height - self.height;
+                    background: WorkbenchTheme.panel;
+                    Rectangle { y: 0px; height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
+                    decisions := VerticalLayout {
+                        padding: WorkbenchTheme.space-2;
+                        spacing: WorkbenchTheme.space-1;
+                        if !root.preference-review.restore : Text {
+                            text: root.preference-summary.loaded
+                                ? @tr("The current profile becomes the backup when the import differs.")
+                                : @tr("Nothing changes until you apply the import.");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        consent-row := HorizontalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            if root.preference-review.restore : WorkbenchAlert {
+                                text: @tr("Restoring replaces the current preference snapshot.");
+                                horizontal-stretch: 1;
+                            }
+                            if root.preference-review.restore && root.preferences-backup-available : WorkbenchCheckBox {
+                                text: @tr("Confirm restore");
+                                checked <=> root.restore-preferences-confirmed;
+                                enabled: root.review-active;
+                                horizontal-stretch: 0;
+                                accessible-label: self.text + ". " + root.restore-description;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            cancel-review := Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                enabled: root.review-active;
+                                text: @tr("Cancel");
+                                accessible-label: @tr("Cancel preference review");
+                                clicked => {
+                                    root.cancel-preferences();
+                                    root.focus-migration();
+                                }
+                            }
+                            apply-review := Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                primary: self.enabled;
+                                enabled: root.review-active && (root.preference-review.restore
+                                    ? root.preferences-backup-available && root.restore-preferences-confirmed
+                                    : root.preferences-import-available);
+                                text: root.preference-review.restore ? @tr("Restore previous preference snapshot") : @tr("Apply import");
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => {
+                                    if root.preference-review.restore { root.restore-preferences(); }
+                                    else { root.apply-preferences(); }
+                                }
+                            }
+                        }
+                    }
+                }
                 unit-actions := Rectangle {
-                    visible: root.workbench-page == 6 && (!root.capture-visible || settings-scroll.content-y < -1px);
+                    visible: root.workbench-page == 6 && !root.review-active && (!root.capture-visible || settings-scroll.content-y < -1px);
                     width: parent.width;
                     height: self.visible ? unit-bar.preferred-height : 0px;
                     y: parent.height - self.height;

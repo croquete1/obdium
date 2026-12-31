@@ -34,7 +34,7 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
         self.assertIn("root.width < WorkbenchTheme.compact-breakpoint", self.source)
 
     def test_shared_scroll_columns_reserve_overlay_space(self):
-        self.assertEqual(self.source.count("WorkbenchColumn {"), 9)
+        self.assertEqual(self.source.count("WorkbenchColumn {"), 10)
         self.assertIn("padding-right: self.padding + 14px;", self.theme)
 
     def test_status_and_safety_actions_have_separate_rows(self):
