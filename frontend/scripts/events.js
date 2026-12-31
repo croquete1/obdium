@@ -10,7 +10,11 @@ import {
   cancelDisconnectConfirmation,
 } from "./features.js";
 import { runConnectionQueries } from "./connection-lifecycle.mjs";
-import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs";
+import {
+  replaceReadinessSnapshot,
+  readinessLabels,
+  readinessEventOutcome, readinessOutcomeMessage,
+} from "./readiness-state.mjs";
 import { readPidCatalog } from "./pid-catalog.mjs";
 import { validateDtcScan, describeDtcScan } from "./dtc-scan.mjs";
 import { dtcSession, requestDtcScan } from "./dtc-session.mjs";
@@ -453,7 +457,8 @@ const readinessTests = document.getElementById("readiness-tests-list");
 listen("update-readiness-tests", (event) => {
   if (!window.connected) return;
   if (!dtcSession.readiness.accept(event?.payload)) return;
-  const tests = replaceReadinessSnapshot(event.payload.tests);
+  const outcome = readinessEventOutcome(event.payload);
+  const tests = replaceReadinessSnapshot(outcome === "complete" ? event.payload.tests : []);
   readinessTests.replaceChildren();
 
   for (const test of tests) {
@@ -473,9 +478,7 @@ listen("update-readiness-tests", (event) => {
     readinessTests.appendChild(testRow);
   }
 
-  addNotification("READINESS TESTS", tests.length
-    ? "Updated I/M readiness test information."
-    : "Readiness information is unavailable.");
+  addNotification("READINESS TESTS", readinessOutcomeMessage(outcome));
 });
 
 listen("update-command-output", (event) => {
