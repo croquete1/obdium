@@ -1310,6 +1310,13 @@ export component PreviewWindow inherits Window {
             root.measurement-text(data.q1, root.language-index),
             root.measurement-text(data.q3, root.language-index)) + " " + root.unit-text(unit);
     }
+    pure function band-label(data: TrendRange, index: int) -> string {
+        if index < 1 || index >= data.edges.length { return ""; }
+        let low = root.measurement-text(data.edges[index - 1], root.language-index);
+        if data.bands.length == 1 { return low; }
+        return "[" + low + " – " + root.measurement-text(data.edges[index], root.language-index)
+            + (index == data.bands.length ? "]" : ")");
+    }
     public pure function interval-summary(data: TrendRange, unit: string) -> string {
         if data.samples + data.gaps == 0 { return ""; }
         let count = @tr("A ↔ cursor · Samples {} · Gaps {}", data.samples, data.gaps);
@@ -3627,15 +3634,18 @@ export component PreviewWindow inherits Window {
                                     wrap: word-wrap;
                                 }
                                 if manual-controls.show-bands : IntervalHistogram {
+                                    highlight(index) => { manual-controls.highlight(index); }
                                     interval: manual-controls.interval;
                                     compact: root.height < 640px;
-                                    localize(value) => { return root.measurement-text(value, root.language-index); }
+                                    limits(index) => { return root.band-label(self.interval, index); }
                                 }
                                 if !manual-controls.show-bands : WorkbenchChart {
                                     compact: root.height < 640px;
                                     interactive: manual-controls.available;
                                     selected-position: manual-controls.selection;
                                     anchor-position: manual-controls.anchor;
+                                    highlighted: manual-controls.highlighted;
+                                    membership: manual-controls.interval.membership;
                                     gap-first: manual-controls.gaps.first;
                                     gap-last: manual-controls.gaps.last;
                                     segment-start: manual-controls.segment-start;
@@ -3666,6 +3676,7 @@ export component PreviewWindow inherits Window {
                                     }
                                 }
                                 manual-controls := TrendControls {
+                                    highlighted-range: root.band-label(self.interval, self.highlighted);
                                     anchor: self.selection > 0 ? root.live-anchor : 0;
                                     reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, false) : "";
                                     observed: self.selection > 0 && self.selection <= self.count
@@ -4741,15 +4752,18 @@ export component PreviewWindow inherits Window {
                                     accessible-label: self.text;
                                 }
                                 if file-controls.show-bands : IntervalHistogram {
+                                    highlight(index) => { file-controls.highlight(index); }
                                     interval: file-controls.interval;
                                     compact: root.height < 640px;
-                                    localize(value) => { return root.measurement-text(value, root.language-index); }
+                                    limits(index) => { return root.band-label(self.interval, index); }
                                 }
                                 if !file-controls.show-bands : WorkbenchChart {
                                     compact: root.height < 640px;
                                     interactive: file-controls.available;
                                     selected-position: file-controls.selection;
                                     anchor-position: file-controls.anchor;
+                                    highlighted: file-controls.highlighted;
+                                    membership: file-controls.interval.membership;
                                     gap-first: file-controls.gaps.first;
                                     gap-last: file-controls.gaps.last;
                                     segment-start: file-controls.segment-start;
@@ -4772,6 +4786,7 @@ export component PreviewWindow inherits Window {
                                     tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
                                 }
                                 file-controls := TrendControls {
+                                    highlighted-range: root.band-label(self.interval, self.highlighted);
                                     anchor: self.selection > 0 ? root.recorded-anchor : 0;
                                     reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, true) : "";
                                     observed: self.selection > 0 && self.selection <= self.count

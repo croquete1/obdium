@@ -662,7 +662,8 @@ component PairReading inherits VerticalLayout {
     in property <ChartPair> pair;
     in property <[WatchTrace]> traces;
     spacing: 1px;
-    MetricLabel {
+    in property <bool> compact-pair;
+    if !root.compact-pair : MetricLabel {
         text: @tr("Difference at cursor");
         font-weight: 600;
     }
@@ -673,8 +674,8 @@ component PairReading inherits VerticalLayout {
                 + " · " + WatchPanel.number(root.pair.run-seconds) + " s";
     }
     MetricLabel {
-        text: root.traces[0].source + " − " + root.traces[1].source;
-        accessible-label: @tr("{} minus {}", root.traces[0].source, root.traces[1].source);
+        text: (root.compact-pair ? "Δ " : "") + root.traces[0].source + " − " + root.traces[1].source;
+        accessible-label: @tr("Difference at cursor") + " · " + @tr("{} minus {}", root.traces[0].source, root.traces[1].source);
     }
     MetricLabel {
         text: root.pair.difference == "" ? @tr("No unique pair at this instant")
@@ -885,16 +886,18 @@ export component MonitorSummary inherits ScrollView {
             }
         }
         if root.paired : VerticalLayout {
-            // Keep the summary, full 100px plot and jump controls together
-            // in the short playback pane with the source list open.
+            // The player clock and source list share the short viewport.
+            // Reserve room for the bottom controls even at an unpaired instant.
             spacing: 1px;
             PairReading {
                 // A missing pair must not move the adjacent mode switch.
+                compact-pair: root.timed && root.tight-rows;
                 fallback-time: WatchPanel.number(root.data.cursor-time) + " s";
                 pair: root.data.pair;
                 traces: root.visible-traces;
             }
             DifferencePlot {
+                graph-height: root.timed && root.tight-rows ? 86px : 100px;
                 data: root.data;
                 close => { root.control(WatchAction.cursor, 0); }
                 select(position) => { root.control(WatchAction.cursor-at, position); }

@@ -9,7 +9,7 @@ export struct GapContext {
     previous: int, next: int, longest: int, longest-count: int,
 }
 export struct TrendRange {
-    edges: [string], bands: [int], peak: int, cursor-band: int,
+    membership: [int], edges: [string], bands: [int], peak: int, cursor-band: int,
     q1: string, median: string, q3: string,
     q1-y: float, median-y: float, q3-y: float,
     elapsed: string, samples: int, gaps: int, low: string, high: string, mean: string,
@@ -34,7 +34,20 @@ export component TrendControls inherits FocusScope {
     private property <bool> has-gaps: root.previous-gap > 0 || root.next-gap > 0;
     private property <bool> histogram;
     out property <bool> show-bands: root.histogram && root.anchor > 0 && root.interval.samples > 1;
-    changed anchor => { if root.anchor == 0 { root.histogram = false; } }
+    in property <string> highlighted-range;
+    out property <int> highlighted;
+    changed anchor => { root.highlighted = 0; if root.anchor == 0 { root.histogram = false; } }
+    changed selection => { root.highlighted = 0; }
+    public function highlight(index: int) {
+        if !root.show-bands || index < 1 || index > root.interval.bands.length || root.interval.bands[index - 1] == 0 { return; }
+        root.highlighted = index;
+        root.histogram = false;
+        root.focus();
+    }
+    function toggle-view() {
+        root.highlighted = 0;
+        root.histogram = !root.histogram;
+    }
     in property <TrendRange> interval;
     in property <TrendChanges> changes;
     in property <string> rise;
@@ -104,7 +117,10 @@ export component TrendControls inherits FocusScope {
         if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
         if (event.text == "a" || event.text == "A") && root.inspecting { root.toggle-anchor(); }
         else if (event.text == "h" || event.text == "H") && root.anchor > 0 && root.interval.samples > 1 {
-            root.histogram = !root.histogram;
+            root.toggle-view();
+        }
+        else if root.show-bands && event.text.is-float() && event.text.to-float() >= 1 && event.text.to-float() <= 5 {
+            root.highlight(round(event.text.to-float()));
         }
         else if (event.text == "s" || event.text == "S") && root.inspecting && root.anchor == 0 {
             if event.modifiers.shift { root.inspect-range(root.changes.first, root.changes.last); }
@@ -240,10 +256,11 @@ export component TrendControls inherits FocusScope {
                 clicked => { root.inspect-change(root.changes.fall-at); }
             }
             if root.anchor > 0 && root.interval.samples > 1 : Button {
-                text: root.show-bands ? @tr("Trend") : @tr("Histogram");
+                text: root.show-bands ? @tr("Trend") : root.highlighted-range != ""
+                    ? @tr("Band {} · {}", root.highlighted, root.interval.bands[root.highlighted - 1]) : @tr("Histogram");
                 height: WorkbenchTheme.control-height;
                 accessible-label: self.text + " · " + root.source + " (H)";
-                clicked => { root.histogram = !root.histogram; root.focus(); }
+                clicked => { root.toggle-view(); root.focus(); }
             }
             if root.anchor > 0 && root.interval.samples > 1 : Button {
                 text: "↓ #" + root.interval.low-at;
@@ -255,7 +272,8 @@ export component TrendControls inherits FocusScope {
                 horizontal-stretch: 1;
                 spacing: 1px;
                 Text {
-                    text: root.summary + (root.interval.samples > 1 ? (root.interval.median == "" ? " · " : "\n") +
+                    text: root.summary + (root.highlighted-range != "" ? "\n○ " + root.highlighted-range
+                        : root.interval.samples > 1 ? (root.interval.median == "" ? " · " : "\n") +
                         @tr("Below {} · Equal {} · Above {}", root.interval.below,
                             root.interval.samples - root.interval.above - root.interval.below, root.interval.above) : "");
                     color: WorkbenchTheme.foreground;
@@ -290,15 +308,16 @@ export component TrendControls inherits FocusScope {
 }
 
 export component IntervalHistogram inherits VerticalLayout {
+    callback highlight(int);
     in property <TrendRange> interval;
-    pure callback localize(string) -> string;
+    pure callback limits(int) -> string;
     in property <bool> compact;
     height: root.compact ? 150px : 220px;
     alignment: center;
     spacing: WorkbenchTheme.space-1;
     Text {
         text: (root.interval.bands.length == 1 ? @tr("All readings equal")
-            : @tr("Count by equal range · minimum to maximum"))
+            : @tr("Count by equal range · minimum to maximum")) + " · " + @tr("Select a bar to locate readings")
             + (root.interval.cursor-band > 0 ? " · " + @tr("Cursor in band {}", root.interval.cursor-band)
                 : " · " + @tr("Cursor in gap"));
         color: WorkbenchTheme.foreground;
@@ -315,12 +334,31 @@ export component IntervalHistogram inherits VerticalLayout {
             background: WorkbenchTheme.plot;
             border-color: self.current-band ? WorkbenchTheme.foreground : WorkbenchTheme.border;
             border-width: self.current-band ? 2px : 1px;
-            accessible-role: text;
-            private property <string> limits: root.interval.bands.length == 1
-                ? root.localize(root.interval.edges[0])
-                : "[" + root.localize(root.interval.edges[i]) + " – "
-                    + root.localize(root.interval.edges[i + 1]) + (i + 1 == root.interval.bands.length ? "]" : ")");
-            accessible-label: @tr("Band {} · {} readings", i + 1, count) + " · " + self.limits;
+            private property <string> limits: root.limits(i + 1);
+            if count == 0 : Text {
+                text: "";
+                accessible-role: text;
+                accessible-label: @tr("Band {} · {} readings", i + 1, count) + " · " + parent.limits;
+            }
+            if count > 0 : FocusScope {
+                accessible-role: button;
+                accessible-label: @tr("Locate band {} · {} readings", i + 1, count) + " · " + parent.limits;
+                accessible-action-default => { root.highlight(i + 1); }
+                key-pressed(event) => {
+                    if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
+                    if event.text != Key.Return && event.text != " " { return reject; }
+                    root.highlight(i + 1);
+                    return accept;
+                }
+                Rectangle {
+                    border-width: 3px;
+                    border-color: parent.has-focus || hit.has-hover ? WorkbenchTheme.accent : transparent;
+                }
+                hit := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.highlight(i + 1); }
+                }
+            }
             Text {
                 y: parent.height - 23px;
                 height: 20px;

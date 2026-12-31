@@ -512,7 +512,7 @@ function Assert-OfflineTimeline {
     Invoke-MonitorButton 'Inspect readings'
     $null = Get-TestControl 'Cursor · 28 s' $textRole
     $null = Get-TestControl 'Difference at cursor' $textRole
-    $null = Get-TestControl 'CAN 7E8 minus CAN 7E9' $textRole
+    $null = Get-TestControl 'Difference at cursor · CAN 7E8 minus CAN 7E9' $textRole
     $null = Get-TestControl '2 km/h' $textRole
     $null = Get-TestControl 'Instant 15 of 29' $textRole
     Assert-DisabledButton 'Later instant without a unique pair'

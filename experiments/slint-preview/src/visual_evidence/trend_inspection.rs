@@ -315,6 +315,11 @@ fn interval_follows_the_cursor_in_both_directions_and_keeps_real_zero() {
     );
     let forward = ui.invoke_trend_interval(row.marks.clone(), 1, 5);
     assert_eq!(forward.median, data.median);
+    assert_eq!(data.membership.iter().collect::<Vec<_>>(), [1, 5, 0, 4, 5]);
+    assert_eq!(
+        forward.membership.iter().collect::<Vec<_>>(),
+        [1, 5, 0, 4, 5]
+    );
     assert_eq!(
         data.edges
             .iter()
@@ -479,6 +484,34 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
         .filter(|p| p[0] < 130 && p[1] < 130 && p[2] < 130)
         .count();
     assert!(ink > 5, "selected count is obscured");
+    // An empty band has no target. Compare the plot itself, excluding unrelated
+    // animated controls and the blinking caret elsewhere in the window.
+    assert_eq!(full.bands.row_data(1), Some(0));
+    press_key(&ui, "2".into());
+    let unchanged = ui.window().take_snapshot().unwrap();
+    let plot = (top - 20) * stride..(top + 60) * stride;
+    assert!(unchanged.as_bytes()[plot.clone()] == bars.as_bytes()[plot]);
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (1, 8)
+    );
+    click_at(&ui, (left + 20) as f32, (top + 10) as f32);
+    let highlighted = ui.window().take_snapshot().unwrap();
+    let violet = |bytes: &[u8]| {
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| **p == [81, 69, 172, 255])
+            .count()
+    };
+    assert!(violet(highlighted.as_bytes()) > violet(line.as_bytes()) + 50);
+    assert!(violet(highlighted.as_bytes()) < violet(bars.as_bytes()));
+    press_key(&ui, "h".into());
+    press_key(&ui, "5".into());
+    let via_key = ui.window().take_snapshot().unwrap();
+    assert_eq!(violet(via_key.as_bytes()), violet(highlighted.as_bytes()));
+    press_key(&ui, "h".into());
     verify_viewport(&ui).unwrap();
     press_key(&ui, "h".into());
     assert_eq!(

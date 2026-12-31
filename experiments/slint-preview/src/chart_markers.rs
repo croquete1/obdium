@@ -243,8 +243,16 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
         result.cursor_band = model.slots[(current - 1) as usize]
             .0
             .map_or(0, |v| band(v) as i32 + 1);
-        for value in slice.iter().filter_map(|slot| slot.0) {
-            bands[band(value)] += 1;
+        // Keep one entry per original position so gaps never shift highlighted marks.
+        let mut membership = Vec::with_capacity(slice.len());
+        for slot in slice {
+            let Some(value) = slot.0 else {
+                membership.push(0);
+                continue;
+            };
+            let index = band(value);
+            membership.push(index as i32 + 1);
+            bands[index] += 1;
             if f64::from(value) > mean {
                 result.above += 1;
             } else if f64::from(value) < mean {
@@ -262,6 +270,7 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
                 slint::SharedString::from(crate::diagnostic_view::chart_label(edge, step))
             })
             .collect::<Vec<_>>();
+        result.membership = ModelRc::new(VecModel::from(membership));
         result.edges = ModelRc::new(VecModel::from(edges));
         result.peak = bands.iter().copied().max().unwrap_or_default();
         result.bands = ModelRc::new(VecModel::from(bands));

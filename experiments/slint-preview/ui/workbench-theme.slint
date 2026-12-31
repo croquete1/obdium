@@ -260,6 +260,8 @@ export component WorkbenchChart inherits Rectangle {
     in property <int> selected-position;
     in property <string> selected-label;
     in property <int> anchor-position;
+    in property <int> highlighted;
+    in property <[int]> membership;
     in property <int> gap-first;
     in property <int> gap-last;
     in property <int> segment-start;
@@ -521,6 +523,20 @@ export component WorkbenchChart inherits Rectangle {
             width: parent.width * 0.55 / parent.divisions;
             background: WorkbenchTheme.observed;
         }
+    }
+    for band[index] in root.anchored && root.highlighted > 0 ? root.membership : [] : Rectangle {
+        private property <int> slot: min(root.selected-position, root.anchor-position) - 1 + index;
+        private property <bool> valid: self.slot >= 0 && self.slot < root.marks.readings.length
+            && root.marks.readings[self.slot].value != "";
+        visible: self.valid && band == root.highlighted;
+        x: root.position-x(self.slot) - self.width / 2;
+        y: 8px + root.graph-height * (self.valid ? root.marks.readings[self.slot].y : 0) / 100 - self.height / 2;
+        width: 16px;
+        height: 16px;
+        border-width: 3px;
+        border-radius: 8px;
+        border-color: WorkbenchTheme.chart-violet;
+        accessible-role: none;
     }
     // A solid rule close to a grid line looks like a second baseline.
     // Keep the guide sparse and bound the number of marks on wide exports.

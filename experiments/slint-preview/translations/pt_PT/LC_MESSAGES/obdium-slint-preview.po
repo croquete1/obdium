@@ -4694,6 +4694,15 @@ msgstr "Inversão anterior"
 msgid "R next sign change, Shift+R previous"
 msgstr "R para a próxima inversão, Shift+R para a anterior"
 
+msgid "Band {} · {}"
+msgstr "Faixa {} · {}"
+
+msgid "Select a bar to locate readings"
+msgstr "Selecione uma barra para localizar leituras"
+
+msgid "Locate band {} · {} readings"
+msgstr "Localizar faixa {} · {} leituras"
+
 msgid "Show changes"
 msgstr "Ver variações"
 
