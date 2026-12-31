@@ -240,6 +240,25 @@ fn vehicle_choices_expose_focus_and_ignore_modified_activation_in_both_themes() 
             .filter(|row| row.as_chunks::<4>().0.iter().filter(|p| **p == ink).count() > 690)
             .count();
         assert!(edges >= 4, "no two-pixel focus outline in scheme {scheme}");
+        let fill = if scheme == 1 {
+            [202, 231, 236, 255]
+        } else {
+            [33, 70, 79, 255]
+        };
+        let highlight = |image: &slint::SharedPixelBuffer<slint::Rgba8Pixel>| {
+            image
+                .as_bytes()
+                .chunks_exact(stride)
+                .skip(bottom + 1)
+                .take(30)
+                .flat_map(|row| row.as_chunks::<4>().0.iter())
+                .filter(|pixel| **pixel == fill)
+                .count()
+        };
+        assert!(
+            highlight(&focused) > highlight(&first) + 6000,
+            "missing row highlight"
+        );
         ui.window().dispatch_event(WindowEvent::KeyPressed {
             text: Key::Control.into(),
         });
