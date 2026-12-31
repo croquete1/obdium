@@ -634,34 +634,12 @@ fn configure_measurements(ui: &PreviewWindow) {
             .unwrap_or_default()
     });
     let catalogue = ui.as_weak();
-    ui.on_filter_catalogue(move |rows, query, section, values_only| {
-        let Some(window) = catalogue.upgrade() else {
-            return ModelRc::default();
-        };
-        if query.len() > 256 {
-            return ModelRc::default();
-        }
-        let query = query.to_lowercase();
-        let mut matches = rows
-            .iter()
-            .filter(|row| {
-                if !(0..6).contains(&row.section)
-                    || (values_only && row.problem != CatalogueProblem::None)
-                {
-                    return false;
-                }
-                if query.is_empty() {
-                    return row.section == section;
-                }
-                let name = window.invoke_catalogue_field(row.attribute).to_lowercase();
-                let value = window.invoke_catalogue_value(row.clone()).to_lowercase();
-                query
-                    .split_whitespace()
-                    .all(|term| name.contains(term) || value.contains(term))
+    ui.on_filter_catalogue(move |rows, query, section, scope| {
+        catalogue
+            .upgrade()
+            .map_or_else(CatalogueReview::default, |window| {
+                vin_view::catalogue::review(&window, rows, query, section, scope)
             })
-            .collect::<Vec<_>>();
-        matches.sort_by_key(|row| row.section);
-        ModelRc::new(VecModel::from(matches))
     });
     ui.on_recording_usage(|bytes, entries| {
         let (requests, storage) = obdium::diagnostic_session::recording::recording_usage(

@@ -543,7 +543,7 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
     }
     if ui.get_visual_evidence_catalogue() && !ui.get_catalogue_panel_fits() {
         return Err(io::Error::other(
-            "Catalogue controls require horizontal scrolling",
+            "Catalogue controls or synthetic results outside the viewport",
         ));
     }
     if ui.get_visual_evidence_capture() && !ui.get_capture_panel_fits() {
@@ -987,6 +987,103 @@ fn compact_navigation_and_each_workspace_fit_with_both_panels_open() {
             );
             ui.set_native_active(false);
         }
+    }
+    ui.hide().unwrap();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn compact_demo_exposes_zero_and_no_reply_before_filters() {
+    use slint::Model;
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    for lang in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        ui.invoke_prepare_visual_evidence(4, 1, true, true, false);
+        populate_demo(&ui).unwrap();
+        let readings = ui.get_demo_live_rows();
+        assert_eq!(readings.row_count(), 2);
+        assert!(ui
+            .invoke_live_result_row_text(readings.row_data(0).unwrap())
+            .contains("0 km/h"));
+        assert_ne!(
+            readings.row_data(0).unwrap().kind,
+            readings.row_data(1).unwrap().kind
+        );
+        slint::platform::update_timers_and_animations();
+        let frame = ui.window().take_snapshot().unwrap();
+        // Two separate full-width reading backgrounds. The second one also
+        // has a warning stripe. Ignore the narrow selectors and the sidebar.
+        let mut rows = Vec::new();
+        let mut height = 0;
+        let mut caution = 0;
+        for scan in frame.as_bytes().chunks_exact(frame.width() as usize * 4) {
+            let pixels = &scan.as_chunks::<4>().0[500..];
+            if pixels.iter().filter(|&&p| p == [255; 4]).count() > 225 {
+                height += 1;
+                if pixels
+                    .windows(3)
+                    .any(|p| p == [[0x87, 0x55, 0x1d, 0xff]; 3])
+                {
+                    caution += 1;
+                }
+            } else {
+                if height >= 20 {
+                    rows.push(caution >= 10);
+                }
+                height = 0;
+                caution = 0;
+            }
+        }
+        assert!(
+            rows.windows(2).any(|pair| pair == [false, true]),
+            "{lang:?}, complete reading rows {rows:?}"
+        );
+        assert!(ui.get_page_fits());
+    }
+    ui.hide().unwrap();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn compact_console_exposes_the_first_code_without_scrolling() {
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    for lang in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        ui.invoke_prepare_visual_evidence(7, 1, true, true, false);
+        ui.on_submit_console(|| panic!("opening the console must not send a command"));
+        slint::platform::update_timers_and_animations();
+        let frame = ui.window().take_snapshot().unwrap();
+        // The text and rounded corners interrupt parts of the 64 px code
+        // chip. Require both edges and enough height for the entire target.
+        let chip = [0xca, 0xe7, 0xec, 0xff];
+        let lines: Vec<_> = frame
+            .as_bytes()
+            .chunks_exact(frame.width() as usize * 4)
+            .enumerate()
+            .filter_map(|(y, scan)| {
+                let pixels = &scan.as_chunks::<4>().0[500..];
+                pixels
+                    .split(|p| *p != chip)
+                    .any(|run| (60..=64).contains(&run.len()))
+                    .then_some(y)
+            })
+            .collect();
+        assert!(
+            lines.len() > 4
+                && lines
+                    .iter()
+                    .any(|&line| (22..=28).contains(&(line - lines[0]))),
+            "{lang:?}, chip scan lines {lines:?}"
+        );
+        assert!(ui.get_page_fits());
     }
     ui.hide().unwrap();
 }

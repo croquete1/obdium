@@ -81,6 +81,14 @@ export struct CatalogueRow {
     decimal: bool,
 }
 
+export enum CatalogueScope { all, single, review, missing, ambiguous, invalid, unsupported, unavailable }
+
+export struct CatalogueReview {
+    rows: [CatalogueRow],
+    total: int, single: int, missing: int, ambiguous: int, invalid: int, unsupported: int, unavailable: int,
+    searching: bool, query-rejected: bool,
+}
+
 export component VehicleCatalogue inherits VerticalLayout {
     in property <bool> active;
     in property <bool> has-input;
@@ -91,16 +99,35 @@ export component VehicleCatalogue inherits VerticalLayout {
     in property <[CatalogueRow]> rows;
     in-out property <bool> original;
     in-out property <string> query;
-    in-out property <bool> values-only;
-    pure callback filter([CatalogueRow], string, int, bool) -> [CatalogueRow];
-    out property <[CatalogueRow]> results: root.filter(root.rows, root.query, root.section, root.values-only);
+    in-out property <int> filter-index;
+    in property <bool> compact;
+    private property <[CatalogueScope]> scopes: [
+        CatalogueScope.all, CatalogueScope.single, CatalogueScope.review, CatalogueScope.missing,
+        CatalogueScope.ambiguous, CatalogueScope.invalid, CatalogueScope.unsupported, CatalogueScope.unavailable
+    ];
+    pure callback filter([CatalogueRow], string, int, CatalogueScope) -> CatalogueReview;
+    out property <CatalogueReview> review: root.filter(root.rows, root.query, root.section, root.scopes[root.filter-index]);
+    private property <bool> searching: root.review.searching || root.review.query-rejected;
+    private property <bool> grouped: root.searching || root.section == root.sections.length - 1;
+    private property <bool> can-filter: root.active && root.rows.length > 0;
+    private property <[CatalogueRow]> results: root.review.rows;
+    private property <string> count-text: @tr("{} of {} fields", root.results.length, root.review.total);
+    private property <string> summary: root.review.query-rejected ? @tr("Search too long. Use up to 256 bytes.")
+        : root.results.length == 0 ? @tr("No fields match. Check the search and filters.")
+        : (root.grouped ? @tr("All sections") : root.sections[root.section]) + " · " + root.count-text;
+    private property <bool> inline-count: root.compact && root.results.length > 0;
+    out property <length> results-offset: results-area.y;
+    out property <length> results-height: results-area.height;
+    public function focus-search() {
+        if root.can-filter { search.focus(); }
+    }
     private property <[string]> sections: [
         @tr("Vehicle and body"), @tr("Engine and fuel"), @tr("Transmission and wheels"),
-        @tr("Brakes and airbags"), @tr("Equipment"), @tr("Assembly plant")
+        @tr("Brakes and airbags"), @tr("Equipment"), @tr("Assembly plant"), @tr("All sections")
     ];
     changed rows => {
         root.query = "";
-        root.values-only = false;
+        root.filter-index = 0;
     }
     in-out property <int> section;
     out property <string> message: root.describe(root.status);
@@ -403,86 +430,125 @@ export component VehicleCatalogue inherits VerticalLayout {
             clicked => { root.confirm(); }
         }
     }
-    if root.rows.length > 0 : WorkbenchResultCard {
-        WorkbenchFormField {
-            label: @tr("Catalogue section");
-            ComboBox {
-                model: root.sections;
-                current-index <=> root.section;
-                enabled: root.active && root.query == "";
-                preferred-height: WorkbenchTheme.control-height;
-                accessible-role: combobox;
-                accessible-label: @tr("Catalogue section");
-            }
-        }
-        HorizontalLayout {
-            spacing: WorkbenchTheme.space-2;
-            search := WorkbenchLineEdit {
-                preferred-height: WorkbenchTheme.control-height;
-                label: @tr("Search all catalogue sections");
-                placeholder-text: self.label;
-                enabled: root.active;
-                text <=> root.query;
-            }
-            Button {
-                preferred-height: WorkbenchTheme.control-height;
-                text: @tr("Clear");
-                accessible-label: @tr("Clear catalogue search");
-                enabled: root.active && root.query != "";
-                clicked => { root.query = ""; search.focus(); }
-            }
-        }
-        WorkbenchCheckBox {
-            text: @tr("Only fields with a single value");
-            checked <=> root.values-only;
-            enabled: root.active;
-            accessible-label: self.text;
-        }
-        WorkbenchCheckBox {
-            text: @tr("Show original catalogue values");
-            checked <=> root.original;
-            enabled: root.active;
-            accessible-label: self.text;
-        }
-        Text {
-            text: root.results.length == 0 ? @tr("No fields match. Check the search and filters.")
-                : (root.query == "" ? root.sections[root.section] : @tr("All sections")) + " · " + root.results.length;
-            font-weight: 600;
-            color: root.results.length == 0 ? WorkbenchTheme.warning : WorkbenchTheme.accent;
-            wrap: word-wrap;
-            accessible-role: text;
-            accessible-label: self.text;
-            accessible-live-region: polite;
-        }
-        VerticalLayout {
-            spacing: WorkbenchTheme.space-0;
-            for row[i] in root.results : VerticalLayout {
-                if root.query != "" && (i == 0 || root.results[i - 1].section != row.section) : Text {
-                    text: root.sections[row.section];
-                    color: WorkbenchTheme.accent;
-                    font-weight: 700;
-                    wrap: word-wrap;
-                }
-                HorizontalLayout {
-                    padding-top: WorkbenchTheme.space-2;
-                    spacing: WorkbenchTheme.space-3;
-                    Text {
-                        text: root.field-name(row.attribute);
-                        width: 43%;
-                        wrap: word-wrap;
-                        font-weight: 600;
-                        color: WorkbenchTheme.foreground;
-                        accessible-role: text;
-                        accessible-label: self.text;
+    results-area := Rectangle {
+        visible: root.rows.length > 0;
+        height: self.visible ? panel.preferred-height : 0px;
+        min-width: panel.min-width;
+        panel := WorkbenchResultCard {
+            compact-rows: root.compact;
+            HorizontalLayout {
+                spacing: WorkbenchTheme.space-2;
+                WorkbenchFormField {
+                    label: @tr("Catalogue section");
+                    if !root.searching : ComboBox {
+                        model: root.sections;
+                        current-index <=> root.section;
+                        enabled: root.can-filter;
+                        preferred-height: WorkbenchTheme.control-height;
+                        accessible-label: @tr("Catalogue section");
                     }
-                    Text {
-                        text: root.value-text(row);
-                        wrap: char-wrap;
-                        color: row.problem == CatalogueProblem.none ? WorkbenchTheme.foreground
-                            : row.problem == CatalogueProblem.invalid || row.problem == CatalogueProblem.unavailable
-                                ? WorkbenchTheme.error : WorkbenchTheme.warning;
-                        accessible-role: text;
-                        accessible-label: root.field-name(row.attribute) + " · " + self.text;
+                    if root.searching : ComboBox {
+                        model: [@tr("All sections")];
+                        enabled: false;
+                        preferred-height: WorkbenchTheme.control-height;
+                        accessible-label: @tr("Catalogue section");
+                    }
+                }
+                WorkbenchFormField {
+                    label: @tr("Field status");
+                    ComboBox {
+                        preferred-height: WorkbenchTheme.control-height;
+                        accessible-label: @tr("Field status");
+                        enabled: root.can-filter;
+                        current-index <=> root.filter-index;
+                        model: [
+                            @tr("All fields") + " · " + root.review.total,
+                            @tr("Single value") + " · " + root.review.single,
+                            @tr("To review") + " · " + (root.review.total - root.review.single),
+                            @tr("No data") + " · " + root.review.missing,
+                            @tr("Ambiguous") + " · " + root.review.ambiguous,
+                            @tr("Invalid value") + " · " + root.review.invalid,
+                            @tr("Unsupported") + " · " + root.review.unsupported,
+                            @tr("Unavailable") + " · " + root.review.unavailable
+                        ];
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: WorkbenchTheme.space-2;
+                search := WorkbenchLineEdit {
+                    preferred-height: WorkbenchTheme.control-height;
+                    label: @tr("Search all catalogue sections");
+                    placeholder-text: self.label;
+                    enabled: root.can-filter;
+                    text <=> root.query;
+                }
+                Button {
+                    preferred-height: WorkbenchTheme.control-height;
+                    text: @tr("Clear");
+                    accessible-label: @tr("Clear catalogue search");
+                    enabled: root.can-filter && root.query != "";
+                    clicked => { root.query = ""; search.focus(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: WorkbenchTheme.space-2;
+                WorkbenchCheckBox {
+                    text: @tr("Show original catalogue values");
+                    checked <=> root.original;
+                    enabled: root.can-filter;
+                    accessible-label: self.text;
+                }
+                if root.inline-count : Text {
+                    text: root.count-text;
+                    color: WorkbenchTheme.accent;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    font-weight: 600;
+                    accessible-role: text;
+                    accessible-label: root.summary;
+                    accessible-live-region: polite;
+                }
+            }
+            if !root.inline-count : Text {
+                text: root.summary;
+                font-weight: 600;
+                color: root.results.length == 0 ? WorkbenchTheme.warning : WorkbenchTheme.accent;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+                accessible-live-region: polite;
+            }
+            VerticalLayout {
+                spacing: WorkbenchTheme.space-0;
+                for row[i] in root.results : VerticalLayout {
+                    if root.grouped && (i == 0 || root.results[i - 1].section != row.section) : Text {
+                        text: root.sections[row.section];
+                        color: WorkbenchTheme.accent;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        padding-top: root.compact ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
+                        spacing: WorkbenchTheme.space-3;
+                        Text {
+                            text: root.field-name(row.attribute);
+                            width: 43%;
+                            wrap: word-wrap;
+                            font-weight: 600;
+                            color: WorkbenchTheme.foreground;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        Text {
+                            text: root.value-text(row);
+                            wrap: char-wrap;
+                            color: row.problem == CatalogueProblem.none ? WorkbenchTheme.foreground
+                                : row.problem == CatalogueProblem.invalid || row.problem == CatalogueProblem.unavailable
+                                    ? WorkbenchTheme.error : WorkbenchTheme.warning;
+                            accessible-role: text;
+                            accessible-label: root.field-name(row.attribute) + " · " + self.text;
+                        }
                     }
                 }
             }

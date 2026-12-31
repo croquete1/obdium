@@ -21,7 +21,7 @@ fn press(ui: &PreviewWindow, text: SharedString) {
     slint::platform::update_timers_and_animations();
 }
 
-fn jump(ui: &PreviewWindow, x: usize) {
+fn section_underline(ui: &PreviewWindow) -> usize {
     // Locate the active underline below the buttons, independently of
     // the height of the connection banner or the current scroll position.
     let snapshot = || {
@@ -54,13 +54,26 @@ fn jump(ui: &PreviewWindow, x: usize) {
         })
         .expect("visible section underline");
     assert!(y > 20);
-    let position = slint::LogicalPosition::new(x as f32, (y - 18) as f32);
-    click(ui, position);
+    y
+}
+
+fn assert_section(ui: &PreviewWindow, x: usize, y: usize) {
+    slint::platform::update_timers_and_animations();
+    let frame = ui.window().take_snapshot().unwrap();
+    let width = frame.width() as usize;
+    let ink = [0x16, 0x66, 0x75, 0xff];
     assert_eq!(
-        snapshot().as_bytes().as_chunks::<4>().0[y * width + x],
+        frame.as_bytes().as_chunks::<4>().0[y * width + x],
         ink,
         "wrong destination at {x},{y}"
     );
+}
+
+fn jump(ui: &PreviewWindow, x: usize) {
+    let y = section_underline(ui);
+    let position = slint::LogicalPosition::new(x as f32, (y - 18) as f32);
+    click(ui, position);
+    assert_section(ui, x, y);
 }
 
 fn click(ui: &PreviewWindow, position: slint::LogicalPosition) {
@@ -339,6 +352,53 @@ fn enabled_selectors_accept_keys_without_starting_a_read_or_reusing_a_stale_targ
 }
 
 #[test]
+fn compact_unit_actions_follow_a_draft_across_sections_without_implicit_saves() {
+    use crate::{UiLanguage, UnitStatus};
+    let ui = open(6);
+    ui.set_unit_editable(true);
+    ui.set_unit_status(UnitStatus::Loaded);
+    ui.on_save_units(|| panic!("changing sections or resetting must not write"));
+    for language in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        crate::apply_ui_language(&ui, language).unwrap();
+        for panels in [true, false] {
+            ui.invoke_prepare_visual_evidence(6, 1, panels, panels, false);
+            let visible = || {
+                slint::platform::update_timers_and_animations();
+                ui.window().take_snapshot().unwrap();
+                assert!(ui.get_page_fits());
+                assert!(
+                    ui.get_unit_actions_visible(),
+                    "{language:?}, panels={panels}, save overflow {} px",
+                    ui.get_unit_save_overflow()
+                );
+            };
+            visible();
+            assert!(!ui.get_units_save_available());
+            ui.set_speed_choice(2);
+            ui.set_flow_rate_choice(1);
+            ui.set_unit_status(UnitStatus::Failed);
+            visible();
+            assert!(ui.get_units_save_available());
+            assert_eq!(ui.get_pending_unit_count(), 2);
+            let failure = ui.get_unit_message();
+            assert!(!failure.is_empty());
+            if !panels {
+                jump(&ui, 835);
+                visible();
+                jump(&ui, 460);
+                visible();
+            }
+            assert_eq!(ui.get_unit_message(), failure);
+            ui.invoke_discard_unit_changes();
+            visible();
+            assert_eq!(ui.get_pending_unit_count(), 0);
+            assert!(!ui.get_units_save_available());
+        }
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
 fn recording_adds_a_destination_without_capturing_unit_edits_or_consent() {
     let ui = open(6);
     ui.on_control_capture(|_| panic!("navigation must not record, save or discard"));
@@ -470,9 +530,170 @@ fn catalogue_search_tracks_language_section_and_missing_values_without_another_l
     ui.set_catalogue_query("x".repeat(257).into());
     assert_eq!(results().row_count(), 0);
     ui.set_catalogue_query(Default::default());
-    ui.set_catalogue_values_only(true);
+    ui.set_catalogue_filter_index(1);
     assert_eq!(results().row_count(), 1);
     assert_eq!(results().row_data(0).unwrap().raw, "0");
+    ui.hide().unwrap();
+}
+
+fn catalogue_review_window() -> PreviewWindow {
+    let ui = open(3);
+    crate::configure_measurements(&ui);
+    crate::apply_ui_language(&ui, crate::UiLanguage::PortuguesePortugal).unwrap();
+    ui.on_lookup_catalogue(|| panic!("local filters cannot start a second lookup"));
+    ui.on_install_catalogue(|| panic!("review must never grant installation consent"));
+    ui.set_offline_vin_input("DRAFT".into());
+    crate::vin_view::catalogue::synthetic::populate(&ui, false);
+    slint::platform::update_timers_and_animations();
+    ui
+}
+
+#[test]
+fn catalogue_review_finds_accented_fields_without_changing_their_value_or_status() {
+    use crate::{CatalogueAttribute, CatalogueProblem};
+    use slint::Model;
+    let ui = catalogue_review_window();
+    ui.set_catalogue_query("combustivel ALIMENTACAO".into());
+    let found = ui.get_catalogue_results();
+    assert_eq!(found.row_count(), 1);
+    let row = found.row_data(0).unwrap();
+    assert_eq!(row.attribute, CatalogueAttribute::FuelDelivery);
+    assert_eq!(row.problem, CatalogueProblem::Missing);
+    assert!(row.raw.is_empty());
+    assert_eq!(
+        ui.invoke_catalogue_field(row.attribute),
+        "Alimentação de combustível"
+    );
+    ui.hide().unwrap();
+}
+
+#[test]
+fn catalogue_review_lists_all_six_sections_without_a_dummy_query() {
+    use slint::Model;
+    let ui = catalogue_review_window();
+    ui.set_catalogue_section(6);
+    let rows = ui.get_catalogue_results();
+    assert_eq!(rows.row_count(), 41);
+    let mut groups = rows.iter().map(|row| row.section).collect::<Vec<_>>();
+    groups.dedup();
+    assert_eq!(groups, [0, 1, 2, 3, 4, 5]);
+    ui.hide().unwrap();
+}
+
+#[test]
+fn catalogue_review_keeps_each_problem_separate_and_counts_before_filtering() {
+    use crate::{CatalogueAttribute, CatalogueProblem as Problem, CatalogueRow};
+    use slint::{Model, ModelRc, VecModel};
+
+    let ui = catalogue_review_window();
+    let mut profile = ui.get_catalogue_rows().iter().collect::<Vec<_>>();
+    for (attribute, problem) in [
+        (CatalogueAttribute::SeatRows, Problem::Invalid),
+        (CatalogueAttribute::Seats, Problem::Unsupported),
+    ] {
+        let row = profile
+            .iter_mut()
+            .find(|r| r.attribute == attribute)
+            .unwrap();
+        *row = CatalogueRow {
+            attribute,
+            problem,
+            raw: "not-shown".into(),
+            ..Default::default()
+        };
+    }
+    ui.set_catalogue_rows(ModelRc::new(VecModel::from(profile)));
+    slint::platform::update_timers_and_animations();
+    ui.set_catalogue_section(6);
+    for language in [
+        crate::UiLanguage::English,
+        crate::UiLanguage::PortuguesePortugal,
+    ] {
+        crate::apply_ui_language(&ui, language).unwrap();
+        for (index, problem, expected) in [
+            (1, Problem::None, 8),
+            (3, Problem::Missing, 29),
+            (4, Problem::Ambiguous, 1),
+            (5, Problem::Invalid, 1),
+            (6, Problem::Unsupported, 1),
+            (7, Problem::Unavailable, 1),
+        ] {
+            ui.set_catalogue_filter_index(index);
+            let view = ui.get_catalogue_review();
+            assert_eq!((view.total, view.single, view.missing), (41, 8, 29));
+            assert_eq!(
+                (
+                    view.invalid,
+                    view.unsupported,
+                    view.unavailable,
+                    view.ambiguous
+                ),
+                (1, 1, 1, 1)
+            );
+            assert_eq!(view.rows.row_count(), expected);
+            assert!(view.rows.iter().all(|row| row.problem == problem));
+        }
+        ui.set_catalogue_filter_index(2);
+        let pending = ui.get_catalogue_results();
+        assert_eq!(pending.row_count(), 33);
+        assert!(pending.iter().all(|row| row.problem != Problem::None));
+        ui.set_catalogue_query("not-shown".into());
+        assert_eq!(ui.get_catalogue_review().total, 0);
+        ui.set_catalogue_query(Default::default());
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
+fn catalogue_review_bounds_search_and_drops_stale_filters_with_the_profile() {
+    use slint::Model;
+    let ui = catalogue_review_window();
+    ui.set_catalogue_filter_index(1);
+    ui.set_catalogue_query((" ".repeat(254) + "S1").into());
+    let found = ui.get_catalogue_review();
+    assert!(found.searching && !found.query_rejected);
+    assert_eq!(found.rows.row_count(), 1);
+    ui.set_catalogue_query((" ".repeat(254) + "áx").into());
+    let rejected = ui.get_catalogue_review();
+    assert!(rejected.query_rejected);
+    assert_eq!((rejected.total, rejected.rows.row_count()), (0, 0));
+    crate::vin_view::catalogue::synthetic::populate(&ui, true);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_catalogue_filter_index(), 0);
+    assert!(ui.get_catalogue_query().is_empty());
+    assert_eq!(ui.get_catalogue_results().row_count(), 0);
+    assert!(!ui.get_catalogue_review().query_rejected);
+    crate::vin_view::catalogue::synthetic::populate(&ui, false);
+    slint::platform::update_timers_and_animations();
+    let fresh = ui.get_catalogue_review();
+    assert_eq!(
+        (fresh.total, fresh.single, fresh.unavailable, fresh.missing),
+        (6, 4, 1, 1)
+    );
+    ui.hide().unwrap();
+}
+
+#[test]
+fn catalogue_review_scroll_to_end_marks_results_even_with_room_above_them() {
+    let ui = catalogue_review_window();
+    ui.set_visual_evidence_catalogue(true);
+    let y = section_underline(&ui);
+    ui.invoke_show_catalogue_evidence();
+    assert_section(&ui, 880, y);
+    assert!(ui.get_catalogue_panel_fits());
+    jump(&ui, 680);
+    jump(&ui, 880);
+    ui.hide().unwrap();
+}
+
+#[test]
+fn catalogue_review_shortcut_focuses_the_local_filter_instead_of_the_vin_draft() {
+    let ui = catalogue_review_window();
+    let draft = ui.get_offline_vin_input();
+    jump(&ui, 880);
+    press(&ui, "m".into());
+    assert_eq!(ui.get_catalogue_query(), "m");
+    assert_eq!(ui.get_offline_vin_input(), draft);
     ui.hide().unwrap();
 }
 
@@ -1779,6 +2000,50 @@ fn console_search_keeps_the_draft_and_never_issues_or_selects_a_read() {
         assert_eq!(codes().len(), 13);
         assert_eq!(ui.get_console_code(), "010");
     }
+    ui.hide().unwrap();
+}
+
+#[test]
+fn compact_console_search_accepts_only_one_match_and_never_submits_a_read() {
+    use slint::Model;
+    let ui = open(7);
+    crate::configure_measurements(&ui);
+    let (session, _worker, _) = super::super::new_failure_session();
+    let weak = ui.as_weak();
+    ui.on_edit_console(move |code| {
+        super::super::console::edit(&weak.upgrade().unwrap(), &session, code)
+    });
+    ui.on_submit_console(|| panic!("search and draft entry must never send a command"));
+    ui.set_console_code("03".into());
+    jump(&ui, 803);
+    for key in ["0", "1"] {
+        press(&ui, key.into());
+    }
+    assert_eq!(ui.get_console_search(), "01");
+    assert!(ui.get_visible_console_options().row_count() > 1);
+    press(&ui, Key::Return.into());
+    assert_eq!(ui.get_console_code(), "03");
+    press(&ui, "F".into());
+    assert_eq!(ui.get_visible_console_options().row_count(), 0);
+    press(&ui, Key::Return.into());
+    assert_eq!(ui.get_console_code(), "03");
+    press(&ui, Key::Backspace.into());
+    press(&ui, "0".into());
+    press(&ui, "c".into());
+    assert_eq!(ui.get_visible_console_options().row_count(), 1);
+    ui.set_demo_active(true);
+    press(&ui, Key::Return.into());
+    assert_eq!(ui.get_console_code(), "03");
+    ui.set_demo_active(false);
+    jump(&ui, 803);
+    press(&ui, Key::Return.into());
+    assert_eq!(ui.get_console_code(), "010C");
+    assert_eq!(ui.get_console_search(), "010c");
+    press(&ui, Key::Return.into());
+    press(&ui, Key::End.into());
+    press(&ui, Key::Backspace.into());
+    assert_eq!(ui.get_console_code(), "010");
+    assert_eq!(ui.get_console_search(), "010c");
     ui.hide().unwrap();
 }
 

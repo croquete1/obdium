@@ -195,17 +195,32 @@ export component SectionTitle inherits Text {
 // states change. Expose the heading once through its containing group.
 export component WorkbenchActionCard inherits WorkbenchResultCard {
     in property <string> heading;
+    in property <string> detail;
+    in property <string> detail-label: root.detail;
     accessible-role: groupbox;
     accessible-label: root.heading;
     // Set the role on the Text itself. Inheriting a Text component
     // also exposes its implicit text label as an unknown AT-SPI node.
-    Text {
-        text: root.heading;
-        accessible-role: none;
-        font-size: WorkbenchTheme.section-title-size;
-        font-weight: WorkbenchTheme.section-title-weight;
-        color: WorkbenchTheme.foreground;
-        wrap: word-wrap;
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        Text {
+            text: root.heading;
+            accessible-role: none;
+            font-size: WorkbenchTheme.section-title-size;
+            font-weight: WorkbenchTheme.section-title-weight;
+            color: WorkbenchTheme.foreground;
+            wrap: word-wrap;
+        }
+        if root.detail != "" : Text {
+            text: root.detail;
+            color: WorkbenchTheme.foreground;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-live-region: polite;
+            accessible-label: root.detail-label;
+        }
     }
     @children
 }
@@ -214,7 +229,7 @@ export component WorkbenchActionCard inherits WorkbenchResultCard {
 export component WorkbenchAlert inherits HorizontalLayout {
     in property <bool> error: false;
     in property <string> text;
-    in property <TextWrap> wrap: char-wrap;
+    in property <TextWrap> wrap: word-wrap;
     spacing: WorkbenchTheme.space-2;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.text;

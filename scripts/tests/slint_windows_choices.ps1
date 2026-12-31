@@ -60,14 +60,21 @@ function Select-Section([string]$Label) {
     $toggle.Toggle()
 }
 
-function Assert-DisabledPort {
+function Get-DisabledControl([string]$Label, [Windows.Automation.ControlType]$Role) {
     $condition = [Windows.Automation.PropertyCondition]::new(
-        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ComboBox)
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, $Role)
     $nodes = (Get-TestWindow).FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
-    $ports = @($nodes | Where-Object { $_.Current.Name -ceq 'Serial port' })
-    if ($ports.Count -ne 1 -or $ports[0].Current.IsEnabled) { throw 'Port should be disabled' }
-    Assert-ControlOwner $child $handle $ports[0]
-    $port = $ports[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    $matchesByName = @($nodes | Where-Object { $_.Current.Name -ceq $Label })
+    if ($matchesByName.Count -ne 1 -or $matchesByName[0].Current.IsEnabled) {
+        throw "Expected one disabled control: $Label"
+    }
+    Assert-ControlOwner $child $handle $matchesByName[0]
+    return $matchesByName[0]
+}
+
+function Assert-DisabledPort {
+    $element = Get-DisabledControl 'Serial port' ([Windows.Automation.ControlType]::ComboBox)
+    $port = $element.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     try {
         $port.SetValue('synthetic unavailable port')
         throw 'Disabled selector accepted a value'
@@ -151,6 +158,13 @@ function Assert-WorkspaceEffects {
     $edit = [Windows.Automation.ControlType]::Edit
     Select-Section 'Go to Migration'
     $null = Get-TestControl 'Preference migration' $text
+    $button = [Windows.Automation.ControlType]::Button
+    foreach ($action in 'Discard unit changes', 'Save display units') {
+        $element = Get-TestControl $action $button
+        if (!$element.Current.IsEnabled -or $element.Current.IsOffscreen) {
+            throw "Draft action is unavailable on Migration: $action"
+        }
+    }
     Select-Section 'Go to Overview'
     Assert-Selection 'Speed unit' 'mph'
 
@@ -170,7 +184,16 @@ function Assert-WorkspaceEffects {
     Assert-ActionGroup 'Offline DTC lookup' 'DTC to look up' $edit
 
     Select-Section 'Read-only console'
-    $button = [Windows.Automation.ControlType]::Button
+    Select-Section 'Go to Available codes'
+    $search = Get-TestControl 'Find a code or description' $edit
+    $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('0100')
+    $null = Get-TestControl 'Find a code or description · 1 / 13' $text
+    $field = Get-TestControl 'Read code' $edit
+    if ($field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '') {
+        throw 'Filtering available codes changed the read draft'
+    }
+    Invoke-WorkspaceButton 'Clear search'
+    $null = Get-TestControl 'Find a code or description · 13 / 13' $text
     Assert-ActionGroup 'Read codes' 'Fill in 0100 · Protocol and supported parameters' $button
     Invoke-WorkspaceButton 'Fill in 0100 · Protocol and supported parameters'
     $null = Get-TestControl 'Warning · Connect an adapter before reading.' $text
@@ -198,6 +221,12 @@ function Assert-WorkspaceEffects {
     }
     Select-Section 'Settings'
     Assert-Selection 'Speed unit' 'mph'
+    Invoke-WorkspaceButton 'Discard unit changes'
+    Assert-Selection 'Speed unit' 'Auto'
+    $null = Get-TestControl 'All six units match the saved settings' $text
+    if ((Get-DisabledControl 'Save display units' $button).Current.IsOffscreen) {
+        throw 'The save action disappeared after discarding the draft'
+    }
     Write-Output 'Workspace navigation, action groups, VIN and DTC sections, console prefill and synthetic demo choices verified.'
 }
 

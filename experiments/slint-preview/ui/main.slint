@@ -9,8 +9,8 @@ import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard,
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
-import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus } from "vehicle-catalogue.slint";
-export { CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus }
+import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueReview, CatalogueRow, CatalogueScope, CatalogueStatus } from "vehicle-catalogue.slint";
+export { CatalogueAttribute, CatalogueProblem, CatalogueReview, CatalogueRow, CatalogueScope, CatalogueStatus }
 
 struct RecordedTrend {
     source: string,
@@ -1197,6 +1197,19 @@ component ReadingTriage inherits VerticalLayout {
     }
 }
 
+component ReadingRows inherits VerticalLayout {
+    in property <[LiveResultRow]> rows;
+    in property <bool> compact;
+    pure callback describe(LiveResultRow) -> string;
+    spacing: WorkbenchTheme.space-1;
+    for row in root.rows : ResponseRow {
+        text: root.describe(row);
+        compact: root.compact;
+        caution: row.kind != LiveResultKind.value || row.source == "";
+        invalid: row.kind == LiveResultKind.invalid-measurement;
+    }
+}
+
 component ReadingList inherits VerticalLayout {
     in property <bool> wide;
     in property <[LiveResultRow]> rows;
@@ -1204,7 +1217,17 @@ component ReadingList inherits VerticalLayout {
     pure callback describe(LiveResultRow, bool) -> string;
     spacing: WorkbenchTheme.space-1;
     in property <ReadingSummary> summary;
+    // Keep filters above long lists. For a short example, first show what
+    // happened at each ECU, with zero and no reply side by side in the list.
+    in property <bool> readings-first;
+    private property <[LiveResultRow]> selected: triage.filtered ? root.summary.attention : root.rows;
+    private property <bool> hide-bytes: compact.visible && compact.checked;
     changed rows => { compact.checked = false; triage.reset(); }
+    if root.readings-first : ReadingRows {
+        rows: root.selected;
+        compact: true;
+        describe(row) => { return root.describe(row, root.hide-bytes); }
+    }
     triage := ReadingTriage { wide: root.wide; counts: root.summary.counts; }
     compact := WorkbenchCheckBox {
         visible: root.has-bytes && !triage.filtered;
@@ -1212,10 +1235,9 @@ component ReadingList inherits VerticalLayout {
         text: @tr("Hide raw bytes for valid readings");
         accessible-label: self.text;
     }
-    for row in (triage.filtered ? root.summary.attention : root.rows) : ResponseRow {
-        text: root.describe(row, compact.visible && compact.checked);
-        caution: row.kind != LiveResultKind.value || row.source == "";
-        invalid: row.kind == LiveResultKind.invalid-measurement;
+    if !root.readings-first : ReadingRows {
+        rows: root.selected;
+        describe(row) => { return root.describe(row, root.hide-bytes); }
     }
 }
 
@@ -1234,16 +1256,22 @@ component SectionLinks inherits HorizontalLayout {
     padding-right: WorkbenchTheme.space-4;
     padding-top: WorkbenchTheme.space-2;
 
-    pure function destination(index: int) -> length {
+    public pure function destination(index: int) -> length {
         return clamp(root.offsets[index] - WorkbenchTheme.space-2, 0px, max(0px, root.limit));
     }
 
     // Two sections near the end can have the same maximum scroll offset.
     // Keep the requested one selected until the user moves away from it.
+    private property <bool> at-request: root.last-request >= 0 && root.last-request < root.offsets.length
+        && abs(root.position - root.destination(root.last-request)) <= 1px;
+    changed position => {
+        if !root.at-request { root.last-request = -1; }
+    }
     pure function current(index: int) -> bool {
-        if root.last-request >= 0 && root.last-request < root.offsets.length
-            && abs(root.position - root.destination(root.last-request)) <= 1px {
-            return index == root.last-request;
+        if root.at-request { return index == root.last-request; }
+        // A short final section cannot scroll all the way up to the toolbar.
+        if root.limit > 1px && root.position >= root.limit - 1px {
+            return index == root.offsets.length - 1;
         }
         return (index == 0 || root.position >= root.offsets[index] - WorkbenchTheme.space-2)
             && (index + 1 == root.offsets.length || root.position < root.offsets[index + 1] - WorkbenchTheme.space-2);
@@ -1418,6 +1446,8 @@ component ConsoleChoice inherits Rectangle {
     }
     body := HorizontalLayout {
         padding: WorkbenchTheme.space-2;
+        padding-top: WorkbenchTheme.space-1;
+        padding-bottom: self.padding-top;
         padding-left: root.active ? WorkbenchTheme.space-2 : 26px;
         spacing: WorkbenchTheme.space-2;
         Rectangle {
@@ -1497,6 +1527,7 @@ component UnitChoiceField inherits WorkbenchFormField {
 
 component ReadCodeField inherits VerticalLayout {
     in property <string> caption;
+    in property <string> placeholder;
     in property <string> error-message: "";
     forward-focus: value-input;
     in property <bool> active;
@@ -1511,6 +1542,7 @@ component ReadCodeField inherits VerticalLayout {
             enabled: root.active;
             text <=> root.code;
             label: root.caption;
+            placeholder-text: root.placeholder;
             edited(value) => { root.select-code(value); }
         }
     }
@@ -1580,6 +1612,12 @@ export component PreviewWindow inherits Window {
     in property <string> display-pressure-unit: "kPa";
     in property <string> display-flow-rate-unit: "L/h";
     out property <bool> unit-controls-enabled: root.workbench-page == 6 && root.unit-editable;
+    out property <length> unit-save-overflow: unit-save.absolute-position.y + unit-save.height
+        - unit-actions.absolute-position.y - unit-actions.height;
+    out property <bool> unit-actions-visible: unit-actions.visible && unit-save.visible
+        && unit-save.height >= WorkbenchTheme.toolbar-height && root.unit-save-overflow <= 1px
+        && unit-save.absolute-position.y >= settings-scroll.absolute-position.y + settings-scroll.visible-height - 1px
+        && unit-save.absolute-position.x + unit-save.width <= unit-actions.absolute-position.x + unit-actions.width;
     out property <bool> units-dirty: root.pending-unit-count > 0;
     out property <int> pending-unit-count:
         (root.speed-choice != root.saved-speed-index ? 1 : 0)
@@ -1626,6 +1664,13 @@ export component PreviewWindow inherits Window {
         : root.units-dirty ? @tr("Save to apply these units.")
         : root.unit-status == UnitStatus.saved ? @tr("Units saved on this computer.")
         : "";
+    private property <bool> unit-problem: root.unit-status == UnitStatus.unavailable
+        || root.unit-status == UnitStatus.unreadable || root.unit-status == UnitStatus.failed
+        || root.unit-status == UnitStatus.invalid || root.unit-status == UnitStatus.changed;
+    private property <string> unit-feedback: root.units-dirty
+        ? @tr("Unsaved changes · {} of 6", root.pending-unit-count)
+            + (root.unit-problem ? " · " + root.unit-message : "")
+        : root.unit-message != "" ? root.unit-message : @tr("All six units match the saved settings");
     callback save-units();
     in property <ImportPicker> empty-import: ImportPicker.none;
     out property <string> import-notice: root.empty-import == ImportPicker.none ? ""
@@ -2297,16 +2342,22 @@ export component PreviewWindow inherits Window {
     in-out property <string> catalogue-identity;
     in-out property <string> catalogue-bytes;
     in property <bool> visual-evidence-catalogue;
-    out property <bool> catalogue-panel-fits: vehicle-scroll.content-width <= vehicle-scroll.visible-width;
+    private property <length> catalogue-top: catalogue.y + catalogue.results-offset;
+    out property <bool> catalogue-panel-fits: vehicle-scroll.content-width <= vehicle-scroll.visible-width
+        && (!root.visual-evidence-catalogue || root.catalogue-rows.length == 0
+            || (root.catalogue-top + vehicle-scroll.content-y >= -1px
+                && root.catalogue-top + vehicle-scroll.content-y + catalogue.results-height <= vehicle-scroll.visible-height + 1px));
     public function show-catalogue-evidence() {
         if (root.visual-evidence-catalogue) {
-            vehicle-scroll.content-y = min(0px, vehicle-scroll.visible-height - vehicle-scroll.content-height);
+            vehicle-scroll.content-y = root.catalogue-rows.length > 0 ? -vehicle-links.destination(4)
+                : min(0px, vehicle-scroll.visible-height - vehicle-scroll.content-height);
         }
     }
     in-out property <string> catalogue-query;
-    in-out property <bool> catalogue-values-only;
-    out property <[CatalogueRow]> catalogue-results: catalogue.results;
-    pure callback filter-catalogue([CatalogueRow], string, int, bool) -> [CatalogueRow];
+    in-out property <int> catalogue-filter-index;
+    out property <CatalogueReview> catalogue-review: catalogue.review;
+    out property <[CatalogueRow]> catalogue-results: root.catalogue-review.rows;
+    pure callback filter-catalogue([CatalogueRow], string, int, CatalogueScope) -> CatalogueReview;
     out property <string> catalogue-message: catalogue.message;
     callback lookup-catalogue();
     callback install-catalogue();
@@ -3585,7 +3636,7 @@ export component PreviewWindow inherits Window {
     callback invalidate-connection-selection();
     callback connect-adapter();
     private property <length> summary-breakpoint: 748px;
-    private property <int> code-columns: console-scroll.visible-width >= 720px ? 2 : 1;
+    private property <int> code-columns: console-scroll.visible-width >= 600px ? 2 : 1;
     out property <[ConsoleOption]> console-options: [
         { category: 1, code: "0100", label: @tr("Protocol and supported parameters") },
         { category: 1, code: "ATI", label: @tr("Adapter identification") },
@@ -4963,12 +5014,17 @@ export component PreviewWindow inherits Window {
                     height: self.preferred-height;
                     position: -vehicle-scroll.content-y;
                     limit: vehicle-scroll.content-height - vehicle-scroll.visible-height;
-                    titles: [@tr("Identification"), @tr("ECU support"), @tr("Read VIN"), @tr("Local VIN")];
-                    offsets: [0px, root.pid-inventory-rows.length > 0 ? inventory-check.y : capabilities.y,
-                        identify-vin.y, manual-section.y];
+                    private property <length> support: root.pid-inventory-rows.length > 0 ? inventory-check.y : capabilities.y;
+                    titles: root.catalogue-rows.length > 0
+                        ? [@tr("Identification"), @tr("ECU support"), @tr("Read VIN"), @tr("Local VIN"), @tr("Results")]
+                        : [@tr("Identification"), @tr("ECU support"), @tr("Read VIN"), @tr("Local VIN")];
+                    offsets: root.catalogue-rows.length > 0
+                        ? [0px, self.support, identify-vin.y, manual-section.y, root.catalogue-top]
+                        : [0px, self.support, identify-vin.y, manual-section.y];
                     jump(index, offset) => {
                         vehicle-scroll.content-y = -offset;
                         if index == 3 { manual-vin.focus(); }
+                        if index == 4 { catalogue.focus-search(); }
                     }
                 }
                 vehicle-scroll := ScrollView {
@@ -5326,8 +5382,9 @@ export component PreviewWindow inherits Window {
                             status: root.catalogue-status;
                             rows: root.catalogue-rows;
                             query <=> root.catalogue-query;
-                            values-only <=> root.catalogue-values-only;
-                            filter(rows, query, section, values) => { return root.filter-catalogue(rows, query, section, values); }
+                            compact: root.height < 640px;
+                            filter-index <=> root.catalogue-filter-index;
+                            filter(rows, query, section, scope) => { return root.filter-catalogue(rows, query, section, scope); }
                             section <=> root.catalogue-section;
                             original <=> root.catalogue-original;
                             synthetic: root.visual-evidence-catalogue;
@@ -5382,9 +5439,9 @@ export component PreviewWindow inherits Window {
                     height: parent.height - self.y;
                     WorkbenchColumn {
                         padding: WorkbenchTheme.space-4;
-                        spacing: WorkbenchTheme.space-2;
+                        padding-top: root.height < 640px ? WorkbenchTheme.space-2 : WorkbenchTheme.space-4;
+                        spacing: root.height < 640px ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Synthetic demo"); }
-                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         if root.demo-status != "" : Text {
                             text: root.demo-status;
                             wrap: word-wrap;
@@ -5429,6 +5486,21 @@ export component PreviewWindow inherits Window {
                             }
                             if root.sample-identity != "" : Text {
                                 text: root.sample-identity;
+                            }
+                        }
+                        if root.demo-active : WorkbenchResultCard {
+                            compact-rows: root.height < 640px;
+                            Text {
+                                text: root.demo-live-heading;
+                                wrap: word-wrap;
+                            }
+                            ReadingList {
+                                wide: demo-scroll.visible-width >= root.summary-breakpoint;
+                                rows: root.demo-live-rows;
+                                readings-first: self.rows.length <= 2;
+                                has-bytes: root.has-reading-bytes(self.rows);
+                                summary: root.reading-summary(self.rows);
+                                describe(row, compact) => { return root.displayed-reading(row, compact); }
                             }
                         }
                         demo-choices := SectionTitle {
@@ -5494,19 +5566,6 @@ export component PreviewWindow inherits Window {
                                 focused-rows: root.focus-dtc(self.selected, self.selected-code);
                                 reporters: root.dtc-reporters(self.selected, self.selected-code, @tr("Legacy"));
                                 describe(row) => { return root.dtc-row-text(row); }
-                            }
-                        }
-                        if root.demo-active : WorkbenchResultCard {
-                            Text {
-                                text: root.demo-live-heading;
-                                wrap: word-wrap;
-                            }
-                            ReadingList {
-                                wide: demo-scroll.visible-width >= root.summary-breakpoint;
-                                rows: root.demo-live-rows;
-                                has-bytes: root.has-reading-bytes(self.rows);
-                                summary: root.reading-summary(self.rows);
-                                describe(row, compact) => { return root.displayed-reading(row, compact); }
                             }
                         }
                         demo-support := SectionTitle {
@@ -6234,10 +6293,11 @@ export component PreviewWindow inherits Window {
                     x: 0px;
                     y: settings-links.height;
                     width: parent.width;
-                    height: parent.height - self.y;
+                    height: parent.height - self.y - unit-actions.height;
                     WorkbenchColumn {
                         padding: WorkbenchTheme.space-4;
-                        spacing: WorkbenchTheme.space-2;
+                        padding-top: root.height < 640px ? WorkbenchTheme.space-2 : WorkbenchTheme.space-4;
+                        spacing: root.height < 640px ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
                         if root.capture-visible : SessionRecording {
                             phase: root.capture-phase;
                             start-available: root.capture-start-available;
@@ -6293,17 +6353,6 @@ export component PreviewWindow inherits Window {
                         }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         unit-settings := SectionTitle { text: @tr("Display units"); }
-                        if root.unit-editable : Text {
-                            text: root.units-dirty
-                                ? @tr("Unsaved changes · {} of 6", root.pending-unit-count)
-                                : @tr("All six units match the saved settings");
-                            color: root.units-dirty ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
-                            font-weight: 600;
-                            wrap: word-wrap;
-                            accessible-role: text;
-                            accessible-label: self.text;
-                            accessible-live-region: polite;
-                        }
                         Text {
                             text: @tr("Auto uses imported units or defaults. Custom PIDs keep the original value alongside any conversion.");
                             wrap: word-wrap;
@@ -6388,28 +6437,6 @@ export component PreviewWindow inherits Window {
                         }
                         Text { text: root.active-units; wrap: word-wrap; }
                         Text { text: root.extra-units; wrap: word-wrap; }
-                        Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Save display units");
-                            enabled: root.units-save-available;
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.save-units(); }
-                        }
-                        if root.units-dirty : Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Discard unit changes");
-                            enabled: root.workbench-page == 6 && root.unit-editable;
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.discard-unit-changes(); }
-                        }
-                        if root.unit-message != "" : Text {
-                            text: root.unit-message;
-                            wrap: word-wrap;
-                            accessible-role: text;
-                            accessible-label: self.text;
-                        }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         migration := SectionTitle { text: @tr("Preference migration"); }
                         Text {
@@ -6462,6 +6489,49 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
+                // Keep the entire consent form in view at the recording destination.
+                // The unit bar reserves space outside the scrolling settings form.
+                unit-actions := Rectangle {
+                    visible: root.workbench-page == 6 && (!root.capture-visible || settings-scroll.content-y < -1px);
+                    width: parent.width;
+                    height: self.visible ? unit-bar.preferred-height : 0px;
+                    y: parent.height - self.height;
+                    background: WorkbenchTheme.panel;
+                    Rectangle { y: 0px; height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
+                    unit-bar := HorizontalLayout {
+                        padding-left: WorkbenchTheme.space-4;
+                        padding-right: self.padding-left;
+                        padding-top: WorkbenchTheme.space-2;
+                        padding-bottom: self.padding-top;
+                        spacing: WorkbenchTheme.space-2;
+                        Text {
+                            text: root.unit-feedback;
+                            color: root.unit-problem ? WorkbenchTheme.error : root.units-dirty ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                            accessible-live-region: polite;
+                        }
+                        if root.units-dirty : Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: unit-actions.width < 720px ? @tr("Discard edits") : @tr("Discard unit changes");
+                            accessible-label: @tr("Discard unit changes");
+                            enabled: unit-actions.visible && root.unit-controls-enabled;
+                            clicked => { root.discard-unit-changes(); }
+                        }
+                        unit-save := Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            primary: self.enabled;
+                            text: unit-actions.width < 720px ? @tr("Save units") : @tr("Save display units");
+                            accessible-label: @tr("Save display units");
+                            enabled: unit-actions.visible && root.units-save-available;
+                            clicked => { root.save-units(); }
+                        }
+                    }
+                }
                 console-links := SectionLinks {
                     visible: root.workbench-page == 7;
                     active: self.visible;
@@ -6476,6 +6546,7 @@ export component PreviewWindow inherits Window {
                     jump(index, offset) => {
                         console-scroll.content-y = -offset;
                         if index == 0 && console-field.active { console-field.focus(); }
+                        if index == 2 { code-search.focus(); }
                     }
                 }
                 console-scroll := ScrollView {
@@ -6486,27 +6557,47 @@ export component PreviewWindow inherits Window {
                     height: parent.height - self.y;
                     WorkbenchColumn {
                         padding: WorkbenchTheme.space-4;
-                        spacing: WorkbenchTheme.space-2;
-                        WorkbenchHeading { text: @tr("Read-only console"); }
+                        padding-top: root.height < 640px ? WorkbenchTheme.space-2 : WorkbenchTheme.space-4;
+                        spacing: root.height < 640px ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
+                        HorizontalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            WorkbenchHeading { text: @tr("Read-only console"); }
+                            if root.console-draft.code != "" : Text {
+                                text: @tr("Selected read: {} · {}", root.console-draft.code, root.console-draft.label);
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                color: WorkbenchTheme.accent;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                                accessible-live-region: polite;
+                            }
+                        }
                         Text {
                             text: @tr("0100 checks the protocol and supported parameters. Repeat this check before each standard read.");
                             wrap: word-wrap;
                         }
-                        console-field := ReadCodeField {
-                            caption: @tr("Read code");
-                            active: root.workbench-page == 7 && !root.demo-active;
-                            code <=> root.console-code;
-                            select-code(value) => { root.edit-console(value); }
-                        }
-                        Text {
-                            text: root.console-draft.code == "" ? @tr("Choose a code below or enter it in the field.")
-                                : @tr("Selected read: {} · {}", root.console-draft.code, root.console-draft.label);
-                            color: root.console-draft.code == "" ? WorkbenchTheme.foreground : WorkbenchTheme.accent;
-                            font-weight: 600;
-                            wrap: word-wrap;
-                            accessible-role: text;
-                            accessible-label: self.text;
-                            accessible-live-region: polite;
+                        HorizontalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            console-field := ReadCodeField {
+                                caption: @tr("Read code");
+                                placeholder: root.console-gate == ConsoleGate.idle && !root.demo-active ? root.console-message : "";
+                                active: root.workbench-page == 7 && !root.demo-active;
+                                code <=> root.console-code;
+                                select-code(value) => { root.edit-console(value); }
+                            }
+                            VerticalLayout {
+                                alignment: end;
+                                Button {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    text: @tr("Run one read");
+                                    enabled: root.console-available;
+                                    primary: self.enabled;
+                                    accessible-label: self.text;
+                                    clicked => { root.submit-console(); }
+                                }
+                            }
                         }
                         if root.console-blocked : WorkbenchAlert {
                             text: root.console-message;
@@ -6514,21 +6605,13 @@ export component PreviewWindow inherits Window {
                             accessible-live-region: polite;
                             wrap: word-wrap;
                         }
-                        if !root.console-blocked : Text {
+                        if !root.console-blocked && root.console-gate != ConsoleGate.idle : Text {
                             color: WorkbenchTheme.foreground;
                             text: root.console-message;
                             accessible-live-region: polite;
                             wrap: word-wrap;
                             accessible-role: text;
                             accessible-label: self.text;
-                        }
-                        Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: @tr("Run one read");
-                            enabled: root.console-available;
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            clicked => { root.submit-console(); }
                         }
                         console-response := SectionTitle { text: root.console-reply-heading; }
                         if root.console-adapter-result != "" : WorkbenchResultCard {
@@ -6627,36 +6710,44 @@ export component PreviewWindow inherits Window {
                         }
                         console-codes := WorkbenchActionCard {
                             heading: @tr("Read codes");
-                            WorkbenchEmptyState { text: @tr("Choose a code to fill in the field. Only “Run one read” sends a request."); }
-                            Text {
-                                text: @tr("Find a code or description") + " · " + root.visible-console-options.length + " / " + root.console-options.length;
-                                color: WorkbenchTheme.foreground;
-                                font-weight: 600;
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-live-region: polite;
-                                accessible-label: self.text;
-                            }
-                            ComboBox {
-                                preferred-height: WorkbenchTheme.control-height;
-                                enabled: root.workbench-page == 7;
-                                accessible-role: combobox;
-                                accessible-label: @tr("Read category");
-                                model: [@tr("All read codes"), @tr("Identification and support"), @tr("Live parameters"), @tr("Trouble codes and readiness")];
-                                current-index <=> root.console-category;
+                            private property <string> count-text: root.visible-console-options.length + " / " + root.console-options.length;
+                            detail-label: @tr("Find a code or description") + " · " + self.count-text;
+                            detail: console-scroll.visible-width < 600px ? self.count-text : self.detail-label;
+                            compact-rows: root.height < 640px;
+                            WorkbenchEmptyState {
+                                text: root.visible-console-options.length == 1 && !root.demo-active
+                                    ? @tr("Press Enter in the search field to fill in the code. Only “Run one read” sends a request.")
+                                    : @tr("Choose a code to fill in the field. Only “Run one read” sends a request.");
                             }
                             HorizontalLayout {
                                 spacing: WorkbenchTheme.space-2;
+                                ComboBox {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    enabled: root.workbench-page == 7;
+                                    accessible-role: combobox;
+                                    preferred-width: 186px;
+                                    accessible-label: @tr("Read category");
+                                    model: [@tr("All read codes"), @tr("Identification and support"), @tr("Live parameters"), @tr("Trouble codes and readiness")];
+                                    current-index <=> root.console-category;
+                                }
                                 code-search := WorkbenchLineEdit {
+                                    min-width: 96px;
+                                    preferred-width: 128px;
                                     preferred-height: WorkbenchTheme.control-height;
                                     label: @tr("Find a code or description");
+                                    placeholder-text: @tr("Search");
                                     enabled: root.workbench-page == 7;
                                     text <=> root.console-search;
+                                    accepted(value) => {
+                                        if value == root.console-search && root.visible-console-options.length == 1 {
+                                            root.choose-console-code(root.visible-console-options[0].code);
+                                        }
+                                    }
                                 }
                                 Button {
                                     preferred-height: WorkbenchTheme.control-height;
-                                    text: @tr("Clear search");
-                                    accessible-label: self.text;
+                                    text: console-scroll.visible-width < 600px ? @tr("Clear") : @tr("Clear search");
+                                    accessible-label: @tr("Clear search");
                                     enabled: root.workbench-page == 7 && (root.console-search != "" || root.console-category != 0);
                                     clicked => { root.clear-console-filters(); code-search.focus(); }
                                 }

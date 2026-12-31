@@ -1171,8 +1171,11 @@ msgstr "Todas as origens OEM"
 msgid "Filter offline profiles by ECU"
 msgstr "Filtrar perfis offline por ECU"
 
-msgid "Choose a code below or enter it in the field."
-msgstr "Escolha um código abaixo ou escreva-o no campo."
+msgid "Press Enter in the search field to fill in the code. Only “Run one read” sends a request."
+msgstr "Prima Enter na pesquisa para preencher o código. Só «Efetuar uma leitura» envia o pedido."
+
+msgid "Search"
+msgstr "Pesquisar"
 
 msgid "Look up only codes reported by multiple ECUs ({})"
 msgstr "Consultar apenas códigos comunicados por várias ECU ({})"
@@ -1256,7 +1259,7 @@ msgid "Read category"
 msgstr "Categoria de leitura"
 
 msgid "All read codes"
-msgstr "Todos os códigos de leitura"
+msgstr "Todos os códigos"
 
 msgid "Identification and support"
 msgstr "Identificação e suporte"
@@ -2330,6 +2333,12 @@ msgstr "Unidade de temperatura"
 msgid "Save display units"
 msgstr "Guardar unidades de apresentação"
 
+msgid "Discard edits"
+msgstr "Anular"
+
+msgid "Save units"
+msgstr "Guardar unidades"
+
 msgid "Discard unit changes"
 msgstr "Anular alterações às unidades"
 
@@ -2789,8 +2798,32 @@ msgstr "Limpar"
 msgid "Clear catalogue search"
 msgstr "Limpar pesquisa do catálogo"
 
-msgid "Only fields with a single value"
-msgstr "Apenas campos com um valor único"
+msgid "Results"
+msgstr "Ficha"
+
+msgid "Field status"
+msgstr "Estado do campo"
+
+msgid "All fields"
+msgstr "Todos os campos"
+
+msgid "Single value"
+msgstr "Valor único"
+
+msgid "To review"
+msgstr "A rever"
+
+msgid "Ambiguous"
+msgstr "Ambíguo"
+
+msgid "Invalid value"
+msgstr "Valor inválido"
+
+msgid "Search too long. Use up to 256 bytes."
+msgstr "Pesquisa demasiado longa. Use até 256 bytes."
+
+msgid "{} of {} fields"
+msgstr "{} de {} campos"
 
 msgid "No fields match. Check the search and filters."
 msgstr "Sem resultados. Verifique a pesquisa e os filtros."

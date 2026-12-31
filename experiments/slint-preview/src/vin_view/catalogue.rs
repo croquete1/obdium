@@ -1,4 +1,6 @@
 //! Manual VIN lookup, independent of the connected session and recording.
+mod review;
+pub(crate) use review::review;
 mod rows;
 pub(crate) mod synthetic;
 mod task;
