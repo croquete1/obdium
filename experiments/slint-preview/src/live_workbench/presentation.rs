@@ -145,6 +145,7 @@ pub(super) fn layouts<S: Copy + PartialEq>(
         names.push(panel.invoke_ecu_comparison(code.into()));
         pids.push(i32::from(pid.number()));
     }
+    names.push(ui.global::<crate::CardPanel>().get_layout());
     (
         crate::ChartLayouts {
             names: model(previous.names, names),
@@ -188,6 +189,9 @@ impl Board {
         panel.set_busy(self.access.busy);
         panel.set_synthetic(self.access.demo.is_some());
         panel.set_has_run(self.run.is_some());
+        if !self.cards.active && ui.global::<crate::CardPanel>().get_live().active {
+            ui.global::<crate::CardPanel>().set_live(Default::default());
+        }
         if self.run.is_none() && ui.get_monitor_export_status() == crate::ReportStatus::Saved {
             ui.set_monitor_export_status(crate::ReportStatus::Idle);
         }
@@ -232,6 +236,13 @@ impl Board {
         };
         panel.set_state(state);
         let (mut lanes, history, completed) = run.data();
+        if self.cards.active {
+            panel.set_completed(completed.to_string().into());
+            panel.set_chart_available(false);
+            panel.set_export_available(false);
+            self.cards.present(&lanes, history, ui, units, now, state);
+            return;
+        }
         let names = std::iter::once(panel.get_all_sources())
             .chain(self.sources.iter().map(|&id| source_text(ui, id)))
             .collect::<Vec<_>>();

@@ -557,7 +557,7 @@ fn shade_deviations(
     trace.below_area = below.into();
 }
 
-fn window(
+pub(super) fn window(
     history: &LiveHistory,
     lane: &Lane,
     prefs: UnitPreferences,
@@ -640,23 +640,13 @@ fn project_pin(
     }
 }
 
-fn row<S>(
+fn reading<S>(
     lane: &Lane<S>,
     values: Option<&[Sample]>,
-    view: &View,
     now: Instant,
     running: bool,
-    projection: Projection<'_>,
-) -> WatchTrace {
-    let Projection {
-        times,
-        bounds,
-        vertical,
-        marker_slot,
-        pair_lane,
-        single_trace,
-        inspect_interval,
-    } = projection;
+    bounds: Option<Bounds>,
+) -> (WatchTrace, Option<Stats>) {
     let mut result = WatchTrace {
         code: format!("01{:02X}", lane.pid.number()).into(),
         interval: lane.period.duration().as_secs() as i32,
@@ -673,30 +663,29 @@ fn row<S>(
     };
     let Some(points) = values else {
         result.status = ReadingState::Invalid;
-        return result;
+        return (result, None);
     };
     let Some(last) = points.iter().rev().flatten().next() else {
         if lane.at.is_some() {
             result.status = ReadingState::Missing;
         }
-        return result;
+        return (result, None);
     };
     let Some(stats) = statistics(points) else {
         result.status = ReadingState::Invalid;
-        return result;
+        return (result, None);
     };
     let measured = stats.measured;
-    let vertical = vertical.unwrap_or(measured);
     let Some(first) = points.iter().flatten().next() else {
-        return result;
+        return (result, None);
     };
     let Some(age) = now.checked_duration_since(last.observed_at) else {
         result.status = ReadingState::Invalid;
-        return result;
+        return (result, None);
     };
     if lane.at.is_none_or(|at| at < last.observed_at || at > now) {
         result.status = ReadingState::Invalid;
-        return result;
+        return (result, None);
     }
     result.status = if lane.at != Some(last.observed_at) {
         ReadingState::Missing
@@ -726,6 +715,92 @@ fn row<S>(
     result.minimum = measured.label(measured.low).into();
     result.maximum = measured.label(measured.high).into();
     result.mean = measured.label(stats.mean).into();
+    (result, Some(stats))
+}
+
+// Only project the visible cards. Use the same reading and validity rules
+// as the full trace without calculating its cursors, percentiles or histogram.
+pub(super) fn card<S>(
+    lane: &Lane<S>,
+    values: Option<&[Sample]>,
+    now: Instant,
+    running: bool,
+    file_origin: Option<Instant>,
+) -> crate::DashboardCard {
+    let (row, stats) = reading(lane, values, now, running, None);
+    let at = lane.at.filter(|at| *at <= now);
+    let mut card = crate::DashboardCard {
+        value: row.value,
+        unit: row.unit,
+        status: row.status,
+        age: row.age,
+        count: row.count,
+        gaps: row.gaps,
+        low: row.minimum,
+        high: row.maximum,
+        mean: row.mean,
+        file_time: file_origin
+            .zip(at)
+            .and_then(|(origin, at)| at.checked_duration_since(origin))
+            .map(axis::label)
+            .unwrap_or_default(),
+        ..Default::default()
+    };
+    let (Some(stats), Some(points), Some(end)) = (stats, values, at) else {
+        return card;
+    };
+    let (Some(first), Some(last)) = (
+        points.iter().flatten().next(),
+        points.iter().rev().flatten().next(),
+    ) else {
+        return card;
+    };
+    let start = first.observed_at;
+    let duration = end.saturating_duration_since(start);
+    let bounds = Bounds {
+        start,
+        duration,
+        selected: None,
+        pinned: None,
+        file_origin,
+    };
+    card.span = seconds(duration).into();
+    card.commands = overlay(points, stats.measured, start, duration).into();
+    card.mean_y = vertical_position(stats.mean, stats.measured) as f32;
+    let (x, y) = coordinates(last, stats.measured, start, duration);
+    card.last_x = x as f32;
+    card.last_y = y as f32;
+    if card.gaps > 0 && !duration.is_zero() {
+        let mut gaps = WatchTrace::default();
+        observation_marks(points, bounds, &mut gaps, None);
+        card.breaks = gaps.breaks;
+    }
+    card
+}
+
+fn row<S>(
+    lane: &Lane<S>,
+    values: Option<&[Sample]>,
+    view: &View,
+    now: Instant,
+    running: bool,
+    projection: Projection<'_>,
+) -> WatchTrace {
+    let Projection {
+        times,
+        bounds,
+        vertical,
+        marker_slot,
+        pair_lane,
+        single_trace,
+        inspect_interval,
+    } = projection;
+    let (mut result, stats) = reading(lane, values, now, running, bounds);
+    let (Some(points), Some(stats)) = (values, stats) else {
+        return result;
+    };
+    let measured = stats.measured;
+    let vertical = vertical.unwrap_or(measured);
     let cursor = if view.mode == 1 {
         bounds.and_then(|scale| {
             let at = scale.selected?;

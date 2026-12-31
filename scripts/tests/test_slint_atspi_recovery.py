@@ -741,6 +741,39 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
         self.assertIsNone(reader.focus_changes)
         listener.deregister.assert_called_once_with(smoke.FocusChanges.event_type)
 
+    def test_workspace_co_observation_removes_duplicate_reads_but_rechecks_before_space(self):
+        target = "Inspect vehicle speed"
+        indicator = "Instant 2 of 29"
+        workbench = self._use(_FakeWorkbench([target, indicator]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        with (
+            patch.object(reader, "read", wraps=reader.read) as reads,
+            patch.object(smoke, "focus_window") as focus,
+            patch.object(smoke, "send_space_key") as activate,
+        ):
+            smoke.activate_workspace_button("id", reader, time.monotonic() + 2, target, visible=(indicator,))
+            self.assertEqual(reads.call_count, 3)  # labels and baseline, new focus, independent check
+            self.assertEqual(workbench.keys, ["Tab"])
+            focus.assert_called_once_with("id")
+            activate.assert_called_once_with()
+
+    def test_workspace_never_combines_labels_from_separate_frames(self):
+        workbench = self._use(_FakeWorkbench(["Inspect", "Pause"]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        with (
+            patch.object(reader, "read", side_effect=[
+                [("Inspect", workbench.buttons["Inspect"])],
+                [("Pause", workbench.buttons["Pause"])],
+                TimeoutError("no coherent frame"),
+            ]),
+            patch.object(smoke.time, "sleep"),
+            patch.object(smoke, "send_space_key") as activate,
+        ):
+            with self.assertRaisesRegex(TimeoutError, "no coherent frame"):
+                smoke.activate_workspace_button("id", reader, time.monotonic() + 2, "Inspect", visible=("Pause",))
+            self.assertEqual(workbench.keys, [])
+            activate.assert_not_called()
+
     def test_workspace_activation_rechecks_focus_after_tab(self):
         target = "Try an example"
         workbench = self._use(_FakeWorkbench([target, "Open monitor JSON…"]))

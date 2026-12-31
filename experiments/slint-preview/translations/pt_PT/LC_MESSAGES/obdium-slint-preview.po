@@ -1948,6 +1948,99 @@ msgstr "Sem amostra"
 msgid "Observed"
 msgstr "Observado"
 
+msgid "Cancel and disconnect"
+msgstr "Cancelar e desligar"
+
+msgid "Cards"
+msgstr "Cartões"
+
+msgid "History"
+msgstr "Histórico"
+
+msgid "Samples {} · Gaps {}"
+msgstr "Amostras {} · Lacunas {}"
+
+msgid "Held"
+msgstr "Fixo"
+
+msgid "No samples to plot"
+msgstr "Ainda sem amostras"
+
+msgid "Mean {}"
+msgstr "Média {}"
+
+msgid "Release"
+msgstr "Libertar"
+
+msgid "Hold"
+msgstr "Fixar"
+
+msgid "Priority"
+msgstr "Prioridade"
+
+msgid "Chart"
+msgstr "Gráfico"
+
+msgid "Open current chart"
+msgstr "Abrir gráfico atual"
+
+msgid "Back to charts"
+msgstr "Voltar aos gráficos"
+
+msgid "Search cards"
+msgstr "Pesquisar cartões"
+
+msgid "Search all cards by parameter, PID or ECU"
+msgstr "Pesquisar todos os cartões por parâmetro, PID ou ECU"
+
+msgid "Parameter, PID or ECU"
+msgstr "Parâmetro, PID ou ECU"
+
+msgid "Reset search"
+msgstr "Limpar pesquisa"
+
+msgid "Clear card search"
+msgstr "Limpar pesquisa nos cartões"
+
+msgid "{} of {} cards"
+msgstr "{} de {} cartões"
+
+msgid "Priority only"
+msgstr "Só prioritários"
+
+msgid "Show only priority cards"
+msgstr "Mostrar apenas os cartões prioritários"
+
+msgid "Release all"
+msgstr "Libertar todos"
+
+msgid "Release all held cards"
+msgstr "Libertar todos os cartões fixos"
+
+msgid "Previous cards"
+msgstr "Cartões anteriores"
+
+msgid "Next cards"
+msgstr "Cartões seguintes"
+
+msgid "Search text is too long. Enter a shorter name or code."
+msgstr "Pesquisa demasiado longa. Introduza um nome ou código mais curto."
+
+msgid "Too many sources to show cards. Return to charts."
+msgstr "Há demasiadas origens para mostrar em cartões. Volte aos gráficos."
+
+msgid "No matching cards. Clear the search or turn off the priority filter."
+msgstr "Sem cartões correspondentes. Limpe a pesquisa ou desative o filtro de prioridade."
+
+msgid "Hold keeps one card at its file time. Rewinding past it releases the card. Charts follow playback."
+msgstr "Fixar mantém a leitura nesse instante do ficheiro. Se recuar para antes desse instante, o cartão é libertado. Os gráficos acompanham a reprodução."
+
+msgid "Hold keeps one reading on screen. Acquisition and chart history continue while the monitor runs."
+msgstr "Fixar mantém uma leitura no ecrã. Enquanto o monitor estiver ativo, a recolha de dados e o histórico dos gráficos continuam."
+
+msgid "Visible readings"
+msgstr "Leituras visíveis"
+
 msgid "Panels"
 msgstr "Painéis"
 

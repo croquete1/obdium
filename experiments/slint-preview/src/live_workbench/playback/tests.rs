@@ -1,3 +1,4 @@
+mod dashboard;
 mod file_map;
 mod inspection;
 

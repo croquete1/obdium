@@ -121,6 +121,8 @@ impl State {
 
     fn unload(&mut self, ui: &PreviewWindow) {
         self.player = None;
+        ui.global::<crate::CardPanel>()
+            .set_recorded(Default::default());
         let panel = ui.global::<PlaybackPanel>();
         panel.set_connection_details(false);
         panel.set_kind(RecordingKind::None);
@@ -197,6 +199,22 @@ impl Controller {
                 .filter(|_| state.overview.is_some())
                 .map_or(0, |p| Overview::nearest(&p.file, x))
         });
+        let deck = Rc::clone(&controller);
+        let deck_window = ui.as_weak();
+        ui.global::<crate::CardPanel>()
+            .on_file_action(move |action, key, text| {
+                let Some(ui) = deck_window.upgrade().filter(|ui| ui.get_timeline_visible()) else {
+                    return;
+                };
+                let mut state = deck.state.borrow_mut();
+                if state.pending.is_some() || state.preparing || state.overview.is_some() {
+                    return;
+                }
+                if let Some(player) = &mut state.player {
+                    player.card_action(action, key, text);
+                    player.present(&ui, deck.units.get(), true);
+                }
+            });
         panel.on_navigate(move |action, value| {
             if let Some(ui) = window.upgrade() {
                 callback.navigate(&ui, action, value);
@@ -335,6 +353,9 @@ impl Controller {
             return;
         }
         if let Some(player) = &mut data.player {
+            if player.cards.active {
+                return;
+            }
             if action == WatchAction::CompareSources {
                 player.compare_sources(value);
             } else if player
@@ -608,6 +629,34 @@ pub(crate) fn visual_fixture(
             })
     {
         return Err(Error::other("Unexpected offline playback evidence"));
+    }
+    if fixture.ends_with("-cards") {
+        use crate::{CardAction, CardPanel, ReadingState};
+        let cards = ui.global::<CardPanel>();
+        panel.invoke_request(PlaybackAction::Seek, 0);
+        cards.invoke_file_action(CardAction::Open, 0, "".into());
+        for _ in 0..if session { 5 } else { 16 } {
+            panel.invoke_request(PlaybackAction::Next, 0);
+        }
+        cards.invoke_file_action(CardAction::Hold, 1, "".into());
+        panel.invoke_request(PlaybackAction::Next, 0);
+        if !session {
+            cards.invoke_file_action(CardAction::Search, 0, "010D".into());
+        }
+        let data = cards.get_recorded();
+        if !data.active
+            || data.held != 1
+            || data.rows.row_count() != if session { 6 } else { 2 }
+            || data.rows.iter().find(|r| r.key == 3).is_none_or(|r| {
+                if session {
+                    r.status != ReadingState::Missing || !r.value.is_empty() || r.file_time != "12"
+                } else {
+                    r.value != "0" || r.file_time != "34" || r.breaks.row_count() != 1
+                }
+            })
+        {
+            return Err(Error::other("Incomplete recorded card evidence"));
+        }
     }
     Ok(())
 }

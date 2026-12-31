@@ -9,7 +9,7 @@ use crate::{
 };
 use obdium::live_history::LiveHistorySample;
 use obdium::scalar::{Scalar, UnitPreferences};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ pub(super) struct Player {
     pub clock: Transport,
     pub longest: Option<(u64, u64)>,
     pub view: View,
+    pub(super) cards: super::super::cards::Cards<(Lane<Source>, u64)>,
     // Only the differences are meaningful. Never compare this time base to
     // the session or use any file timestamp to refresh a live reading.
     epoch: Instant,
@@ -104,6 +105,7 @@ impl Player {
             longest: longest_interval(&file.instants),
             file: Arc::new(file),
             view: View::default(),
+            cards: Default::default(),
             epoch: now,
             frame: None,
             next_age: None,
@@ -222,6 +224,58 @@ impl Player {
         }
     }
 
+    pub(super) fn card_action(&mut self, action: crate::CardAction, key: i32, text: SharedString) {
+        let position = self.clock.position();
+        let lanes = self.lanes(self.file.oldest - position);
+        self.cards
+            .command(&mut self.view, action, key, text, |index| {
+                let lane = lanes.get(index)?;
+                lane.at?;
+                Some((lane.clone(), position))
+            });
+    }
+
+    fn present_cards(&mut self, ui: &PreviewWindow, units: UnitPreferences) {
+        let position = self.clock.position();
+        let cutoff = self.file.oldest - position;
+        let lanes = self.lanes(cutoff);
+        let mut cards = std::mem::take(&mut self.cards);
+        let mut next = None;
+        let now = self.instant(cutoff);
+        let page = cards.page(
+            ui,
+            &lanes,
+            |id| label(ui, id),
+            |id, current, frozen| {
+                let (lane, when) = frozen.map_or((current, position), |(lane, when)| (lane, *when));
+                let Some(now) = now else {
+                    return crate::DashboardCard {
+                        status: crate::ReadingState::Invalid,
+                        ..Default::default()
+                    };
+                };
+                let points = self.file.tracks.get(id).and_then(|track| {
+                    self.window(
+                        track,
+                        lane.at,
+                        self.file.oldest - when,
+                        units,
+                        obdium::live_history::MAX_LIVE_HISTORY_SAMPLES_PER_SERIES,
+                    )
+                });
+                if let Some(at) = lane.at {
+                    let elapsed = now.saturating_duration_since(at);
+                    let delay = 1_000_000_000 - u64::from(elapsed.subsec_nanos());
+                    next = Some(next.map_or(delay, |x: u64| x.min(delay)));
+                }
+                plot::card(lane, points.as_deref(), now, false, Some(self.epoch))
+            },
+        );
+        self.cards = cards;
+        self.next_age = next.and_then(|delay| position.checked_add(delay));
+        ui.global::<crate::CardPanel>().set_recorded(page);
+    }
+
     fn chart(&mut self, ui: &PreviewWindow, units: UnitPreferences) -> ChartData {
         let cutoff = self.file.oldest - self.clock.position();
         let mut lanes = self.lanes(cutoff);
@@ -312,6 +366,15 @@ impl Player {
         }
         let position = self.clock.position();
         let instant = self.file.instants.partition_point(|&v| v <= position);
+        // A held card must never reveal an observation from the future,
+        // even when the user rewinds outside the dashboard or via the map.
+        if self
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.position > position)
+        {
+            self.cards.retain(|(_, at)| *at <= position);
+        }
         if self.frame.is_none() {
             let bins = density(&self.file.instants);
             panel.set_density_peak(bins.iter().copied().max().unwrap_or_default());
@@ -357,7 +420,18 @@ impl Player {
                 .is_none_or(|frame| frame.instant != instant)
             || self.next_age.is_some_and(|due| position >= due)
         {
-            panel.set_plot(self.chart(ui, units));
+            if self.cards.active {
+                if panel.get_plot().traces.row_count() > 0 {
+                    panel.set_plot(ChartData::default());
+                }
+                self.present_cards(ui, units);
+            } else {
+                let cards = ui.global::<crate::CardPanel>();
+                if cards.get_recorded().active {
+                    cards.set_recorded(Default::default());
+                }
+                panel.set_plot(self.chart(ui, units));
+            }
             panel.set_mode(self.view.mode);
             panel.set_filter(self.view.filter as i32);
             panel.set_isolated(self.view.isolated as i32);

@@ -1,6 +1,7 @@
 //! Exercise the real Slint callbacks, session and models with a fake worker.
 mod active;
 mod comparison;
+mod dashboard;
 mod exports;
 
 use super::*;

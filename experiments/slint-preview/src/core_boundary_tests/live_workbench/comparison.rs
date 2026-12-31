@@ -889,7 +889,7 @@ fn comparing_sources_matches_the_pid_before_paging_and_preserves_a_missing_reply
             .map(|name| name.to_string())
             .collect::<Vec<_>>()
     };
-    assert_eq!(names().last().unwrap(), "010D por ECU");
+    assert_eq!(&names()[3..], ["010D por ECU", "Cartões"]);
     assert_eq!(panel.get_layouts().pids.iter().collect::<Vec<_>>(), [13]);
     panel.invoke_control(WatchAction::Next, 0, 0);
     assert_eq!(panel.get_page(), 1);

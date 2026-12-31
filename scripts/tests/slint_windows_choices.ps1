@@ -305,6 +305,7 @@ function Assert-OfflineMonitor {
     $null = Get-TestControl 'Clear selection' ([Windows.Automation.ControlType]::Button)
     Invoke-MonitorButton 'Start simulated monitoring'
     Assert-Selection 'Chart layout' 'Panels'
+    Assert-MonitorCards
     $null = Get-TestControl 'Readings on this page' $textRole
     Set-Expansion 'Hide readings' 'Show readings' $buttonRole 'Readings on this page' $textRole $false
     Set-Expansion 'Show readings' 'Hide readings' $buttonRole 'Readings on this page' $textRole $true
@@ -432,6 +433,67 @@ function Assert-DisabledButton([string]$Label) {
     Assert-ControlOwner $child $handle $buttons[0]
 }
 
+function Set-CardFilter([string]$Query, [string]$Count) {
+    $label = 'Search all cards by parameter, PID or ECU'
+    $inputBox = Get-TestControl $label ([Windows.Automation.ControlType]::Edit)
+    $inputBox.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Query)
+    $null = Get-TestControl $Count ([Windows.Automation.ControlType]::Text)
+}
+
+function Assert-MonitorCards {
+    $button = [Windows.Automation.ControlType]::Button
+    Select-ListItem 'Chart layout' 'Cards'
+    $null = Get-TestControl '7 of 7 cards' ([Windows.Automation.ControlType]::Text)
+    Invoke-MonitorButton 'Next cards'
+    $last = 'Intake air temperature · CAN 7E8 · 010F'
+    $toggle = [Windows.Automation.TogglePattern]::Pattern
+    (Get-TestControl "Priority · $last" $button).GetCurrentPattern($toggle).Toggle()
+    $null = Get-TestControl 'Page 1 of 2' ([Windows.Automation.ControlType]::Text)
+    (Get-TestControl 'Show only priority cards' $button).GetCurrentPattern($toggle).Toggle()
+    $null = Get-TestControl '1 of 7 cards' ([Windows.Automation.ControlType]::Text)
+    $state = (Get-TestControl "Priority · $last" $button).GetCurrentPattern($toggle)
+    if ($state.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
+        throw 'Priority did not follow the original parameter'
+    }
+    $state.Toggle()
+    $null = Get-TestControl '0 of 7 cards' ([Windows.Automation.ControlType]::Text)
+    (Get-TestControl 'Show only priority cards' $button).GetCurrentPattern($toggle).Toggle()
+    $null = Get-TestControl '7 of 7 cards' ([Windows.Automation.ControlType]::Text)
+    Invoke-MonitorButton 'Back to charts'
+    Assert-Selection 'Chart layout' 'Panels'
+}
+
+function Assert-RecordingCards {
+    $button = [Windows.Automation.ControlType]::Button
+    $textRole = [Windows.Automation.ControlType]::Text
+    $speed = 'Vehicle speed · CAN 7E9 · 010D'
+    $toggle = [Windows.Automation.TogglePattern]::Pattern
+    (Get-ChoiceValue 'Chart layout').SetValue('Cards')
+    Set-CardFilter '7e9' '1 of 6 cards'
+    $hold = (Get-TestControl "Hold · $speed" $button).GetCurrentPattern($toggle)
+    $hold.Toggle()
+    $null = Get-TestControl "Release · $speed" $button
+    Invoke-MonitorButton 'Next instant'
+    $null = Get-TestControl 'Instant 3 of 29' $textRole
+    $state = (Get-TestControl "Release · $speed" $button).GetCurrentPattern($toggle)
+    if ($state.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
+        throw 'Advancing the player unexpectedly released a different ECU'
+    }
+    Invoke-MonitorButton 'Open current chart · Vehicle speed · CAN 7E9 · 010D'
+    $null = Get-TestControl 'Return to the chart grid' $button
+    $null = Get-TestControl 'Instant 3 of 29' $textRole
+    Invoke-MonitorButton 'Return to the chart grid'
+    Invoke-MonitorButton 'Start'
+    Select-ListItem 'Chart layout' 'Cards'
+    $null = Get-TestControl "Hold · $speed" $button
+    Assert-DisabledButton 'Release all held cards'
+    Invoke-MonitorButton 'Clear card search'
+    $null = Get-TestControl '6 of 6 cards' $textRole
+    Invoke-MonitorButton 'Back to charts'
+    Invoke-MonitorButton 'Next instant'
+    $null = Get-TestControl 'Instant 2 of 29' $textRole
+}
+
 function Assert-RecordingMap {
     $textRole = [Windows.Automation.ControlType]::Text
     $buttonRole = [Windows.Automation.ControlType]::Button
@@ -478,6 +540,7 @@ function Assert-OfflineTimeline {
     Assert-RecordingMap
     Invoke-MonitorButton 'Next instant'
     $null = Get-TestControl 'Instant 2 of 29' $textRole
+    Assert-RecordingCards
     Invoke-MonitorButton 'Previous instant'
     $null = Get-TestControl 'Instant 1 of 29' $textRole
     $slider = Get-TestControl 'Playback position' ([Windows.Automation.ControlType]::Slider)

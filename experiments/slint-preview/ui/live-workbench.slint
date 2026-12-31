@@ -14,7 +14,8 @@ import { ChartGapBand, AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeadi
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
 export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at, history-at, stack, pin-time, interval-table, interval-row }
 export enum WatchFormat { csv, json, txt, png }
-export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
+import { Dashboard, ReadingState, CardPanel, CardAction } from "dashboard.slint";
+export { ReadingState }
 
 export struct WatchChoice {
     code: string,
@@ -3189,8 +3190,17 @@ export component TracePage inherits VerticalLayout {
             model: root.data.layouts.names;
             current-index <=> root.layout-index;
             accessible-label: @tr("Chart layout");
+            init => {
+                if root.timed ? CardPanel.restore-file-focus : CardPanel.restore-live-focus {
+                    if root.timed { CardPanel.restore-file-focus = false; }
+                    else { CardPanel.restore-live-focus = false; }
+                    self.focus();
+                }
+            }
             selected(value) => {
-                if self.current-index < WatchPanel.base-layouts.length {
+                if self.current-index == root.data.layouts.names.length - 1 {
+                    CardPanel.send(root.timed, CardAction.open, 0, "");
+                } else if self.current-index < WatchPanel.base-layouts.length {
                     root.control(WatchAction.mode, self.current-index);
                 } else {
                     root.control(WatchAction.compare-sources, root.data.layouts.pids[self.current-index - WatchPanel.base-layouts.length]);
@@ -3544,7 +3554,7 @@ export component LiveWorkbench inherits VerticalLayout {
         }
     }
     charts-scroll := ChartViewport {
-        detail: WatchPanel.mode != 1 ? WatchPanel.isolated : 0;
+        detail: CardPanel.live.active ? -1 : WatchPanel.mode != 1 ? WatchPanel.isolated : 0;
         toolbar-overflow: max(0px, root.min-width - root.width);
         wide-chart: root.wide-chart;
         measured(overflow) => { root.measured(overflow); }
@@ -3553,7 +3563,7 @@ export component LiveWorkbench inherits VerticalLayout {
             padding: 0px;
             padding-right: 14px;
             spacing: 8px;
-            if WatchPanel.state == WatchState.paused || WatchPanel.state == WatchState.stopped : ExportBar {
+            if !CardPanel.live.active && (WatchPanel.state == WatchState.paused || WatchPanel.state == WatchState.stopped) : ExportBar {
                 folded: root.wide-chart;
                 compact: root.width < 960px;
             }
@@ -3587,7 +3597,12 @@ export component LiveWorkbench inherits VerticalLayout {
             if !WatchPanel.has-run && WatchPanel.choices.length > 0 : Selection {
                 compact: root.session-header && root.height < 500px;
             }
-            if WatchPanel.has-run : TracePage {
+            if WatchPanel.has-run && CardPanel.live.active : Dashboard {
+                viewport-width: charts-scroll.visible-width - parent.padding - parent.padding-right;
+                viewport-height: charts-scroll.visible-height;
+                reset-scroll => { charts-scroll.content-y = 0px; }
+            }
+            if WatchPanel.has-run && !CardPanel.live.active : TracePage {
                 narrow: root.width < 520px;
                 compact-panels: root.height < 500px && WatchPanel.mode == 0
                     && WatchPanel.isolated == 0 && !root.wide-chart;

@@ -1,5 +1,6 @@
 //! Native Slint controller for a bounded, user-started, standard PID monitor.
 //! Only the diagnostic session can authorize a live transaction.
+mod cards;
 mod demo;
 mod export;
 pub(super) mod playback;
@@ -470,6 +471,7 @@ struct Access {
 struct Board {
     choices: Vec<Choice>,
     run: Option<Run>,
+    cards: cards::LiveCards,
     view: View,
     notice: WatchState,
     access: Access,
@@ -569,8 +571,19 @@ impl Board {
         self.install(run);
     }
 
-    fn install(&mut self, run: Run) {
+    fn clear_run(&mut self, notice: WatchState) {
+        self.run = None;
+        self.cards = Default::default();
         self.view = View::default();
+        self.sources.clear();
+        self.notice = notice;
+        if notice != WatchState::Idle {
+            self.choices.clear();
+        }
+    }
+
+    fn install(&mut self, run: Run) {
+        self.clear_run(WatchState::Idle);
         self.sources = self
             .choices
             .iter()
@@ -580,7 +593,6 @@ impl Board {
         self.sources.sort_unstable();
         self.sources.dedup();
         self.run = Some(run);
-        self.notice = WatchState::Idle;
     }
 
     fn control(
@@ -597,15 +609,14 @@ impl Board {
             Toggle | Period | All => self.edit(action, key, value),
             Start => self.start(session, now),
             Reset if !self.access.busy && self.run.as_ref().is_some_and(|run| !run.active()) => {
-                self.run = None;
-                self.notice = WatchState::Idle;
-                self.sources.clear();
+                self.clear_run(WatchState::Idle);
                 self.sync_selection(session, self.access);
             }
             _ => {
                 if let Some(run) = &mut self.run {
                     match action {
                         Pause => run.pause(),
+                        _ if self.cards.active && !matches!(action, Stop | Resume) => {}
                         Resume if !self.access.busy => {
                             self.view.clear_cursor();
                             run.resume();
@@ -638,7 +649,7 @@ impl Board {
             Run::Demo(d) => d.advance(now),
             Run::Live(m) => m.advance(session, now),
         };
-        self.notice = match run.state() {
+        let notice = match run.state() {
             MonitorState::SourcesChanged => WatchState::SourcesChanged,
             MonitorState::Disconnected => WatchState::Disconnected,
             MonitorState::Failed => match session.failure() {
@@ -650,9 +661,7 @@ impl Board {
             },
             _ => return advanced || pause,
         };
-        self.run = None;
-        self.sources.clear();
-        self.choices.clear();
+        self.clear_run(notice);
         true
     }
 }
@@ -708,6 +717,25 @@ impl Controller {
         let clock = Rc::new(clock);
         let save_clock = Rc::clone(&clock);
         export::attach(ui, &controller, move || save_clock(), export::picker);
+        let card_controller = Rc::clone(&controller);
+        let card_clock = Rc::clone(&clock);
+        let card_window = ui.as_weak();
+        ui.global::<crate::CardPanel>()
+            .on_live_action(move |action, key, text| {
+                let Some(ui) = card_window.upgrade().filter(|ui| ui.get_monitor_visible()) else {
+                    return;
+                };
+                let inputs = &card_controller.inputs;
+                let session = inputs.session.borrow();
+                let access = inputs.access(&session);
+                let mut board = card_controller.board.borrow_mut();
+                let same_mode = access.demo == board.access.demo;
+                board.sync_selection(&session, access);
+                if same_mode {
+                    board.card_action(action, key, text);
+                }
+                board.present(&ui, inputs.units.get(), card_clock());
+            });
         ui.global::<WatchPanel>()
             .on_control(move |action, key, value| {
                 let Some(ui) = weak.upgrade() else {
@@ -754,6 +782,30 @@ impl Controller {
 
     pub(super) fn active(&self) -> bool {
         self.board.borrow().run.as_ref().is_some_and(Run::active)
+    }
+
+    /// A successful disconnect or cancellation changes ownership immediately.
+    /// Clear visible data before the next timer tick, without advancing acquisition.
+    pub(super) fn session_ending(
+        &self,
+        ui: &PreviewWindow,
+        session: &DiagnosticSession,
+        now: Instant,
+    ) {
+        use obdium::diagnostic_session::DiagnosticSessionPhase;
+        if !matches!(
+            session.phase(),
+            DiagnosticSessionPhase::Disconnecting
+                | DiagnosticSessionPhase::Disconnected
+                | DiagnosticSessionPhase::Stopping
+        ) {
+            return;
+        }
+        let mut board = self.board.borrow_mut();
+        if matches!(board.run, Some(Run::Live(_))) {
+            board.clear_run(WatchState::Disconnected);
+            board.present(ui, self.inputs.units.get(), now);
+        }
     }
 
     /// Called after polling the shared session. Work when idle is limited
@@ -917,6 +969,12 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         }
         return Ok(());
     }
+    let cards = fixture == "monitor-session-cards";
+    if cards {
+        for choice in &mut board.choices {
+            choice.selected = true;
+        }
+    }
     if compare && session {
         let throttle = board
             .choices
@@ -1068,7 +1126,14 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         || ui.get_demo_active() == session
         || panel.get_synthetic() == session
         || ui.get_native_active() != session
-        || panel.get_completed() != if compare && session { "145" } else { "116" }
+        || panel.get_completed()
+            != if cards {
+                "174"
+            } else if compare && session {
+                "145"
+            } else {
+                "116"
+            }
         || export != panel.get_export_available()
         || rows.row_count()
             != if paired {
@@ -1092,6 +1157,27 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         return Err(std::io::Error::other(
             "Unexpected synthetic monitor evidence",
         ));
+    }
+    if cards {
+        use crate::{CardAction, CardPanel};
+        for (command, key) in [
+            (CardAction::Open, 0),
+            (CardAction::Prioritize, 3),
+            (CardAction::Hold, 3),
+        ] {
+            board.card_action(command, key, Default::default());
+            board.present(ui, Default::default(), now);
+        }
+        let page = ui.global::<CardPanel>().get_live();
+        if !page.active
+            || page.pages != 2
+            || page.rows.row_count() != 6
+            || page.rows.row_data(0).is_none_or(|r| {
+                r.key != 3 || !r.priority || !r.held || r.value != "29" || r.breaks.row_count() != 2
+            })
+        {
+            return Err(std::io::Error::other("Incomplete live card evidence"));
+        }
     }
     Ok(())
 }

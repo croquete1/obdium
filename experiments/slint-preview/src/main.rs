@@ -25,6 +25,7 @@ mod recorded_vin;
 mod recording;
 mod replay_worker;
 mod report_export;
+mod search;
 mod session_recording;
 mod staged_file;
 #[cfg(test)]
@@ -7210,12 +7211,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
+    let ending_monitor = Rc::clone(&standard_monitor);
     ui.on_disconnect_adapter(move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
         let mut session = callback_session.borrow_mut();
         let error = session.disconnect().err().map(session_error_status);
+        ending_monitor.session_ending(&ui, &session, Instant::now());
         render_native_session(
             &ui,
             &session,
@@ -7239,12 +7242,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
+    let ending_monitor = Rc::clone(&standard_monitor);
     ui.on_cancel_operation(move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
         let mut session = callback_session.borrow_mut();
         let error = session.cancel().err().map(session_error_status);
+        ending_monitor.session_ending(&ui, &session, Instant::now());
         render_native_session(
             &ui,
             &session,

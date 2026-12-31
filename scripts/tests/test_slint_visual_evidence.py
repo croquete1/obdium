@@ -335,6 +335,53 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for *fields, name in CAPTURE.interval_cases()
         })
 
+    def test_dashboard_covers_live_pages_recording_search_and_missing_replies(self):
+        cases = list(CAPTURE.card_cases())
+        self.assertEqual(len(cases), 52)
+        self.assertEqual(set(cases), {
+            *((*fields, view.replace("-pin", "-cards")) for *fields, view in CAPTURE.pinned_lane_cases()),
+            *((*fields, "playback-cards") for *fields, view in CAPTURE.pinned_lane_cases()
+              if view == "playback-session-pin"),
+            *((5, appearance, lang, 960, 540, "open", 1.0, "playback-connected-cards")
+              for appearance in (1, 2) for lang in ("pt_PT", "en")),
+        })
+
+    def test_dashboard_requires_each_measured_line_gap_reading_statistics_and_action(self):
+        width, height = 960, 540
+        for theme in (1, 2):
+            plot, *colors = CAPTURE.lane_colors(theme)
+            ink = bytes.fromhex("25323a" if theme == 1 else "e5edf0")
+            border = bytes.fromhex("6f828b" if theme == 1 else "71818a")
+
+            def validate(omit=""):
+                pixels = bytearray(plot * (width * height))
+
+                def row(x, y, length, color):
+                    start = (width * y + x) * 3
+                    pixels[start:start + length * 3] = color * length
+
+                for key, x in enumerate((16, 334, 652), 1):
+                    row(x, 300, 290, border)
+                    if key == 3 and omit == "bottom":
+                        continue
+                    row(x, 489, 290, border)
+                    if key != 2 or omit != "line":
+                        row(x + 6, 403, 231, colors[key - 1])
+                    if key == 3 and omit != "gap":
+                        for y in range(413, 416):
+                            row(x + 254, y, 8, colors[1])
+                    for label, top in (("value", 353), ("stats", 425), ("action", 461)):
+                        if label != omit or key != 1:
+                            for y in range(top, top + 8):
+                                color = colors[1] if key == 3 and label == "value" else ink
+                                row(x + (235 if label == "action" else 14), y, 32, color)
+                CAPTURE.validate_cards(bytes(pixels), width, height, theme, "playback-session-cards", "closed")
+
+            validate()
+            for omitted in ("bottom", "line", "gap", "value", "stats", "action"):
+                with self.subTest(theme=theme, omitted=omitted), self.assertRaises(ValueError):
+                    validate(omitted)
+
     def test_whole_file_zero_and_gap_cover_both_panel_positions_and_appearances(self):
         cases = list(CAPTURE.file_map_cases())
         self.assertEqual(len(cases), 32)

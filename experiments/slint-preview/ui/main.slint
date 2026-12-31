@@ -10,6 +10,8 @@ export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchS
 
 import { TimedPlayback, PlaybackEntry, PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback } from "timed-playback.slint";
 export { FilePage, FileMarker, FileHit, FileHitKind } from "recording-map.slint";
+import { DashboardCard, CardPanel, CardPage, CardAction, CardIndex } from "dashboard.slint";
+export { DashboardCard, CardPanel, CardPage, CardAction }
 export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
 
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
@@ -1221,10 +1223,10 @@ export component PreviewWindow inherits Window {
     // enlarged trace or overlay. It cannot replace a session/recorder gate.
     private property <bool> live-area-available: (root.offline-monitor || root.session-readings)
         && WatchPanel.has-run && WatchPanel.traces.length > 0
-        && (WatchPanel.mode == 1 || WatchPanel.isolated > 0);
+        && !CardPanel.live.active && (WatchPanel.mode == 1 || WatchPanel.isolated > 0);
     private property <bool> file-area-available: (root.offline-playback || root.timeline-session)
         && PlaybackPanel.loaded && !PlaybackPanel.preparing && !PlaybackPanel.loading
-        && (PlaybackPanel.mode == 1 || PlaybackPanel.isolated > 0);
+        && !CardPanel.recorded.active && (PlaybackPanel.mode == 1 || PlaybackPanel.isolated > 0);
     out property <bool> chart-area-available: !root.exporting
         && (root.live-area-available || root.file-area-available);
     out property <bool> wide-chart: false;
@@ -1243,6 +1245,8 @@ export component PreviewWindow inherits Window {
         if !self.chart-area-available && self.wide-chart { root.toggle-chart-area(); }
     }
     out property <length> chart-overflow;
+    out property <length> monitor-actions-overflow: root.session-monitor
+        ? max(0px, session-actions.preferred-width - (root.width - 16px)) : 0px;
     out property <bool> monitor-sidebar-fits: !root.session-readings || !root.workbench-connection-open
         || (monitor-selector.y >= -1px && monitor-selector.height >= WorkbenchTheme.control-height
             && monitor-selector.y + monitor-selector.height <= min(readings-frame.y, connection-scroll.y) + 1px);
@@ -3068,7 +3072,7 @@ export component PreviewWindow inherits Window {
                         horizontal-stretch: 1;
                     }
                 }
-                WorkbenchToolbar {
+                session-actions := WorkbenchToolbar {
                     if root.session-monitor : Rectangle { width: 4px; background: root.workbench-status-color; }
                     if root.session-readings : Text {
                         text: WatchPanel.notice;
@@ -3080,11 +3084,12 @@ export component PreviewWindow inherits Window {
                         accessible-live-region: polite;
                     }
                     if root.session-monitor : Text {
-                        text: root.session-readings ? @tr("Completed reads {}", WatchPanel.completed)
-                            : @tr("Select parameters and intervals");
+                        text: !root.session-readings ? @tr("Select parameters and intervals")
+                            : root.width < WorkbenchTheme.compact-breakpoint ? @tr("Readings") + " " + WatchPanel.completed
+                            : @tr("Completed reads {}", WatchPanel.completed);
                         horizontal-stretch: 1;
                         accessible-role: text;
-                        accessible-label: self.text;
+                        accessible-label: root.session-readings ? @tr("Completed reads {}", WatchPanel.completed) : self.text;
                         color: WorkbenchTheme.foreground;
                         vertical-alignment: center;
                     }
@@ -3184,10 +3189,11 @@ export component PreviewWindow inherits Window {
                     }
                     if !root.offline-header : Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
-                        text: @tr("Cancel operation and close session");
+                        text: root.session-monitor && root.width < WorkbenchTheme.compact-breakpoint
+                            ? @tr("Cancel and disconnect") : @tr("Cancel operation and close session");
                         enabled: root.cancel-available;
                         accessible-role: button;
-                        accessible-label: self.text;
+                        accessible-label: @tr("Cancel operation and close session");
                         clicked => { root.cancel-operation(); }
                     }
                 }
@@ -3345,7 +3351,11 @@ export component PreviewWindow inherits Window {
                     y: parent.selector-height;
                     width: parent.width;
                     height: parent.height - self.y;
-                    if root.show-monitor-summary : MonitorSummary {
+                    if root.show-monitor-summary && CardPanel.live.active : CardIndex {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    if root.show-monitor-summary && !CardPanel.live.active : MonitorSummary {
                         control(action, value) => { WatchPanel.control(action, value, 0); }
                         width: parent.width;
                         height: parent.height;

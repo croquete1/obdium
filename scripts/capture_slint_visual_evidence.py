@@ -174,6 +174,16 @@ def inspected_interval_cases():
         yield (*fields, fixture.replace("-pin", "-inspect"))
 
 
+def card_cases():
+    # Live priorities and pagination, a recorded absence and a real zero in search results.
+    for page, *fields, fixture in pinned_lane_cases():
+        yield (page, *fields, fixture.replace("-pin", "-cards"))
+        if page == 5:
+            yield (page, *fields, "playback-cards")
+    for appearance, language in itertools.product((1, 2), ("en", "pt_PT")):
+        yield 5, appearance, language, 960, 540, "open", 1.0, "playback-connected-cards"
+
+
 def file_map_cases():
     # Keep both the observed zero offline and a dated absence beside a connected session.
     for page, *fields, fixture in pinned_lane_cases():
@@ -507,6 +517,77 @@ def lane_colors(appearance):
         1: ("ffffff", "166675", "87551d", "24613d", "a43838", "5145ac", "92237f"),
         2: ("161d21", "79cad2", "f2bf75", "8dd4ab", "f2a5a4", "b7adff", "f1a2e8"),
     }[appearance]))
+
+
+def validate_cards(pixels, width, height, appearance, fixture, panels):
+    """Check individual card frames, measured strokes, gap marks and the row of actions."""
+    order = {
+        "monitor-session-cards": (3, 1, 2, 4, 5, 6),
+        "playback-cards": (2, 3),
+        "playback-session-cards": (1, 2, 3, 4, 5, 6),
+        "playback-connected-cards": (1, 2, 3, 4, 5, 6),
+    }.get(fixture)
+    if order is None or len(pixels) != width * height * 3:
+        raise ValueError("invalid card image")
+    plot, *colors = lane_colors(appearance)
+    border = bytes.fromhex("6f828b" if appearance == 1 else "71818a")
+    frames = []
+    for edge in (border, colors[0]):
+        starts = {}
+        # Rounded corners leave a continuous horizontal edge, unlike axis labels.
+        for match in re.finditer(b"(?:" + re.escape(edge) + b"){246,}", pixels):
+            if match.start() % 3:
+                continue
+            y, x = divmod(match.start() // 3, width)
+            right = x + (match.end() - match.start()) // 3
+            if y < 175 or right > width or right - x > width - 12:
+                continue
+            top = starts.get((x, right))
+            if top is not None and 185 <= y - top <= 285:
+                if not any(abs(x - left) < 6 and abs(y - bottom) < 3 for _, left, _, bottom in frames):
+                    frames.append((top, x, right, y))
+            starts[(x, right)] = y
+    if width == 1440 or fixture == "playback-cards":
+        required = len(order)
+    elif fixture == "playback-connected-cards" or (fixture == "monitor-session-cards" and panels == "open"):
+        required = 1
+    elif width == 960 and panels == "closed" and fixture == "playback-session-cards":
+        required = 3
+    else:
+        required = 2
+    if not required <= len(frames) <= len(order):
+        raise ValueError(f"incomplete card row in {fixture} at {width}: {frames}")
+
+    def strip(y, left, right):
+        return pixels[(width * y + left) * 3:(width * y + right) * 3]
+
+    # The priority border is two pixels wide. Its centre shares the row baseline.
+    frames.sort(key=lambda frame: (frame[0] + frame[3], frame[1]))
+    for key, (top, left, right, bottom) in zip(order, frames):
+        ink = colors[key - 1]
+        rows = [strip(y, left + 6, right - 6) for y in range(top + 80, bottom - 70)]
+        line = b"".join(rows)
+        if line.count(ink) < (right - left) // 3:
+            raise ValueError(f"missing trajectory for card {key} in {fixture}")
+        if key == 3:
+            # At 12 s the latest request for this ECU has no response. A
+            # terminal gap must remain visible as well as an internal gap.
+            marks = sum(row.count(colors[1] * 6) for row in rows[-6:])
+            if marks < (4 if fixture == "monitor-session-cards" else 2):
+                raise ValueError(f"missing card gap marks in {fixture}")
+        # Read the value itself, away from the timestamp. A missing reply
+        # uses the warning colour, whose light-theme red channel is 135.
+        text = (strip(y, left + 5, (left + right) // 2) for y in range(top + 47, top + 77))
+        if sum((min(row[1::3]) < 115 if appearance == 1 else max(row[1::3]) > 150) for row in text) < 6:
+            raise ValueError(f"missing reading for card {key}")
+        if comparison_ink_rows(strip, appearance, left + 5, right - 5, bottom - 68, bottom - 45) < 6:
+            raise ValueError(f"missing statistics for card {key}")
+        if line.count(plot) < (right - left) * 6:
+            raise ValueError(f"empty plot area for card {key}")
+        # Hold and priority can be filled. Chart is always outlined.
+        third = (right - left) // 4
+        if comparison_ink_rows(strip, appearance, right - third, right - 9, bottom - 35, bottom - 14) < 6:
+            raise ValueError(f"missing chart action for card {key}")
 
 
 def validate_file_map(pixels, width, height, appearance, fixture):
@@ -1075,7 +1156,8 @@ def validate_trend_overview(pixels, width, height, appearance, recorded):
 
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
-                lanes=None, overview=None, time_pin=None, interval=None, inspected=None, file_map=None, focused_map=None):
+                lanes=None, overview=None, time_pin=None, interval=None, inspected=None, file_map=None, focused_map=None,
+                cards=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -1101,6 +1183,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         validate_time_pin(pixels, width, height, *time_pin)
     if interval is not None:
         validate_interval_table(pixels, width, height, *interval)
+    if cards is not None:
+        validate_cards(pixels, width, height, *cards)
     if focused_map is not None:
         validate_focused_file_map(pixels, width, height, focused_map)
     if file_map is not None:
@@ -1159,7 +1243,7 @@ def capture_matrix(binary, directory):
         expanded_sidebar_cases(), trend_inspection_cases(), wide_chart_cases(), recorded_pair_cases(),
         collapsed_pending_cases(), desktop_grid_cases(), lane_cases(), scaled_lane_cases(), pinned_lane_cases(),
         interval_cases(), inspected_interval_cases(), file_map_cases(), focused_file_map_cases(),
-        connected_file_map_cases(),
+        connected_file_map_cases(), card_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -1195,6 +1279,7 @@ def capture_matrix(binary, directory):
             time_pin=(appearance, fixture, panels) if fixture.endswith("-pin") else None,
             interval=(appearance, panels) if fixture.endswith("-interval") else None,
             file_map=(appearance, fixture) if fixture in ("playback-map", "playback-session-map") else None,
+            cards=(appearance, fixture, panels) if fixture.endswith("-cards") else None,
             focused_map=appearance if fixture == "playback-session-map-detail" else None,
             inspected=appearance if fixture.endswith("-inspect") else None,
             file_peak=fixture == "playback-ecu" and panels == "open" and (width, height, scale) == (960, 540, 1.0),

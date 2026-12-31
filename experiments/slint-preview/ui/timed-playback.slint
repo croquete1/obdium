@@ -3,6 +3,7 @@ import { Slider } from "std-widgets.slint";
 import { Button } from "workbench-button.slint";
 import { ComboBox } from "choice.slint";
 import { TracePage, ChartViewport, ChartData, WatchAction, MonitorSummary } from "live-workbench.slint";
+import { Dashboard, CardPanel } from "dashboard.slint";
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert } from "workbench-theme.slint";
 
 export enum PlaybackAction { open, example, unload, toggle, pause, previous, next, seek, rate, prepare, cancel, share, interval, map, mark, map-page, map-row, return-to-plot, visit }
@@ -357,7 +358,7 @@ component PlaybackPlot inherits VerticalLayout {
     // Width alone does not leave space for the second row or a legend
     // below the plot. Preserve the side list on short, wide windows.
     private property <bool> two-column-layout: root.width >= 900px && root.height >= 700px;
-    private property <bool> show-summary: PlaybackPanel.loaded && !PlaybackPanel.preparing
+    private property <bool> show-summary: PlaybackPanel.loaded && !PlaybackPanel.preparing && !CardPanel.recorded.active
         && root.width >= 738px
         && (PlaybackPanel.mode == 1 ? PlaybackPanel.plot.pair.applicable || root.width < 1024px || root.height < 728px
             : PlaybackPanel.plot.traces.length > 1 && !root.two-column-layout);
@@ -464,7 +465,7 @@ component PlaybackPlot inherits VerticalLayout {
                 enabled: !root.busy;
             }
             charts-scroll := ChartViewport {
-                detail: PlaybackPanel.mode != 1 ? PlaybackPanel.isolated : 0;
+                detail: CardPanel.recorded.active ? -1 : PlaybackPanel.mode != 1 ? PlaybackPanel.isolated : 0;
                 toolbar-overflow: max(0px, root.min-width - root.width);
                 wide-chart: root.wide-chart;
                 measured(overflow) => { root.measured(overflow); }
@@ -523,7 +524,14 @@ component PlaybackPlot inherits VerticalLayout {
                             Rectangle { horizontal-stretch: 1; }
                         }
                     }
-                    if PlaybackPanel.loaded && !PlaybackPanel.preparing : TracePage {
+                    if PlaybackPanel.loaded && !PlaybackPanel.preparing && CardPanel.recorded.active : Dashboard {
+                        enabled: !root.busy;
+                        timed: true;
+                        viewport-width: charts-scroll.visible-width - parent.padding - parent.padding-right;
+                        viewport-height: charts-scroll.visible-height;
+                        reset-scroll => { charts-scroll.content-y = 0px; }
+                    }
+                    if PlaybackPanel.loaded && !PlaybackPanel.preparing && !CardPanel.recorded.active : TracePage {
                         narrow: root.transport-width < 500px;
                         compact-panels: root.compact-panels;
                         data: PlaybackPanel.plot;

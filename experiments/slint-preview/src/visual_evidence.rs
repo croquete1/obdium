@@ -557,6 +557,12 @@ fn verify_viewport(ui: &PreviewWindow) -> io::Result<()> {
             ui.get_chart_overflow()
         )));
     }
+    if ui.get_monitor_actions_overflow() > 0.5 {
+        return Err(io::Error::other(format!(
+            "Session actions exceed the window by {} px",
+            ui.get_monitor_actions_overflow()
+        )));
+    }
     if !ui.get_monitor_sidebar_fits() {
         return Err(io::Error::other(
             "Session selector overlaps monitor readings",
@@ -894,6 +900,7 @@ pub(super) fn run(
                 | "monitor-session-pin"
                 | "monitor-session-interval"
                 | "monitor-session-inspect"
+                | "monitor-session-cards"
                 | "monitor-histogram"
                 | "monitor-export"
                 | "monitor-session-selection"
@@ -917,6 +924,9 @@ pub(super) fn run(
                 | "playback-session-pin"
                 | "playback-session-interval"
                 | "playback-session-inspect"
+                | "playback-cards"
+                | "playback-session-cards"
+                | "playback-connected-cards"
                 | "playback-map"
                 | "playback-session-map"
                 | "playback-session-map-detail"

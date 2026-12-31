@@ -1,6 +1,6 @@
 // OBDium workbench presentation tokens. Native widgets keep their Slint style.
 // Unknown schemes fall back to the native palette rather than guessing contrast.
-import { Palette, VerticalBox } from "std-widgets.slint";
+import { LineEdit, Palette, VerticalBox } from "std-widgets.slint";
 
 export global WorkbenchTheme {
     private property <bool> known-scheme: Palette.color-scheme != ColorScheme.unknown;
@@ -107,6 +107,60 @@ export component WorkbenchAlert inherits Text {
 export component WorkbenchEmptyState inherits Text {
     color: WorkbenchTheme.foreground;
     wrap: word-wrap;
+}
+
+// Preserve native editing, validation, accessibility and focus transfer.
+// The translucent system edge alone blends into both workbench surfaces.
+export component WorkbenchLineEdit inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <string> placeholder-text;
+    in-out property <string> text <=> editor.text;
+    callback edited(string);
+    callback accepted(string);
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    min-width: editor.min-width;
+    min-height: editor.min-height;
+    forward-focus: editor;
+    editor := LineEdit {
+        width: root.width;
+        height: root.height;
+        enabled: root.enabled;
+        placeholder-text: root.placeholder-text;
+        accessible-label: root.label;
+        edited(value) => { root.edited(value); }
+        accepted(value) => { root.accepted(value); }
+    }
+    // A native placeholder can be faint. Keep field edges and keyboard focus
+    // visible against both the page surface and inset cards.
+    if root.enabled : Rectangle {
+        border-width: editor.has-focus ? 2px : WorkbenchTheme.border-width;
+        border-color: editor.has-focus ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+        border-radius: WorkbenchTheme.radius-sm;
+        accessible-role: none;
+    }
+    // Keep the native editor as the only accessible field and source of truth.
+    if !root.enabled : Rectangle {
+        background: WorkbenchTheme.inactive-fill;
+        border-width: WorkbenchTheme.border-width;
+        border-radius: WorkbenchTheme.radius-sm;
+        border-color: WorkbenchTheme.control-border;
+        HorizontalLayout {
+            padding-left: WorkbenchTheme.space-3;
+            padding-right: WorkbenchTheme.space-3;
+            spacing: WorkbenchTheme.space-2;
+            Text {
+                text: root.text == "" ? root.placeholder-text : root.text;
+                color: WorkbenchTheme.inactive-ink;
+                font-size: WorkbenchTheme.body-font-size;
+                overflow: elide;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            UnavailableMark { cross-axis-self-alignment: center; }
+        }
+    }
 }
 
 export component WorkbenchFieldLabel inherits Text {

@@ -945,13 +945,16 @@ def tab_until_focused(
     reader: TransitionSnapshots,
     backwards: bool = False,
     role: Atspi.Role | None = None,
+    initial_focus: set[tuple[str, object]] | None = None,
 ) -> object:
     """Move focus to a named control without activating it."""
     if role is None:
         role = Atspi.Role.PUSH_BUTTON
     # The settled snapshot from the previous key is the next baseline.
     # Only keep the names, never a proxy to an old button.
-    before = focused_names(read_names(application, deadline, reader, focus_target=name))
+    before = initial_focus
+    if before is None:
+        before = focused_names(read_names(application, deadline, reader, focus_target=name))
     for _ in range(TAB_TRAVERSAL_LIMIT):
         if time.monotonic() >= deadline:
             break
@@ -1008,13 +1011,37 @@ def require_single_button(
     return buttons[0]
 
 
+def workspace_state(
+    reader: TransitionSnapshots, deadline: float, *expected: str, target: str | None = None,
+) -> list[tuple[str, object]]:
+    """One owned snapshot must contain every label and the focus baseline for the next key."""
+    required = set(expected)
+    if target is not None:
+        required.add(target)
+    while time.monotonic() < deadline:
+        entries = read_names(reader.application, deadline, reader, controls=(), focus_target=target)
+        if required.issubset({name for name, _ in entries}):
+            return entries
+        time.sleep(0.03)
+    raise TimeoutError(f"AT-SPI did not present {sorted(required)!r} together")
+
+
 def activate_workspace_button(
-    window_id: str, reader: TransitionSnapshots, deadline: float, name: str, *, backwards: bool = False,
+    window_id: str, reader: TransitionSnapshots, deadline: float, name: str, *,
+    backwards: bool = False, visible: tuple[str, ...] = (),
 ) -> None:
-    button = wait_for_button(reader.application, name, deadline, enabled=True, reader=reader)
+    initial = None
+    if visible:
+        named = workspace_state(reader, deadline, *visible, target=name)
+        button = require_single_button(named, name, enabled=True)
+        initial = focused_names(named)
+    else:
+        button = wait_for_button(reader.application, name, deadline, enabled=True, reader=reader)
     require_keyboard_focusable(button, name)
     if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
-        tab_until_focused(reader.application, name, deadline, reader=reader, backwards=backwards)
+        tab_until_focused(
+            reader.application, name, deadline, reader=reader, backwards=backwards, initial_focus=initial,
+        )
     # Re-read the current focus before issuing Space. A stale focus must
     # never activate a different target, in particular a native picker.
     button = require_single_button(read_names(reader.application, deadline, reader, controls={name}), name, enabled=True)
@@ -1046,13 +1073,7 @@ def exercise_file_map(window_id: str, reader: TransitionSnapshots, deadline: flo
     activate_workspace_button(window_id, reader, deadline, "File map", backwards=True)
 
     def verify(*names: str) -> None:
-        required = {"Paused · 00:02.000", *names}
-        while time.monotonic() < deadline:
-            nodes = read_names(reader.application, deadline, reader, controls=())
-            if required.issubset({name for name, _ in nodes}):
-                return
-            time.sleep(0.05)
-        raise TimeoutError(f"AT-SPI did not present {names!r} with the paused clock")
+        workspace_state(reader, deadline, "Paused · 00:02.000", *names)
 
     prefix = "Inspect the entire recording · Instant "
     first = prefix + "2 of 29 · 2 s"
@@ -1062,8 +1083,9 @@ def exercise_file_map(window_id: str, reader: TransitionSnapshots, deadline: flo
     verify("Cursor · 10 s", "Go to instant · 10 s")
     send_key("Right")
     speed = "Expand Vehicle speed from CAN 7E9 · 010D · No reply"
-    verify(speed, "Cursor · 12 s")
-    activate_workspace_button(window_id, reader, deadline, speed, backwards=True)
+    activate_workspace_button(
+        window_id, reader, deadline, speed, backwards=True, visible=("Paused · 00:02.000", "Cursor · 12 s"),
+    )
     verify(prefix + "7 of 29 · 12 s · CAN 7E9 · 010D", "Go to maximum · 46 s", "Go to minimum · 34 s")
     send_key("Escape")
     verify(speed, "Cursor · 12 s")
@@ -1074,26 +1096,63 @@ def exercise_file_map(window_id: str, reader: TransitionSnapshots, deadline: flo
         raise AssertionError("Keyboard focus did not return to the file map button")
 
 
+def exercise_cards(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
+    """Hold only the second speed reading and reopen the same ECU's chart."""
+    caption = "Search all cards by parameter, PID or ECU"
+    target = "Vehicle speed · CAN 7E9 · 010D"
+
+    tab_until_focused(reader.application, "Chart layout", deadline, reader=reader, role=Atspi.Role.COMBO_BOX)
+    focus_window(window_id)
+    send_key("End")
+    named = workspace_state(reader, deadline, "Back to charts", "Hold · " + target, "Instant 2 of 29", target=caption)
+    editors = [node for name, node in named if name == caption]
+    if len(editors) != 1 or not editors[0].get_state_set().contains(Atspi.StateType.FOCUSED):
+        raise AssertionError("The dashboard search must receive keyboard focus")
+    for key in ("7", "e", "9"):
+        send_key(key)
+    name = "Hold · " + target
+    filtered = workspace_state(reader, deadline, "1 of 6 cards", target=name)
+    role = Atspi.Role.TOGGLE_BUTTON
+    tab_until_focused(
+        reader.application, name, deadline, reader=reader, role=role, initial_focus=focused_names(filtered),
+    )
+    controls = read_names(reader.application, deadline, reader, controls={name})
+    buttons = [node for label, node in controls if label == name and node.get_role() == role]
+    if len(buttons) != 1:
+        raise AssertionError("Ambiguous hold control")
+    states = buttons[0].get_state_set()
+    if not states.contains(Atspi.StateType.FOCUSED) or not states.contains(Atspi.StateType.ENABLED):
+        raise AssertionError("The hold action is unavailable")
+    focus_window(window_id)
+    send_space_key()
+    activate_workspace_button(
+        window_id, reader, deadline, "Open current chart · " + target,
+        visible=("Release · " + target, target + " · 0 km/h · Held · 2 s", "Instant 2 of 29"),
+    )
+    chart = workspace_state(reader, deadline, "Instant 2 of 29", target="Chart layout")
+    if ("Chart layout", Atspi.Role.COMBO_BOX) not in focused_names(chart):
+        raise AssertionError("Focus did not return to chart layout after opening a card")
+
+
 def exercise_time_pin(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
     """Compare two observed times without seeking the synthetic replay."""
     def verify(*names: str) -> None:
-        # A transition is complete only when ALL the requested readings
-        # and the replay position coexist in one fresh, owned snapshot.
-        required = set(names)
-        while time.monotonic() < deadline:
-            snapshot = read_names(reader.application, deadline, reader, controls=())
-            if required.issubset({name for name, _ in snapshot}):
-                return
-            time.sleep(0.05)
-        raise TimeoutError(f"AT-SPI did not present {names!r} together")
+        workspace_state(reader, deadline, *names)
 
-    def toggle(name: str, *, pressed: bool = False, backwards: bool = False, retained: bool = False) -> None:
+    def toggle(
+        name: str, *visible: str, pressed: bool = False, backwards: bool = False, retained: bool = False,
+    ) -> None:
         role = Atspi.Role.TOGGLE_BUTTON
-        # The interval button changes label in place. Press Space there
-        # again, requiring focus to survive the table update.
+        # Co-observe readings and focus. No input is sent between this
+        # observation and using it as the starting point for Tab.
+        named = workspace_state(reader, deadline, *visible, target=name)
         if not retained:
-            tab_until_focused(reader.application, name, deadline, reader=reader, backwards=backwards, role=role)
-        named = read_names(reader.application, deadline, reader, controls={name})
+            tab_until_focused(
+                reader.application, name, deadline, reader=reader, backwards=backwards, role=role,
+                initial_focus=focused_names(named),
+            )
+            # Never activate a control using the snapshot from before Tab.
+            named = read_names(reader.application, deadline, reader, controls={name})
         buttons = [node for label, node in named if label == name and node.get_role() == role]
         if len(buttons) != 1:
             raise AssertionError(f"Expected a single {name!r} toggle")
@@ -1112,31 +1171,27 @@ def exercise_time_pin(window_id: str, reader: TransitionSnapshots, deadline: flo
         raise AssertionError("Focus left the chart selector before choosing Compare")
     focus_window(window_id)
     send_key("Down")
-    verify("Separate traces on the same time axis")
     toggle("Separate traces on the same time axis")
     activate_workspace_button(window_id, reader, deadline, "Inspect readings")
-    verify("Cursor · 2 s", "Pin cursor time as reference A")
-    toggle("Pin cursor time as reference A", backwards=True)
-    verify("Clear time reference · A 2 s · Δt 0 s")
-    activate_workspace_button(window_id, reader, deadline, "Earlier comparison time")
+    toggle("Pin cursor time as reference A", "Cursor · 2 s", backwards=True)
+    activate_workspace_button(
+        window_id, reader, deadline, "Earlier comparison time", visible=("Clear time reference · A 2 s · Δt 0 s",),
+    )
     position = ("Cursor · 0 s", "Instant 2 of 29")
     show = "Show interval statistics · A 2 s · Δt 2 s"
     hide = "Show lanes · A 2 s · Δt 2 s"
     clear = "Clear time reference · A 2 s · Δt 2 s"
-    verify(show, clear, *position)
-    toggle(show)
-    verify(
+    toggle(show, clear, *position)
+    toggle(
         hide, *position,
         "Interval from A at 2 s to cursor at 0 s, including both endpoints",
         "Vehicle speed · CAN 7E8 · 010D · Min 0 · Mean 0 · Max 0 km/h · Samples 2 · Marked gaps 0",
         "Vehicle speed · CAN 7E9 · 010D · Min 0 · Mean 0 · Max 0 km/h · Samples 2 · Marked gaps 0",
+        pressed=True, retained=True,
     )
-    toggle(hide, pressed=True, retained=True)
-    verify(show, clear, *position)
-    toggle(show, retained=True)
+    toggle(show, clear, *position, retained=True)
     action = "Inspect interval for Vehicle speed from CAN 7E9"
-    verify(hide, action, *position)
-    activate_workspace_button(window_id, reader, deadline, action, backwards=True)
+    activate_workspace_button(window_id, reader, deadline, action, backwards=True, visible=(hide, *position))
     # Both samples are genuine zeros. A tied extremum retains the most
     # recent timestamp, even with the cursor to the left of the pin.
     verify(
@@ -1155,10 +1210,8 @@ def exercise_time_pin(window_id: str, reader: TransitionSnapshots, deadline: flo
     send_key("Escape")
     verify(hide, clear, "Back to interval table", *position)
     send_key("Escape")
-    verify(hide, clear, action, *position)
-    toggle(hide, pressed=True)
-    verify(show, clear, *position)
-    toggle(clear, pressed=True, backwards=True)
+    toggle(hide, clear, action, *position, pressed=True)
+    toggle(clear, show, *position, pressed=True, backwards=True)
     verify("Pin cursor time as reference A", *position)
 
 
@@ -1356,6 +1409,9 @@ def run(executable: Path) -> int:
             exercise_time_pin(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
         stage = "inspect a missing reply on the file map and return to the paused timeline"
         exercise_file_map(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
+        stage = "hold one card and restore its ECU chart"
+        with FocusChanges(reader):
+            exercise_cards(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
         application = reader.application
 
         stage = "verify read-only console access with Ctrl+7"

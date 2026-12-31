@@ -58,6 +58,10 @@ struct Snapshot {
 
 impl Snapshot {
     fn capture(board: &Board, now: Instant, visible_only: bool) -> Option<Self> {
+        if board.cards.active {
+            // Held values do not describe the acquisition history being saved.
+            return None;
+        }
         let run = board.run.as_ref()?;
         if !matches!(run.state(), MonitorState::Paused | MonitorState::Stopped) {
             return None;
@@ -182,7 +186,7 @@ impl Controller {
         let mut session = self.inputs.session.borrow_mut();
         let access = self.inputs.access(&session);
         let mut board = self.board.borrow_mut();
-        if access.busy || board.access.demo != access.demo {
+        if board.cards.active || access.busy || board.access.demo != access.demo {
             return None;
         }
         let selection = match board.run.as_mut()? {
