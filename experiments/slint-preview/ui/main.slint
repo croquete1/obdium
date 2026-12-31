@@ -2892,7 +2892,16 @@ export component PreviewWindow inherits Window {
     private property <bool> connection-requested: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
+    in property <bool> benchmark-live-chart;
     in property <bool> focus-evidence-cursor;
+    out property <length> live-chart-left: live-charts.absolute-position.x;
+    out property <length> live-chart-top: live-charts.absolute-position.y;
+    out property <length> live-viewport-top: live-scroll.absolute-position.y;
+    out property <length> live-viewport-height: live-scroll.visible-height;
+    out property <length> live-chart-width: live-charts.width;
+    out property <length> live-chart-height: live-charts.height;
+    out property <brush> live-chart-ink: WorkbenchTheme.accent;
+    out property <brush> live-chart-gap: WorkbenchTheme.warning;
     out property <bool> live-chart-fits: live-scroll.content-width <= live-scroll.visible-width
         && live-charts.y + live-scroll.content-y >= -1px
         && live-charts.y + live-scroll.content-y + live-charts.height <= live-scroll.visible-height + 1px;
@@ -3767,6 +3776,11 @@ export component PreviewWindow inherits Window {
                                     }
                                 }
                             }
+                        }
+                        // Let the benchmark align the card with the viewport top.
+                        // Context and gap rows then grow without moving the plot.
+                        if root.visual-evidence-chart && root.benchmark-live-chart : Rectangle {
+                            height: live-scroll.height;
                         }
                     }
                 }

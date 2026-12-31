@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(test)]
 mod panel_guide;
+mod rendered_chart;
 #[cfg(test)]
 mod trend_inspection;
 
@@ -104,7 +105,7 @@ fn shared_live_chart_capacity_trace() -> io::Result<Vec<ParitySample>> {
     Ok(trace)
 }
 
-fn verify_live_chart_capacity(ui: &PreviewWindow) -> io::Result<(serde_json::Value, u64)> {
+fn verify_live_chart_capacity(ui: &PreviewWindow) -> io::Result<serde_json::Value> {
     let trace = shared_live_chart_capacity_trace()?;
     let capacity = obdium::live_history::MAX_LIVE_HISTORY_SAMPLES_PER_SERIES;
     let start = Instant::now();
@@ -225,37 +226,18 @@ fn verify_live_chart_capacity(ui: &PreviewWindow) -> io::Result<(serde_json::Val
         ));
     }
     ui.invoke_show_live_chart_evidence();
-    if !ui.window().is_visible() {
-        return Err(io::Error::other(
-            "Slint capacity chart is not visible in the benchmark window",
-        ));
-    }
     let pixels = ui
         .window()
         .take_snapshot()
         .map_err(|error| io::Error::other(error.to_string()))?;
-    let size = ui.window().size();
-    if pixels.width() != size.width || pixels.height() != size.height {
-        return Err(io::Error::other(
-            "Slint capacity snapshot differs from the benchmark window",
-        ));
-    }
-    if !ui.get_live_chart_fits() {
-        return Err(io::Error::other(
-            "Slint capacity chart is outside the visible benchmark viewport",
-        ));
-    }
-    let digest = pixel_digest(pixels.as_slice());
-    Ok((
-        serde_json::json!({
-            "inputRows": trace.len(),
-            "retainedRows": positions.len(),
-            "oldestRetainedValue": first,
-            "latestRetainedValue": latest,
-            "visibleSnapshotVerified": true
-        }),
-        digest,
-    ))
+    rendered_chart::observe(ui, &pixels, 0)?;
+    Ok(serde_json::json!({
+        "inputRows": trace.len(),
+        "retainedRows": positions.len(),
+        "oldestRetainedValue": first,
+        "latestRetainedValue": latest,
+        "visibleSnapshotVerified": true
+    }))
 }
 
 fn percentile_ms(samples: &[f64], percentile: f64) -> io::Result<f64> {
@@ -271,20 +253,7 @@ fn percentile_ms(samples: &[f64], percentile: f64) -> io::Result<f64> {
         .ok_or_else(|| io::Error::other("Missing chart benchmark percentile"))
 }
 
-fn pixel_digest(pixels: &[slint::Rgba8Pixel]) -> u64 {
-    pixels
-        .iter()
-        .step_by(1024)
-        .fold(14_695_981_039_346_656_037, |hash, pixel| {
-            [pixel.r, pixel.g, pixel.b, pixel.a]
-                .into_iter()
-                .fold(hash, |value, channel| {
-                    value.wrapping_mul(1_099_511_628_211) ^ u64::from(channel)
-                })
-        })
-}
-
-fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
+fn measure_live_chart(ui: &PreviewWindow) -> io::Result<serde_json::Value> {
     const WARMUP_CYCLES: usize = 1;
     const MEASURED_CYCLES: usize = 5;
 
@@ -294,7 +263,10 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
     let mut snapshots_ms = Vec::with_capacity(MEASURED_CYCLES * trace.len());
     let mut total_ms = Vec::with_capacity(MEASURED_CYCLES * trace.len());
     let mut visible_digests = std::collections::BTreeSet::new();
+    let mut measured_masks = std::collections::BTreeSet::new();
+    let mut warmup = Vec::with_capacity(trace.len());
 
+    ui.set_benchmark_live_chart(true);
     ui.set_live_chart_instruction_key(super::LiveChartInstructionKind::TrendAvailable);
     for cycle in 0..(WARMUP_CYCLES + MEASURED_CYCLES) {
         let start = Instant::now();
@@ -416,37 +388,48 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
                 }
             }
 
+            // The initially empty model has no plot to scroll to. Let the
+            // warm-up establish the card's position before measuring it.
+            if cycle == 0 && index == 0 {
+                slint::platform::update_timers_and_animations();
+                ui.window()
+                    .take_snapshot()
+                    .map_err(|error| io::Error::other(error.to_string()))?;
+                ui.invoke_show_live_chart_evidence();
+            }
             let render_started = Instant::now();
             let pixels = ui
                 .window()
                 .take_snapshot()
                 .map_err(|error| io::Error::other(error.to_string()))?;
             let render_elapsed_ms = render_started.elapsed().as_secs_f64() * 1000.0;
-            let size = ui.window().size();
-            if pixels.width() != size.width
-                || pixels.height() != size.height
-                || pixels.as_slice().is_empty()
-            {
-                return Err(io::Error::other(
-                    "Slint snapshot does not match the visible window",
-                ));
+            let evidence =
+                rendered_chart::observe(ui, &pixels, expected_gaps).map_err(|error| {
+                    io::Error::other(format!("Cycle {cycle}, update {}: {error}", index + 1))
+                })?;
+            if cycle < WARMUP_CYCLES {
+                warmup.push(evidence);
+                continue;
             }
-
-            if cycle >= WARMUP_CYCLES {
-                updates_ms.push(update_elapsed_ms);
-                snapshots_ms.push(render_elapsed_ms);
-                total_ms.push(update_elapsed_ms + render_elapsed_ms);
-                visible_digests.insert(pixel_digest(pixels.as_slice()));
+            if warmup.get(index) != Some(&evidence) {
+                return Err(io::Error::other(format!(
+                    "Chart pixels changed for the same trace at update {}",
+                    index + 1
+                )));
             }
+            updates_ms.push(update_elapsed_ms);
+            snapshots_ms.push(render_elapsed_ms);
+            total_ms.push(update_elapsed_ms + render_elapsed_ms);
+            visible_digests.insert(evidence.card);
+            measured_masks.insert(evidence.trace);
         }
     }
-    let (capacity_verification, capacity_digest) = verify_live_chart_capacity(ui)?;
-    visible_digests.insert(capacity_digest);
-    if visible_digests.len() < 2 {
+    if visible_digests.len() != trace.len() || measured_masks.len() != trace.len() {
         return Err(io::Error::other(
-            "The live chart did not change rendered pixels",
+            "Missing distinct chart states in the measured trace",
         ));
     }
+    let capacity_verification = verify_live_chart_capacity(ui)?;
 
     let size = ui.window().size();
     let report = serde_json::json!({
@@ -461,6 +444,8 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
         "measuredUpdates": updates_ms.len(),
         "capacityVerification": capacity_verification,
         "distinctRenderedPixelDigests": visible_digests.len(),
+        "distinctTraceMasks": measured_masks.len(),
+        "verifiedTraceUpdates": total_ms.len(),
         "modelUpdateMs": {
             "median": percentile_ms(&updates_ms, 0.5)?,
             "p95": percentile_ms(&updates_ms, 0.95)?
@@ -474,8 +459,33 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
             "p95": percentile_ms(&total_ms, 0.95)?
         }
     });
-    println!("{report}");
+    Ok(report)
+}
+
+fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
+    println!("{}", measure_live_chart(ui)?);
     Ok(())
+}
+
+#[test]
+fn live_chart_benchmark_counts_each_rendered_trace_without_the_capacity_probe() {
+    let ui = crate::test_window::headless_window();
+    super::configure_measurements(&ui);
+    super::imported_connection::configure(&ui);
+    apply_ui_language(&ui, UiLanguage::English).unwrap();
+    ui.invoke_prepare_visual_evidence(1, 2, false, false, true);
+    ui.window().set_size(LogicalSize::new(960.0, 540.0));
+    ui.show().unwrap();
+    ui.invoke_show_live_chart_evidence();
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    let report = measure_live_chart(&ui).unwrap();
+    assert_eq!(report["measuredUpdates"], 45);
+    assert_eq!(report["capacityVerification"]["retainedRows"], 60);
+    assert_eq!(report["distinctRenderedPixelDigests"], 9);
+    assert_eq!(report["verifiedTraceUpdates"], 45);
+    assert_eq!(report["distinctTraceMasks"], 9);
+    ui.hide().unwrap();
 }
 
 pub(super) fn benchmark() -> Result<(), Box<dyn std::error::Error>> {
