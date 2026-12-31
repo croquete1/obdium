@@ -34,6 +34,14 @@ gaps and the inner arrows find complete readings before or after a gap.
 With two ECUs, a complete request needs numeric responses from both.
 Choose **Chart** and **Latest** to resume following the newest request.
 
+In the custom PID chart, select **Pin A** and move the cursor or follow
+**Latest**. The shaded interval links A to the current request. Each ECU
+shows its value at A and its change since A in the original unit. Time
+and value differences use current minus A, including when inspecting an
+earlier reading. Missing endpoints yield no comparison for that ECU.
+When A leaves the retained history, use **Clear A** before pinning another
+request. The chart never moves A to a different request automatically.
+
 In searchable lists, **Ctrl+Home** and **Ctrl+End** preview the first and
 last matching choices. **Clear** restores the list, **Enter** applies the
 preview and **Esc** leaves the original selection unchanged.
