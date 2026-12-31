@@ -160,6 +160,24 @@ fn zoom_limits_both_ecus_gap_navigation_and_statistics_to_the_same_requests() {
     act(Inspect, 7);
     act(Zoom, 0);
     assert_eq!(panel.get_curve().positions.row_count(), 19);
+    let chart = panel.get_curve();
+    for (line, expected) in [
+        (&chart.primary, ["18", "31", "44"]),
+        (&chart.peer, ["13", "25", "36"]),
+        (&chart.difference, ["-2", "5", "14"]),
+    ] {
+        let labels = line
+            .quartiles
+            .iter()
+            .map(|q| q.value.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(labels, expected);
+    }
+    let median = chart.primary.quartiles.row_data(1).unwrap();
+    assert_eq!(median.back, 11);
+    act(Inspect, median.back);
+    assert_eq!(panel.get_cursor().back, 11);
+    act(Inspect, 1);
     assert_eq!(panel.get_curve().difference.valid, 15);
     assert_eq!(panel.get_cursor().gaps, 4);
     assert_eq!(panel.get_cursor().reference_back, 19);
@@ -174,6 +192,7 @@ fn zoom_limits_both_ecus_gap_navigation_and_statistics_to_the_same_requests() {
     act(Inspect, 27);
     act(Zoom, 0);
     assert_eq!(panel.get_curve().positions.row_count(), 3);
+    assert_eq!(panel.get_curve().primary.quartiles.row_count(), 0);
     act(Follow, 0);
     assert_eq!(panel.get_curve().difference.valid, 22);
     assert!(panel.get_cursor().following);

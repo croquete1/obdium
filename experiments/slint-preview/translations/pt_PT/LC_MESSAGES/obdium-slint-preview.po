@@ -2299,6 +2299,9 @@ msgstr "Ir para leituras em falta"
 msgid "Reading order"
 msgstr "Ordem de leitura"
 
+msgid "Requires 4 valid readings"
+msgstr "Requer 4 leituras válidas"
+
 msgid "Observed percentiles"
 msgstr "Percentis observados"
 

@@ -12,7 +12,9 @@ export struct CustomPoint {
     equivalent: string, equivalent-unit: string, x: float, y: float, band: ObservationGap,
 }
 export struct CustomBucket { low: string, high: string, count: int, back: int }
+export struct CustomQuartile { value: string, back: int, position: float }
 export struct CustomLine {
+    quartiles: [CustomQuartile],
     buckets: [CustomBucket],
     source: string, valid: int, commands: string, points: [CustomPoint],
     minimum: string, maximum: string, mean: string, minimum-back: int, maximum-back: int,
@@ -53,7 +55,8 @@ export global CustomTrendPanel {
         self.distribution = side + 1;
     }
     changed statistics => { if !self.statistics { self.distribution = 0; } else { self.reviewing = false; } }
-    changed active => { if !self.active { self.reviewing = false; self.show-delta = false; self.statistics = false; } }
+    changed active => { if !self.active { self.quartiles = false; self.reviewing = false; self.show-delta = false; self.statistics = false; } }
+    in-out property <bool> quartiles;
     in-out property <bool> example;
     in-out property <bool> reading;
     in-out property <string> age;
@@ -369,6 +372,7 @@ component StatisticsRow inherits Rectangle {
     // Each slot is one request, in chronological order. A tall tick marks
     // an unavailable value or incomplete pair, independent of colour.
     for sample[k] in root.line.points : Rectangle {
+        visible: !CustomTrendPanel.quartiles;
         private property <length> slot: root.width / max(1, root.line.points.length);
         private property <bool> valid: sample.kind == CustomReadingKind.value;
         x: k * self.slot;
@@ -376,6 +380,25 @@ component StatisticsRow inherits Rectangle {
         width: max(1px, self.slot - 1px);
         height: self.valid ? 3px : 8px;
         background: self.valid ? WorkbenchTheme.accent : WorkbenchTheme.warning;
+    }
+    if CustomTrendPanel.quartiles && root.line.quartiles.length == 3 : Rectangle {
+        y: root.height - 9px;
+        height: 8px;
+        property <length> span: max(0px, self.width - 4px);
+        Rectangle {
+            x: parent.span * root.line.quartiles[0].position;
+            width: 4px + parent.span * (root.line.quartiles[2].position - root.line.quartiles[0].position);
+            y: 2px;
+            height: 4px;
+            background: WorkbenchTheme.accent;
+        }
+        for mark[i] in root.line.quartiles : Rectangle {
+            x: parent.span * mark.position;
+            width: i == 1 ? 4px : 2px;
+            y: i == 1 ? 0px : 1px;
+            height: i == 1 ? 8px : 6px;
+            background: i == 1 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        }
     }
     HorizontalLayout {
         padding-bottom: 10px;
@@ -394,26 +417,41 @@ component StatisticsRow inherits Rectangle {
             accessible-role: text;
             accessible-label: root.label + " · " + @tr("Readings") + " " + self.text;
         }
-        TrendButton {
+        if !CustomTrendPanel.quartiles : TrendButton {
             width: root.column;
             text: root.line.valid > 0 ? WatchPanel.number(root.line.minimum) : "—";
             enabled: root.line.minimum-back > 0;
             accessible-label: root.label + " · " + @tr("Go to minimum") + " · " + self.text + " " + root.unit;
             clicked => { root.inspect(root.line.minimum-back, root.side == 2); }
         }
-        Cell {
+        if !CustomTrendPanel.quartiles : Cell {
             width: root.column;
             text: root.line.valid > 0 ? WatchPanel.number(root.line.mean) : "—";
             horizontal-alignment: center;
             accessible-role: text;
             accessible-label: root.label + " · " + @tr("Mean") + " · " + self.text + " " + root.unit;
         }
-        TrendButton {
+        if !CustomTrendPanel.quartiles : TrendButton {
             width: root.column;
             text: root.line.valid > 0 ? WatchPanel.number(root.line.maximum) : "—";
             enabled: root.line.maximum-back > 0;
             accessible-label: root.label + " · " + @tr("Go to maximum") + " · " + self.text + " " + root.unit;
             clicked => { root.inspect(root.line.maximum-back, root.side == 2); }
+        }
+        if CustomTrendPanel.quartiles && root.line.quartiles.length != 3 : Cell {
+            width: root.column * 3 + 8px;
+            horizontal-alignment: center;
+            text: @tr("Requires 4 valid readings");
+            accessible-role: text;
+            accessible-label: root.label + " · " + self.text;
+        }
+        for q[i] in [25, 50, 75] : TrendButton {
+            visible: self.enabled;
+            width: root.column;
+            enabled: CustomTrendPanel.quartiles && root.line.quartiles.length == 3;
+            text: self.enabled ? WatchPanel.number(root.line.quartiles[i].value) : "—";
+            accessible-label: root.label + " · " + @tr("Go to observed percentile {}", "P" + q + " · " + self.text + " " + root.unit);
+            clicked => { root.inspect(root.line.quartiles[i].back, root.side == 2); }
         }
     }
 }
@@ -432,7 +470,7 @@ component TrendStatistics inherits Rectangle {
         HorizontalLayout {
             spacing: 4px;
             height: 22px;
-            for title in [@tr("Histograms"), @tr("Readings"), @tr("Min"), @tr("Mean"), @tr("Max")] : Cell {
+            for title in [@tr("Histograms"), @tr("Readings"), CustomTrendPanel.quartiles ? "P25" : @tr("Min"), CustomTrendPanel.quartiles ? "P50" : @tr("Mean"), CustomTrendPanel.quartiles ? "P75" : @tr("Max")] : Cell {
                 text: title;
                 horizontal-alignment: center;
                 width: (root.width - 26px) / 5;
@@ -625,6 +663,11 @@ export component CustomHistory inherits Rectangle {
                 enabled: self.model.length > 1;
                 accessible-label: @tr("Tracked parameter");
                 selected(name) => { CustomTrendPanel.control(CustomTrendAction.definition, 0, name); }
+            }
+            if CustomTrendPanel.statistics && root.distribution == 0 : TrendButton {
+                text: CustomTrendPanel.quartiles ? @tr("Min") + " / " + @tr("Max") : "P25–75";
+                accessible-label: CustomTrendPanel.quartiles ? @tr("Min") + " / " + @tr("Mean") + " / " + @tr("Max") : @tr("Observed percentiles");
+                clicked => { CustomTrendPanel.quartiles = !CustomTrendPanel.quartiles; }
             }
             TrendButton {
                 text: CustomTrendPanel.statistics || CustomTrendPanel.reviewing ? @tr("Chart") : @tr("Statistics");
@@ -840,7 +883,7 @@ export component CustomHistory inherits Rectangle {
                 accessible-role: text;
                 accessible-label: self.text;
             }
-            Rectangle {
+            if !CustomTrendPanel.quartiles : Rectangle {
                 width: 14px;
                 height: 8px;
                 background: WorkbenchTheme.warning;

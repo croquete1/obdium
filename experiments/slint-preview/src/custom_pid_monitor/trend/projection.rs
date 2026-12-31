@@ -194,6 +194,7 @@ impl Distribution {
 
 #[derive(Default)]
 struct Statistics {
+    observations: Vec<(f64, i32)>,
     min: Option<f64>,
     max: Option<f64>,
     mean: f64,
@@ -203,6 +204,7 @@ struct Statistics {
 impl Statistics {
     fn record(&mut self, line: &mut CustomLine, value: f64, back: i32, scale: Scale) {
         self.distribution.record(value, back, scale);
+        self.observations.push((value, back));
         line.valid += 1;
         let n = f64::from(line.valid);
         // Opposite signs can overflow the subtraction even for finite inputs.
@@ -226,6 +228,17 @@ impl Statistics {
     fn finish(self, line: &mut CustomLine, scale: Option<Scale>) {
         if let Some(scale) = scale.filter(|_| line.valid > 0) {
             line.buckets = self.distribution.finish(scale);
+            if line.valid >= 4 {
+                line.quartiles = model(
+                    crate::trace_geometry::observed_quartiles(self.observations)
+                        .map(|(value, back)| crate::CustomQuartile {
+                            value: number(value),
+                            back,
+                            position: fraction(value, scale.low, scale.high) as f32,
+                        })
+                        .collect(),
+                );
+            }
             line.mean = if (0.001..1e9).contains(&self.mean.abs()) {
                 format!("{:.3}", self.mean)
                     .trim_end_matches('0')

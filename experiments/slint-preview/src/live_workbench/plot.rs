@@ -147,18 +147,14 @@ fn percentiles(
     scale: Scale,
     heights: Option<&[Option<f32>]>,
 ) -> ModelRc<crate::Percentile> {
-    let mut ranked = points
+    let ranked = points
         .iter()
         .rev()
         .enumerate()
         .filter_map(|(offset, sample)| sample.map(|s| (f64::from(s.value), offset)))
         .collect::<Vec<_>>();
-    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let marks = (1..=3)
-        .filter_map(|quarter| {
-            let rank = (quarter * ranked.len()).div_ceil(4);
-            let &(value, _) = ranked.get(rank.checked_sub(1)?)?;
-            let offset = ranked.iter().find(|p| p.0 == value)?.1;
+    let marks = crate::trace_geometry::observed_quartiles(ranked)
+        .filter_map(|(value, offset)| {
             Some(crate::Percentile {
                 value: scale.label(value).into(),
                 position: match heights {

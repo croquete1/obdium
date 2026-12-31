@@ -920,6 +920,7 @@ pub(super) fn run(
                 | "custom-history"
                 | "custom-difference"
                 | "custom-statistics"
+                | "custom-quartiles"
                 | "custom-gaps"
                 | "custom-anchor"
                 | "custom-zoom"
@@ -1018,8 +1019,9 @@ pub(super) fn run(
         panel.set_show_delta(fixture == "custom-difference");
         panel.set_statistics(matches!(
             fixture.as_str(),
-            "custom-statistics" | "custom-histogram"
+            "custom-statistics" | "custom-histogram" | "custom-quartiles"
         ));
+        panel.set_quartiles(fixture == "custom-quartiles");
         if fixture == "custom-histogram" {
             panel.invoke_open_histogram(2);
         }

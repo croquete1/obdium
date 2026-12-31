@@ -17,6 +17,20 @@ pub(crate) fn position(elapsed: Duration, span: Duration) -> f64 {
     2.0 + 96.0 * fraction
 }
 
+// Nearest rank selects observed values. Ties use the most recent request
+// (smallest backward offset), even when there are gaps between readings.
+pub(crate) fn observed_quartiles<T: Copy + Ord>(
+    mut ranked: Vec<(f64, T)>,
+) -> impl Iterator<Item = (f64, T)> {
+    ranked.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    (1..=3).filter_map(move |quarter| {
+        let rank = (quarter * ranked.len()).div_ceil(4);
+        let &(value, _) = ranked.get(rank.checked_sub(1)?)?;
+        let offset = ranked.iter().filter(|p| p.0 == value).map(|p| p.1).min()?;
+        Some((value, offset))
+    })
+}
+
 // A finite range can still overflow when subtracting opposite extremes.
 // Halving only in that case retains all the resolution of narrow ranges.
 pub(crate) fn fraction(value: f64, low: f64, high: f64) -> f64 {
@@ -58,4 +72,14 @@ pub(crate) fn line<T>(samples: &[Option<T>], coordinates: impl Fn(&T) -> (f64, f
         connected = true;
     }
     path
+}
+
+#[test]
+fn observed_ranks_keep_real_values_and_the_newest_tied_request() {
+    let rows = vec![(9., 7), (0., 6), (-3., 4), (0., 2), (9., 1)];
+    assert_eq!(
+        observed_quartiles(rows).collect::<Vec<_>>(),
+        [(0., 2), (0., 2), (9., 1)]
+    );
+    assert_eq!(observed_quartiles(Vec::<(f64, usize)>::new()).count(), 0);
 }
