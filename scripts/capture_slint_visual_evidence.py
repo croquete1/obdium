@@ -178,6 +178,7 @@ def custom_history_cases():
     for appearance, language, size, panels in itertools.product((1, 2), ("en", "pt_PT"), SIZES, ("open", "closed")):
         yield 2, appearance, language, *size, panels, 1.0, "custom-history"
         yield 2, appearance, language, *size, panels, 1.0, "custom-difference"
+        yield 2, appearance, language, *size, panels, 1.0, "custom-statistics"
 
 
 def recording_picker_cases():
@@ -276,6 +277,28 @@ def expanded_checks(fixture, panels, appearance):
     if wide and view in ("playback-panels", "playback-connected"):
         return appearance, False, view == "playback-panels"
     return None
+
+
+def validate_custom_statistics(pixels, width, height, appearance):
+    """The example loses three primary readings, four peer readings and five pairs."""
+    warning = bytes.fromhex("87551d" if appearance == 1 else "f2bf75")
+    runs = []
+    for y in range(height):
+        row = pixels[3 * width * y:3 * width * (y + 1)]
+        x = 0
+        count = 0
+        # The chart below has its own gap markers, at most eight pixels
+        # wide. Each table slot spans at least 15 px at the smallest size.
+        marker = warning * 10
+        while (start := row.find(marker, x)) != -1:
+            count += 1
+            x = start + len(marker)
+            while row[x:x + 3] == warning:
+                x += 3
+        if count >= 3:
+            runs.append(count)
+    if runs != [3] * 8 + [4] * 8 + [5] * 8:
+        raise ValueError(f"missing or clipped custom PID gap strips at {width}x{height}: {runs[:32]}")
 
 
 def validate_file_peak(pixels, appearance):
@@ -1169,7 +1192,7 @@ def validate_trend_overview(pixels, width, height, appearance, recorded):
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
                 lanes=None, overview=None, time_pin=None, interval=None, inspected=None, file_map=None, focused_map=None,
-                cards=None):
+                cards=None, custom_statistics=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -1184,6 +1207,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         pixels = stream.read(stride * height + 1)
     if len(pixels) != stride * height:
         raise ValueError("invalid snapshot byte count")
+    if custom_statistics is not None:
+        validate_custom_statistics(pixels, width, height, custom_statistics)
     if monitor_theme is not None:
         validate_monitor_viewport(
             pixels, width, height, monitor_theme, side_panel=side_panel, menu_open=menu_open,
@@ -1286,6 +1311,7 @@ def capture_matrix(binary, directory):
                 "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference", "recorded-chart-distribution",
             ) else None,
             overview=(appearance, page == 5) if fixture in ("chart-zoom", "recorded-chart-zoom") else None,
+            custom_statistics=appearance if fixture == "custom-statistics" else None,
             expanded=expanded_checks(fixture, panels, appearance),
             lanes=(appearance, fixture, actual_scale) if fixture.endswith(("-lanes", "-lanes-wide", "-pin")) else None,
             time_pin=(appearance, fixture, panels) if fixture.endswith("-pin") else None,

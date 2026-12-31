@@ -138,6 +138,49 @@ fn point(reading: Reading, preferences: UnitPreferences, scale: Option<Scale>) -
     point
 }
 
+#[derive(Default)]
+struct Statistics {
+    min: Option<f64>,
+    max: Option<f64>,
+    mean: f64,
+}
+
+impl Statistics {
+    fn record(&mut self, line: &mut CustomLine, value: f64, back: i32) {
+        line.valid += 1;
+        let n = f64::from(line.valid);
+        // Opposite signs can overflow the subtraction even for finite inputs.
+        if self.mean.is_sign_negative() == value.is_sign_negative() {
+            self.mean += (value - self.mean) / n;
+        } else {
+            self.mean = self.mean * ((n - 1.0) / n) + value / n;
+        }
+        if self.min.is_none_or(|old| value <= old) {
+            self.min = Some(value);
+            line.minimum = number(value);
+            line.minimum_back = back;
+        }
+        if self.max.is_none_or(|old| value >= old) {
+            self.max = Some(value);
+            line.maximum = number(value);
+            line.maximum_back = back;
+        }
+    }
+
+    fn finish(self, line: &mut CustomLine) {
+        if line.valid > 0 {
+            line.mean = if (0.001..1e9).contains(&self.mean.abs()) {
+                format!("{:.3}", self.mean)
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .into()
+            } else {
+                number(self.mean)
+            };
+        }
+    }
+}
+
 fn trace(
     entry: &Entry,
     source: Option<EcuSource>,
@@ -147,8 +190,7 @@ fn trace(
     let frames = &entry.history.frames;
     let mut points = Vec::with_capacity(frames.len());
     let mut path = Vec::with_capacity(frames.len());
-    let mut minimum = None;
-    let mut maximum = None;
+    let mut stats = Statistics::default();
     let mut trace = CustomLine::default();
     if let Some(source) = source {
         trace.source = source_text(source).into();
@@ -161,18 +203,8 @@ fn trace(
         sample.x = x as f32;
         sample.time = axis.time(frame.at);
         if let (Some(value), Some(scale)) = (reading.value(), axis.scale) {
-            trace.valid += 1;
+            stats.record(&mut trace, value.value, back);
             path.push(Some((x, scale.ordinate(value.value))));
-            if minimum.is_none_or(|old| value.value <= old) {
-                minimum = Some(value.value);
-                trace.minimum = sample.value.clone();
-                trace.minimum_back = back;
-            }
-            if maximum.is_none_or(|old| value.value >= old) {
-                maximum = Some(value.value);
-                trace.maximum = sample.value.clone();
-                trace.maximum_back = back;
-            }
         } else {
             // A marked column describes one attempt, not an interpolated duration.
             sample.band = band(entry, axis, index);
@@ -180,6 +212,7 @@ fn trace(
         }
         points.push(sample);
     }
+    stats.finish(&mut trace);
     trace.commands = line(&path, |point| *point).into();
     trace.points = model(points);
     trace
@@ -224,6 +257,7 @@ fn differences(entry: &Entry, selected: Selection, axis: &Axis) -> (CustomLine, 
         }
     }
     let mut series = CustomLine::default();
+    let mut stats = Statistics::default();
     let mut points = Vec::with_capacity(values.len());
     for (i, (frame, value)) in frames.iter().zip(values).enumerate() {
         let x = axis.x(frame) as f32;
@@ -236,13 +270,14 @@ fn differences(entry: &Entry, selected: Selection, axis: &Axis) -> (CustomLine, 
             sample.kind = CustomReadingKind::Value;
             sample.value = number(delta);
             sample.y = ordinate(delta, -limit, limit) as f32;
-            series.valid += 1;
+            stats.record(&mut series, delta, (frames.len() - i) as i32);
         } else {
             sample.kind = CustomReadingKind::Missing;
             sample.band = band(entry, axis, i);
         }
         points.push(sample);
     }
+    stats.finish(&mut series);
     series.points = model(points);
     (series, number(limit), peak)
 }

@@ -13,7 +13,7 @@ export struct CustomPoint {
 }
 export struct CustomLine {
     source: string, valid: int, commands: string, points: [CustomPoint],
-    minimum: string, maximum: string, minimum-back: int, maximum-back: int,
+    minimum: string, maximum: string, mean: string, minimum-back: int, maximum-back: int,
 }
 export struct CustomCurve {
     definitions: [string], definition-index: int,
@@ -29,7 +29,8 @@ export struct CustomCursor {
 export global CustomTrendPanel {
     in-out property <bool> active;
     in-out property <bool> show-delta;
-    changed active => { if !self.active { self.show-delta = false; } }
+    in-out property <bool> statistics;
+    changed active => { if !self.active { self.show-delta = false; self.statistics = false; } }
     in-out property <bool> example;
     in-out property <bool> reading;
     in-out property <string> age;
@@ -271,6 +272,103 @@ component TrendChart inherits Rectangle {
     }
 }
 
+component StatisticsRow inherits Rectangle {
+    in property <CustomLine> line;
+    in property <int> side;
+    in property <string> unit;
+    callback inspect(int, bool);
+    visible: root.side == 0 || CustomTrendPanel.paired;
+    min-height: WorkbenchTheme.control-height + 10px;
+    vertical-stretch: 1;
+    background: root.side == 1 ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+    private property <string> name: root.side == 2 ? "Δ" : root.line.source;
+    private property <string> label: root.side == 2 ? @tr("Primary ECU minus comparison ECU") : root.line.source;
+    private property <length> column: (root.width - 16px) / 5;
+    // Each slot is one request, in chronological order. A tall tick marks
+    // an unavailable value or incomplete pair, independent of colour.
+    for sample[k] in root.line.points : Rectangle {
+        private property <length> slot: root.width / max(1, root.line.points.length);
+        private property <bool> valid: sample.kind == CustomReadingKind.value;
+        x: k * self.slot;
+        y: root.height - self.height - 1px;
+        width: max(1px, self.slot - 1px);
+        height: self.valid ? 3px : 8px;
+        background: self.valid ? WorkbenchTheme.accent : WorkbenchTheme.warning;
+    }
+    HorizontalLayout {
+        padding-bottom: 10px;
+        spacing: 4px;
+        Cell {
+            width: root.column;
+            text: root.name;
+            horizontal-alignment: center;
+            font-weight: 700;
+            accessible-role: text;
+            accessible-label: root.label;
+        }
+        Cell {
+            width: root.column;
+            text: root.line.valid + "/" + CustomTrendPanel.count;
+            horizontal-alignment: center;
+            accessible-role: text;
+            accessible-label: root.label + " · " + @tr("Readings") + " " + self.text;
+        }
+        TrendButton {
+            width: root.column;
+            text: root.line.valid > 0 ? WatchPanel.number(root.line.minimum) : "—";
+            enabled: root.line.minimum-back > 0;
+            accessible-label: root.label + " · " + @tr("Go to minimum") + " · " + self.text + " " + root.unit;
+            clicked => { root.inspect(root.line.minimum-back, root.side == 2); }
+        }
+        Cell {
+            width: root.column;
+            text: root.line.valid > 0 ? WatchPanel.number(root.line.mean) : "—";
+            horizontal-alignment: center;
+            accessible-role: text;
+            accessible-label: root.label + " · " + @tr("Mean") + " · " + self.text + " " + root.unit;
+        }
+        TrendButton {
+            width: root.column;
+            text: root.line.valid > 0 ? WatchPanel.number(root.line.maximum) : "—";
+            enabled: root.line.maximum-back > 0;
+            accessible-label: root.label + " · " + @tr("Go to maximum") + " · " + self.text + " " + root.unit;
+            clicked => { root.inspect(root.line.maximum-back, root.side == 2); }
+        }
+    }
+}
+
+component TrendStatistics inherits Rectangle {
+    in property <CustomCurve> data;
+    in property <string> unit;
+    callback inspect(int, bool);
+    background: WorkbenchTheme.plot;
+    border-color: WorkbenchTheme.control-border;
+    border-width: 1px;
+    border-radius: WorkbenchTheme.radius-sm;
+    VerticalLayout {
+        padding: 5px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 4px;
+            height: 22px;
+            for title in [root.unit, @tr("Readings"), @tr("Min"), @tr("Mean"), @tr("Max")] : Cell {
+                text: title;
+                horizontal-alignment: center;
+                width: (root.width - 26px) / 5;
+                font-weight: 700;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+        }
+        for series[index] in [root.data.primary, root.data.peer, root.data.difference] : StatisticsRow {
+            line: series;
+            side: index;
+            unit: root.unit;
+            inspect(back, delta) => { root.inspect(back, delta); }
+        }
+    }
+}
+
 export component CustomHistory inherits Rectangle {
     in property <bool> running;
     in property <bool> pending;
@@ -278,6 +376,7 @@ export component CustomHistory inherits Rectangle {
     callback close();
     callback stop();
     private property <bool> compact: root.width < 750px;
+    private property <bool> show-plot: !CustomTrendPanel.statistics || root.height >= 600px;
     private property <CustomCurve> data: CustomTrendPanel.curve;
     private property <CustomCursor> cursor: CustomTrendPanel.cursor;
     private property <CustomPoint> point: root.data.primary.points[CustomTrendPanel.index];
@@ -315,6 +414,13 @@ export component CustomHistory inherits Rectangle {
                 enabled: self.model.length > 1;
                 accessible-label: @tr("Tracked parameter");
                 selected(name) => { CustomTrendPanel.control(CustomTrendAction.definition, 0, name); }
+            }
+            TrendButton {
+                text: CustomTrendPanel.statistics ? @tr("Chart") : @tr("Statistics");
+                clicked => {
+                    CustomTrendPanel.statistics = !CustomTrendPanel.statistics;
+                    if !CustomTrendPanel.statistics { chart.focus(); }
+                }
             }
             if root.running && !CustomTrendPanel.example : TrendButton {
                 text: @tr("Stop");
@@ -355,7 +461,7 @@ export component CustomHistory inherits Rectangle {
                 clicked => { CustomTrendPanel.control(CustomTrendAction.compare, 0, ""); }
             }
         }
-        if CustomTrendPanel.paired : HorizontalLayout {
+        if CustomTrendPanel.paired && root.show-plot : HorizontalLayout {
             height: WorkbenchTheme.control-height;
             spacing: 6px;
             SourceValue {
@@ -370,7 +476,21 @@ export component CustomHistory inherits Rectangle {
                 clicked => { CustomTrendPanel.show-delta = !CustomTrendPanel.show-delta; chart.focus(); }
             }
         }
+        if CustomTrendPanel.statistics : TrendStatistics {
+            data: root.data;
+            unit: root.unit;
+            max-height: root.show-plot ? 208px : 280px;
+            vertical-stretch: 1;
+            inspect(back, delta) => {
+                CustomTrendPanel.show-delta = delta;
+                CustomTrendPanel.statistics = false;
+                CustomTrendPanel.control(CustomTrendAction.inspect, back, "");
+                chart.focus();
+            }
+        }
         chart := TrendChart {
+            visible: root.show-plot;
+            max-height: root.show-plot ? root.height : 0px;
             difference: root.difference;
             delta: root.delta;
             unit: root.unit;
@@ -382,7 +502,9 @@ export component CustomHistory inherits Rectangle {
             height: 24px;
             spacing: 8px;
             Cell {
-                text: root.cursor.expired ? root.motion : root.difference ? root.delta : root.motion;
+                text: CustomTrendPanel.statistics ? WatchPanel.number(root.data.start) + " – "
+                    + WatchPanel.number(root.data.end) + " s"
+                    : root.cursor.expired ? root.motion : root.difference ? root.delta : root.motion;
                 horizontal-alignment: left;
                 font-weight: 600;
                 color: root.cursor.expired ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
@@ -391,13 +513,14 @@ export component CustomHistory inherits Rectangle {
                 horizontal-stretch: 1;
             }
             Cell {
-                text: CustomTrendPanel.position + " · " + root.timing;
+                text: CustomTrendPanel.statistics ? @tr("Readings") + " · " + CustomTrendPanel.count
+                    : CustomTrendPanel.position + " · " + root.timing;
                 accessible-role: text;
                 accessible-label: self.text;
                 width: min(self.preferred-width + 2px, root.width * 0.58);
             }
         }
-        HorizontalLayout {
+        if !CustomTrendPanel.statistics : HorizontalLayout {
             height: WorkbenchTheme.control-height;
             spacing: 6px;
             if root.difference : TrendButton {
@@ -430,7 +553,29 @@ export component CustomHistory inherits Rectangle {
                 }
             }
         }
-        if root.height > 450px : Cell {
+        if CustomTrendPanel.statistics : HorizontalLayout {
+            height: 22px;
+            spacing: 6px;
+            Cell {
+                text: CustomTrendPanel.paired ? "Δ · " + @tr("Primary ECU minus comparison ECU") : "";
+                horizontal-alignment: left;
+                horizontal-stretch: 1;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            Rectangle {
+                width: 14px;
+                height: 8px;
+                background: WorkbenchTheme.warning;
+            }
+            Cell {
+                text: @tr("Gaps");
+                width: self.preferred-width + 2px;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+        }
+        if root.height > 450px && !CustomTrendPanel.statistics : Cell {
             height: 22px;
             horizontal-alignment: left;
             text: root.compact ? @tr("← → Attempts · Page Up / Page Down: gaps")

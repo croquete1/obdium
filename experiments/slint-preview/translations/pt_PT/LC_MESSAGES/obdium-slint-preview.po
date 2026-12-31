@@ -2146,6 +2146,9 @@ msgstr "ECU principal menos ECU de comparação"
 msgid "Largest difference"
 msgstr "Maior diferença"
 
+msgid "Statistics"
+msgstr "Estatísticas"
+
 msgid "Panels"
 msgstr "Painéis"
 

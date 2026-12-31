@@ -14,6 +14,21 @@ SPEC.loader.exec_module(CAPTURE)
 
 
 class SlintVisualEvidenceTests(unittest.TestCase):
+    def test_custom_statistics_require_complete_gap_strips_in_source_order(self):
+        for theme, color in [(1, "87551d"), (2, "f2bf75")]:
+            def strip(count):
+                row = ((bytes.fromhex(color) * 10 + bytes(3)) * count).ljust(60 * 3, b"\0")
+                return row * 8
+
+            complete = strip(3) + strip(4) + strip(5)
+            CAPTURE.validate_custom_statistics(complete, 60, 24, theme)
+            chart = ((bytes.fromhex(color) * 8 + bytes(3)) * 5).ljust(180, b"\0") * 3
+            CAPTURE.validate_custom_statistics(complete + chart, 60, 27, theme)
+            for broken in (strip(4) + strip(3) + strip(5), complete[:-180] + bytes(180),
+                           strip(3) + strip(4) + strip(4)):
+                with self.assertRaisesRegex(ValueError, "gap strips"):
+                    CAPTURE.validate_custom_statistics(broken, 60, 24, theme)
+
     def test_recording_picker_covers_both_connected_panels_before_opening_a_file(self):
         actual = list(CAPTURE.recording_picker_cases())
         self.assertCountEqual(actual, [
