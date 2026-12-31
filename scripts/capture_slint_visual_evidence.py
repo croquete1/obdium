@@ -519,10 +519,27 @@ def validate_file_map(pixels, width, height, appearance, fixture):
     def strip(y, left=0, right=width):
         return pixels[(width * y + left) * 3:(width * y + right) * 3]
 
-    # Exclude controls and the axis. The side menu is optional.
-    rows = [y for y in range(height) if strip(y).count(plot) > width * 0.52]
-    if not rows or rows[-1] < height - 108 or len(rows) < height * 0.41:
+    # The connection buttons can have the same background as the plot.
+    # Find one continuous stack. Translated labels can cover the middle
+    # of a row but the plot margins must continue through the text.
+    spans = []
+    for y in range(height):
+        line = strip(y)
+        if line.count(plot) <= width * 0.52:
+            continue
+        if spans and y - spans[-1][-1] > 3:
+            left = line.find(plot) // 3
+            right = line.rfind(plot) // 3
+            if any(strip(row, left, left + 1) != plot or strip(row, right, right + 1) != plot
+                   for row in range(spans[-1][-1] + 1, y)):
+                spans.append([])
+        if not spans:
+            spans.append([])
+        spans[-1].append(y)
+    candidates = [span for span in spans if len(span) >= height * 0.41]
+    if len(candidates) != 1 or candidates[0][-1] < height - 108:
         raise ValueError("file map did not fill the available workspace")
+    rows = candidates[0]
     pitch = (rows[-1] - rows[0] + 1) / 6
 
     def ruler(color):

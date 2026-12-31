@@ -350,13 +350,19 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         surface, *inks = CAPTURE.lane_colors(1)
         dark = bytes.fromhex("25323a")
 
-        def validate(*, short=False, hidden=None, bridge=False, missing=False, solid=False, clipped=False):
+        def validate(*, short=False, hidden=None, bridge=False, missing=False, solid=False, clipped=False,
+                     header=False, broken=False, dense_text=False):
             pixels = bytearray(b"\xeb" * (width * height * 3))
 
             def stroke(x, y, length, color):
                 i = (width * y + x) * 3
                 pixels[i:i + length * 3] = color * length
 
+            if header:
+                # The connection toolbar contains several side-by-side white buttons.
+                for y in range(77, 107):
+                    for left, length in ((9, 230), (254, 271), (555, 136)):
+                        stroke(left, y, length, surface)
             length = 35 if short else size
             for index, ink in enumerate(inks):
                 y0 = top + length * index
@@ -374,13 +380,24 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                         if not bridge:
                             stroke(center - 12, y0 + 12, 25, surface)
                         stroke(center - 4, y0 + 30, 8, inks[1])
+            if dense_text:
+                # A bold translated gap label and a reading share several rows.
+                for y in range(top + 111, top + 120):
+                    stroke(215, y, 122, dark)
+                    stroke(750, y, 182, dark)
+            if broken:
+                for y in range(top + 128, top + 152):
+                    stroke(201, y, 754, b"\xeb" * 3)
             bottom = top + length * 6
             for y in range(bottom + 5, bottom + (8 if clipped else 14)):
                 stroke(729, y, 6, dark)
             CAPTURE.validate_file_map(bytes(pixels), width, height, 1, "playback-session-map")
 
         validate()
-        for options in ({"short": True}, {"hidden": 3}, {"bridge": True}, {"missing": True},
+        validate(header=True)
+        validate(header=True, dense_text=True)
+        for options in ({"header": True, "hidden": 0}, {"broken": True}, {"short": True},
+                        {"hidden": 3}, {"bridge": True}, {"missing": True},
                         {"solid": True}, {"clipped": True}):
             with self.subTest(**options), self.assertRaises(ValueError):
                 validate(**options)

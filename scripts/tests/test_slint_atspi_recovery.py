@@ -700,6 +700,47 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
                 self.assertEqual(control.get_role(), role)
                 self.assertEqual(workbench.keys, ["Tab", "Tab"])
 
+    def test_intermediate_events_never_replace_target_validation(self):
+        target = "Inspect readings"
+        workbench = self._use(_FakeWorkbench(["Other", "Page", target]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        listener = unittest.mock.Mock()
+        bus = types.SimpleNamespace(default=lambda: types.SimpleNamespace(pending=lambda: False))
+        original = workbench.send_key
+
+        def tab(key):
+            original(key)
+            node = workbench.buttons[workbench.focus_order[workbench.focus_index]]
+            node.get_process_id = lambda: _Process.pid
+            node.clear_cache_single = lambda: None
+            reader.focus_changes.observe(types.SimpleNamespace(source=node, detail1=True))
+
+        with (
+            patch.object(smoke.Atspi, "EventListener", types.SimpleNamespace(new=lambda callback: listener), create=True),
+            patch.object(smoke.GLib, "MainContext", bus, create=True),
+            patch.object(smoke, "send_key", side_effect=tab),
+            patch.object(reader, "read", wraps=reader.read) as reads,
+            smoke.FocusChanges(reader),
+        ):
+            result = smoke.tab_until_focused(
+                workbench.application, target, time.monotonic() + 2, reader=reader,
+            )
+            self.assertTrue(result.get_state_set().contains(smoke.Atspi.StateType.FOCUSED))
+            self.assertEqual(workbench.keys, ["Tab", "Tab", "Tab"])
+            self.assertEqual(reads.call_count, 2)  # initial tree and actual destination
+            source = workbench.buttons[target]
+            reader.focus_changes.source = source
+            self.assertIsNone(reader.focus_changes.intermediate(target, time.monotonic() + 1))
+            reader.focus_changes.source = source
+            source.get_process_id = lambda: _Process.pid + 1
+            self.assertIsNone(reader.focus_changes.intermediate("Other", time.monotonic() + 1))
+            source.get_process_id = lambda: _Process.pid
+            reader.focus_changes.source = source
+            source.states.discard("focused")
+            self.assertIsNone(reader.focus_changes.intermediate("Other", time.monotonic() + 1))
+        self.assertIsNone(reader.focus_changes)
+        listener.deregister.assert_called_once_with(smoke.FocusChanges.event_type)
+
     def test_workspace_activation_rechecks_focus_after_tab(self):
         target = "Try an example"
         workbench = self._use(_FakeWorkbench([target, "Open monitor JSON…"]))

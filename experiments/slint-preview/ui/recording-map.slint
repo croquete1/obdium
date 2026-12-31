@@ -54,8 +54,10 @@ component MapLane inherits Rectangle {
         : root.hit.kind == FileHitKind.invalid ? @tr("Invalid measurement")
         : root.hit.kind == FileHitKind.waiting ? @tr("Waiting") : @tr("No sample");
     private property <string> sample-label: root.trace.count == 0 ? @tr("No sample") : @tr("Samples") + " " + root.trace.count + " · " + @tr("Gaps") + " " + root.trace.gaps;
+    private property <string> minimum: WatchPanel.number(root.trace.selection.minimum);
+    private property <string> maximum: WatchPanel.number(root.trace.selection.maximum);
     private property <string> scale-label: root.trace.count == 0 ? ""
-        : @tr("Min {} · Max {}", WatchPanel.number(root.trace.selection.minimum), WatchPanel.number(root.trace.selection.maximum)) + " " + root.trace.unit;
+        : @tr("Min {} · Max {}", root.minimum, root.maximum) + " " + root.trace.unit;
     accessible-role: groupbox;
     accessible-label: root.identity + " · " + root.trace.title + " · " + root.observation
         + (root.hit.before-gap ? " · " + @tr("Before a gap") : "") + " · " + root.sample-label + " · " + root.scale-label;
@@ -231,8 +233,11 @@ component MapLane inherits Rectangle {
             y: parent.height / 2 - (root.roomy ? 9px : 0px);
             width: parent.width;
             horizontal-alignment: center;
-            text: root.scale-label;
+            text: root.trace.count > 0 && parent.width < 220px
+                ? root.minimum + " – " + root.maximum + " " + root.trace.unit
+                : root.scale-label;
             font-size: 12px;
+            accessible-label: root.scale-label;
         }
         if root.roomy && root.hit.before-gap : Cell {
             height: 17px;

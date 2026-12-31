@@ -268,6 +268,7 @@ class TransitionSnapshots:
         self.desktop = desktop
         self.process = process
         self.remaining = recoveries
+        self.focus_changes: FocusChanges | None = None
 
     def read(
         self, deadline: float, *, controls: Collection[str] | None = (), focus_target: str | None = None,
@@ -887,6 +888,55 @@ def navigate_to_page(
     raise TimeoutError(f"Ctrl+{page} did not select the {expected!r} page ({last_state})")
 
 
+class FocusChanges:
+    """Intermediate focus stops cannot activate anything or prove success."""
+
+    event_type = "object:state-changed:focused"
+
+    def __init__(self, reader: TransitionSnapshots) -> None:
+        self.reader = reader
+        self.source = None
+        self.listener = Atspi.EventListener.new(self.observe)
+
+    def observe(self, event, *unused) -> None:
+        if event.detail1:
+            self.source = event.source
+
+    def __enter__(self) -> None:
+        if self.listener.register_with_app(self.event_type, None, self.reader.application):
+            self.reader.focus_changes = self
+
+    def __exit__(self, *_exc) -> None:
+        if self.reader.focus_changes is self:
+            self.reader.focus_changes = None
+            self.listener.deregister(self.event_type)
+        self.listener = None
+
+    def intermediate(self, target: str, deadline: float) -> set[tuple[str, object]] | None:
+        # Only skip a whole-tree read when the same live application
+        # confirms focus on a different control. Queued or unavailable
+        # events always fall back to a fresh, bounded tree observation.
+        context = GLib.MainContext.default()
+        while context.pending() and time.monotonic() < deadline:
+            context.iteration(False)
+        source = self.source
+        self.source = None
+        if source is None or self.reader.process.poll() is not None or time.monotonic() >= deadline:
+            return None
+        try:
+            if not hasattr(source, "clear_cache_single"):
+                return None
+            source.clear_cache_single()
+            if source.get_process_id() != self.reader.process.pid:
+                return None
+            name = source.get_name() or ""
+            if name != target and source.get_state_set().contains(Atspi.StateType.FOCUSED):
+                return {(name, source.get_role())}
+        except GLib.Error:
+            return None
+        return None
+
+
 def tab_until_focused(
     application: object,
     name: str,
@@ -907,6 +957,12 @@ def tab_until_focused(
             break
         send_key("shift+Tab" if backwards else "Tab")
         settle = min(deadline, time.monotonic() + TAB_FOCUS_SETTLE_SECONDS)
+        events = reader.focus_changes
+        if events:
+            intermediate = events.intermediate(name, settle)
+            if intermediate and intermediate != before:
+                before = intermediate
+                continue
         while True:
             named = read_names(application, deadline, reader, focus_target=name)
             matches = [
@@ -1050,9 +1106,9 @@ def exercise_time_pin(window_id: str, reader: TransitionSnapshots, deadline: flo
         send_space_key()
 
     tab_until_focused(reader.application, "Chart layout", deadline, reader=reader, role=Atspi.Role.COMBO_BOX)
-    require_combo_labels(reader.application, {"Chart layout"}, reader=reader, deadline=deadline)
-    focused = focused_names(read_names(reader.application, deadline, reader))
-    if ("Chart layout", Atspi.Role.COMBO_BOX) not in focused:
+    labelled = read_names(reader.application, deadline, reader, controls={"Chart layout"})
+    combos = [node for label, node in labelled if label == "Chart layout" and node.get_role() == Atspi.Role.COMBO_BOX]
+    if len(combos) != 1 or not combos[0].get_state_set().contains(Atspi.StateType.FOCUSED):
         raise AssertionError("Focus left the chart selector before choosing Compare")
     focus_window(window_id)
     send_key("Down")
@@ -1296,7 +1352,8 @@ def run(executable: Path) -> int:
         stage = "navigate the monitor timeline and step once by keyboard"
         exercise_timeline(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
         stage = "compare two replay times and clear the reference with the keyboard"
-        exercise_time_pin(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
+        with FocusChanges(reader):
+            exercise_time_pin(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
         stage = "inspect a missing reply on the file map and return to the paused timeline"
         exercise_file_map(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
         application = reader.application
