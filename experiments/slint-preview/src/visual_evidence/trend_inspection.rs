@@ -212,6 +212,123 @@ fn unavailable_trend_actions_keep_their_ink_and_edges_in_both_schemes() {
     ui.hide().unwrap();
 }
 
+fn overview_geometry(ui: &PreviewWindow, expected_fraction: f32) -> (f32, f32, f32) {
+    // Locate the framed overview independently of translated text widths.
+    let image = ui.window().take_snapshot().unwrap();
+    let stride = image.width() as usize * 4;
+    let grid = [0x82, 0x93, 0x9b, 255];
+    let span = [0x51, 0x45, 0xac, 255];
+    let rows = image
+        .as_bytes()
+        .chunks_exact(stride)
+        .map(|scan| scan.as_chunks::<4>().0)
+        .collect::<Vec<_>>();
+    for (top, row) in rows.iter().enumerate() {
+        let Some(left) = row
+            .windows(180)
+            .position(|run| run.iter().all(|p| *p == grid))
+        else {
+            continue;
+        };
+        if left <= row.len() / 2 {
+            continue;
+        }
+        let width = row[left..].iter().take_while(|p| **p == grid).count();
+        let bottom = top + 35;
+        if bottom >= rows.len() || !rows[bottom][left..left + width].iter().all(|p| *p == grid) {
+            continue;
+        }
+        let extent = rows[top + 1..bottom]
+            .iter()
+            .map(|pixels| {
+                pixels[left..left + width]
+                    .iter()
+                    .filter(|p| **p == span)
+                    .count()
+            })
+            .max()
+            .unwrap();
+        assert!(
+            (extent as f32 - width as f32 * expected_fraction).abs() <= 4.0,
+            "selection spans {extent} of {width} px"
+        );
+        return (left as f32, (top + 18) as f32, width as f32);
+    }
+    panic!("expected the entire overview and its selection");
+}
+
+#[test]
+fn zoom_overview_live_keeps_the_reference_when_selecting_a_gap_or_boundary() {
+    assert_zoom_overview(false);
+}
+
+#[test]
+fn zoom_overview_recorded_preserves_reverse_selection_and_scope() {
+    assert_zoom_overview(true);
+}
+
+fn assert_zoom_overview(recorded: bool) {
+    use slint::platform::Key;
+    let ui = trend_window(recorded);
+    ui.on_read_live(|_| panic!("the overview cannot request a reading"));
+    let y = plot_middle(&ui);
+    if recorded {
+        click_at(&ui, 557., y);
+        press_key(&ui, "a".into());
+        press_key(&ui, Key::PageUp.into());
+        press_key(&ui, Key::LeftArrow.into());
+    } else {
+        click_at(&ui, 501., y);
+        press_key(&ui, "b".into());
+    }
+    press_key(&ui, "z".into());
+    let (count, slots) = if recorded { (8, 3) } else { (5, 2) };
+    let fraction = 0.96 * slots as f32 / (count - 1) as f32;
+    let (x, y, width) = overview_geometry(&ui, fraction);
+    if recorded {
+        let trend = ui.get_recorded_history().charts.row_data(0).unwrap();
+        let header = ui.invoke_recorded_trend_heading(trend.clone());
+        assert!(
+            header.starts_with("Full series") && header.ends_with("Measurements: 6 · Gaps: 2"),
+            "{header}"
+        );
+        let summary = ui.invoke_recorded_trend_summary(trend);
+        assert!(
+            summary.starts_with("Full series · Minimum 0 · Maximum 60"),
+            "{summary}"
+        );
+    }
+    let move_to = |slot: i32| {
+        let at = 0.02 + 0.96 * (slot - 1) as f32 / (count - 1) as f32;
+        click_at(&ui, x + width * at, y);
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+    };
+    move_to(3);
+    assert!(caption(&ui, recorded).contains("No sample"));
+    assert_eq!(overview_geometry(&ui, fraction), (x, y, width));
+    press_key(&ui, Key::RightArrow.into());
+    assert!(!caption(&ui, recorded).contains("No sample"));
+    move_to(1);
+    assert!(caption(&ui, recorded).contains("#1/"));
+    if recorded {
+        assert_eq!(ui.get_recorded_anchor(), 5);
+        assert_eq!(ui.get_recorded_inspection(), 1);
+    } else {
+        assert_eq!(ui.get_live_anchor(), 2);
+        assert_eq!(ui.get_live_inspection(), 1);
+    }
+    press_key(&ui, Key::Escape.into());
+    assert_eq!((ui.get_recorded_anchor(), ui.get_live_anchor()), (0, 0));
+    if recorded {
+        let trend = ui.get_recorded_history().charts.row_data(0).unwrap();
+        assert!(!ui
+            .invoke_recorded_trend_heading(trend)
+            .contains("Full series"));
+    }
+    ui.hide().unwrap();
+}
+
 #[test]
 fn zoom_live_keeps_absolute_positions_gaps_and_reference_without_polling() {
     use slint::platform::Key;

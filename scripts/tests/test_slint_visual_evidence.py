@@ -429,11 +429,38 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         self.assertEqual(set(actual), {
             (page, appearance, language, *size, "closed", 1.0, fixture)
             for page, fixture in ((1, "chart-cursor"), (5, "recorded-chart-cursor"), (5, "recorded-chart-reference"),
-                                  (5, "recorded-chart-distribution"))
+                                  (5, "recorded-chart-distribution"), (1, "chart-zoom"),
+                                  (5, "recorded-chart-zoom"))
             for appearance in (1, 2)
             for language in ("en", "pt_PT")
             for size in CAPTURE.SIZES
         })
+
+    def test_zoom_preserves_absolute_interval_and_both_limits(self):
+        width, height = 960, 540
+        left, top, size = 581, 321, 332
+
+        def image(span, offset, bottom=True):
+            pixels = bytearray(width * height * 3)
+
+            def paint(x, y, length, color):
+                at = (y * width + x) * 3
+                pixels[at:at + length * 3] = bytes.fromhex(color) * length
+
+            paint(left, top, size, "82939b")
+            if bottom:
+                paint(left, top + 35, size, "82939b")
+            paint(left + offset, top + 2, span, "5145ac")
+            return pixels
+
+        def check(pixels, recorded=True):
+            CAPTURE.validate_trend_overview(pixels, width, height, 1, recorded)
+
+        check(image(135, 54))
+        check(image(158, 87), recorded=False)
+        for invalid in [image(135, 54, False), image(158, 87), image(135, 75), image(125, 54)]:
+            with self.assertRaisesRegex(ValueError, "overview"):
+                check(invalid)
 
     def test_trend_cursor_distinguishes_the_recorded_marker_from_a_live_gap(self):
         width, height = 960, 540

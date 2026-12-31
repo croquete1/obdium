@@ -14,7 +14,7 @@ export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
 export { BandRun, TrendRange, TrendChanges, GapContext, TrendSlice } from "trend-inspection.slint";
-import { BandRun, IntervalHistogram, TrendControls, TrendPlot, TrendRange, TrendChanges, GapContext, TrendSlice } from "trend-inspection.slint";
+import { BandRun, IntervalHistogram, TrendContext, TrendControls, TrendPlot, TrendRange, TrendChanges, GapContext, TrendSlice } from "trend-inspection.slint";
 import { ChartAreaButton } from "chart-area.slint";
 export { ChartReading, SamplePoint } from "workbench-theme.slint";
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
@@ -993,11 +993,16 @@ export component PreviewWindow inherits Window {
             ? @tr("{} · Entry {}", root.recording-replay-response-pid, root.recorded-history.first-entry)
             : @tr("{} · Responses shown: {} · Entries {}–{}", root.recording-replay-response-pid,
                 root.recorded-history.positions, root.recorded-history.first-entry, root.recorded-history.last-entry);
+    pure function full-series-label(comparing: bool) -> string {
+        return comparing ? @tr("Full series") + " · " : "";
+    }
     public pure function recorded-trend-heading(trend: RecordedTrend) -> string {
-        return @tr("{} · Measurements: {} · Gaps: {}", trend.source, trend.sample-count, trend.gaps);
+        return root.full-series-label(root.recorded-anchor > 0)
+            + @tr("{} · Measurements: {} · Gaps: {}", trend.source, trend.sample-count, trend.gaps);
     }
     public pure function recorded-trend-summary(trend: RecordedTrend) -> string {
-        return @tr("Minimum {} · Maximum {} · Last measurement {} {} at entry {}",
+        return root.full-series-label(root.recorded-anchor > 0)
+            + @tr("Minimum {} · Maximum {} · Last measurement {} {} at entry {}",
             root.measurement-text(trend.minimum, root.language-index),
             root.measurement-text(trend.maximum, root.language-index),
             root.measurement-text(trend.latest, root.language-index),
@@ -1308,7 +1313,7 @@ export component PreviewWindow inherits Window {
     pure callback adjacent-gap(ChartMarks, int, bool) -> int;
     public pure function distribution-summary(data: TrendRange, unit: string) -> string {
         if data.median == "" { return ""; }
-        return @tr("Median {} · Middle 50% from {} to {}",
+        return @tr("Selection · Median {} · Middle 50% from {} to {}",
             root.measurement-text(data.median, root.language-index),
             root.measurement-text(data.q1, root.language-index),
             root.measurement-text(data.q3, root.language-index)) + " " + root.unit-text(unit);
@@ -2093,7 +2098,8 @@ export component PreviewWindow inherits Window {
     }
 
     pure function chart-range(trend: LiveTrend) -> string {
-        return @tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit));
+        return root.full-series-label(root.live-anchor > 0 && root.live-inspection-source == trend.source)
+            + @tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit));
     }
 
     public pure function live-gap-text(trend: LiveTrend) -> string {
@@ -2107,9 +2113,11 @@ export component PreviewWindow inherits Window {
 
     pure function live-trend-summary(trend: LiveTrend) -> string {
         if (trend.sample-singular) {
-            return @tr("1 sample; min {}; max {}; latest {} {} ({})", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), root.unit-text(trend.unit), live-trend-age-text(trend));
+            return root.full-series-label(root.live-anchor > 0 && root.live-inspection-source == trend.source)
+            + @tr("1 sample; min {}; max {}; latest {} {} ({})", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), root.unit-text(trend.unit), live-trend-age-text(trend));
         }
-        return @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), root.unit-text(trend.unit), live-trend-age-text(trend));
+        return root.full-series-label(root.live-anchor > 0 && root.live-inspection-source == trend.source)
+            + @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), root.unit-text(trend.unit), live-trend-age-text(trend));
     }
 
     pure function core-status-text(status: UiStatus) -> string {
@@ -2884,6 +2892,7 @@ export component PreviewWindow inherits Window {
     private property <bool> connection-requested: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
+    in property <bool> focus-evidence-cursor;
     out property <bool> live-chart-fits: live-scroll.content-width <= live-scroll.visible-width
         && live-charts.y + live-scroll.content-y >= -1px
         && live-charts.y + live-scroll.content-y + live-charts.height <= live-scroll.visible-height + 1px;
@@ -3648,15 +3657,20 @@ export component PreviewWindow inherits Window {
                                         wrap: word-wrap;
                                     }
                                 }
-                                Text {
-                                    text: manual-controls.show-bands
-                                        ? manual-controls.share-deltas ? @tr("Ranges in {} · Difference in percentage points above or below zero.", root.unit-text(trend.unit))
-                                        : @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
-                                        : manual-controls.zoomed ? @tr("Positions #{}–#{} of {} · Local scale ({}) · Z or Esc to restore",
-                                            manual-controls.zoom-first, manual-controls.zoom-last, manual-controls.count, root.unit-text(trend.unit))
-                                        : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit))
-                                            + " " + @tr("Range: Shift+drag or Shift+←/→");
-                                    wrap: word-wrap;
+                                TrendContext {
+                                    state: manual-controls.plot;
+                                    histogram: manual-controls.show-bands;
+                                    commands: trend.commands;
+                                    marks: trend.marks;
+                                    select(position) => { manual-controls.inspect-series(position); }
+                                    Text {
+                                        text: manual-controls.scale-label;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
                                 }
                                 if manual-controls.show-bands : IntervalHistogram {
                                     split: manual-controls.split;
@@ -3690,8 +3704,11 @@ export component PreviewWindow inherits Window {
                                         horizontal-alignment: right;
                                     }
                                     visible: !manual-controls.zoomed;
+                                    height: self.visible ? self.preferred-height : 0px;
                                 }
                                 manual-controls := TrendControls {
+                                    focus-for-capture: root.visual-evidence-chart && root.focus-evidence-cursor;
+                                    unit: root.unit-text(trend.unit);
                                     runs: root.band-runs(self.interval.membership, self.highlighted, min(self.anchor, self.selection));
                                     highlighted-range: root.band-label(self.interval, self.highlighted);
                                     anchor: self.selection > 0 ? root.live-anchor : 0;
@@ -4762,17 +4779,20 @@ export component PreviewWindow inherits Window {
                                     accessible-role: text;
                                     accessible-label: self.text;
                                 }
-                                Text {
-                                    text: file-controls.show-bands
-                                        ? file-controls.share-deltas ? @tr("Ranges in {} · Difference in percentage points above or below zero.", root.unit-text(trend.unit))
-                                        : @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
-                                        : file-controls.zoomed ? @tr("Positions #{}–#{} of {} · Local scale ({}) · Z or Esc to restore",
-                                            file-controls.zoom-first, file-controls.zoom-last, file-controls.count, root.unit-text(trend.unit))
-                                        : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit))
-                                            + " " + @tr("Range: Shift+drag or Shift+←/→");
-                                    wrap: word-wrap;
-                                    accessible-role: text;
-                                    accessible-label: self.text;
+                                TrendContext {
+                                    state: file-controls.plot;
+                                    histogram: file-controls.show-bands;
+                                    commands: trend.commands;
+                                    marks: trend.marks;
+                                    select(position) => { file-controls.inspect-series(position); }
+                                    Text {
+                                        text: file-controls.scale-label;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                    }
                                 }
                                 if file-controls.show-bands : IntervalHistogram {
                                     split: file-controls.split;
@@ -4799,6 +4819,8 @@ export component PreviewWindow inherits Window {
                                     start-range(back) => { file-controls.start-range(back); }
                                 }
                                 file-controls := TrendControls {
+                                    focus-for-capture: root.visual-evidence-chart && root.focus-evidence-cursor;
+                                    unit: root.unit-text(trend.unit);
                                     runs: root.band-runs(self.interval.membership, self.highlighted, min(self.anchor, self.selection));
                                     highlighted-range: root.band-label(self.interval, self.highlighted);
                                     anchor: self.selection > 0 ? root.recorded-anchor : 0;

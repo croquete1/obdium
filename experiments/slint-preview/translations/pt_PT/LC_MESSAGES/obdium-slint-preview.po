@@ -1048,8 +1048,8 @@ msgstr "Seta acima ou abaixo para percorrer séries de diferenças do mesmo sina
 msgid "{} consecutive pairs"
 msgstr "{} pares consecutivos"
 
-msgid "Median {} · Middle 50% from {} to {}"
-msgstr "Mediana {} · 50% centrais de {} a {}"
+msgid "Selection · Median {} · Middle 50% from {} to {}"
+msgstr "Seleção · Mediana {} · 50% centrais de {} a {}"
 
 msgid "G for longest gap, Shift+Page Up or Down for gap groups"
 msgstr "G para a maior lacuna, Shift+Page Up ou Down para grupos de lacunas"
@@ -1773,6 +1773,12 @@ msgstr "Faixas"
 
 msgid "Separate traces on the same time axis"
 msgstr "Separar as séries no mesmo eixo temporal"
+
+msgid "Full series"
+msgstr "Série completa"
+
+msgid "Home or End to inspect the full series"
+msgstr "Home ou End para consultar a série completa"
 
 msgid "Full chart"
 msgstr "Gráfico completo"

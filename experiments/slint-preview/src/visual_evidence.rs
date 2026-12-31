@@ -778,6 +778,40 @@ fn populate_speed_samples(
     Ok(())
 }
 
+// Exercise the actual range and zoom shortcuts on a single synthetic chart.
+// The capture script also verifies the frame and both interval boundaries.
+fn zoom_selection(ui: &PreviewWindow, recorded: bool) -> io::Result<()> {
+    use slint::platform::{Key, WindowEvent};
+
+    ui.set_focus_evidence_cursor(true);
+    slint::platform::update_timers_and_animations();
+    let press = |text: slint::SharedString| -> io::Result<()> {
+        for event in [
+            WindowEvent::KeyPressed { text: text.clone() },
+            WindowEvent::KeyReleased { text },
+        ] {
+            ui.window()
+                .dispatch_event_with_result(event)
+                .map_err(|e| io::Error::other(e.to_string()))?;
+        }
+        slint::platform::update_timers_and_animations();
+        Ok(())
+    };
+    let selected = if recorded {
+        press("a".into())?;
+        press(Key::PageUp.into())?;
+        press(Key::LeftArrow.into())?;
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()) == (5, 2)
+    } else {
+        press("b".into())?;
+        (ui.get_live_anchor(), ui.get_live_inspection()) == (2, 4)
+    };
+    if !selected {
+        return Err(io::Error::other("Chart range did not follow the keyboard"));
+    }
+    press("z".into())
+}
+
 pub(super) fn run(
     mut args: impl Iterator<Item = OsString>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -813,13 +847,15 @@ pub(super) fn run(
     } else {
         fixture
     };
+    let zoom = matches!(fixture.as_str(), "chart-zoom" | "recorded-chart-zoom");
     let distribution = fixture == "recorded-chart-distribution";
     let reference = fixture == "recorded-chart-reference";
     let (fixture, inspect) = match fixture.as_str() {
-        "chart-cursor" => ("chart".to_owned(), true),
-        "recorded-chart-cursor" | "recorded-chart-reference" | "recorded-chart-distribution" => {
-            ("recorded-chart".to_owned(), true)
-        }
+        "chart-cursor" | "chart-zoom" => ("chart".to_owned(), true),
+        "recorded-chart-cursor"
+        | "recorded-chart-reference"
+        | "recorded-chart-distribution"
+        | "recorded-chart-zoom" => ("recorded-chart".to_owned(), true),
         _ => (fixture, false),
     };
     let automatic = panels == "automatic" && fixture == "default";
@@ -993,6 +1029,9 @@ pub(super) fn run(
                 ui.invoke_pin_recorded(anchor);
             }
             ui.invoke_inspect_recorded(5);
+        }
+        if zoom {
+            zoom_selection(&ui, fixture == "recorded-chart")?;
         }
     }
     Timer::single_shot(Duration::from_millis(300), move || {

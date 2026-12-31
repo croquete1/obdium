@@ -1,6 +1,6 @@
 import { CursorStep } from "chart-area.slint";
 import { Button } from "workbench-button.slint";
-import { ChartMarks, WorkbenchChart, WorkbenchTheme } from "workbench-theme.slint";
+import { ChartGapBand, ChartMarks, WorkbenchChart, WorkbenchTheme } from "workbench-theme.slint";
 
 // The slider represents observed positions, never interpolated measurements.
 // The value stays available to assistive technology even for a missing reading.
@@ -31,6 +31,105 @@ struct TrendPlotState {
     selection: int, anchor: int, highlighted: int, match: int,
     first-gap: int, last-gap: int, segment-start: int, segment-end: int,
     interval: TrendRange, changes: TrendChanges, zoomed: bool, detail: TrendSlice,
+}
+
+// The zoomed plot uses a local scale. This smaller copy retains the
+// original path, empty slots and zeroes, and identifies the fixed window.
+// It shares the keyboard slider with the detail plot.
+component TrendOverview inherits Rectangle {
+    in property <TrendPlotState> state;
+    in property <ChartMarks> marks;
+    in property <string> commands;
+    callback select(int);
+    height: WorkbenchTheme.control-height;
+    background: WorkbenchTheme.plot;
+    border-width: WorkbenchTheme.border-width;
+    border-color: WorkbenchTheme.chart-grid;
+    clip: true;
+    accessible-role: none;
+    private property <length> margin: WorkbenchTheme.space-1;
+    private property <length> span: self.width - 2 * self.margin;
+    private property <length> amplitude: self.height - 2 * self.margin;
+    pure function x-at(slot: int) -> length {
+        return root.margin + root.span * (0.02 + 0.96 * slot / max(1, root.marks.positions - 1));
+    }
+    private property <length> first: self.x-at(root.state.detail.marks.offset);
+    private property <length> last: self.x-at(root.state.detail.marks.offset + root.state.detail.marks.positions - 1);
+
+    Rectangle {
+        x: root.first;
+        y: 1px;
+        width: max(1px, root.last - root.first);
+        height: root.height - 2px;
+        background: WorkbenchTheme.section-fill;
+    }
+    for slot in root.marks.missing : ChartGapBand {
+        width: clamp(root.span / max(1, root.marks.positions), 2px, 8px);
+        height: root.amplitude;
+        x: root.x-at(slot) - self.width / 2;
+        y: root.margin;
+    }
+    Path {
+        x: root.margin;
+        y: root.margin;
+        width: root.span;
+        height: root.amplitude;
+        fit: fill;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        commands: root.commands;
+        stroke: WorkbenchTheme.accent;
+        stroke-width: 2px;
+        fill: transparent;
+    }
+    for point in root.marks.samples : Rectangle {
+        x: root.x-at(point.slot) - self.width / 2;
+        y: root.margin + root.amplitude * point.y / 100 - self.height / 2;
+        width: 4px;
+        height: 4px;
+        background: WorkbenchTheme.accent;
+    }
+    Rectangle {
+        x: root.x-at(root.state.selection - 1) - 1px;
+        y: root.margin;
+        width: 2px;
+        height: root.amplitude;
+        background: WorkbenchTheme.foreground;
+    }
+    Rectangle {
+        x: root.first - 1px;
+        y: 1px;
+        height: 3px;
+        width: max(2px, root.last - root.first + 2px);
+        background: WorkbenchTheme.chart-violet;
+    }
+    TouchArea {
+        mouse-cursor: crosshair;
+        clicked => {
+            let fraction = clamp(((self.mouse-x - root.margin) / max(1px, root.span) - 0.02) / 0.96, 0, 1);
+            root.select(1 + round(fraction * (root.marks.positions - 1)));
+        }
+    }
+}
+
+export component TrendContext inherits HorizontalLayout {
+    in property <TrendPlotState> state;
+    in property <ChartMarks> marks;
+    in property <string> commands;
+    in property <bool> histogram;
+    callback select(int);
+    spacing: WorkbenchTheme.space-2;
+    @children
+    if root.state.zoomed && !root.histogram : TrendOverview {
+        min-width: 144px;
+        preferred-width: 332px;
+        max-width: 332px;
+        horizontal-stretch: 1;
+        state: root.state;
+        marks: root.marks;
+        commands: root.commands;
+        select(position) => { root.select(position); }
+    }
 }
 
 export component TrendPlot inherits WorkbenchChart {
@@ -72,6 +171,18 @@ export component TrendPlot inherits WorkbenchChart {
 
 export component TrendControls inherits FocusScope {
     in property <TrendSlice> detail;
+    in property <bool> focus-for-capture;
+    changed focus-for-capture => {
+        if root.focus-for-capture && root.inspecting { root.focus(); }
+    }
+    in property <string> unit;
+    out property <string> scale-label: root.show-bands
+        ? root.share-deltas ? @tr("Ranges in {} · Difference in percentage points above or below zero.", root.unit)
+        : @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit)
+        : root.zoomed ? @tr("Positions #{}–#{} of {} · Local scale ({}) · Z or Esc to restore",
+            root.zoom-first, root.zoom-last, root.count, root.unit)
+        : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit)
+        + " " + @tr("Range: Shift+drag or Shift+←/→");
     out property <int> zoom-first;
     out property <int> zoom-last;
     out property <bool> zoomed: root.detail.marks.positions > 0 && root.anchor >= root.zoom-first
@@ -237,6 +348,7 @@ export component TrendControls inherits FocusScope {
     accessible-role: slider;
     accessible-label: @tr("Cursor") + " · " + root.source
         + " · " + @tr("Shift+drag or Shift+arrows to select a range")
+        + (root.zoomed && !root.show-bands ? " · " + @tr("Home or End to inspect the full series") : "")
         + (root.gaps.longest > 0 ? " · " + @tr("G for longest gap, Shift+Page Up or Down for gap groups") : "");
     accessible-enabled: root.enabled;
     accessible-orientation: horizontal;
@@ -252,6 +364,9 @@ export component TrendControls inherits FocusScope {
         }
     }
 
+    public function inspect-series(position: int) {
+        if root.zoomed && !root.show-bands { root.jump(position); }
+    }
     public function inspect(back: int) {
         if back < 0 || back >= (root.zoomed ? root.detail.marks.positions : root.count) { return; }
         root.focus();

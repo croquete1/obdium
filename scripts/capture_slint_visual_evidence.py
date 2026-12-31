@@ -68,6 +68,8 @@ def trend_inspection_cases():
         yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart-cursor"
         yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart-reference"
         yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart-distribution"
+        yield 1, appearance, language, *size, "closed", 1.0, "chart-zoom"
+        yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart-zoom"
 
 
 def local_workspace_cases():
@@ -681,9 +683,45 @@ def validate_trend_cursor(pixels, width, height, appearance, recorded, reference
         raise ValueError("unexpected marker over missing live sample")
 
 
+def validate_trend_overview(pixels, width, height, appearance, recorded):
+    """Check the 1x overview frame and the selection against the original sample indices."""
+    stride = width * 3
+    if len(pixels) != stride * height:
+        raise ValueError("invalid overview image size")
+    grid = bytes.fromhex("82939b" if appearance == 1 else "61747d")
+    selection = bytes.fromhex("5145ac" if appearance == 1 else "b7adff")
+    # File: #5 back to #2 of 8. Live: #2 to #4 of 5 across a gap.
+    count, end = (8, 5) if recorded else (5, 4)
+    for y in range(height - 35):
+        row = pixels[y * stride:(y + 1) * stride]
+        left = row.find(grid * 144)
+        if left <= stride // 2 or left % 3:
+            continue
+        right = left + 144 * 3
+        while row[right:right + 3] == grid:
+            right += 3
+        base = (y + 35) * stride
+        if row[left:right] != pixels[base + left:base + right]:
+            continue
+        inner = (right - left) // 3 - 8
+        step = 0.96 * inner / (count - 1)
+        first = 4 + 0.02 * inner + step
+        last = first + (end - 2) * step
+        for line in range(y + 1, y + 4):
+            strip = pixels[line * stride + left:line * stride + right]
+            start = strip.find(selection)
+            if start < 0 or start % 3:
+                continue
+            length = strip.count(selection)
+            if (abs(start / 3 - first) <= 3 and abs(start / 3 + length - last) <= 3
+                    and selection * length in strip):
+                return
+    raise ValueError("missing, clipped or misplaced zoom overview")
+
+
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
-                lanes=None):
+                lanes=None, overview=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -715,6 +753,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
             validate_file_peak(pixels, pair_theme)
     if trend is not None:
         validate_trend_cursor(pixels, width, height, *trend)
+    if overview is not None:
+        validate_trend_overview(pixels, width, height, *overview)
     first = pixels[:3]
     if pixels == first * (width * height):
         raise ValueError("uniform snapshot: no visible rendered content")
@@ -783,6 +823,7 @@ def capture_matrix(binary, directory):
                    fixture == "recorded-chart-distribution") if fixture in (
                 "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference", "recorded-chart-distribution",
             ) else None,
+            overview=(appearance, page == 5) if fixture in ("chart-zoom", "recorded-chart-zoom") else None,
             expanded=expanded_checks(fixture, panels, appearance),
             lanes=(appearance, fixture, actual_scale) if fixture.endswith(("-lanes", "-lanes-wide")) else None,
             file_peak=fixture == "playback-ecu" and panels == "open" and (width, height, scale) == (960, 540, 1.0),
