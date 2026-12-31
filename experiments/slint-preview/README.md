@@ -73,6 +73,16 @@ The read-only console identifies the last response independently of
 the draft. **Fill in** copies a known response code to the editor.
 It does not send anything. **Run one read** remains a separate action.
 
+In the monitor sidebar, tall marks locate gaps in read order for each
+series. One mark can represent several missed requests. A valid zero
+remains a reading. The strip uses positions in each series, so marks on
+different rows do not imply simultaneous events.
+
+The recorded response summary follows the selected ECU and retains
+unattributed replies. Category and byte filters only change the list
+below it. This keeps pending and negative replies visible in the totals
+even when the filtered list is empty.
+
 The PNG export keeps the plotted time axis and adds a table below the
 legend. Each row identifies the trace, PID, ECU and display unit. Minimum,
 mean and maximum refer to the displayed sample window. The optional
