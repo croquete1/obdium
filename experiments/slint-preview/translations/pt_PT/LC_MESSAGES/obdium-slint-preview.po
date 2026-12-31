@@ -1180,6 +1180,12 @@ msgstr "Consultar apenas códigos comunicados por várias ECU ({})"
 msgid "Only the code list is filtered. Totals and replies are unchanged."
 msgstr "O filtro aplica-se à lista de códigos. Os totais e as respostas mantêm-se."
 
+msgid "Selected. Activate again to show all categories."
+msgstr "Selecionado. Ative novamente para mostrar todas as categorias."
+
+msgid "Clear test filters for this ECU selection"
+msgstr "Limpar filtros dos testes sem alterar as ECU selecionadas"
+
 msgid "Differences by ECU"
 msgstr "Diferenças por ECU"
 

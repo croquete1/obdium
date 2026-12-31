@@ -1238,6 +1238,28 @@ fn mode06_filters_preserve_repeated_tests_and_uncertain_support() {
         },
     ])));
     slint::platform::update_timers_and_animations();
+    ui.set_recording_replay_available(true);
+    ui.window().set_size(slint::LogicalSize::new(1024., 768.));
+    jump(&ui, 930);
+    slint::platform::update_timers_and_animations();
+    // Find the two-of-five teal bar, independent of translated form heights.
+    let shot = ui.window().take_snapshot().unwrap();
+    let y = shot
+        .as_bytes()
+        .chunks_exact(shot.width() as usize * 4)
+        .position(|line| {
+            line[260 * 4..450 * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0x16, 0x66, 0x75, 0xff])
+        })
+        .expect("visible within-limits bar");
+    click(&ui, slint::LogicalPosition::new(300., y as f32 + 5.));
+    assert_eq!(ui.get_limit_selection(), 2);
+    assert_eq!(ui.get_visible_monitor().row_count(), 2);
+    press(&ui, Key::Return.into());
+    assert_eq!(ui.get_limit_selection(), 0);
     let totals = ui.get_limit_counts();
     assert_eq!(
         (
@@ -1264,6 +1286,12 @@ fn mode06_filters_preserve_repeated_tests_and_uncertain_support() {
     );
     ui.set_limit_selection(1);
     assert_eq!(ui.get_visible_monitor().row_count(), 0);
+    ui.invoke_clear_limit_filters();
+    assert_eq!(ui.get_monitor_source_index(), 1);
+    assert_eq!(ui.get_limit_selection(), 0);
+    assert!(!ui.get_monitor_attention_only());
+    assert_eq!(ui.get_visible_monitor().row_count(), 3);
+    ui.set_monitor_attention_only(true);
     ui.set_limit_selection(99);
     assert_eq!(ui.get_visible_monitor().row_count(), 2);
     ui.set_limit_selection(3);

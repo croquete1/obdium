@@ -375,3 +375,9 @@ Comparison preserves totals and protocol warnings. It groups differing PID state
 Across four DTC views the lookup filter includes only valid codes reported by multiple identified ECUs. Continuations from one ECU do not duplicate sources and totals remain visible.
 
 f04d01dfdf33f89f470611956378c90d5d79d465 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Direct filters in recorded tests · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Mode 06 bars show fractions and filter by pointer or keyboard. A second activation clears the category. Clearing filters preserves the selected ECUs. The test activates the rendered bar and verifies the resulting list.
+
+4b11f55908af000daf2e201a05830a342c5db3c2 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

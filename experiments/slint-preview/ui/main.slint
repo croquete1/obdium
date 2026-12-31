@@ -709,40 +709,82 @@ component LimitDistribution inherits VerticalLayout {
     private property <[string]> labels: [@tr("Below minimum"), @tr("Within numerical limits"), @tr("Above maximum"), @tr("Cannot compare")];
     private property <int> total: root.counts.below + root.counts.within + root.counts.above + root.counts.unavailable;
     spacing: WorkbenchTheme.space-1;
-    for size[i] in root.sizes : HorizontalLayout {
-        spacing: WorkbenchTheme.space-2;
-        Text {
-            text: root.labels[i];
-            min-width: 90px;
-            preferred-width: 180px;
-            horizontal-stretch: 0;
-            wrap: word-wrap;
-            color: WorkbenchTheme.foreground;
-            font-weight: root.selection == i + 1 ? 700 : 400;
-            accessible-role: text;
-            accessible-label: self.text + " · " + size + " / " + root.total;
+    for size[i] in root.sizes : FocusScope {
+        private property <bool> current: root.selection == i + 1;
+        enabled: size > 0;
+        height: max(WorkbenchTheme.control-height, content.min-height + 8px);
+        accessible-role: button;
+        accessible-enabled: self.enabled;
+        accessible-label: root.labels[i] + " · " + size + " / " + root.total
+            + (self.current ? " · " + @tr("Selected. Activate again to show all categories.") : "");
+        function choose() {
+            if self.enabled { root.selection = self.current ? 0 : i + 1; }
+        }
+        accessible-action-default => { self.choose(); }
+        key-pressed(event) => {
+            if !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                && (event.text == Key.Return || event.text == " ") {
+                self.choose();
+                return accept;
+            }
+            return reject;
         }
         Rectangle {
-            horizontal-stretch: 1;
-            height: 16px;
-            background: WorkbenchTheme.plot;
-            border-color: WorkbenchTheme.control-border;
-            border-width: 1px;
-            if size > 0 : Rectangle {
-                x: 2px;
-                y: 2px;
-                height: parent.height - 4px;
-                width: max(2px, (parent.width - 4px) * size / max(1, root.total));
-                background: i == 1 ? WorkbenchTheme.accent : i == 3 ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
+            border-radius: WorkbenchTheme.radius-sm;
+            border-width: parent.has-focus ? 2px : 1px;
+            border-color: parent.has-focus ? WorkbenchTheme.foreground
+                : parent.current || hit.has-hover ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+            background: parent.current ? WorkbenchTheme.section-fill
+                : hit.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.surface;
+        }
+        content := HorizontalLayout {
+            x: WorkbenchTheme.space-2;
+            width: parent.width - 2 * self.x;
+            height: parent.height;
+            spacing: WorkbenchTheme.space-2;
+            Text {
+                text: (root.selection == i + 1 ? "● " : "") + root.labels[i];
+                min-width: 90px;
+                preferred-width: 180px;
+                horizontal-stretch: 0;
+                wrap: word-wrap;
+                vertical-alignment: center;
+                color: WorkbenchTheme.foreground;
+                font-weight: root.selection == i + 1 ? 700 : 400;
+                accessible-role: none;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 16px;
+                    width: parent.width;
+                    background: WorkbenchTheme.plot;
+                    border-color: WorkbenchTheme.control-border;
+                    border-width: 1px;
+                    if size > 0 : Rectangle {
+                        x: 2px;
+                        y: 2px;
+                        height: parent.height - 4px;
+                        width: max(2px, (parent.width - 4px) * size / max(1, root.total));
+                        background: i == 1 ? WorkbenchTheme.accent : i == 3 ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
+                    }
+                }
+            }
+            Text {
+                text: size + " / " + root.total;
+                color: WorkbenchTheme.foreground;
+                font-weight: 600;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+                accessible-role: none;
             }
         }
-        Text {
-            width: 32px;
-            text: size;
-            color: WorkbenchTheme.foreground;
-            font-weight: 600;
-            horizontal-alignment: right;
-            accessible-role: none;
+        hit := TouchArea {
+            enabled: parent.enabled;
+            mouse-cursor: pointer;
+            clicked => { parent.focus(); parent.choose(); }
         }
     }
     ComboBox {
@@ -1611,6 +1653,10 @@ export component PreviewWindow inherits Window {
     in-out property <int> monitor-source-index;
     in-out property <bool> monitor-attention-only;
     in-out property <int> limit-selection;
+    public function clear-limit-filters() {
+        root.monitor-attention-only = false;
+        root.limit-selection = 0;
+    }
     pure callback filter-limits([MonitorRow], int) -> [MonitorRow];
     changed monitor-rows => { root.monitor-source-index = 0; root.monitor-attention-only = false; root.limit-selection = 0; }
     changed monitor-source-index => { root.monitor-attention-only = false; root.limit-selection = 0; }
@@ -5898,6 +5944,11 @@ export component PreviewWindow inherits Window {
                                 text: @tr("Only out-of-range readings and warnings ({})", root.limit-counts.attention.length);
                                 accessible-label: self.text;
                                 checked <=> root.monitor-attention-only;
+                            }
+                            if root.selected-monitor.length > 0 && (root.monitor-attention-only || root.limit-selection != 0) : Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Clear test filters for this ECU selection");
+                                clicked => { root.clear-limit-filters(); }
                             }
                             if root.selected-monitor.length > 0 : Text {
                                 text: root.visible-monitor.length == 0 ? @tr("No matches. Clear the numerical filter or the warning filter.")

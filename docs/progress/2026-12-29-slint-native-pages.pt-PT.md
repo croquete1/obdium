@@ -375,3 +375,9 @@ A comparação mantém os totais globais e avisos de protocolo. Só agrupa difer
 Nas quatro vistas DTC, o filtro de consulta considera apenas códigos válidos comunicados por várias ECU identificadas. As continuações da mesma resposta não duplicam origens e os totais permanecem disponíveis.
 
 f04d01dfdf33f89f470611956378c90d5d79d465 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
+
+### Filtros diretos nos testes gravados · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+As barras do modo 06 indicam frações e permitem selecionar categorias por clique ou teclado. Um segundo acionamento repõe a categoria. Limpar os filtros preserva as ECU selecionadas. O teste usa a barra desenhada e confirma a lista resultante.
+
+4b11f55908af000daf2e201a05830a342c5db3c2 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
