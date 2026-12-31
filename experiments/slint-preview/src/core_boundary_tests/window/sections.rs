@@ -2406,3 +2406,33 @@ fn empty_catalogue_recovery_restores_every_section_and_preserves_input() {
     assert_eq!(ui.get_offline_vin_input(), "DRAFT");
     ui.hide().unwrap();
 }
+
+#[test]
+fn console_response_prefill_is_local_and_requires_a_known_session_code() {
+    let ui = open(7);
+    crate::configure_measurements(&ui);
+    let (session, _worker, _) = super::super::new_failure_session();
+    let weak = ui.as_weak();
+    ui.on_edit_console(move |code| {
+        super::super::console::edit(&weak.upgrade().unwrap(), &session, code)
+    });
+    ui.on_submit_console(|| panic!("prefill must never send a read"));
+    ui.set_console_code("010D".into());
+    ui.set_console_reply_code("ATI".into());
+    assert!(ui.get_console_other_response());
+    ui.invoke_fill_response_code();
+    assert_eq!(ui.get_console_code(), "ATI");
+    assert!(!ui.get_console_other_response());
+    assert!(!ui.get_can_fill_response());
+    assert!(!ui.get_console_available());
+    for code in ["", "04", "invalid"] {
+        ui.set_console_reply_code(code.into());
+        ui.invoke_fill_response_code();
+        assert_eq!(ui.get_console_code(), "ATI");
+    }
+    ui.set_console_reply_code("010D".into());
+    ui.set_demo_active(true);
+    ui.invoke_fill_response_code();
+    assert_eq!(ui.get_console_code(), "ATI");
+    ui.hide().unwrap();
+}

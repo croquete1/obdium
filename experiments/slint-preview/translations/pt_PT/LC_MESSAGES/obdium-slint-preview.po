@@ -2378,6 +2378,12 @@ msgstr "Pode efetuar uma leitura. Ainda não foi enviado nenhum comando."
 msgid "Enter a read code."
 msgstr "Introduza um código de leitura."
 
+msgid "Fill in {}"
+msgstr "Preencher {}"
+
+msgid "Response for {} ({}). Selected code: {}."
+msgstr "Resposta a {} ({}). Código selecionado: {}."
+
 msgid "No console response to display."
 msgstr "Não há respostas a apresentar na consola."
 

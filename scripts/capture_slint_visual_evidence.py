@@ -32,6 +32,7 @@ def cases():
             yield 6, appearance, language, *size, "open", 1.0, "imported"
             for review in ("preference-import", "preference-restore"):
                 yield 6, appearance, language, *size, "open", 1.0, review
+            yield 7, appearance, language, *size, "open", 1.0, "console-response"
             for recording in ("capture-consent", "capture-active", "capture-unsaved"):
                 yield 6, appearance, language, *size, "open", 1.0, recording
             yield 3, appearance, language, *size, "open", 1.0, "catalogue"

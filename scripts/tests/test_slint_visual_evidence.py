@@ -43,8 +43,13 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         })
         self.assertEqual({(case[1], case[2]) for case in charts}, {(1, "en"), (1, "pt_PT"), (2, "en"), (2, "pt_PT")})
         self.assertTrue(all(case[0] == 1 for case in charts))
-        self.assertEqual(len(cases), 257)
+        self.assertEqual(len(cases), 269)
         self.assertEqual({case for case in cases if case[-1] not in standard}, {
+            (7, appearance, language, *size, "open", 1.0, "console-response")
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+        } | {
             (6, appearance, language, *size, "open", 1.0, fixture)
             for appearance in (1, 2)
             for language in ("en", "pt_PT")

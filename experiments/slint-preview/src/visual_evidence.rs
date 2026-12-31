@@ -841,6 +841,7 @@ pub(super) fn run(
                 | "chart"
                 | "recorded-chart"
                 | "frame"
+                | "console-response"
                 | "capture-consent"
                 | "capture-active"
                 | "capture-unsaved"
@@ -855,6 +856,7 @@ pub(super) fn run(
         )
         || (fixture.starts_with("catalogue") && (page != 3 || panels != "open"))
         || (fixture.starts_with("preference-") && (page != 6 || panels != "open"))
+        || (fixture == "console-response" && (page != 7 || panels != "open"))
         || (fixture.starts_with("capture-") && (page != 6 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || (fixture == "chart" && page != 1)
@@ -897,6 +899,16 @@ pub(super) fn run(
             } else {
                 super::ProfileReview::Identified
             });
+        }
+    }
+    if fixture == "console-response" {
+        ui.set_visual_evidence_console(true);
+        ui.set_console_code("010D".into());
+        ui.set_console_reply_code("ATI".into());
+        ui.set_console_adapter_name("Demo".into());
+        ui.set_console_adapter_age("12".into());
+        if !ui.get_console_other_response() || ui.get_console_available() {
+            return Err(io::Error::other("Missing console response distinction").into());
         }
     }
     if fixture.starts_with("capture-") {

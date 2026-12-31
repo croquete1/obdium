@@ -3809,7 +3809,16 @@ export component PreviewWindow inherits Window {
     }
     in-out property <string> console-code;
     in-out property <ConsoleGate> console-gate: ConsoleGate.idle;
+    in property <bool> visual-evidence-console;
     in property <string> console-reply-code;
+    private property <ConsoleOption> reply-option: root.console-draft-option(root.console-options, root.console-reply-code);
+    out property <bool> console-other-response: root.console-draft.code != "" && root.reply-option.code != ""
+        && root.console-draft.code != root.reply-option.code;
+    out property <bool> can-fill-response: root.workbench-page == 7 && !root.demo-active
+        && root.reply-option.code != "" && root.console-draft.code != root.reply-option.code;
+    public function fill-response-code() {
+        if root.can-fill-response { root.choose-console-code(root.reply-option.code); }
+    }
     in property <string> console-adapter-name;
     in property <string> console-adapter-age;
     out property <string> console-adapter-result: root.console-reply-code == "ATI" && root.console-adapter-name != ""
@@ -6974,7 +6983,39 @@ export component PreviewWindow inherits Window {
                             accessible-role: text;
                             accessible-label: self.text;
                         }
-                        console-response := SectionTitle { text: root.console-reply-heading; }
+                        console-response := VerticalLayout {
+                            spacing: WorkbenchTheme.space-1;
+                            HorizontalLayout {
+                                spacing: WorkbenchTheme.space-2;
+                                SectionTitle {
+                                    text: root.visual-evidence-console ? root.synthetic-preview-heading + " / " + root.console-reply-heading : root.console-reply-heading;
+                                    horizontal-stretch: 1;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                }
+                                if root.can-fill-response : Button {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    cross-axis-self-alignment: center;
+                                    text: @tr("Fill in {}", root.reply-option.code);
+                                    accessible-label: @tr("Fill in {} · {}", root.reply-option.code, root.reply-option.label);
+                                    clicked => { root.fill-response-code(); }
+                                }
+                            }
+                            if root.console-other-response : WorkbenchAlert {
+                                text: @tr("Response for {} ({}). Selected code: {}.", root.reply-option.code, root.reply-option.label, root.console-draft.code);
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-live-region: polite;
+                            }
+                            if !root.console-other-response && root.reply-option.code != "" : Text {
+                                text: root.reply-option.label;
+                                color: WorkbenchTheme.foreground;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
                         if root.console-adapter-result != "" : WorkbenchResultCard {
                             Text {
                                 text: root.console-adapter-result;
