@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::custom_pid_monitor) struct Key {
     id: u64,
+    zoom: Option<(Instant, Instant)>,
     source: Option<EcuSource>,
     second: Option<EcuSource>,
     at: Instant,
@@ -32,6 +33,7 @@ impl Key {
         });
         Self {
             id: selected.id,
+            zoom: selected.zoom,
             source: selected.source,
             second: selected.second,
             at,
@@ -64,10 +66,8 @@ struct Scale {
 }
 
 impl Scale {
-    fn shared(entry: &Entry, selected: Selection) -> Option<Self> {
-        entry
-            .history
-            .frames
+    fn shared(frames: &[&Frame], selected: Selection) -> Option<Self> {
+        frames
             .iter()
             .flat_map(|frame| {
                 [selected.source, selected.second]
@@ -239,12 +239,11 @@ impl Statistics {
 }
 
 fn trace(
-    entry: &Entry,
+    frames: &[&Frame],
     source: Option<EcuSource>,
     axis: &Axis,
     units: UnitPreferences,
 ) -> CustomLine {
-    let frames = &entry.history.frames;
     let mut points = Vec::with_capacity(frames.len());
     let mut path = Vec::with_capacity(frames.len());
     let mut stats = Statistics::default();
@@ -264,7 +263,7 @@ fn trace(
             path.push(Some((x, scale.ordinate(value.value))));
         } else {
             // A marked column describes one attempt, not an interpolated duration.
-            sample.band = band(entry, axis, index);
+            sample.band = band(frames, axis, index);
             path.push(None);
         }
         points.push(sample);
@@ -275,10 +274,9 @@ fn trace(
     trace
 }
 
-fn band(entry: &Entry, axis: &Axis, i: usize) -> ObservationGap {
-    let frames = &entry.history.frames;
-    let x = axis.x(&frames[i]);
-    let midpoint = |other: &Frame| ((axis.x(other) + x) * 0.5) as f32;
+fn band(frames: &[&Frame], axis: &Axis, i: usize) -> ObservationGap {
+    let x = axis.x(frames[i]);
+    let midpoint = |other: &&Frame| ((axis.x(other) + x) * 0.5) as f32;
     ObservationGap {
         left: i
             .checked_sub(1)
@@ -291,11 +289,14 @@ fn band(entry: &Entry, axis: &Axis, i: usize) -> ObservationGap {
 
 // Pair by request, never by display text, sample order within a response,
 // or proximity in time. Keep the definition's unit (including temperature).
-fn differences(entry: &Entry, selected: Selection, axis: &Axis) -> (CustomLine, SharedString, i32) {
+fn differences(
+    frames: &[&Frame],
+    selected: Selection,
+    axis: &Axis,
+) -> (CustomLine, SharedString, i32) {
     let Some(second) = selected.second else {
         return Default::default();
     };
-    let frames = &entry.history.frames;
     let values: Vec<_> = frames
         .iter()
         .map(|frame| {
@@ -334,7 +335,7 @@ fn differences(entry: &Entry, selected: Selection, axis: &Axis) -> (CustomLine, 
             stats.record(&mut series, delta, (frames.len() - i) as i32, scale);
         } else {
             sample.kind = CustomReadingKind::Missing;
-            sample.band = band(entry, axis, i);
+            sample.band = band(frames, axis, i);
         }
         points.push(sample);
     }
@@ -344,15 +345,15 @@ fn differences(entry: &Entry, selected: Selection, axis: &Axis) -> (CustomLine, 
 }
 
 pub(super) fn curve(monitor: &CustomPidMonitor, entry: &Entry, selected: Selection) -> CustomCurve {
-    let frames = &entry.history.frames;
-    let (Some(first), Some(last)) = (frames.front(), frames.back()) else {
+    let frames = selected.frames(entry);
+    let (Some(first), Some(last)) = (frames.first(), frames.last()) else {
         return CustomCurve::default();
     };
     let axis = Axis {
         origin: entry.history.origin.unwrap_or(first.at),
         start: first.at,
         span: last.at.saturating_duration_since(first.at),
-        scale: Scale::shared(entry, selected),
+        scale: Scale::shared(&frames, selected),
     };
     let definitions: Vec<_> = monitor.entries.iter().filter(|e| e.has_history()).collect();
     let sources = selected.sources(entry);
@@ -379,7 +380,7 @@ pub(super) fn curve(monitor: &CustomPidMonitor, entry: &Entry, selected: Selecti
         CustomPidMode::Mode01 => format!("01 {:02X}", entry.definition.identifier()),
         CustomPidMode::Mode22 => format!("22 {:04X}", entry.definition.identifier()),
     };
-    let (difference, limit, peak) = differences(entry, selected, &axis);
+    let (difference, limit, peak) = differences(&frames, selected, &axis);
     CustomCurve {
         difference,
         limit,
@@ -400,10 +401,10 @@ pub(super) fn curve(monitor: &CustomPidMonitor, entry: &Entry, selected: Selecti
         second_index: lookup(&alternative, selected.second),
         identifier: identity.into(),
         unit: entry.definition.unit_label().into(),
-        primary: trace(entry, selected.source, &axis, monitor.preferences),
+        primary: trace(&frames, selected.source, &axis, monitor.preferences),
         peer: selected
             .second
-            .map(|source| trace(entry, Some(source), &axis, monitor.preferences))
+            .map(|source| trace(&frames, Some(source), &axis, monitor.preferences))
             .unwrap_or_default(),
         positions: model(frames.iter().map(|frame| axis.x(frame) as f32).collect()),
         start: axis.time(first.at),
@@ -432,23 +433,30 @@ fn change(start: &Frame, end: &Frame, source: Option<EcuSource>) -> SharedString
 }
 
 pub(super) fn cursor(entry: &Entry, selected: Selection) -> CustomCursor {
-    let frames = &entry.history.frames;
+    let all = &entry.history.frames;
+    let window = selected.window(entry);
+    let expired_window = selected.zoom.is_some() && window.is_none();
+    let range = window.map_or(0..all.len(), |r| *r.start()..*r.end() + 1);
+    let frames = || all.range(range.clone());
     let index = selected.pinned.map_or_else(
-        || frames.len().checked_sub(1),
-        |at| frames.iter().position(|frame| frame.at == at),
+        || range.len().checked_sub(1),
+        |at| frames().position(|frame| frame.at == at),
     );
     let expired = selected.pinned.is_some() && index.is_none();
     let index = index.unwrap_or_default();
     let mut cursor = CustomCursor {
         following: selected.pinned.is_none(),
+        zoomed: selected.zoom.is_some(),
+        zoom_expired: expired_window,
+        retained: all.len() as i32,
         expired,
-        back: (frames.len() - index) as i32,
+        back: (range.len() - index) as i32,
         ..Default::default()
     };
     if let Some(at) = selected.reference {
-        if let Some((i, start)) = frames.iter().enumerate().find(|(_, f)| f.at == at) {
-            cursor.reference_back = (frames.len() - i) as i32;
-            if let Some(end) = frames.get(index).filter(|_| !expired) {
+        if let Some((i, start)) = frames().enumerate().find(|(_, f)| f.at == at) {
+            cursor.reference_back = (range.len() - i) as i32;
+            if let Some(end) = all.get(range.start + index).filter(|_| !expired) {
                 cursor.elapsed = if end.at < at {
                     format!("-{}", label(at.duration_since(end.at))).into()
                 } else {
@@ -463,8 +471,8 @@ pub(super) fn cursor(entry: &Entry, selected: Selection) -> CustomCursor {
             cursor.reference_expired = true;
         }
     }
-    for (i, frame) in frames.iter().enumerate() {
-        let back = (frames.len() - i) as i32;
+    for (i, frame) in frames().enumerate() {
+        let back = (range.len() - i) as i32;
         let complete = frame.reading(selected.source).value().is_some()
             && selected
                 .second

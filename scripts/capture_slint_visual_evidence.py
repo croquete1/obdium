@@ -181,6 +181,7 @@ def custom_history_cases():
         yield 2, appearance, language, *size, panels, 1.0, "custom-statistics"
         yield 2, appearance, language, *size, panels, 1.0, "custom-gaps"
         yield 2, appearance, language, *size, panels, 1.0, "custom-anchor"
+        yield 2, appearance, language, *size, panels, 1.0, "custom-zoom"
         yield 2, appearance, language, *size, panels, 1.0, "custom-histogram"
 
 

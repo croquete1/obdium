@@ -143,6 +143,43 @@ fn custom_history_compares_the_same_instant_without_submitting_another_request()
 }
 
 #[test]
+fn zoom_limits_both_ecus_gap_navigation_and_statistics_to_the_same_requests() {
+    let ui = headless_window();
+    configure_measurements(&ui);
+    ui.invoke_prepare_visual_evidence(2, 1, true, true, false);
+    let monitor = Rc::new(RefCell::new(CustomPidMonitor::default()));
+    custom_pid_monitor::attach(&ui, &monitor);
+    let panel = ui.global::<CustomTrendPanel>();
+    panel.invoke_control(CustomTrendAction::Example, 0, "".into());
+    let act = |action, back| panel.invoke_control(action, back, "".into());
+    use CustomTrendAction::*;
+    act(Inspect, 25);
+    act(Reference, 0);
+    act(Zoom, 0);
+    assert!(!panel.get_cursor().zoomed);
+    act(Inspect, 7);
+    act(Zoom, 0);
+    assert_eq!(panel.get_curve().positions.row_count(), 19);
+    assert_eq!(panel.get_curve().difference.valid, 15);
+    assert_eq!(panel.get_cursor().gaps, 4);
+    assert_eq!(panel.get_cursor().reference_back, 19);
+    assert_eq!(panel.get_cursor().back, 1);
+    act(Inspect, 20);
+    assert_eq!(panel.get_cursor().back, 1);
+    act(Inspect, 19);
+    assert_eq!(panel.get_cursor().previous_gap, 0);
+    act(Zoom, 0);
+    assert_eq!(panel.get_cursor().back, 25);
+    assert_eq!(panel.get_curve().positions.row_count(), 27);
+    act(Inspect, 27);
+    act(Zoom, 0);
+    assert_eq!(panel.get_curve().positions.row_count(), 3);
+    act(Follow, 0);
+    assert_eq!(panel.get_curve().difference.valid, 22);
+    assert!(panel.get_cursor().following);
+}
+
+#[test]
 fn custom_example_exposes_real_zero_negative_response_and_adapter_gap_without_tracking() {
     let ui = headless_window();
     configure_measurements(&ui);

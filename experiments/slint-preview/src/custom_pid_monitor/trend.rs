@@ -18,6 +18,7 @@ pub(super) struct Selection {
     second: Option<EcuSource>,
     pinned: Option<Instant>,
     reference: Option<Instant>,
+    zoom: Option<(Instant, Instant)>,
 }
 
 impl Selection {
@@ -28,6 +29,24 @@ impl Selection {
             second: None,
             pinned: None,
             reference: None,
+            zoom: None,
+        }
+    }
+
+    // Keep both bounds tied to requests, never to moving deque offsets.
+    fn window(self, entry: &Entry) -> Option<std::ops::RangeInclusive<usize>> {
+        let (a, b) = self.zoom?;
+        let frames = &entry.history.frames;
+        let start = frames.iter().position(|f| f.at == a)?;
+        let end = frames.iter().position(|f| f.at == b)?;
+        (start < end).then_some(start..=end)
+    }
+
+    fn frames(self, entry: &Entry) -> Vec<&super::history::Frame> {
+        let all = &entry.history.frames;
+        match self.window(entry) {
+            Some(range) => all.range(range).collect(),
+            None => all.iter().collect(),
         }
     }
 
@@ -75,7 +94,7 @@ impl CustomPidMonitor {
                 let Some(entry) = found else { return false };
                 self.selection = Some(Selection::new(entry));
             }
-            Ecu | Compare | Second | Inspect | Follow | Reference => {
+            Ecu | Compare | Second | Inspect | Follow | Reference | Zoom => {
                 let Some((entry, mut selection)) = self.selected() else {
                     return false;
                 };
@@ -111,6 +130,7 @@ impl CustomPidMonitor {
                     Reference => {
                         if selection.reference.is_some() {
                             selection.reference = None;
+                            selection.zoom = None;
                         } else {
                             let frames = &entry.history.frames;
                             let Some(at) = selection.pinned.or_else(|| frames.back().map(|f| f.at))
@@ -124,8 +144,25 @@ impl CustomPidMonitor {
                             selection.reference = Some(at);
                         }
                     }
+                    Zoom => {
+                        if selection.zoom.take().is_none() {
+                            let frames = &entry.history.frames;
+                            let Some(a) = selection.reference else {
+                                return false;
+                            };
+                            let Some(b) = selection.pinned.or_else(|| frames.back().map(|f| f.at))
+                            else {
+                                return false;
+                            };
+                            selection.zoom = Some((a.min(b), a.max(b)));
+                            if selection.window(entry).is_none() {
+                                return false;
+                            }
+                            selection.pinned = Some(b);
+                        }
+                    }
                     Inspect => {
-                        let frames = &entry.history.frames;
+                        let frames = selection.frames(entry);
                         let Some(index) = usize::try_from(back)
                             .ok()
                             .and_then(|offset| frames.len().checked_sub(offset))
@@ -137,7 +174,10 @@ impl CustomPidMonitor {
                         };
                         selection.pinned = Some(frame.at);
                     }
-                    _ => selection.pinned = None,
+                    _ => {
+                        selection.pinned = None;
+                        selection.zoom = None;
+                    }
                 }
                 self.selection = Some(selection);
             }
@@ -250,6 +290,37 @@ pub(crate) fn attach(ui: &PreviewWindow, monitor: &Rc<RefCell<CustomPidMonitor>>
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn zoom_stays_fixed_until_the_first_endpoint_rolls_off() {
+        use CustomTrendAction::*;
+        let now = Instant::now();
+        let mut monitor = example::build(now).unwrap();
+        assert!(monitor.select_trend(Inspect, 27, ""));
+        assert!(monitor.select_trend(Reference, 0, ""));
+        assert!(monitor.select_trend(Follow, 0, ""));
+        assert!(monitor.select_trend(Zoom, 0, ""));
+        monitor.entries[0]
+            .history
+            .failed(now + Duration::from_secs(1));
+        let (entry, selection) = monitor.selected().unwrap();
+        assert_eq!(selection.frames(entry).len(), 27);
+        let cursor = projection::cursor(entry, selection);
+        assert_eq!(cursor.retained, 28);
+        assert!(!cursor.following && !cursor.zoom_expired);
+        for tick in 2..=34 {
+            monitor.entries[0]
+                .history
+                .failed(now + Duration::from_secs(tick));
+        }
+        let (entry, selection) = monitor.selected().unwrap();
+        let cursor = projection::cursor(entry, selection);
+        assert!(cursor.zoom_expired && cursor.reference_expired);
+        assert_eq!(cursor.back, 35);
+        assert!(cursor.elapsed.is_empty());
+        assert!(monitor.select_trend(Zoom, 0, ""));
+        assert!(monitor.selection.unwrap().zoom.is_none());
+    }
 
     #[test]
     fn reference_tracks_the_same_request_and_expires_without_rebasing() {

@@ -5,7 +5,7 @@ import { Cell, ObservationGap, ComparisonLine } from "interval-summary.slint";
 import { TimeInspector } from "chart-interaction.slint";
 import { WatchPanel } from "live-workbench.slint";
 
-export enum CustomTrendAction { open, definition, ecu, compare, second, inspect, follow, back, example, reference }
+export enum CustomTrendAction { open, definition, ecu, compare, second, inspect, follow, back, example, reference, zoom }
 export enum CustomReadingKind { outside, value, negative, missing, adapter-no-data, no-ecu-reply, invalid, failed }
 export struct CustomPoint {
     kind: CustomReadingKind, time: string, value: string, code: string,
@@ -26,6 +26,7 @@ export struct CustomCurve {
 }
 export struct CustomCursor {
     back: int, following: bool, expired: bool, previous-gap: int, next-gap: int,
+    zoomed: bool, zoom-expired: bool, retained: int,
     reference-back: int, reference-expired: bool, elapsed: string, primary-change: string, peer-change: string,
     previous-reading: int, next-reading: int, gaps: int, gap-number: int, last-gap: int,
 }
@@ -601,7 +602,7 @@ export component CustomHistory inherits Rectangle {
     private property <CustomPoint> pair: root.data.difference.points[CustomTrendPanel.index];
     private property <string> delta: root.pair.kind == CustomReadingKind.value
         ? "Δ " + WatchPanel.number(root.pair.value) + " " + root.unit : @tr("No pair");
-    private property <string> motion: root.cursor.expired ? @tr("Selection expired · Oldest retained")
+    private property <string> motion: root.cursor.zoomed && !root.cursor.zoom-expired ? @tr("Zoom") + " · " + CustomTrendPanel.count + "/" + root.cursor.retained : root.cursor.expired ? @tr("Selection expired · Oldest retained")
         : root.cursor.following && root.running ? @tr("Following") : @tr("History");
     forward-focus: chart;
     background: WorkbenchTheme.surface;
@@ -740,7 +741,7 @@ export component CustomHistory inherits Rectangle {
             height: 24px;
             spacing: 8px;
             Cell {
-                text: root.cursor.reference-expired && !CustomTrendPanel.statistics && !CustomTrendPanel.reviewing
+                text: root.cursor.zoom-expired ? @tr("Zoom") + " · " + @tr("Full chart") : root.cursor.reference-expired && !CustomTrendPanel.statistics && !CustomTrendPanel.reviewing
                     ? @tr("Reference expired") : CustomTrendPanel.reviewing && !root.cursor.expired && root.cursor.gap-number > 0
                     ? @tr("Gap") + " " + root.cursor.gap-number + "/" + root.cursor.gaps
                     : root.distribution > 0 && root.show-plot ? (root.difference ? root.delta : root.motion)
@@ -749,7 +750,7 @@ export component CustomHistory inherits Rectangle {
                     : root.cursor.expired ? root.motion : root.difference ? root.delta : root.motion;
                 horizontal-alignment: left;
                 font-weight: 600;
-                color: root.cursor.expired || root.cursor.reference-expired ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                color: root.cursor.zoom-expired || root.cursor.expired || root.cursor.reference-expired ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
                 accessible-role: text;
                 accessible-label: self.text;
                 horizontal-stretch: 1;
@@ -805,6 +806,12 @@ export component CustomHistory inherits Rectangle {
                 accessible-label: self.pinned ? @tr("Clear reference") : @tr("Pin A");
                 enabled: self.pinned || !root.cursor.expired;
                 clicked => { CustomTrendPanel.control(CustomTrendAction.reference, 0, ""); chart.focus(); }
+            }
+            if root.cursor.zoomed || root.cursor.reference-back > 0 : TrendButton {
+                text: root.cursor.zoomed ? @tr("Full chart") : @tr("Zoom");
+                accessible-label: root.cursor.zoomed ? @tr("Restore the full chart") : @tr("Zoom to the selected range");
+                enabled: root.cursor.zoomed || (!root.cursor.expired && root.cursor.reference-back != root.cursor.back);
+                clicked => { CustomTrendPanel.control(CustomTrendAction.zoom, 0, ""); chart.focus(); }
             }
             TrendButton {
                 text: @tr("Latest");

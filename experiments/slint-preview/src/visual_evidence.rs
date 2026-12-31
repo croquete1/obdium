@@ -922,6 +922,7 @@ pub(super) fn run(
                 | "custom-statistics"
                 | "custom-gaps"
                 | "custom-anchor"
+                | "custom-zoom"
                 | "custom-histogram"
                 | "recording-picker"
                 | "playback-open"
@@ -1022,15 +1023,29 @@ pub(super) fn run(
         if fixture == "custom-histogram" {
             panel.invoke_open_histogram(2);
         }
-        if fixture == "custom-anchor" {
+        if fixture == "custom-anchor" || fixture == "custom-zoom" {
             panel.invoke_control(crate::CustomTrendAction::Inspect, 25, "".into());
             panel.invoke_control(crate::CustomTrendAction::Reference, 0, "".into());
         }
-        panel.invoke_control(crate::CustomTrendAction::Inspect, 22, "".into());
+        let zoom = fixture == "custom-zoom";
+        panel.invoke_control(
+            crate::CustomTrendAction::Inspect,
+            if zoom { 7 } else { 22 },
+            "".into(),
+        );
+        if zoom {
+            panel.invoke_control(crate::CustomTrendAction::Zoom, 0, "".into());
+            if !panel.get_cursor().zoomed || panel.get_curve().positions.row_count() != 19 {
+                return Err(io::Error::other("Missing custom interval").into());
+            }
+        }
         if fixture == "custom-gaps" {
             panel.invoke_inspect_gaps();
         }
-        if !panel.get_example() || !panel.get_paired() || panel.get_cursor().back != 22 {
+        if !panel.get_example()
+            || !panel.get_paired()
+            || panel.get_cursor().back != if zoom { 1 } else { 22 }
+        {
             return Err(io::Error::other("Missing custom PID comparison").into());
         }
     }
