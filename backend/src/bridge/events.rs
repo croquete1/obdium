@@ -165,6 +165,21 @@ fn vehicle_info(typed: String, database: &Path) -> VehicleInfoExtended {
         "VIN check digit mismatch. Verify the input.".into()
     };
 
+    // A failed equipment match applies to this reply only. The next request
+    // must retry, even for the same VIN, if the catalogue has recovered.
+    let equipment = vin.get_vspec_pattern_id().is_ok().then_some(&vin);
+    let equipment_text = |read: fn(&VIN) -> Result<String, obdium::vin::Error>| {
+        equipment
+            .and_then(|vin| read(vin).ok())
+            .unwrap_or_else(|| "N/A".into())
+    };
+    let equipment_integer = |read: fn(&VIN) -> Result<i64, obdium::vin::Error>| {
+        equipment
+            .and_then(|vin| read(vin).ok())
+            .unwrap_or(-1)
+            .to_string()
+    };
+
     VehicleInfoExtended {
         error_msg: error_message,
         vin: vin.get_vin().to_string(),
@@ -173,42 +188,43 @@ fn vehicle_info(typed: String, database: &Path) -> VehicleInfoExtended {
         model_year: vin.get_model_year().unwrap_or(-1).to_string(),
         engine_model: vin.get_engine_model().unwrap_or("N/A".into()),
         cylinder_count: vin.get_cylinder_count().unwrap_or(-1).to_string(),
-        axel_count: vin.get_axle_count().unwrap_or(-1).to_string(),
-        traction_control: vin.traction_control().unwrap_or("N/A".into()),
+        axel_count: equipment_integer(VIN::get_axle_count),
+        traction_control: equipment_text(VIN::traction_control),
         plant_country: vin.get_plant_country().unwrap_or("N/A".into()),
         plant_city: vin.get_plant_city().unwrap_or("N/A".into()),
         plant_state: vin.get_plant_state().unwrap_or("N/A".into()),
-        semi_auto_headlamp_beam_switching: vin
-            .semiauto_headlamp_beam_switching()
-            .unwrap_or("N/A".into()),
-        dynamic_brake_support: vin.dynamic_brake_support().unwrap_or("N/A".into()),
+        semi_auto_headlamp_beam_switching: equipment_text(VIN::semiauto_headlamp_beam_switching),
+        dynamic_brake_support: equipment_text(VIN::dynamic_brake_support),
         airbag_locations_knee: vin.airbag_locations_knee().unwrap_or("N/A".into()),
         airbag_locations_side: vin.airbag_locations_side().unwrap_or("N/A".into()),
         body_style: vin.get_body_class().unwrap_or("N/A".into()),
         fuel_type: vin.get_fuel_type().unwrap_or("N/A".into()),
         fuel_delivery_type: vin.get_fuel_delivery_type().unwrap_or("N/A".into()),
         engine_manufacturer: vin.get_engine_manufacturer().unwrap_or("N/A".into()),
-        anti_lock_braking_system: vin.abs_availablility().unwrap_or("N/A".into()),
-        transmission_style: vin.get_transmission_style().unwrap_or("N/A".into()),
-        steering_location: vin.get_steering_location().unwrap_or("N/A".into()),
-        keyless_ignition: vin.keyless_ignition_availability().unwrap_or("N/A".into()),
-        top_speed: vin.get_vehicle_top_speed().unwrap_or(-1).to_string(),
-        daytime_running_light: vin.daytime_running_light().unwrap_or("N/A".into()),
-        window_auto_reverse: vin.windows_auto_reverse().unwrap_or("N/A".into()),
+        anti_lock_braking_system: equipment_text(VIN::abs_availablility),
+        transmission_style: equipment_text(VIN::get_transmission_style),
+        steering_location: equipment_text(VIN::get_steering_location),
+        keyless_ignition: equipment_text(VIN::keyless_ignition_availability),
+        top_speed: equipment_integer(VIN::get_vehicle_top_speed),
+        daytime_running_light: equipment_text(VIN::daytime_running_light),
+        window_auto_reverse: equipment_text(VIN::windows_auto_reverse),
         airbag_locations_front: vin.airbag_locations_front().unwrap_or("N/A".into()),
-        front_wheel_size: vin.get_front_wheel_size().unwrap_or(-1).to_string(),
-        rear_wheel_size: vin.get_rear_wheel_size().unwrap_or(-1).to_string(),
-        automatic_crash_notification: vin.automatic_crash_notification().unwrap_or("N/A".into()),
+        front_wheel_size: equipment_integer(VIN::get_front_wheel_size),
+        rear_wheel_size: equipment_integer(VIN::get_rear_wheel_size),
+        automatic_crash_notification: equipment_text(VIN::automatic_crash_notification),
         trim: vin.vehicle_trim().unwrap_or("N/A".into()),
-        transmission_speeds: vin.get_transmission_speeds().unwrap_or(-1).to_string(),
-        vehicle_base_price: vin.get_vehicle_base_price().unwrap_or(-1.0).to_string(),
-        number_of_rows: vin.number_of_rows().unwrap_or(-1).to_string(),
-        number_of_seats: vin.number_of_seats().unwrap_or(-1).to_string(),
+        transmission_speeds: equipment_integer(VIN::get_transmission_speeds),
+        vehicle_base_price: equipment
+            .and_then(|vin| vin.get_vehicle_base_price().ok())
+            .unwrap_or(-1.0)
+            .to_string(),
+        number_of_rows: equipment_integer(VIN::number_of_rows),
+        number_of_seats: equipment_integer(VIN::number_of_seats),
         brake_system: vin.get_brake_system().unwrap_or("N/A".into()),
         engine_displacement: vin.get_engine_displacement().unwrap_or(-1.0).to_string(),
         gross_vehicle_weight_rating: vin.get_vehicle_weight_rating().unwrap_or("N/A".into()),
         airbag_locations_curtain: vin.airbag_locations_curtain().unwrap_or("N/A".into()),
-        backup_camera: vin.backup_camera().unwrap_or("N/A".into()),
+        backup_camera: equipment_text(VIN::backup_camera),
         drive_type: vin.get_drive_type().unwrap_or("N/A".into()),
         vehicle_manufacturer: vin.get_vehicle_manufacturer().unwrap_or("N/A".into()),
     }
@@ -862,6 +878,115 @@ mod vin_lookup_tests {
         assert!(VinLookup::accept(&valid, &latest).is_none());
         assert!(VinLookup::accept(&payload(1, &input), &latest).is_none());
         assert!(VinLookup::accept(&payload(3, &input), &latest).is_some());
+    }
+
+    struct ProfileDatabase(std::path::PathBuf);
+
+    impl ProfileDatabase {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "obdium-vin-profile-{}-{}.sqlite",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::File::create_new(&path).unwrap();
+            let database = Self(path);
+            database
+                .open()
+                .execute(concat!(
+                    "BEGIN;",
+                    include_str!("../../core/src/vin/profile/fixture.sql"),
+                    "COMMIT;"
+                ))
+                .unwrap();
+            database
+        }
+
+        fn open(&self) -> sqlite::Connection {
+            sqlite::Connection::open(&self.0).unwrap()
+        }
+
+        fn read(&self) -> serde_json::Value {
+            serde_json::to_value(vehicle_info("ABC123456W1234567".into(), &self.0)).unwrap()
+        }
+    }
+
+    impl Drop for ProfileDatabase {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn ambiguous_equipment_preserves_independent_fields_and_retries_next_request() {
+        let database = ProfileDatabase::new();
+        let complete = database.read();
+        assert_eq!(complete["make"], "Maker");
+        assert_eq!(complete["model_year"], "1998");
+        assert_eq!(complete["engine_model"], "E5");
+
+        let mut incomplete = complete.clone();
+        for (field, value) in [
+            ("traction_control", "Traction"),
+            ("semi_auto_headlamp_beam_switching", "Lights"),
+            ("dynamic_brake_support", "DBS"),
+            ("anti_lock_braking_system", "ABS"),
+            ("transmission_style", "Manual"),
+            ("steering_location", "Left"),
+            ("keyless_ignition", "Keyless"),
+            ("daytime_running_light", "DRL"),
+            ("window_auto_reverse", "Windows"),
+            ("automatic_crash_notification", "ACN"),
+            ("backup_camera", "Camera"),
+        ] {
+            assert_eq!(complete[field], value, "{field}");
+            incomplete[field] = "N/A".into();
+        }
+        for (field, value) in [
+            ("axel_count", "3"),
+            ("top_speed", "91"),
+            ("front_wheel_size", "15"),
+            ("rear_wheel_size", "16"),
+            ("transmission_speeds", "6"),
+            ("vehicle_base_price", "12000.5"),
+            ("number_of_rows", "2"),
+            ("number_of_seats", "5"),
+        ] {
+            assert_eq!(complete[field], value, "{field}");
+            incomplete[field] = "-1".into();
+        }
+
+        let writer = database.open();
+        writer
+            .execute(
+                "INSERT INTO VSpecSchemaPattern VALUES (4,2);
+                 INSERT INTO VehicleSpecPattern (VSpecSchemaPatternId,IsKey,ElementId,AttributeId)
+                 VALUES (4,1,38,'Edition')",
+            )
+            .unwrap();
+        assert_eq!(database.read(), incomplete);
+        writer
+            .execute(
+                "UPDATE VehicleSpecPattern SET AttributeId='Other' WHERE VSpecSchemaPatternId=4",
+            )
+            .unwrap();
+        assert_eq!(database.read(), complete);
+    }
+
+    #[test]
+    fn catalogue_contention_does_not_hide_offline_identity_or_poison_later_reads() {
+        let database = ProfileDatabase::new();
+        let complete = database.read();
+        let writer = database.open();
+        writer.execute("BEGIN EXCLUSIVE").unwrap();
+        let busy = database.read();
+        assert_eq!(busy["vin"], complete["vin"]);
+        assert_eq!(busy["error_msg"], complete["error_msg"]);
+        assert_eq!(busy["number_of_seats"], "-1");
+        assert_eq!(busy["transmission_style"], "N/A");
+        writer.execute("ROLLBACK").unwrap();
+        assert_eq!(database.read(), complete);
     }
 
     #[test]
