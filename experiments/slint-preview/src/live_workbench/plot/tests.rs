@@ -108,6 +108,15 @@ fn histogram_includes_both_extremes_and_omits_gaps_without_rewriting_history() {
         row.cumulative.iter().collect::<Vec<_>>(),
         [1, 2, 3, 4, 5, 7]
     );
+    use slint::ComponentHandle;
+    let ui = crate::test_window::headless_window();
+    let panel = ui.global::<crate::WatchPanel>();
+    for (i, expected) in [7, 6, 5, 4, 3, 2].into_iter().enumerate() {
+        let upper = panel.invoke_accumulated(row.clone(), i as i32, true);
+        let lower = panel.invoke_accumulated(row.clone(), i as i32, false);
+        assert_eq!(upper, expected);
+        assert_eq!(upper + lower, row.count + row.bins.row_data(i).unwrap());
+    }
     let mut prefs = UnitPreferences::default();
     prefs.set_speed(Unit::MilesPerHour);
     let (rows, _) = project(&[lane(at)], &data, prefs, &view, at, false);

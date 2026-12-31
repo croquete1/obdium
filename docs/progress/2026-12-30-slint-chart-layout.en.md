@@ -304,3 +304,9 @@ With a cursor and no pinned reference, T and Shift+T cycle through peaks and val
 Shift with drag or horizontal arrows selects a range on manual and recorded traces. A gap cannot start a range. Existing anchors and band navigation retain priority.
 
 f04d01dfdf33f89f470611956378c90d5d79d465 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Cumulative histogram in both directions · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Expanded histograms can accumulate from the maximum. Each step includes the indicated bin and all higher bins. The 50% guide and direction preserve the cursor. The fixture yields 7, 6, 5, 4, 3 and 2 observations.
+
+4b11f55908af000daf2e201a05830a342c5db3c2 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

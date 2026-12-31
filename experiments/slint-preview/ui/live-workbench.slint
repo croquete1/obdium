@@ -251,6 +251,12 @@ export global WatchPanel {
         }
         return WatchPanel.number(trace.value) + " " + trace.unit;
     }
+    // Subtract only earlier bins. The lower edge belongs to this bin.
+    public pure function accumulated(trace: WatchTrace, index: int, upper: bool) -> int {
+        if index < 0 || index >= trace.cumulative.length { return 0; }
+        if !upper { return trace.cumulative[index]; }
+        return trace.count - (index == 0 ? 0 : trace.cumulative[index - 1]);
+    }
     public pure function share(count: int, total: int) -> string {
         return WatchPanel.number("" + round(1000 * count / max(1, total)) / 10) + " %";
     }
@@ -958,6 +964,8 @@ component MetricsPlot inherits Rectangle {
     private property <bool> panel-quartiles: root.enlarged && root.mode == 0 && !root.print-mode
         && root.trace.percentiles.length == 3 && root.detail-height >= 210px && root.page-width >= 500px;
     private property <bool> cumulative-requested;
+    private property <bool> upper-tail;
+    changed cumulative => { if !root.cumulative { root.upper-tail = false; } }
     private property <bool> cumulative: root.cumulative-requested && root.mode == 2 && root.enlarged
         && !root.print-mode && root.trace.count >= 4 && root.trace.bins.length > 1;
     changed mode => { root.cumulative-requested = false; }
@@ -1207,6 +1215,20 @@ component MetricsPlot inherits Rectangle {
                 private property <int> guide: floor(root.trace.peak / 2);
                 // An integer step must leave enough room for the label on
                 // the bar below it, even when the peak count is large.
+                if root.cumulative && limits.baseline >= 76px : Rectangle {
+                    y: limits.baseline - (limits.baseline - 22px) / 2;
+                    height: 1px;
+                    background: WorkbenchTheme.chart-grid;
+                    Text {
+                        x: -limits.inset;
+                        y: -self.height / 2;
+                        width: limits.inset - 2px;
+                        font-size: 11px;
+                        color: WorkbenchTheme.foreground;
+                        text: "50%";
+                        horizontal-alignment: right;
+                    }
+                }
                 if !root.cumulative && limits.guide > 0 && limits.baseline - 22px > 22px * root.trace.peak : Rectangle {
                     y: limits.baseline - (limits.baseline - 22px) * limits.guide / max(1, root.trace.peak);
                     height: 1px;
@@ -1227,7 +1249,7 @@ component MetricsPlot inherits Rectangle {
                     background: WorkbenchTheme.chart-grid;
                 }
                 for count[i] in root.trace.bins : Rectangle {
-                    private property <int> running: root.trace.cumulative[i];
+                    private property <int> running: WatchPanel.accumulated(root.trace, i, root.upper-tail);
                     private property <bool> selected: root.trace.cursor-bin == i + 1;
                     private property <string> low: WatchPanel.number(root.trace.edges[i]);
                     private property <string> high: WatchPanel.number(root.trace.edges[i + 1]);
@@ -1253,8 +1275,9 @@ component MetricsPlot inherits Rectangle {
                         width: limits.step;
                         height: 3px;
                         background: WorkbenchTheme.chart-violet;
-                        if i > 0 && count > 0 : Rectangle {
-                            x: 0px;
+                        if count > 0 && (root.upper-tail ? i + 1 < root.trace.bins.length : i > 0) : Rectangle {
+                            x: root.upper-tail ? parent.width - 2px : 0px;
+                            y: 0px;
                             width: 2px;
                             height: (limits.baseline - 22px) * count / max(1, root.trace.count);
                             background: WorkbenchTheme.chart-violet;
@@ -1270,7 +1293,9 @@ component MetricsPlot inherits Rectangle {
                         font-size: 13px;
                         font-weight: parent.selected ? 800 : 500;
                         accessible-role: text;
-                        accessible-label: (root.cumulative ? @tr("Cumulative {} of {}", parent.running, root.trace.count) + " · " : "")
+                        accessible-label: (root.cumulative ? (root.upper-tail
+                            ? @tr("At least {} {} · {} of {}", parent.low, root.trace.unit, parent.running, root.trace.count)
+                            : @tr("Cumulative {} of {}", parent.running, root.trace.count)) + " · " : "")
                             + (parent.selected ? @tr("Cursor") + " · " : "")
                             + (i + 1 == root.trace.bins.length
                                 ? @tr("{} to {} inclusive · {} samples", parent.low, parent.high, count)
@@ -1647,8 +1672,20 @@ component MetricsPlot inherits Rectangle {
                 preferred-height: WorkbenchTheme.control-height;
                 clicked => { root.cumulative-requested = !root.cumulative-requested; }
             }
+            if root.cumulative && !root.order-view : Button {
+                text: root.page-width < 850px ? (root.upper-tail ? "Σ →" : "Σ ←")
+                    : root.upper-tail ? @tr("From minimum") : @tr("From maximum");
+                accessible-label: WatchPanel.identify(root.trace, root.upper-tail
+                    ? @tr("Accumulate from minimum") : @tr("Accumulate from maximum"));
+                preferred-height: WorkbenchTheme.control-height;
+                clicked => { root.upper-tail = !root.upper-tail; }
+            }
             if root.page-width >= 850px && root.trace.count >= 4 : MetricLabel {
-                text: @tr("Observed percentiles") + " · " + root.trace.unit;
+                text: root.cumulative && !root.order-view
+                    ? (root.upper-tail ? "Σ ←" : "Σ →")
+                    : @tr("Observed percentiles") + " · " + root.trace.unit;
+                accessible-label: root.cumulative && !root.order-view
+                    ? (root.upper-tail ? @tr("At or above lower edge") : @tr("From minimum")) : self.text;
                 color: root.panel-quartiles ? WorkbenchTheme.chart-violet : WorkbenchTheme.foreground;
                 font-weight: 600;
                 horizontal-stretch: 1;
@@ -1657,7 +1694,7 @@ component MetricsPlot inherits Rectangle {
             for mark[i] in root.trace.percentiles : Rectangle {
                 private property <bool> current: root.selected && root.cursor == mark.offset;
                 height: WorkbenchTheme.control-height;
-                private property <bool> tight: root.can-inspect-order && root.page-width < 650px;
+                private property <bool> tight: root.can-inspect-order && root.page-width < (root.cumulative ? 850px : 650px);
                 min-width: self.tight ? 64px : jump.min-width + 4px;
                 // Only cap the buttons when the caption can absorb the rest.
                 // Otherwise three capped buttons constrain the whole plot.

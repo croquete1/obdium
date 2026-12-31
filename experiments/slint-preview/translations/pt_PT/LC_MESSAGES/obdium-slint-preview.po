@@ -4804,3 +4804,21 @@ msgstr "Selecionar intervalo com Shift + arrasto ou Shift + setas"
 
 msgid "Range: Shift+drag or Shift+←/→"
 msgstr "Shift+arrasto ou Shift+←/→"
+
+msgid "At least {} {} · {} of {}"
+msgstr "Pelo menos {} {} · {} de {}"
+
+msgid "From minimum"
+msgstr "Desde o mínimo"
+
+msgid "From maximum"
+msgstr "Desde o máximo"
+
+msgid "Accumulate from minimum"
+msgstr "Acumular desde o mínimo"
+
+msgid "Accumulate from maximum"
+msgstr "Acumular desde o máximo"
+
+msgid "At or above lower edge"
+msgstr "Igual ou superior ao limite inferior"

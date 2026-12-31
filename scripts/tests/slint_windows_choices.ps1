@@ -454,6 +454,9 @@ function Assert-OfflineTimeline {
             Invoke-MonitorButton 'Engine speed · CAN 7E8 · Show cumulative percentages'
             $null = Get-TestControl 'Engine speed · CAN 7E8 · Show interval counts' ([Windows.Automation.ControlType]::Button)
             $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+            Invoke-MonitorButton 'Engine speed · CAN 7E8 · Accumulate from maximum'
+            $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+            Invoke-MonitorButton 'Engine speed · CAN 7E8 · Accumulate from minimum'
             Invoke-MonitorButton 'Engine speed · CAN 7E8 · Show interval counts'
             Invoke-MonitorButton 'Engine speed · CAN 7E8 · Reading order'
             $null = Get-TestControl 'Engine speed · CAN 7E8 · Reading order · 1430.25 RPM' ([Windows.Automation.ControlType]::Slider)

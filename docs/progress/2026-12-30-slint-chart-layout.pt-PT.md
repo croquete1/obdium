@@ -304,3 +304,9 @@ Com o cursor ativo e sem referência, T e Shift+T percorrem extremos locais nos 
 Shift com arrasto ou setas horizontais seleciona um intervalo nas curvas manuais e gravadas. Uma lacuna não inicia a seleção. A referência existente mantém-se. A navegação entre ocorrências de uma faixa mantém prioridade.
 
 f04d01dfdf33f89f470611956378c90d5d79d465 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
+
+### Histograma acumulado nos dois sentidos · #514 · #531 · F08/F22 · IN_PROGRESS
+
+O histograma ampliado permite acumular desde o máximo. Cada degrau inclui o intervalo indicado e todos os superiores. A referência de 50% e a direção não alteram a posição do cursor. A amostra de teste produz 7, 6, 5, 4, 3 e 2 observações.
+
+4b11f55908af000daf2e201a05830a342c5db3c2 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
