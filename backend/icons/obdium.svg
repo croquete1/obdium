@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="#173B46" />
+  <path d="M58 91 78.9 65.8A14 14 0 0 1 89.7 61h76.6a14 14 0 0 1 10.8 4.8L198 91v80c0 14.4-11.6 26-26 26H84c-14.4 0-26-11.6-26-26V91Z" fill="#F2F7F7" />
+  <path d="m78 96 14-17h72l14 17v43H78V96Z" fill="#0B2026" />
+  <g fill="#D5E4E6">
+    <rect x="82" y="91" width="7" height="13" rx="2.5" />
+    <rect x="94" y="91" width="7" height="13" rx="2.5" />
+    <rect x="106" y="91" width="7" height="13" rx="2.5" />
+    <rect x="118" y="91" width="7" height="13" rx="2.5" />
+    <rect x="130" y="91" width="7" height="13" rx="2.5" />
+    <rect x="142" y="91" width="7" height="13" rx="2.5" />
+    <rect x="154" y="91" width="7" height="13" rx="2.5" />
+    <rect x="166" y="91" width="7" height="13" rx="2.5" />
+    <rect x="82" y="113" width="7" height="13" rx="2.5" />
+    <rect x="94" y="113" width="7" height="13" rx="2.5" />
+    <rect x="106" y="113" width="7" height="13" rx="2.5" />
+    <rect x="118" y="113" width="7" height="13" rx="2.5" />
+    <rect x="130" y="113" width="7" height="13" rx="2.5" />
+    <rect x="142" y="113" width="7" height="13" rx="2.5" />
+    <rect x="154" y="113" width="7" height="13" rx="2.5" />
+    <rect x="166" y="113" width="7" height="13" rx="2.5" />
+  </g>
+  <path d="M82 164h27l12-16 13 29 12-20h29" stroke="#79CAD2" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

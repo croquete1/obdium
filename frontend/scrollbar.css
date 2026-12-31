@@ -3,18 +3,18 @@
 }
 
 .grid::-webkit-scrollbar-track {
-  background: #0f0f0f;
-  border-radius: 10px;
+  background: var(--color-sidebar);
+  border-radius: var(--radius-md);
 }
 
 .grid::-webkit-scrollbar-thumb {
-  background-color: #29272c;
-  border-radius: 10px;
-  border: 2px solid #0f0f0f;
+  background-color: var(--color-border-strong);
+  border-radius: var(--radius-md);
+  border: 2px solid var(--color-sidebar);
 }
 
 .grid::-webkit-scrollbar-thumb:hover {
-  background-color: #49454f;
+  background-color: var(--color-text-secondary);
 }
 
 .vin-results::-webkit-scrollbar {
@@ -22,18 +22,18 @@
 }
 
 .vin-results::-webkit-scrollbar-track {
-  background: #0f0f0f;
-  border-radius: 10px;
+  background: var(--color-sidebar);
+  border-radius: var(--radius-md);
 }
 
 .vin-results::-webkit-scrollbar-thumb {
-  background-color: #29272c;
-  border-radius: 10px;
-  border: 2px solid #0f0f0f;
+  background-color: var(--color-border-strong);
+  border-radius: var(--radius-md);
+  border: 2px solid var(--color-sidebar);
 }
 
 .vin-results::-webkit-scrollbar-thumb:hover {
-  background-color: #49454f;
+  background-color: var(--color-text-secondary);
 }
 
 .graphs::-webkit-scrollbar {
@@ -41,14 +41,14 @@
 }
 
 .graphs::-webkit-scrollbar-track {
-  background: #0f0f0f;
-  border-radius: 10px;
+  background: var(--color-sidebar);
+  border-radius: var(--radius-md);
 }
 
 .graphs::-webkit-scrollbar-thumb {
-  background-color: #29272c;
-  border-radius: 10px;
-  border: 2px solid #0f0f0f;
+  background-color: var(--color-border-strong);
+  border-radius: var(--radius-md);
+  border: 2px solid var(--color-sidebar);
 }
 
 .terminal-output::-webkit-scrollbar {
@@ -56,12 +56,12 @@
 }
 
 .terminal-output::-webkit-scrollbar-track {
-  background: #0f0f0f;
-  border-radius: 10px;
+  background: var(--color-sidebar);
+  border-radius: var(--radius-md);
 }
 
 .terminal-output::-webkit-scrollbar-thumb {
-  background-color: #29272c;
-  border-radius: 10px;
-  border: 2px solid #0f0f0f;
+  background-color: var(--color-border-strong);
+  border-radius: var(--radius-md);
+  border: 2px solid var(--color-sidebar);
 }

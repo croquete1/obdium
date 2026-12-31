@@ -22,6 +22,7 @@ def assert_navigation(test, source):
         with test.subTest(page=label):
             pattern = (
                 rf"{button_id} := Button\s*\{{\s*"
+                r"(?:horizontal-stretch: 1;\s*)?"
                 rf'text: @tr\("{re.escape(label)}"\);\s*'
                 rf"primary: root\.workbench-page == {index};\s*"
                 r"enabled: root\.workbench-navigation-open;\s*"
@@ -31,7 +32,7 @@ def assert_navigation(test, source):
                 rf"clicked\s*=>\s*\{{\s*root\.select-workbench-page\({index}\);\s*\}}\s*\}}"
             )
             test.assertRegex(source, pattern)
-            test.assertIn(f"(page == {index}) {{ {button_id}.focus(); }}", source)
+            test.assertIn(f"if (page == {index}) {{ {button_id}.focus(); }}", source)
     test.assertEqual(len(re.findall(r"\bnav-[a-z]+\.focus\(\);", source)), len(PAGES))
 
 

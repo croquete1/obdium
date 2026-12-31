@@ -235,7 +235,7 @@ fn verify_live_chart_capacity(ui: &PreviewWindow) -> io::Result<(serde_json::Val
             "Slint capacity snapshot differs from the benchmark window",
         ));
     }
-    if !ui.get_live_chart_fits() {
+    if !ui.get_live_chart_visible() {
         return Err(io::Error::other(
             "Slint capacity chart is outside the visible benchmark viewport",
         ));
@@ -538,8 +538,8 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Frame results outside the expected viewport",
         ));
     }
-    if ui.get_live_trend_count() > 0 && !ui.get_live_chart_fits() {
-        return Err(io::Error::other("Live chart outside the expected viewport"));
+    if ui.get_live_trend_count() > 0 && !ui.get_live_chart_visible() {
+        return Err(io::Error::other("Live chart outside the visible viewport"));
     }
     if !ui.get_recorded_history().positions.is_empty() && !ui.get_recorded_chart_fits() {
         return Err(io::Error::other(
@@ -747,7 +747,7 @@ pub(super) fn run(
     let fixture = argument(&mut args)?;
     if !(1..=7).contains(&page)
         || !(0..=2).contains(&appearance)
-        || !matches!((width, height), (960, 540) | (1440, 880))
+        || !matches!((width, height), (960, 540) | (1024, 768) | (1440, 880))
         || !matches!(panels.as_str(), "open" | "closed")
         || !matches!(
             fixture.as_str(),
@@ -859,7 +859,22 @@ pub(super) fn run(
         let capture_result = weak
             .upgrade()
             .ok_or_else(|| io::Error::other("visual evidence window was dropped"))
-            .and_then(|ui| capture(&ui, &path));
+            .and_then(|ui| {
+                if fixture == "chart" {
+                    ui.invoke_show_live_chart_evidence();
+                } else if fixture == "recorded-chart" {
+                    ui.invoke_show_recorded_chart_evidence();
+                } else if fixture == "frame" {
+                    ui.invoke_show_frame_evidence();
+                }
+                if ui.get_visual_evidence_catalogue() {
+                    ui.invoke_show_catalogue_evidence();
+                }
+                if ui.get_visual_evidence_import() {
+                    ui.invoke_show_imported_settings_evidence();
+                }
+                capture(&ui, &path)
+            });
         *completed.borrow_mut() = Some(capture_result);
         if let Err(error) = slint::quit_event_loop() {
             *completed.borrow_mut() = Some(Err(io::Error::other(error.to_string())));

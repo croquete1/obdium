@@ -2,21 +2,26 @@
 
 .button-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
+}
+
+:where(button, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: none;
-  color: #f7f3ff;
+  border: var(--border-width) solid transparent;
+  color: var(--color-text-primary);
   width: 120px;
-  height: 30px;
-  margin-top: 10px;
+  min-height: var(--control-height);
+  margin-top: var(--space-2);
   font-size: 15px;
   font-weight: 700;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background 0.2s;
   text-transform: uppercase;
@@ -35,11 +40,11 @@
 }
 
 .btn:hover {
-  background-color: #1d1d1d;
+  background-color: var(--color-surface-hover);
 }
 
 #view-dtcs button.btn:focus-visible {
-  outline: 2px solid #f7f3ff;
+  outline: 2px solid var(--color-focus);
   outline-offset: 3px;
 }
 
@@ -76,7 +81,7 @@
   position: relative;
   display: inline-block;
   width: 290px;
-  margin-right: 10px;
+  margin-right: var(--space-3);
   user-select: none;
 }
 
@@ -85,44 +90,41 @@
   font-size: 18px;
   font-weight: 700;
   text-transform: uppercase;
-  color: #f3f3f2;
-  margin-bottom: 5px;
+  color: var(--color-text-primary);
+  margin-bottom: var(--space-1);
   display: block;
 }
 
 .dropdown-toggle {
-  font-family: "Montserrat", sans-serif;
+  font-family: var(--font-family-ui);
   width: 100%;
-  padding-top: 10px;
-  padding-left: 11px;
-  background-color: #151515;
-  border: none;
-  color: #49454f;
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  color: var(--color-text-muted);
   font-weight: 600;
   font-size: 14px;
   cursor: pointer;
   text-align: left;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .dropdown-locked-content {
-  font-family: "Montserrat", sans-serif;
+  font-family: var(--font-family-ui);
   width: 100%;
-  padding-top: 10px;
-  padding-left: 11px;
-  padding-bottom: 9px;
-  background-color: #151515;
-  border: none;
-  color: #49454f;
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  color: var(--color-text-muted);
   font-weight: 600;
   font-size: 14px;
   cursor: not-allowed;
   text-align: left;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .dropdown-toggle::after {
-  content: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="%2349454F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" height="20" viewBox="0 0 24 24" width="24"><path d="m6 9 6 6 6-6"/></svg>');
+  content: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="%23aab4ba" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" height="20" viewBox="0 0 24 24" width="24"><path d="m6 9 6 6 6-6"/></svg>');
   float: right;
   font-size: 0.5em;
   margin-bottom: 4px;
@@ -131,34 +133,33 @@
 
 .dropdown-menu {
   list-style: none;
-  margin: 5px 0 0 0;
+  margin: var(--space-1) 0 0;
   position: absolute;
   width: 100%;
-  background-color: #151515;
-  border-radius: 0 0 5px 5px;
+  background-color: var(--color-surface);
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
   display: none;
   z-index: 100;
 }
 
 .dropdown-menu li {
-  padding: 8px;
-  padding-left: 11px;
+  padding: var(--space-2) var(--space-3);
   font-weight: 600;
   font-size: 14px;
   cursor: pointer;
-  color: #615c68;
-  border-radius: 0 0 5px 5px;
+  color: var(--color-text-secondary);
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
 }
 
 .dropdown-menu li:hover {
-  background-color: #0f0f0f;
+  background-color: var(--color-sidebar);
 }
 
 .arrow-icon {
   width: 32px;
   height: 32px;
-  padding: 0;
-  border: none;
+  padding: var(--space-0);
+  border: 0;
   background: none;
   display: flex;
   align-items: center;
@@ -190,8 +191,13 @@
   height: 0;
 }
 
+.switch input:focus-visible + .slider {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
+}
+
 .settings-label {
-  color: #49454f;
+  color: var(--color-text-secondary);
   font-weight: 600;
   font-size: 1rem;
   display: flex;
@@ -217,7 +223,7 @@
   width: 15px;
   left: 3px;
   bottom: 3px;
-  background-color: #f3f3f2;
+  background-color: var(--color-text-primary);
   transition: 0.4s;
   border-radius: 50%;
 }

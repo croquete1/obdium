@@ -329,7 +329,7 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
 
 ### F07 — Interface and accessibility (P1, F03/F04 contracts)
 
-- [ ] F07.01 UX audit and original design system. Connection/Dashboard/DTC/Readiness/Monitors/ECU/VIN/History/Reports/Settings navigation with clear identity and actions.
+- [ ] F07.01 UX audit and original design system. Connection/Dashboard/DTC/Readiness/Monitors/ECU/VIN/History/Reports/Settings navigation with clear identity and actions. (IN_PROGRESS — #498, #500)
 - [ ] F07.02 Original proposal: migrate JavaScript incrementally to TypeScript and Vite and decide on React or an alternative by ADR. Avoid a full rewrite. Use typed IPC and contract tests. See [the migration decision](#f22--native-slint-migration) for the native direction.
 - [ ] F07.03 Responsive desktop layout, light and dark themes, keyboard, visible focus, labels and contrast. Reduce minimum width and never communicate status through colour alone.
 - [ ] F07.04 Prioritise PT-PT and English, metric/imperial units per category and local number and date formats. Allow further community translations.

@@ -1,61 +1,45 @@
 /* VSCode like sidebar */
 
 .sidebar-button {
-  width: 45px;
-  height: 45px;
+  width: 100%;
+  min-height: 40px;
   background-color: transparent;
-  border: none;
-  border-radius: 8px;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-md);
   cursor: pointer;
   display: flex;
   align-items: center;
-  justify-content: center;
-  position: relative;
+  justify-content: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-secondary);
+  text-align: left;
 }
 
 .sidebar-button-img {
-  margin-left: 3px;
-  color: #49454f;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  color: currentColor;
 }
 
-.sidebar-button::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  left: 50px;
-  background: #151515;
-  color: #eee;
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s ease 0s;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 1000;
+.sidebar-button-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.25;
 }
 
-.sidebar-button.active-button::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background-color: #f3f3f2;
-  font-family: "Montserrat", sans-serif;
+.sidebar-button:hover {
+  color: var(--color-text-primary);
+  background-color: var(--color-surface-hover);
 }
 
-.sidebar-button:hover::after {
-  opacity: 1;
-  transition-delay: 0.3s;
+.sidebar-button.active-button {
+  color: var(--color-text-primary);
+  background-color: var(--color-selection);
+  border-color: var(--color-accent);
 }
 
-.sidebar-button:hover svg {
-  stroke: #f3f3f2;
-}
-
-.sidebar-button.active-button svg {
-  stroke: #f3f3f2;
+.sidebar-button:focus-visible {
+  outline-offset: 1px;
 }

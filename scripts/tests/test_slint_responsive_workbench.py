@@ -41,7 +41,7 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
         self.assertEqual(self.source.count("root.cancel-operation();"), 1)
 
     def test_diagnostic_action_pairs_stack_without_duplicate_controls(self):
-        pattern = r"VerticalLayout \{\s*alignment: start;\s*padding: 0px;\s*spacing: 8px;\s*(?:dtc-choice := )?ComboBox \{"
+        pattern = r"VerticalLayout \{\s*alignment: start;\s*padding: WorkbenchTheme\.space-0;\s*spacing: WorkbenchTheme\.space-2;\s*(?:dtc-choice := )?ComboBox \{"
         self.assertEqual(len(re.findall(pattern, self.source)), 2)
         self.assertEqual(self.source.count("root.read-dtcs(dtc-choice.current-index - 1);"), 1)
         self.assertEqual(self.source.count("root.read-live(root.live-index);"), 1)

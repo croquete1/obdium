@@ -5,9 +5,9 @@
 }
 
 body {
-  font-family: "Montserrat", sans-serif;
-  background-color: #121212;
-  color: #f0e9f9;
+  font-family: var(--font-family-ui);
+  background-color: var(--color-canvas);
+  color: var(--color-text-primary);
   display: flex;
   height: 100vh;
   overflow: hidden;
@@ -15,7 +15,7 @@ body {
 
 h1 {
   font-size: 1.8rem;
-  margin-bottom: 1.5rem;
+  margin-bottom: var(--space-5);
 }
 
 /* Labels */
@@ -27,53 +27,54 @@ h1 {
 
 .car-model {
   font-size: 1.5rem;
-  color: #f7f3ff;
+  color: var(--color-text-primary);
   font-weight: 700;
 }
 
 .connection {
   font-size: 0.95rem;
-  color: #f7f3ff;
+  color: var(--color-text-primary);
   font-weight: 500;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .connection-details {
   font-size: 0.95rem;
-  color: #f7f3ff;
+  color: var(--color-text-primary);
   font-weight: 500;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   margin-top: -12px;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
   margin-left: 1px;
 }
 
 .text-hint {
   font-size: 0.7rem;
-  color: #575757;
+  color: var(--color-text-muted);
   font-weight: 500;
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 5px;
-  margin-bottom: 12px;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  margin-bottom: var(--space-3);
 }
 
 .label-row {
   display: flex;
   align-items: center;
-  gap: 5.7rem;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 button.refresh {
   background: none;
   border: none;
   cursor: pointer;
-  padding: 0;
+  padding: var(--space-0);
 }
 
 @keyframes spin {

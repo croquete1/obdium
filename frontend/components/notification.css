@@ -1,11 +1,11 @@
 .notification {
   position: relative;
-  background-color: #151515;
-  color: #d4dadf;
-  border-radius: 5px;
+  background-color: var(--color-surface);
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-md);
   height: 120px;
   width: 350px;
-  border: 1px solid #242424;
+  border: var(--border-width) solid var(--color-border);
   opacity: 1;
   transform: translateY(0);
   transition:
@@ -15,23 +15,20 @@
 }
 
 .notification-hint {
-  padding-left: 12px;
-  padding-top: 4px;
-  padding-bottom: 4px;
+  padding: var(--space-1) var(--space-3);
   font-size: 0.75rem;
   color: #9a9fa3;
   font-weight: 400;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid #242424;
+  border-bottom: var(--border-width) solid var(--color-border);
 }
 
 .notification-title {
   font-size: 1rem;
-  padding-top: 7px;
-  padding-left: 12px;
-  color: #f7f3ff;
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-primary);
   font-weight: 500;
   display: flex;
   align-items: center;
@@ -40,9 +37,8 @@
 
 .notification-desc {
   font-size: 0.9rem;
-  padding-top: 3px;
-  padding-left: 12px;
-  color: #f7f3ff;
+  padding: var(--space-1) var(--space-3);
+  color: var(--color-text-primary);
   font-weight: 400;
   display: flex;
   align-items: center;
@@ -51,7 +47,7 @@
 
 .notification-close {
   background: none;
-  border: none;
+  border: 0;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -63,7 +59,7 @@
 .notification-close svg {
   width: 12px;
   height: 12px;
-  color: #d4dadf;
+  color: var(--color-text-secondary);
   transition: fill 0.2s;
 }
 
@@ -79,8 +75,8 @@
   background-color: #c2c2c2;
   width: 0%;
   animation: fillBar 6s linear forwards;
-  border-bottom-left-radius: 5px;
-  border-bottom-right-radius: 5px;
+  border-bottom-left-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
 }
 
 @keyframes fillBar {
@@ -98,6 +94,6 @@
   right: 20px;
   display: flex;
   flex-direction: column-reverse;
-  gap: 12px;
+  gap: var(--space-3);
   z-index: 1000;
 }
