@@ -3648,13 +3648,16 @@ export component PreviewWindow inherits Window {
                                 }
                                 Text {
                                     text: manual-controls.show-bands
-                                        ? @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
+                                        ? manual-controls.share-deltas ? @tr("Ranges in {} · Difference in percentage points above or below zero.", root.unit-text(trend.unit))
+                                        : @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
                                         : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
                                     wrap: word-wrap;
                                 }
                                 if manual-controls.show-bands : IntervalHistogram {
                                     split: manual-controls.split;
                                     shares: manual-controls.shares;
+                                    share-deltas: manual-controls.share-deltas;
+                                    toggle-changes => { manual-controls.toggle-changes(); }
                                     toggle-shares => { manual-controls.toggle-shares(); }
                                     compare => { manual-controls.toggle-split(); }
                                     highlight(index) => { manual-controls.highlight(index); }
@@ -4775,7 +4778,8 @@ export component PreviewWindow inherits Window {
                                 }
                                 Text {
                                     text: file-controls.show-bands
-                                        ? @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
+                                        ? file-controls.share-deltas ? @tr("Ranges in {} · Difference in percentage points above or below zero.", root.unit-text(trend.unit))
+                                        : @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
                                         : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
                                     wrap: word-wrap;
                                     accessible-role: text;
@@ -4784,6 +4788,8 @@ export component PreviewWindow inherits Window {
                                 if file-controls.show-bands : IntervalHistogram {
                                     split: file-controls.split;
                                     shares: file-controls.shares;
+                                    share-deltas: file-controls.share-deltas;
+                                    toggle-changes => { file-controls.toggle-changes(); }
                                     toggle-shares => { file-controls.toggle-shares(); }
                                     compare => { file-controls.toggle-split(); }
                                     highlight(index) => { file-controls.highlight(index); }

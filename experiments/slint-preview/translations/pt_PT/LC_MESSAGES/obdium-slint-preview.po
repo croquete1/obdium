@@ -4771,3 +4771,18 @@ msgstr "0–100% · {} leituras · {} lacunas excluídas"
 
 msgid "Ranges in {} · Solid bars show the first half and outlines the second when comparing."
 msgstr "Intervalos em {} · Na comparação, as barras preenchidas indicam a primeira metade e os contornos a segunda."
+
+msgid "Pairs"
+msgstr "Pares"
+
+msgid "Difference"
+msgstr "Diferença"
+
+msgid "Ranges in {} · Difference in percentage points above or below zero."
+msgstr "Intervalos em {} · Diferença em pontos percentuais acima ou abaixo de zero."
+
+msgid "Last − first · ±100 pp · {} / {} readings"
+msgstr "Segunda − primeira · ±100 pp · {} / {} leituras"
+
+msgid "Comparison needs readings in both halves"
+msgstr "São necessárias leituras nas duas metades"

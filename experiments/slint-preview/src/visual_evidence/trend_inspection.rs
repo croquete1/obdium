@@ -516,6 +516,17 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
     // Two of the three observed readings in the second half are in the
     // top band. On a fixed 0–100% axis its outline must shrink.
     assert!(filled(shares.as_bytes()) < filled(halves.as_bytes()));
+    press_key(&ui, "d".into());
+    let changes = ui.window().take_snapshot().unwrap();
+    // The last band gained two of three readings. Its positive bar
+    // becomes solid while the middle band stays at zero.
+    assert!(filled(changes.as_bytes()) > filled(shares.as_bytes()));
+    verify_viewport(&ui).unwrap();
+    press_key(&ui, "d".into());
+    assert_eq!(
+        filled(ui.window().take_snapshot().unwrap().as_bytes()),
+        filled(shares.as_bytes())
+    );
     verify_viewport(&ui).unwrap();
     press_key(&ui, "p".into());
     assert_eq!(

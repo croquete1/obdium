@@ -286,3 +286,9 @@ In histogram view C switches between totals and comparison. The first half inclu
 P toggles counts and shares in manual and file histograms. Each half uses its own observed sample count. Gaps remain separate and an empty half uses a dash.
 
 2e647f62bcb1ffb1306d22488e0faf29a6704bc3 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Distribution shifts · #514 · #531 · F08/F22 · IN_PROGRESS
+
+In split percentage mode D shows the change per band in percentage points around a zero baseline. Both halves must have observations.
+
+8fd3bc1c54983bd5992da940e7a2cfe583258b2a · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

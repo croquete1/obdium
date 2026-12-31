@@ -286,3 +286,9 @@ No histograma, C alterna entre totais e comparação. A primeira metade inclui a
 Nos histogramas manuais e de ficheiro, P alterna entre contagens e percentagens. Cada metade usa as próprias leituras válidas. As lacunas são indicadas à parte. Uma metade sem leituras mostra um travessão.
 
 2e647f62bcb1ffb1306d22488e0faf29a6704bc3 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
+
+### Variação da distribuição · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Na comparação percentual de gravações e leituras manuais, D mostra a diferença por faixa em pontos percentuais. A linha central marca zero. A comparação exige leituras em ambas as metades.
+
+8fd3bc1c54983bd5992da940e7a2cfe583258b2a · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.

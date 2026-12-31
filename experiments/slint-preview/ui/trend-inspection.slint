@@ -38,6 +38,15 @@ export component TrendControls inherits FocusScope {
     private property <bool> histogram;
     out property <bool> split;
     out property <bool> shares;
+    out property <bool> share-deltas;
+    public function toggle-changes() {
+        if root.show-bands && root.shares && root.split {
+            root.share-deltas = !root.share-deltas;
+            root.focus();
+        }
+    }
+    changed shares => { if !root.shares { root.share-deltas = false; } }
+    changed split => { if !root.split { root.share-deltas = false; } }
     public function toggle-shares() {
         if root.show-bands { root.shares = !root.shares; root.focus(); }
     }
@@ -162,6 +171,7 @@ export component TrendControls inherits FocusScope {
         else if (event.text == "h" || event.text == "H") && root.anchor > 0 && root.interval.samples > 1 {
             root.toggle-view();
         }
+        else if root.show-bands && root.split && root.shares && (event.text == "d" || event.text == "D") { root.toggle-changes(); }
         else if root.show-bands && (event.text == "p" || event.text == "P") { root.toggle-shares(); }
         else if root.show-bands && (event.text == "c" || event.text == "C") { root.toggle-split(); }
         else if root.show-bands && event.text.is-float() && event.text.to-float() >= 1 && event.text.to-float() <= 5 {
@@ -402,6 +412,15 @@ export component IntervalHistogram inherits VerticalLayout {
     in property <bool> split;
     callback compare();
     callback toggle-shares();
+    callback toggle-changes();
+    in property <bool> share-deltas;
+    private property <bool> comparable: root.early-total > 0 && root.late-total > 0;
+    pure function difference-label(value: float) -> string {
+        if !root.comparable { return "—"; }
+        let magnitude = round(abs(value) * 1000) / 10;
+        let sign = value > 0 ? "+" : value < 0 ? "−" : "";
+        return sign + (magnitude == 0 && value != 0 ? "<0.1" : "" + magnitude) + " pp";
+    }
     in property <bool> shares;
     private property <int> early-total: ceil(root.interval.membership.length / 2) - root.interval.first-gaps;
     private property <int> late-total: root.interval.samples - root.early-total;
@@ -428,7 +447,10 @@ export component IntervalHistogram inherits VerticalLayout {
         spacing: WorkbenchTheme.space-2;
         Text {
             horizontal-stretch: 1;
-            text: root.shares ? (root.split
+            text: root.share-deltas ? (root.comparable
+                ? @tr("Last − first · ±100 pp · {} / {} readings", root.early-total, root.late-total)
+                : @tr("Comparison needs readings in both halves"))
+                : root.shares ? (root.split
                 ? @tr("0–100% · ■ {} readings · □ {} readings · Gaps {} / {}", root.early-total, root.late-total, root.interval.first-gaps, root.interval.gaps - root.interval.first-gaps)
                 : @tr("0–100% · {} readings · {} gaps excluded", root.interval.samples, root.interval.gaps))
                 : root.split ? @tr("By position · ■ First {} · □ Last {} · Gaps {} / {}",
@@ -444,6 +466,12 @@ export component IntervalHistogram inherits VerticalLayout {
             accessible-role: text;
             accessible-live-region: polite;
             accessible-label: self.text;
+        }
+        if root.split && root.shares : Button {
+            text: root.share-deltas ? @tr("Pairs") : @tr("Difference");
+            accessible-label: self.text + " (D)";
+            height: WorkbenchTheme.control-height;
+            clicked => { root.toggle-changes(); }
         }
         Button {
             text: root.shares ? @tr("Counts") : @tr("Percentages");
@@ -464,7 +492,9 @@ export component IntervalHistogram inherits VerticalLayout {
         for count[i] in root.interval.bands : Rectangle {
             private property <int> early: root.interval.first-bands[i];
             private property <int> late: count - self.early;
-            private property <string> caption: root.split
+            private property <float> change: self.late / max(1, root.late-total)
+                - self.early / max(1, root.early-total);
+            private property <string> caption: root.share-deltas ? root.difference-label(self.change) : root.split
                 ? root.label(self.early, root.early-total) + " / " + root.label(self.late, root.late-total)
                 : root.label(count, root.interval.samples);
             private property <string> details: (root.split ? " · " + @tr("First half {} · Second half {}", self.early, self.late) : "")
@@ -475,12 +505,19 @@ export component IntervalHistogram inherits VerticalLayout {
             border-color: self.current-band ? WorkbenchTheme.foreground : WorkbenchTheme.border;
             border-width: self.current-band ? 2px : 1px;
             private property <string> limits: root.limits(i + 1);
+            if root.share-deltas && root.comparable && self.change != 0 : Rectangle {
+                width: parent.width * 0.62;
+                x: (parent.width - self.width) / 2;
+                height: max(2px, (parent.height - 50px) * abs(parent.change) / 2);
+                y: parent.height / 2 - 1px - (parent.change > 0 ? self.height : 0px);
+                background: parent.change > 0 ? WorkbenchTheme.chart-violet : WorkbenchTheme.observed;
+            }
             if root.shares : Rectangle {
                 x: 4px;
                 width: parent.width - 8px;
                 y: parent.height - 26px - (parent.height - 50px) / 2;
                 height: 1px;
-                background: WorkbenchTheme.chart-grid;
+                background: root.share-deltas ? WorkbenchTheme.foreground : WorkbenchTheme.chart-grid;
                 accessible-role: none;
             }
             if count == 0 : Text {
@@ -526,14 +563,14 @@ export component IntervalHistogram inherits VerticalLayout {
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            if root.split && self.early > 0 : Rectangle {
+            if root.split && !root.share-deltas && self.early > 0 : Rectangle {
                 width: parent.width * 0.34;
                 x: parent.width * 0.14;
                 height: max(2px, (parent.height - 50px) * root.scale(parent.early, root.early-total));
                 y: parent.height - 26px - self.height;
                 background: WorkbenchTheme.observed;
             }
-            if root.split && self.late > 0 : Rectangle {
+            if root.split && !root.share-deltas && self.late > 0 : Rectangle {
                 width: parent.width * 0.34;
                 x: parent.width * 0.52;
                 height: max(2px, (parent.height - 50px) * root.scale(parent.late, root.late-total));
