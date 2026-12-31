@@ -4,7 +4,9 @@ import { Cell, ObservationGap, ComparisonLine } from "interval-summary.slint";
 
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 export enum CardAction { open, back, search, priority-only, prioritize, hold, release-all, chart, previous, next }
+export struct CardChange { paired: bool, level: float }
 export struct DashboardCard {
+    changes: [CardChange], rises: int, falls: int, unchanged: int, change-scale: string,
     key: int, title: string, code: string, source: string,
     status: ReadingState, held: bool, priority: bool,
     value: string, unit: string, age: string, file-time: string,
@@ -108,7 +110,39 @@ component CardPlot inherits Rectangle {
     }
 }
 
+component ChangePlot inherits Rectangle {
+    in property <DashboardCard> item;
+    in property <brush> ink;
+    private property <length> mid: self.height / 2;
+    private property <length> step: self.width / max(1, root.item.changes.length);
+    clip: true;
+    accessible-role: text;
+    accessible-label: @tr("Changes in read order") + " · " + @tr("Rises") + " " + root.item.rises
+        + " · " + @tr("Falls") + " " + root.item.falls + " · " + @tr("Unchanged") + " " + root.item.unchanged
+        + " · " + @tr("Unpaired") + " " + (root.item.changes.length - root.item.rises - root.item.falls - root.item.unchanged)
+        + " · ±" + root.item.change-scale + " " + root.item.unit;
+    for i in 3 : Rectangle {
+        y: i == 1 ? root.mid : i == 0 ? 1px : root.height - 2px;
+        height: 1px;
+        background: i == 1 ? WorkbenchTheme.inactive-ink : WorkbenchTheme.chart-grid;
+    }
+    for bar[i] in root.item.changes : Rectangle {
+        x: i * root.step;
+        width: root.step;
+        if !bar.paired : ChartGapBand { width: parent.width; height: parent.height; }
+        if bar.paired : Rectangle {
+            width: max(1px, min(24px, root.step * 0.75));
+            x: (parent.width - self.width) / 2;
+            height: bar.level == 0 ? 5px : max(2px, abs(bar.level) * (root.mid - 2px));
+            y: bar.level == 0 ? root.mid - 2px : bar.level > 0 ? root.mid - self.height : root.mid + 1px;
+            background: bar.level == 0 ? WorkbenchTheme.foreground
+                : bar.level > 0 ? root.ink : WorkbenchTheme.warning;
+        }
+    }
+}
+
 component ReadingCard inherits Rectangle {
+    in property <bool> changes;
     in property <bool> enabled: true;
     in property <DashboardCard> item;
     in property <bool> timed;
@@ -172,7 +206,7 @@ component ReadingCard inherits Rectangle {
         font-size: 12px;
         font-weight: root.warn ? 700 : 500;
     }
-    if root.item.count > 0 : CardPlot {
+    if root.changes && root.item.changes.length > 0 : ChangePlot {
         x: 10px;
         y: 81px;
         width: parent.width - 20px;
@@ -180,21 +214,33 @@ component ReadingCard inherits Rectangle {
         item: root.item;
         ink: root.ink;
     }
-    if root.item.count == 0 : Cell {
+    if !root.changes && root.item.count > 0 : CardPlot {
+        x: 10px;
+        y: 81px;
+        width: parent.width - 20px;
+        height: parent.height - self.y - 72px;
+        item: root.item;
+        ink: root.ink;
+    }
+    if root.item.count == 0 || (root.changes && root.item.changes.length == 0) : Cell {
         x: 10px;
         y: 78px;
         width: parent.width - 20px;
         height: parent.height - self.y - 56px;
-        text: @tr("No samples to plot");
+        text: root.item.count == 0 ? @tr("No samples to plot") : @tr("No adjacent pair");
+        accessible-role: text;
+        accessible-label: self.text;
         horizontal-alignment: center;
         color: WorkbenchTheme.inactive-ink;
     }
-    if root.item.count > 0 : Cell {
+    if root.item.count > 0 && (!root.changes || root.item.changes.length > 0) : Cell {
         x: 10px;
         y: parent.height - 66px;
         width: parent.width - 20px;
         height: 18px;
-        text: root.item.low + " – " + root.item.high
+        text: root.changes ? "↑ " + root.item.rises + "    ↓ " + root.item.falls + "    = " + root.item.unchanged
+            + "    ·    ±" + root.item.change-scale + " " + root.item.unit
+            : root.item.low + " – " + root.item.high
             + (root.narrow && root.item.value != "" ? "" : " " + root.item.unit)
             + "   ·   " + @tr("Mean {}", root.item.mean)
             + (root.narrow ? "" : "   ·   " + root.item.span + " s");
@@ -251,6 +297,7 @@ component ReadingCard inherits Rectangle {
 }
 
 export component Dashboard inherits VerticalLayout {
+    private property <bool> changes;
     in property <bool> enabled: true;
     in property <bool> timed;
     in property <length> viewport-width;
@@ -285,7 +332,16 @@ export component Dashboard inherits VerticalLayout {
             accessible-label: @tr("Back to charts");
             clicked => { root.run(CardAction.back); }
         }
-        if !root.compact : Cell {
+        Button {
+            text: root.compact ? "Δ" : @tr("Changes in read order");
+            enabled: root.enabled;
+            primary: root.changes;
+            accessible-label: @tr("Changes in read order");
+            accessible-checkable: true;
+            accessible-checked: root.changes;
+            clicked => { root.changes = !root.changes; }
+        }
+        if root.viewport-width >= 900px : Cell {
             text: @tr("Search cards");
             font-weight: 600;
             horizontal-alignment: left;
@@ -358,6 +414,14 @@ export component Dashboard inherits VerticalLayout {
             clicked => { root.run(CardAction.next); }
         }
     }
+    if root.changes : Text {
+        text: @tr("Each bar compares adjacent readings. Above zero is a rise, below is a fall. Shading marks missing pairs. Each card has its own scale.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        font-size: 13px;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
     if root.data.invalid || root.data.unavailable || root.data.matched == 0 : Text {
         text: root.data.invalid ? @tr("Search text is too long. Enter a shorter name or code.")
             : root.data.unavailable ? @tr("Too many sources to show cards. Return to charts.")
@@ -375,6 +439,7 @@ export component Dashboard inherits VerticalLayout {
         private property <length> card-height: clamp((root.viewport-height - 111px) / max(1, self.lines) - self.gutter, root.short ? 190px : 208px, 282px);
         height: self.lines * (self.card-height + self.gutter) - self.gutter;
         for row[i] in root.data.rows : ReadingCard {
+            changes: root.changes;
             enabled: root.enabled;
             item: row;
             timed: root.timed;
@@ -384,7 +449,7 @@ export component Dashboard inherits VerticalLayout {
             y: floor(i / max(1, parent.columns)) * (self.height + parent.gutter);
         }
     }
-    Text {
+    if !root.changes : Text {
         text: root.timed
             ? @tr("Hold keeps one card at its file time. Rewinding past it releases the card. Charts follow playback.")
             : @tr("Hold keeps one reading on screen. Acquisition and chart history continue while the monitor runs.");

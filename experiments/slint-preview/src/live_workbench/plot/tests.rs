@@ -41,6 +41,44 @@ fn history(start: Instant, values: &[Option<f32>]) -> LiveHistory {
 }
 
 #[test]
+fn card_bars_use_signed_changes_not_elapsed_rates_and_preserve_unpaired_slots() {
+    let start = Instant::now();
+    let at = start + Duration::from_secs(8);
+    let sample = |value, offset| {
+        Some(LiveHistorySample {
+            observed_at: start + Duration::from_secs(offset),
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    let points = [
+        sample(0., 0),
+        sample(4., 4),
+        sample(2., 5),
+        None,
+        sample(0., 7),
+        sample(0., 8),
+    ];
+    let row = card(&lane(at), Some(&points), at, true, None);
+    assert_eq!((row.rises, row.falls, row.unchanged), (1, 1, 1));
+    assert_eq!(row.change_scale, "4");
+    assert_eq!(
+        row.changes
+            .iter()
+            .map(|b| b.paired.then_some(b.level))
+            .collect::<Vec<_>>(),
+        [Some(1.), Some(-0.5), None, None, Some(0.)]
+    );
+    let flat = card(&lane(at), Some(&points[4..]), at, false, Some(start));
+    assert_eq!(flat.unchanged, 1);
+    assert_eq!(flat.change_scale, "0");
+    assert_eq!(flat.changes.row_data(0).unwrap().level, 0.);
+    let disconnected = card(&lane(at), Some(&points[2..5]), at, true, None);
+    assert_eq!(disconnected.changes.row_count(), 0);
+    assert!(disconnected.change_scale.is_empty());
+}
+
+#[test]
 fn coverage_tracks_read_order_in_every_view_even_without_a_numeric_sample() {
     let start = Instant::now();
     let at = start + Duration::from_secs(4);

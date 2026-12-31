@@ -37,6 +37,8 @@ fn dashboard_rewind_drops_future_holds_even_outside_cards_and_units_use_raw_samp
     select(CardAction::ReleaseAll, 0);
     assert_eq!(card(3).value, "58");
     assert_eq!(card(3).breaks.row_count(), 1);
+    assert_eq!(card(3).changes.iter().filter(|bar| !bar.paired).count(), 2);
+    assert_eq!(card(3).changes.row_count(), card(3).count as usize);
     assert_eq!(card(3).gaps, 1);
     panel.invoke_request(PlaybackAction::Seek, 7500);
     assert_eq!(card(3).file_time, "42");

@@ -170,6 +170,53 @@ fn percentiles(
 
 // Count and select from the same unrounded observations. Offset zero is
 // the most recent slot. Missing slots count for time, never for a bar.
+// A missing observation invalidates both neighbouring changes. Preserve
+// the slot so a chart never joins measurements across a lost response.
+fn adjacent_changes(
+    points: &[Sample],
+) -> impl DoubleEndedIterator<Item = Option<(f64, Duration)>> + '_ {
+    points.windows(2).map(|pair| {
+        let [Some(before), Some(after)] = pair else {
+            return None;
+        };
+        Some((
+            f64::from(after.value) - f64::from(before.value),
+            after
+                .observed_at
+                .saturating_duration_since(before.observed_at),
+        ))
+    })
+}
+
+fn card_changes(card: &mut crate::DashboardCard, points: &[Sample]) {
+    let peak = adjacent_changes(points)
+        .flatten()
+        .map(|(delta, _)| delta.abs())
+        .fold(0., f64::max);
+    let bars = adjacent_changes(points)
+        .map(|pair| {
+            let Some((delta, _)) = pair else {
+                return crate::CardChange::default();
+            };
+            card.rises += i32::from(delta > 0.);
+            card.falls += i32::from(delta < 0.);
+            card.unchanged += i32::from(delta == 0.);
+            crate::CardChange {
+                paired: true,
+                level: if peak == 0. {
+                    0.
+                } else {
+                    (delta / peak) as f32
+                },
+            }
+        })
+        .collect::<Vec<_>>();
+    if card.rises + card.falls + card.unchanged > 0 {
+        card.change_scale = number(peak).into();
+        card.changes = ModelRc::new(VecModel::from(bars));
+    }
+}
+
 fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &View) {
     let cursor = view.cursor;
     let count = if scale.high == scale.low {
@@ -182,23 +229,17 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
     let mut largest = 0.;
     let (mut rise, mut fall) = (0., 0.);
     let mut changes = vec![0.; points.len()];
-    for (back, pair) in points.windows(2).rev().enumerate() {
-        let [Some(before), Some(after)] = pair else {
+    for (back, pair) in adjacent_changes(points).rev().enumerate() {
+        let Some((change, elapsed)) = pair else {
             continue;
         };
-        let change = f64::from(after.value) - f64::from(before.value);
         changes[back] = change;
         trace.rises += i32::from(change > 0.);
         trace.falls += i32::from(change < 0.);
         trace.unchanged += i32::from(change == 0.);
         if back == cursor {
             trace.cursor_change = number(change).into();
-            trace.cursor_elapsed = seconds(
-                after
-                    .observed_at
-                    .saturating_duration_since(before.observed_at),
-            )
-            .into();
+            trace.cursor_elapsed = seconds(elapsed).into();
         }
         if change > rise {
             rise = change;
@@ -211,12 +252,7 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
             largest = change.abs();
             trace.change_start = back as i32 + 1;
             trace.change_value = number(change).into();
-            trace.change_seconds = seconds(
-                after
-                    .observed_at
-                    .saturating_duration_since(before.observed_at),
-            )
-            .into();
+            trace.change_seconds = seconds(elapsed).into();
         }
     }
     // Adjacent valid bins determine availability. The numeric level alone
@@ -736,6 +772,7 @@ pub(super) fn card<S>(
         pinned: None,
         file_origin,
     };
+    card_changes(&mut card, points);
     card.span = seconds(duration).into();
     card.commands = overlay(points, stats.measured, start, duration).into();
     card.mean_y = vertical_position(stats.mean, stats.measured) as f32;

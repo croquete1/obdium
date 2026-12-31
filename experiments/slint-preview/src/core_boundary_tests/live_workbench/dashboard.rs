@@ -68,6 +68,8 @@ fn dashboard_hold_does_not_pause_other_ecus_or_rewrite_the_history() {
     tick();
     assert_eq!(card(3).value, "58");
     assert_eq!(card(3).breaks.row_count(), 1);
+    assert_eq!(card(3).changes.iter().filter(|bar| !bar.paired).count(), 2);
+    assert_eq!(card(3).changes.row_count(), card(3).count as usize);
     assert!(card(3).commands.matches("M ").count() >= 2);
     assert_eq!(card(2).value, "41");
     select(CardAction::ReleaseAll, 0);

@@ -1987,6 +1987,12 @@ msgstr "Abrir gráfico atual"
 msgid "Back to charts"
 msgstr "Voltar aos gráficos"
 
+msgid "Each bar compares adjacent readings. Above zero is a rise, below is a fall. Shading marks missing pairs. Each card has its own scale."
+msgstr "Cada barra compara leituras consecutivas. Acima de zero há uma subida e abaixo há uma descida. O sombreado assinala pares em falta. Cada cartão tem a sua escala."
+
+msgid "Changes in read order"
+msgstr "Variações por ordem de leitura"
+
 msgid "Search cards"
 msgstr "Pesquisar cartões"
 

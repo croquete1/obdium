@@ -184,6 +184,7 @@ impl<H> Cards<H> {
                 &mut item.low,
                 &mut item.high,
                 &mut item.mean,
+                &mut item.change_scale,
             ] {
                 if !value.is_empty() {
                     *value = ui.invoke_measurement_text(value.clone(), ui.get_language_index());

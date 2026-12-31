@@ -440,10 +440,29 @@ function Set-CardFilter([string]$Query, [string]$Count) {
     $null = Get-TestControl $Count ([Windows.Automation.ControlType]::Text)
 }
 
+function Assert-CardChanges {
+    $label = 'Changes in read order'
+    $button = [Windows.Automation.ControlType]::Button
+    $toggle = [Windows.Automation.TogglePattern]::Pattern
+    $control = (Get-TestControl $label $button).GetCurrentPattern($toggle)
+    if ($control.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+        throw 'Card changes should be opt-in'
+    }
+    $control.Toggle()
+    $guide = 'Each bar compares adjacent readings. Above zero is a rise, below is a fall. Shading marks missing pairs. Each card has its own scale.'
+    $null = Get-TestControl $guide ([Windows.Automation.ControlType]::Text)
+    $control = (Get-TestControl $label $button).GetCurrentPattern($toggle)
+    if ($control.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
+        throw 'Change chart did not expose its selected state'
+    }
+    $control.Toggle()
+}
+
 function Assert-MonitorCards {
     $button = [Windows.Automation.ControlType]::Button
     Select-ListItem 'Chart layout' 'Cards'
     $null = Get-TestControl '7 of 7 cards' ([Windows.Automation.ControlType]::Text)
+    Assert-CardChanges
     Invoke-MonitorButton 'Next cards'
     $last = 'Intake air temperature · CAN 7E8 · 010F'
     $toggle = [Windows.Automation.TogglePattern]::Pattern
@@ -470,6 +489,7 @@ function Assert-RecordingCards {
     $toggle = [Windows.Automation.TogglePattern]::Pattern
     (Get-ChoiceValue 'Chart layout').SetValue('Cards')
     Set-CardFilter '7e9' '1 of 6 cards'
+    Assert-CardChanges
     $hold = (Get-TestControl "Hold · $speed" $button).GetCurrentPattern($toggle)
     $hold.Toggle()
     $null = Get-TestControl "Release · $speed" $button
