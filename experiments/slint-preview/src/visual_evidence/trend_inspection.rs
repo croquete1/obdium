@@ -511,6 +511,17 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
     };
     // In the last bin two readings become a hollow second-half bar.
     assert!(filled(halves.as_bytes()) < filled(bars.as_bytes()));
+    press_key(&ui, "p".into());
+    let shares = ui.window().take_snapshot().unwrap();
+    // Two of the three observed readings in the second half are in the
+    // top band. On a fixed 0–100% axis its outline must shrink.
+    assert!(filled(shares.as_bytes()) < filled(halves.as_bytes()));
+    verify_viewport(&ui).unwrap();
+    press_key(&ui, "p".into());
+    assert_eq!(
+        filled(ui.window().take_snapshot().unwrap().as_bytes()),
+        filled(halves.as_bytes())
+    );
     assert_eq!(
         (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
         (1, 8)

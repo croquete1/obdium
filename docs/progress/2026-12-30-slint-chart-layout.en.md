@@ -280,3 +280,9 @@ bb17a8c9d3ab0f0e48deeb7aa7ecbc105e306fb3 · cargo test --locked --offline --feat
 In histogram view C switches between totals and comparison. The first half includes the middle slot. Means include zeros and exclude gaps without moving positions. The difference uses unrounded means and requires both halves. Minimum calculated bar contrast is 7.36:1.
 
 74dfdabd757caa973c8ffd1fcdb440fa7ec1ce73 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Reading shares by range · #514 · #531 · F08/F22 · IN_PROGRESS
+
+P toggles counts and shares in manual and file histograms. Each half uses its own observed sample count. Gaps remain separate and an empty half uses a dash.
+
+2e647f62bcb1ffb1306d22488e0faf29a6704bc3 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

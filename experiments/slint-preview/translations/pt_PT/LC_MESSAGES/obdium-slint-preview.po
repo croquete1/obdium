@@ -4759,3 +4759,15 @@ msgstr "Primeira metade {} · Segunda metade {}"
 
 msgid "Mean · ■ {} → □ {}"
 msgstr "Média · ■ {} → □ {}"
+
+msgid "Percentages"
+msgstr "Percentagens"
+
+msgid "0–100% · ■ {} readings · □ {} readings · Gaps {} / {}"
+msgstr "0–100% · ■ {} leituras · □ {} leituras · Lacunas {} / {}"
+
+msgid "0–100% · {} readings · {} gaps excluded"
+msgstr "0–100% · {} leituras · {} lacunas excluídas"
+
+msgid "Ranges in {} · Solid bars show the first half and outlines the second when comparing."
+msgstr "Intervalos em {} · Na comparação, as barras preenchidas indicam a primeira metade e os contornos a segunda."

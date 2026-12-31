@@ -37,10 +37,14 @@ export component TrendControls inherits FocusScope {
     private property <bool> has-gaps: root.previous-gap > 0 || root.next-gap > 0;
     private property <bool> histogram;
     out property <bool> split;
+    out property <bool> shares;
+    public function toggle-shares() {
+        if root.show-bands { root.shares = !root.shares; root.focus(); }
+    }
     public function toggle-split() {
         if root.show-bands { root.split = !root.split; root.focus(); }
     }
-    changed show-bands => { if !root.show-bands { root.split = false; } }
+    changed show-bands => { if !root.show-bands { root.split = false; root.shares = false; } }
     out property <bool> show-bands: root.histogram && root.anchor > 0 && root.interval.samples > 1;
     in property <string> highlighted-range;
     out property <int> highlighted;
@@ -158,6 +162,7 @@ export component TrendControls inherits FocusScope {
         else if (event.text == "h" || event.text == "H") && root.anchor > 0 && root.interval.samples > 1 {
             root.toggle-view();
         }
+        else if root.show-bands && (event.text == "p" || event.text == "P") { root.toggle-shares(); }
         else if root.show-bands && (event.text == "c" || event.text == "C") { root.toggle-split(); }
         else if root.show-bands && event.text.is-float() && event.text.to-float() >= 1 && event.text.to-float() <= 5 {
             root.highlight(round(event.text.to-float()));
@@ -396,6 +401,22 @@ export component TrendControls inherits FocusScope {
 export component IntervalHistogram inherits VerticalLayout {
     in property <bool> split;
     callback compare();
+    callback toggle-shares();
+    in property <bool> shares;
+    private property <int> early-total: ceil(root.interval.membership.length / 2) - root.interval.first-gaps;
+    private property <int> late-total: root.interval.samples - root.early-total;
+    pure function label(n: int, total: int) -> string {
+        if total == 0 { return "—"; }
+        if !root.shares { return "" + n; }
+        let percent = round(100 * n / total);
+        if n > 0 && percent == 0 { return "<1%"; }
+        if n < total && percent == 100 { return ">99%"; }
+        return percent + "%";
+    }
+    pure function scale(n: int, total: int) -> float {
+        let peak = root.split ? root.interval.split-peak : root.interval.peak;
+        return n / max(1, root.shares ? total : peak);
+    }
     callback highlight(int);
     in property <TrendRange> interval;
     pure callback limits(int) -> string;
@@ -407,7 +428,10 @@ export component IntervalHistogram inherits VerticalLayout {
         spacing: WorkbenchTheme.space-2;
         Text {
             horizontal-stretch: 1;
-            text: root.split ? @tr("By position · ■ First {} · □ Last {} · Gaps {} / {}",
+            text: root.shares ? (root.split
+                ? @tr("0–100% · ■ {} readings · □ {} readings · Gaps {} / {}", root.early-total, root.late-total, root.interval.first-gaps, root.interval.gaps - root.interval.first-gaps)
+                : @tr("0–100% · {} readings · {} gaps excluded", root.interval.samples, root.interval.gaps))
+                : root.split ? @tr("By position · ■ First {} · □ Last {} · Gaps {} / {}",
                 ceil(root.interval.membership.length / 2), floor(root.interval.membership.length / 2),
                 root.interval.first-gaps, root.interval.gaps - root.interval.first-gaps)
                 : (root.interval.bands.length == 1 ? @tr("All readings equal")
@@ -422,6 +446,12 @@ export component IntervalHistogram inherits VerticalLayout {
             accessible-label: self.text;
         }
         Button {
+            text: root.shares ? @tr("Counts") : @tr("Percentages");
+            accessible-label: self.text + " (P)";
+            height: WorkbenchTheme.control-height;
+            clicked => { root.toggle-shares(); }
+        }
+        Button {
             text: root.split ? @tr("Totals") : @tr("Compare halves");
             accessible-label: self.text + " (C)";
             height: WorkbenchTheme.control-height;
@@ -434,13 +464,25 @@ export component IntervalHistogram inherits VerticalLayout {
         for count[i] in root.interval.bands : Rectangle {
             private property <int> early: root.interval.first-bands[i];
             private property <int> late: count - self.early;
-            private property <string> details: root.split ? " · " + @tr("First half {} · Second half {}", self.early, self.late) : "";
+            private property <string> caption: root.split
+                ? root.label(self.early, root.early-total) + " / " + root.label(self.late, root.late-total)
+                : root.label(count, root.interval.samples);
+            private property <string> details: (root.split ? " · " + @tr("First half {} · Second half {}", self.early, self.late) : "")
+                + (root.shares ? " · " + self.caption : "");
             private property <bool> current-band: i + 1 == root.interval.cursor-band;
             horizontal-stretch: 1;
             background: WorkbenchTheme.plot;
             border-color: self.current-band ? WorkbenchTheme.foreground : WorkbenchTheme.border;
             border-width: self.current-band ? 2px : 1px;
             private property <string> limits: root.limits(i + 1);
+            if root.shares : Rectangle {
+                x: 4px;
+                width: parent.width - 8px;
+                y: parent.height - 26px - (parent.height - 50px) / 2;
+                height: 1px;
+                background: WorkbenchTheme.chart-grid;
+                accessible-role: none;
+            }
             if count == 0 : Text {
                 text: "";
                 accessible-role: text;
@@ -479,7 +521,7 @@ export component IntervalHistogram inherits VerticalLayout {
             Text {
                 y: 2px;
                 height: 22px;
-                text: (parent.current-band ? "● " : "") + (root.split ? parent.early + " / " + parent.late : "" + count);
+                text: (parent.current-band ? "● " : "") + parent.caption;
                 color: WorkbenchTheme.foreground;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -487,14 +529,14 @@ export component IntervalHistogram inherits VerticalLayout {
             if root.split && self.early > 0 : Rectangle {
                 width: parent.width * 0.34;
                 x: parent.width * 0.14;
-                height: max(2px, (parent.height - 50px) * parent.early / max(1, root.interval.split-peak));
+                height: max(2px, (parent.height - 50px) * root.scale(parent.early, root.early-total));
                 y: parent.height - 26px - self.height;
                 background: WorkbenchTheme.observed;
             }
             if root.split && self.late > 0 : Rectangle {
                 width: parent.width * 0.34;
                 x: parent.width * 0.52;
-                height: max(2px, (parent.height - 50px) * parent.late / max(1, root.interval.split-peak));
+                height: max(2px, (parent.height - 50px) * root.scale(parent.late, root.late-total));
                 y: parent.height - 26px - self.height;
                 border-width: 3px;
                 border-color: WorkbenchTheme.chart-violet;
@@ -502,7 +544,7 @@ export component IntervalHistogram inherits VerticalLayout {
             if !root.split && count > 0 : Rectangle {
                 width: parent.width * 0.72;
                 x: (parent.width - self.width) / 2;
-                height: max(2px, (parent.height - 50px) * count / max(1, root.interval.peak));
+                height: max(2px, (parent.height - 50px) * root.scale(count, root.interval.samples));
                 y: parent.height - 26px - self.height;
                 background: parent.current-band ? WorkbenchTheme.chart-violet : WorkbenchTheme.observed;
             }

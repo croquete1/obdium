@@ -3647,11 +3647,15 @@ export component PreviewWindow inherits Window {
                                     }
                                 }
                                 Text {
-                                    text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
+                                    text: manual-controls.show-bands
+                                        ? @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
+                                        : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
                                     wrap: word-wrap;
                                 }
                                 if manual-controls.show-bands : IntervalHistogram {
                                     split: manual-controls.split;
+                                    shares: manual-controls.shares;
+                                    toggle-shares => { manual-controls.toggle-shares(); }
                                     compare => { manual-controls.toggle-split(); }
                                     highlight(index) => { manual-controls.highlight(index); }
                                     interval: manual-controls.interval;
@@ -4770,13 +4774,17 @@ export component PreviewWindow inherits Window {
                                     accessible-label: self.text;
                                 }
                                 Text {
-                                    text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
+                                    text: file-controls.show-bands
+                                        ? @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
+                                        : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
                                     wrap: word-wrap;
                                     accessible-role: text;
                                     accessible-label: self.text;
                                 }
                                 if file-controls.show-bands : IntervalHistogram {
                                     split: file-controls.split;
+                                    shares: file-controls.shares;
+                                    toggle-shares => { file-controls.toggle-shares(); }
                                     compare => { file-controls.toggle-split(); }
                                     highlight(index) => { file-controls.highlight(index); }
                                     interval: file-controls.interval;
