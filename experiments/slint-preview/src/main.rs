@@ -4894,7 +4894,7 @@ fn render_preferences(
         Some(store) => store.load(),
         None => Err(PreferencesError::StorageUnavailable),
     };
-    let (status, detail, inherited) = match snapshot {
+    let (status, detail, inherited) = match &snapshot {
         Ok(Some(preferences)) => (
             UiStatus::PreferencesSnapshotLoaded,
             preferences.summary(),
@@ -4906,7 +4906,7 @@ fn render_preferences(
             UnitPreferences::default(),
         ),
         Err(error) => (
-            preferences_error_status(error),
+            preferences_error_status(*error),
             PreferenceSummary::default(),
             UnitPreferences::default(),
         ),
@@ -4914,6 +4914,10 @@ fn render_preferences(
     ui.set_preferences_status_key(status);
     ui.set_preference_summary(detail);
     unit_preferences.load(ui, store, inherited);
+    unit_preferences.remember_profile(snapshot.ok().flatten());
+    if ui.get_portable_save_status() != ReportStatus::Choosing {
+        ui.set_portable_save_status(ReportStatus::Idle);
+    }
 }
 
 fn preferences_error_status(error: PreferencesError) -> UiStatus {
@@ -7016,6 +7020,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     render_session(&ui, &state.borrow());
 
     preference_migration::configure(&ui, &preferences_store, &unit_preferences);
+    let profile_export = preference_migration::portable::attach(
+        &ui,
+        &preferences_store,
+        &unit_preferences,
+        &report_export,
+    );
 
     let recording_entries = Rc::new(RefCell::new(None::<recording::Entries>));
     let imports = recording_import::Imports::attach(
@@ -8093,6 +8103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        profile_export.poll(&ui);
         timer_imports.poll(&ui, timer_unit_preferences.get());
         let mut state = timer_state.borrow_mut();
         let mut changed = state.expire(Instant::now());

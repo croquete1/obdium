@@ -164,6 +164,24 @@ impl DisplayUnits {
         })
     }
 
+    /// Materialize inherited choices only in the transferable copy.
+    pub(crate) fn portable(
+        self,
+        mut profile: super::ExportedPreferences,
+    ) -> super::ExportedPreferences {
+        let settings = &mut profile.settings;
+        settings.connection_config.serial_port.clear();
+        settings.auto_connect = false;
+        let units = &mut settings.unit_preferences;
+        units.speed = self.speed.unwrap_or(units.speed);
+        units.temperature = self.temperature.unwrap_or(units.temperature);
+        units.distance = self.distance.unwrap_or(units.distance);
+        units.torque = self.torque.unwrap_or(units.torque);
+        units.pressure = self.pressure.unwrap_or(units.pressure);
+        units.flow_rate = self.flow_rate.unwrap_or(units.flow_rate);
+        profile
+    }
+
     pub(crate) fn indices(self) -> UnitIndices {
         UnitIndices {
             speed: index_of(SPEED, self.speed),

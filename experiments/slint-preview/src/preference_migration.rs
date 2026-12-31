@@ -1,5 +1,7 @@
 //! Settings imports have a read-only review phase. Slint receives the public
 //! fields only. The validated candidate remains in Rust until confirmation.
+pub(super) mod portable;
+
 use crate::{
     display_preferences, import_dialog,
     preferences::{display_units::DisplayUnits, review::Review, ExportedPreferences},

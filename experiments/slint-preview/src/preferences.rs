@@ -374,6 +374,7 @@ impl LegacyFlowRateUnit {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct PreferencesStore {
     config_directory: PathBuf,
 }
@@ -388,6 +389,12 @@ impl PreferencesStore {
         app_config_directory()
             .map(|config_directory| Self { config_directory })
             .map_err(|_| PreferencesError::StorageUnavailable)
+    }
+
+    pub(crate) fn contains_destination(&self, parent: &Path) -> bool {
+        self.config_directory
+            .canonicalize()
+            .map_or(true, |root| parent.starts_with(root))
     }
 
     pub(crate) fn load(&self) -> Result<Option<ExportedPreferences>, PreferencesError> {

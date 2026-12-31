@@ -287,6 +287,21 @@ msgstr "Cancelar revisão das preferências"
 msgid "Apply import"
 msgstr "Aplicar importação"
 
+msgid "Save or discard your unit changes before exporting."
+msgstr "Guarde ou descarte as alterações às unidades antes de exportar."
+
+msgid "Save portable profile…"
+msgstr "Guardar perfil portátil…"
+
+msgid "The portable copy includes the imported settings and six saved display units. It excludes the serial port and turns off auto-connect. Import it on another installation to review it."
+msgstr "A cópia portátil inclui as definições importadas e as seis unidades guardadas. Exclui a porta série e desativa a ligação automática. Importe a cópia noutra instalação para a rever."
+
+msgid "Choose a new local JSON file outside the application settings folder."
+msgstr "Escolha um novo ficheiro JSON local fora da pasta de definições da aplicação."
+
+msgid "The saved profile changed or the selection expired. Review the settings before trying again."
+msgstr "O perfil guardado mudou ou a seleção expirou. Reveja as definições antes de tentar novamente."
+
 msgid "Import legacy preferences…"
 msgstr "Importar preferências da versão anterior…"
 

@@ -3981,6 +3981,13 @@ export component PreviewWindow inherits Window {
     callback toggle-demo();
     callback request-sample();
     callback import-preferences();
+    callback save-portable-profile();
+    in property <ReportStatus> portable-save-status;
+    out property <string> portable-save-message: root.portable-save-status == ReportStatus.expired
+        ? @tr("The saved profile changed or the selection expired. Review the settings before trying again.")
+        : root.portable-save-status == ReportStatus.invalid
+        ? @tr("Choose a new local JSON file outside the application settings folder.")
+        : root.report-status-text(root.portable-save-status);
     callback import-recording();
     callback close-recording();
     callback apply-oem-profiles();
@@ -6804,6 +6811,29 @@ export component PreviewWindow inherits Window {
                                 text: root.saved-privacy;
                                 color: WorkbenchTheme.foreground;
                                 wrap: word-wrap;
+                            }
+                            Text {
+                                text: @tr("The portable copy includes the imported settings and six saved display units. It excludes the serial port and turns off auto-connect. Import it on another installation to review it.");
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Save portable profile…");
+                                enabled: settings-scroll.visible && root.unit-controls-enabled && !root.units-dirty && !root.exporting && root.portable-save-status != ReportStatus.choosing;
+                                accessible-label: self.text;
+                                clicked => { root.save-portable-profile(); }
+                            }
+                            if root.units-dirty || root.portable-save-message != "" : Text {
+                                text: root.units-dirty ? @tr("Save or discard your unit changes before exporting.") : root.portable-save-message;
+                                color: root.units-dirty ? WorkbenchTheme.warning : root.portable-save-status == ReportStatus.saved
+                                    ? WorkbenchTheme.observed : WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                                accessible-live-region: polite;
                             }
                             Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         }

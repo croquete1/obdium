@@ -33,7 +33,7 @@ fn drive_path(path: &Path) -> bool {
         if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
 }
 
-fn destination(path: &Path, extension: &str) -> Option<PathBuf> {
+pub(super) fn destination(path: &Path, extension: &str) -> Option<PathBuf> {
     if !path.is_absolute()
         || !path.extension()?.eq_ignore_ascii_case(extension)
         || path
