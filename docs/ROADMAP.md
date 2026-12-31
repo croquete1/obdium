@@ -393,6 +393,8 @@ A 25 de dezembro, a [reconciliação de 50 dos 51 PRs](progress/2026-12-25-slint
 
 A prioridade é consolidar F01 e F22 mantendo a aplicação Tauri operacional. F14–F21 não foram adotadas: o [#13](https://github.com/croquete1/obdium/pull/13) foi integrado com a descodificação DBC passiva. O plano F23 foi integrado no [#162](https://github.com/croquete1/obdium/pull/162).
 
+**IN_PROGRESS** · F22.06/08/09 · A [PR #490](https://github.com/croquete1/obdium/pull/490) reforça o teste de migração do perfil sintético: confirma o identificador comum Tauri/Slint, recusa ficheiros ou diretórios persistentes inesperados nos caminhos de configuração e dados, exige marcadores coerentes de perfil e janela e confirma a preservação do perfil de controlo negativo. Recusa também diretórios inesperados ou redirecionados na instalação, valida o manifesto portátil antes de preparar os ficheiros e confirma os bytes extraídos antes de devolver sucesso, sem substituir uma instalação existente. Não prova migração de dados reais nem instalação/recuperação do produto; CI integral e aceitação independente pendentes.
+
 | Âmbito | Critério de passagem |
 | --- | --- |
 | F22.01–03 | Decisão de arquitetura, compilação isolada e extração do núcleo Rust com paridade verificada |

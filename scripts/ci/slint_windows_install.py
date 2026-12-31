@@ -88,10 +88,10 @@ def check_msi(work: Path, files: dict[str, PackageFile], profile: UpgradeProfile
         else:
             current = interrupted
             raise ValueError("The simulated MSI failure did not fire")
-        smoke(work, installed, {**previous_files, **extra}, profile)
+        smoke(work, installed, previous_files, profile, unmanaged=extra)
         run_msi(work, package, "install")
         current = package
-        smoke(work, installed, {**files, **extra}, profile)
+        smoke(work, installed, files, profile, unmanaged=extra)
     finally:
         run_msi(work, current, "remove")
     profile.verify()

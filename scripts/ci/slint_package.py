@@ -7,12 +7,14 @@ from pathlib import Path
 import shutil
 import subprocess
 import struct
+import stat
 import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "obdium-slint-preview"
+APP_IDENTIFIER = "com.obdium.app"
 DATA = ("code-descriptions.sqlite", "model-pids.sqlite", "requests.json", "vpic.sqlite.xz")
 
 
@@ -103,28 +105,80 @@ def digest(path: Path) -> bytes:
         return hashlib.file_digest(stream, "sha256").digest()
 
 
-def verify(directory: Path, files: dict[str, PackageFile]) -> None:
-    actual = {p.relative_to(directory).as_posix() for p in directory.rglob("*")
-              if p.is_file() or p.is_symlink()}
-    if actual != set(files):
-        raise ValueError("Unexpected package contents")
+def _package_manifest(files: dict[str, PackageFile]) -> str:
+    binary = next((name for name in (NAME, NAME + ".exe") if name in files), None)
+    if binary is None or set(files) != {
+        binary, "LICENSE", *(f"data/{name}" for name in DATA)
+    }:
+        raise ValueError("Invalid package manifest")
+    return binary
+
+
+def _regular_entry(path: Path, mode_check) -> bool:
+    try:
+        details = path.lstat()
+    except OSError:
+        return False
+    # Windows junctions and other reparse points are not ordinary directories.
+    return (mode_check(details.st_mode)
+            and not (getattr(details, "st_file_attributes", 0)
+                     & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)))
+
+
+def verify(directory: Path, files: dict[str, PackageFile],
+           unmanaged: dict[str, PackageFile] | None = None) -> None:
+    _package_manifest(files)
+    unmanaged = unmanaged or {}
+    # The package never owns these: only new plain names beside the payload.
+    for name in unmanaged:
+        if name in {"", ".", "..", "data", *files} or "/" in name or "\\" in name:
+            raise ValueError("Invalid unmanaged file")
+    _verify_tree(directory, {**files, **unmanaged})
+
+
+def _verify_tree(directory: Path, files: dict[str, PackageFile]) -> None:
+    # Check only the reviewed directory tree. Do not descend into an unexpected
+    # directory, junction, symlink or special file, even if it is empty.
+    expected: dict[Path, set[str]] = {directory: set()}
+    for name in files:
+        path = directory / name
+        while path != directory:
+            expected.setdefault(path.parent, set()).add(path.name)
+            path = path.parent
+    for parent, children in expected.items():
+        if (not _regular_entry(parent, stat.S_ISDIR)
+                or {entry.name for entry in parent.iterdir()} != children):
+            raise ValueError("Unexpected package contents")
     for name, item in files.items():
         target = directory / name
-        if target.is_symlink() or item.sha256 != digest(target):
+        if not _regular_entry(target, stat.S_ISREG) or item.sha256 != digest(target):
             raise ValueError(f"Package mismatch: {name}")
 
 
 def portable(work: Path, files: dict[str, PackageFile]) -> Path:
+    _package_manifest(files)
     archive = work / f"{NAME}.zip"
+    destination = work / "Portable installation"
+    try:
+        destination.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise FileExistsError("Portable installation already exists")
+    for name, item in files.items():
+        if not _regular_entry(item.source, stat.S_ISREG) or digest(item.source) != item.sha256:
+            raise ValueError(f"Package mismatch: {name}")
     with zipfile.ZipFile(archive, "x") as package:
         for name, item in files.items():
             package.write(item.source, name)
-    destination = work / "Portable installation"
+    # Exclusive creation also rejects a destination that appeared during packing.
+    destination.mkdir()
     with zipfile.ZipFile(archive) as package:
         if sorted(package.namelist()) != sorted(files):
             raise ValueError("Invalid portable manifest")
         for name in files:
             package.extract(name, destination)
+    verify(destination, files)
     return destination
 
 
@@ -134,9 +188,7 @@ PREFIX = Path("opt") / NAME
 
 
 def stage_payload(destination: Path, files: dict[str, PackageFile], binary: str) -> None:
-    if binary not in (NAME, NAME + ".exe") or set(files) != {
-        binary, "LICENSE", *(f"data/{name}" for name in DATA)
-    }:
+    if _package_manifest(files) != binary:
         raise ValueError("Invalid package manifest")
     destination.mkdir(parents=True)
     for name, item in files.items():
@@ -208,7 +260,7 @@ class UpgradeProfile:
             config / "preferences.json.bak": _legacy_preferences(False),
             config / "display-units.json": {"format": "obdium-display-units", "version": 1,
                                             "units": {"speed": "metric", "temperature": "metric"}},
-            data / "com.obdium.app/requests.json": [
+            data / APP_IDENTIFIER / "requests.json": [
                 {"request": "010D", "request_type": "PIDCommand", "response": "41 0D 2A"},
                 {"request": "010C", "request_type": "PIDCommand", "response": ""},
             ],
@@ -244,28 +296,64 @@ class UpgradeProfile:
                     or digest(path) != item.sha256):
                 raise ValueError(f"Upgrade changed user data: {path.name}")
 
+        # A read-only smoke must not silently start a second persistent
+        # profile. Compare the immediate children of each expected directory
+        # rather than recursing into unexpected paths (including links).
+        roots = {self.home / ".config", _profile_data(self.home)}
+        expected: dict[Path, set[str]] = {}
+        for item in self.files:
+            path = item.source
+            root = next((entry for entry in roots if path.is_relative_to(entry)), None)
+            if root is None:
+                raise ValueError("Unexpected persistent profile root")
+            while path != root:
+                expected.setdefault(path.parent, set()).add(path.name)
+                path = path.parent
+        for directory, children in expected.items():
+            if (not directory.is_dir() or directory.is_symlink()
+                    or directory.resolve(strict=True) != directory
+                    or {entry.name for entry in directory.iterdir()} != children):
+                raise ValueError("Unexpected persistent profile contents")
+
 
 PROFILE_VERIFIED = b"Synthetic upgrade profile verified"
 PROFILE_REJECTED = b"Synthetic upgrade profile verification failed"
+WINDOW_VERIFIED = b"Native window smoke passed"
+RUST_PROFILE_REJECTED = b'Error: Custom { kind: Other, error: "' + PROFILE_REJECTED + b'" }'
 
 
 def verify_profile_rejection(status: int, stdout: bytes, stderr: bytes) -> None:
-    # Ubuntu's xvfb-run merges the child's stderr into stdout. Keep the two
-    # captures separate when counting, so a split marker cannot pass.
-    markers = stdout.count(PROFILE_REJECTED) + stderr.count(PROFILE_REJECTED)
-    if status != 1 or markers != 1 or PROFILE_VERIFIED in stdout or PROFILE_VERIFIED in stderr:
+    # Rust's Result-returning main prints the wrapped io::Error. On Linux
+    # xvfb-run may merge stderr into stdout. Do not join partial lines.
+    lines = stdout.splitlines() + stderr.splitlines()
+    markers = sum(line in (PROFILE_REJECTED, RUST_PROFILE_REJECTED) for line in lines)
+    if (status != 1 or markers != 1
+            or stdout.count(PROFILE_REJECTED) + stderr.count(PROFILE_REJECTED) != 1
+            or any(marker in stream for marker in (PROFILE_VERIFIED, WINDOW_VERIFIED)
+                   for stream in (stdout, stderr))):
         raise ValueError(f"Unexpected negative profile result (status {status}, markers {markers})")
 
 
-def verify_profile_result(stdout: bytes) -> None:
-    if stdout.splitlines().count(PROFILE_VERIFIED) != 1 or PROFILE_REJECTED in stdout:
-        raise ValueError("Missing or ambiguous installed profile verification")
+def verify_profile_result(stdout: bytes, stderr: bytes = b"") -> None:
+    lines = stdout.splitlines()
+    window_positions = [
+        index for index, line in enumerate(lines)
+        if line == WINDOW_VERIFIED or (line.startswith(WINDOW_VERIFIED + b": ")
+                                       and len(line) > len(WINDOW_VERIFIED) + 2)
+    ]
+    if (lines.count(PROFILE_VERIFIED) != 1 or len(window_positions) != 1
+            or lines.index(PROFILE_VERIFIED) >= window_positions[0]
+            or stdout.count(PROFILE_VERIFIED) + stderr.count(PROFILE_VERIFIED) != 1
+            or stdout.count(WINDOW_VERIFIED) + stderr.count(WINDOW_VERIFIED) != 1
+            or PROFILE_REJECTED in stdout or PROFILE_REJECTED in stderr):
+        raise ValueError("Missing or ambiguous installed profile or native window verification")
 
 
 def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
-          profile: UpgradeProfile, *, negative_control: bool = False) -> None:
+          profile: UpgradeProfile, *, unmanaged: dict[str, PackageFile] | None = None,
+          negative_control: bool = False) -> None:
     work = profile.launch_directory(work)
-    verify(installed, files)
+    verify(installed, files, unmanaged)
     profile.verify()
     windows = sys.platform == "win32"
     command = [str(installed / (NAME + ".exe" if windows else NAME)),
@@ -282,11 +370,17 @@ def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
             invalid = UpgradeProfile.create(isolated)
             config = invalid.home / ".config/obdium"
             shutil.copyfile(config / "preferences.json", config / "preferences.json.bak")
+            # Freeze the intentional corruption before launch. A failed
+            # read-only verification must not rewrite this profile either.
+            invalid = UpgradeProfile(invalid.home, tuple(
+                PackageFile.capture(item.source) for item in invalid.files))
+            invalid.verify()
             failure = subprocess.run(command, cwd=invalid.launch_directory(isolated),
                                      env=invalid.environment(),
                                      capture_output=True, timeout=limit)
             verify_profile_rejection(failure.returncode, failure.stdout, failure.stderr)
-        verify(installed, files)
+            invalid.verify()
+        verify(installed, files, unmanaged)
         profile.verify()
     result = subprocess.run(command, cwd=work, env=profile.environment(),
                             capture_output=True, timeout=limit)
@@ -296,8 +390,8 @@ def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
         raise ValueError(
             f"Native window smoke exited {result.returncode}; captured output:\n{detail}"
         )
-    verify_profile_result(result.stdout)
-    verify(installed, files)
+    verify_profile_result(result.stdout, result.stderr)
+    verify(installed, files, unmanaged)
     profile.verify()
     print(f"Verified native launch, payload and user profile in {installed.name}")
 
@@ -398,18 +492,18 @@ def check_debian(work: Path, files: dict[str, PackageFile], *, baseline: Path | 
     extra = {marker.name: PackageFile.capture(marker)}
 
     manager.reject_invalid_upgrade()
-    smoke(work, manager.installed, {**previous_files, **extra}, profile)
+    smoke(work, manager.installed, previous_files, profile, unmanaged=extra)
     manager.install(current, CURRENT_VERSION)
-    smoke(work, manager.installed, {**files, **extra}, profile)
+    smoke(work, manager.installed, files, profile, unmanaged=extra)
 
     # Explicit recovery via removal and reinstall. No claim of automatic rollback.
     manager.remove()
-    verify(manager.installed, extra)
+    _verify_tree(manager.installed, extra)
     profile.verify()
     manager.install(previous, PREVIOUS_VERSION)
-    smoke(work, manager.installed, {**previous_files, **extra}, profile)
+    smoke(work, manager.installed, previous_files, profile, unmanaged=extra)
     manager.remove()
-    verify(manager.installed, extra)
+    _verify_tree(manager.installed, extra)
     profile.verify()
     print("Private DEB install, invalid update, upgrade, recovery and removal verified")
 
