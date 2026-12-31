@@ -700,6 +700,27 @@ fn populate_frame(ui: &PreviewWindow) -> io::Result<()> {
 }
 
 fn populate_recorded_chart(ui: &PreviewWindow) -> io::Result<()> {
+    // Other requests in the file create holes in these entry numbers.
+    // The fifth speed response is file entry 11, never entry five.
+    populate_speed_samples(
+        ui,
+        [
+            (1, Some(0_u8)),
+            (3, Some(42)),
+            (4, None),
+            (9, Some(31)),
+            (11, Some(50)),
+            (12, Some(24)),
+            (14, None),
+            (17, Some(60)),
+        ],
+    )
+}
+
+fn populate_speed_samples(
+    ui: &PreviewWindow,
+    samples: impl IntoIterator<Item = (usize, Option<u8>)>,
+) -> io::Result<()> {
     use obdium::isotp::CanId;
     use obdium::replay::{
         RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue,
@@ -708,18 +729,7 @@ fn populate_recorded_chart(ui: &PreviewWindow) -> io::Result<()> {
     let pid = LivePid::VehicleSpeed;
     let mut history = super::recorded_trends::History::default();
     let mut rows = Vec::new();
-    // Other requests in the file create holes in these entry numbers.
-    // The fifth speed response is file entry 11, never entry five.
-    for (entry, speed) in [
-        (1, Some(0_u8)),
-        (3, Some(42)),
-        (4, None),
-        (9, Some(31)),
-        (11, Some(50)),
-        (12, Some(24)),
-        (14, None),
-        (17, Some(60)),
-    ] {
+    for (entry, speed) in samples {
         let outcome = match speed {
             None => RecordedLiveOutcome::NoData,
             Some(speed) => RecordedLiveOutcome::Replies(vec![RecordedLiveReply {

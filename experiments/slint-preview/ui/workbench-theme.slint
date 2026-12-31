@@ -261,8 +261,7 @@ export component WorkbenchChart inherits Rectangle {
     in property <string> selected-label;
     in property <int> anchor-position;
     in property <int> highlighted;
-    in property <int> run-start;
-    in property <int> run-end;
+    in property <int> match-position;
     in property <[int]> membership;
     in property <int> gap-first;
     in property <int> gap-last;
@@ -531,7 +530,7 @@ export component WorkbenchChart inherits Rectangle {
         private property <bool> valid: self.slot >= 0 && self.slot < root.marks.readings.length
             && root.marks.readings[self.slot].value != "";
         visible: self.valid && band == root.highlighted;
-        if self.slot + 1 >= root.run-start && self.slot + 1 <= root.run-end : Rectangle {
+        if self.slot + 1 == root.match-position : Rectangle {
             x: -3px;
             y: -3px;
             width: 22px;

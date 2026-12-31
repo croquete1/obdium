@@ -4735,3 +4735,12 @@ msgstr "Série seguinte"
 
 msgid "Run {} of {}"
 msgstr "Sequência {} de {}"
+
+msgid "Point"
+msgstr "Ponto"
+
+msgid "Previous reading in band"
+msgstr "Leitura anterior da faixa"
+
+msgid "Next reading in band"
+msgstr "Leitura seguinte da faixa"

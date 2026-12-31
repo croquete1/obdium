@@ -268,3 +268,9 @@ Selecting a bar or pressing 1 to 5 in the histogram highlights corresponding rea
 Up and Down navigate consecutive runs in the selected band. The overview keeps gaps and a square identifies active points. The regression counts plot pixels separately from the mean strip and verifies file entries 11 and 17. The regression checks plot pixels, cursor and anchor with five extra passes on Windows.
 
 ced752fc1973d7f8a393f7eaacd977d2be2fbbef · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Inspect individual band readings · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Point buttons and Shift+←/→ move the marker independently of the anchor and cursor. Regression coverage follows adjacent readings across a gap in both directions. Plot comparison excludes the fading scrollbar and distinguishes marker pixels from the axis badge. Five Windows repeats passed.
+
+bb17a8c9d3ab0f0e48deeb7aa7ecbc105e306fb3 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. A baseline Linux unit preferences save failure did not recur in ten isolated runs. Cause unconfirmed. F22.09 remains pending.

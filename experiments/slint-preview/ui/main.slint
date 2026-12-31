@@ -3657,8 +3657,7 @@ export component PreviewWindow inherits Window {
                                     anchor-position: manual-controls.anchor;
                                     highlighted: manual-controls.highlighted;
                                     membership: manual-controls.interval.membership;
-                                    run-start: manual-controls.run.first;
-                                    run-end: manual-controls.run.last;
+                                    match-position: manual-controls.match-position;
                                     gap-first: manual-controls.gaps.first;
                                     gap-last: manual-controls.gaps.last;
                                     segment-start: manual-controls.segment-start;
@@ -3710,6 +3709,7 @@ export component PreviewWindow inherits Window {
                                     selection: root.live-inspection-source == trend.source ? root.live-inspection : 0;
                                     caption: root.trend-reading(self.selection, trend.marks, trend.unit, false);
                                     run-reference: root.run-reference(trend.marks, self.run, false);
+                                    match-caption: root.trend-reading(self.match-position, trend.marks, trend.unit, false);
                                     select(position) => { root.inspect-live(trend.source, position); }
                                 }
                                 Text {
@@ -4779,8 +4779,7 @@ export component PreviewWindow inherits Window {
                                     anchor-position: file-controls.anchor;
                                     highlighted: file-controls.highlighted;
                                     membership: file-controls.interval.membership;
-                                    run-start: file-controls.run.first;
-                                    run-end: file-controls.run.last;
+                                    match-position: file-controls.match-position;
                                     gap-first: file-controls.gaps.first;
                                     gap-last: file-controls.gaps.last;
                                     segment-start: file-controls.segment-start;
@@ -4824,6 +4823,7 @@ export component PreviewWindow inherits Window {
                                     selection: root.recorded-inspection;
                                     caption: root.trend-reading(self.selection, trend.marks, trend.unit, true);
                                     run-reference: root.run-reference(trend.marks, self.run, true);
+                                    match-caption: root.trend-reading(self.match-position, trend.marks, trend.unit, true);
                                     select(position) => { root.inspect-recorded(position); }
                                 }
                                 HorizontalLayout {

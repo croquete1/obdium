@@ -268,3 +268,9 @@ Selecionar uma barra ou premir 1 a 5 no histograma realça na curva as leituras 
 As setas para cima e para baixo percorrem sequências consecutivas na faixa escolhida. O indicador mantém as lacunas e o quadrado identifica a sequência ativa. A regressão mede a curva separadamente da barra de médias e verifica as entradas 11 e 17. A regressão compara os píxeis da área do gráfico, o cursor e a referência, com cinco repetições adicionais em Windows.
 
 ced752fc1973d7f8a393f7eaacd977d2be2fbbef · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
+
+### Inspecionar pontos na faixa · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Os botões Ponto e Shift+←/→ deslocam o marcador sem mover a referência nem o cursor. A regressão verifica leituras seguidas e o salto de uma lacuna nos dois sentidos. A comparação exclui a barra de deslocamento animada e identifica o quadrado separadamente da etiqueta do eixo. Cinco repetições em Windows passaram.
+
+bb17a8c9d3ab0f0e48deeb7aa7ecbc105e306fb3 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. Uma falha inicial de gravação das unidades em Linux não se repetiu em dez execuções isoladas. Causa por confirmar. F22.09 continua pendente.

@@ -3,12 +3,19 @@ use crate::test_window::{click_at, headless_window, press_key};
 use slint::platform::WindowEvent;
 
 fn trend_window(recorded: bool) -> PreviewWindow {
+    trend_fixture(recorded, populate_recorded_chart)
+}
+
+fn trend_fixture(
+    recorded: bool,
+    populate: impl FnOnce(&PreviewWindow) -> io::Result<()>,
+) -> PreviewWindow {
     let ui = headless_window();
     crate::configure_measurements(&ui);
     apply_ui_language(&ui, UiLanguage::English).unwrap();
     ui.invoke_prepare_visual_evidence(if recorded { 5 } else { 1 }, 1, false, false, true);
     if recorded {
-        populate_recorded_chart(&ui).unwrap();
+        populate(&ui).unwrap();
     } else {
         populate_chart(&ui).unwrap();
     }
@@ -553,10 +560,127 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
         (1, 8)
     );
     press_key(&ui, Key::UpArrow.into());
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    for (key, expected) in [
+        (Key::RightArrow, &next),
+        (Key::RightArrow, &next),
+        (Key::LeftArrow, &via_key),
+    ] {
+        press_key(&ui, key.into());
+        let image = ui.window().take_snapshot().unwrap();
+        for (observed, reference) in image
+            .as_bytes()
+            .chunks_exact(stride)
+            .zip(expected.as_bytes().chunks_exact(stride))
+            .skip(240)
+            .take(160)
+        {
+            assert!(observed[28 * 4..918 * 4] == reference[28 * 4..918 * 4]);
+        }
+        assert_eq!(
+            (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+            (1, 8)
+        );
+    }
+    ui.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
     verify_viewport(&ui).unwrap();
     press_key(&ui, "h".into());
     verify_viewport(&ui).unwrap();
     press_key(&ui, "h".into());
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (1, 8)
+    );
+    verify_viewport(&ui).unwrap();
+    ui.hide().unwrap();
+}
+
+#[test]
+fn band_steps_visit_consecutive_readings_then_cross_a_gap_and_return() {
+    use slint::platform::Key;
+    let ui = trend_fixture(true, |ui| {
+        populate_speed_samples(
+            ui,
+            [
+                (1, Some(0)),
+                (3, Some(42)),
+                (4, None),
+                (9, Some(31)),
+                (11, Some(50)),
+                (12, Some(56)),
+                (14, None),
+                (17, Some(60)),
+            ],
+        )
+    });
+    click_at(&ui, 557., plot_middle(&ui));
+    let shift = |key: Key| {
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Shift.into(),
+        });
+        press_key(&ui, key.into());
+        ui.window().dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Shift.into(),
+        });
+    };
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    press_key(&ui, "S".into());
+    ui.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
+    press_key(&ui, "h".into());
+    press_key(&ui, "5".into());
+    let plot = |active: usize| {
+        let image = ui.window().take_snapshot().unwrap();
+        // Compare the 960px fixture's plot, excluding the fading scrollbar at x=954.
+        let stride = image.width() as usize * 4;
+        let pixels = image.as_bytes();
+        let mut area = Vec::new();
+        let mut ink = [0; 3];
+        for (y, row) in pixels.chunks_exact(stride).enumerate().skip(240).take(160) {
+            area.extend_from_slice(&row[28 * 4..918 * 4]);
+            // All three values are in the top band. Exclude the dark #8 axis badge
+            // from the marker count while retaining it in the return-trip comparison.
+            if y >= 320 {
+                continue;
+            }
+            // Entries 11, 12 and 17 occupy slots 5, 6 and 8 on this axis.
+            // Only the active reading has the dark square around its ring.
+            for (i, x) in [557usize, 669, 894].into_iter().enumerate() {
+                ink[i] += row[(x - 13) * 4..(x + 14) * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|pixel| **pixel == [37, 50, 58, 255])
+                    .count();
+            }
+        }
+        for (i, count) in ink.into_iter().enumerate() {
+            assert_eq!(
+                count > 100,
+                i == active,
+                "marker {i} has {count} foreground pixels"
+            );
+        }
+        area
+    };
+    let first = plot(0);
+    shift(Key::RightArrow);
+    let second = plot(1);
+    assert!(first != second);
+    shift(Key::RightArrow);
+    let last = plot(2);
+    assert!(second != last && first != last);
+    shift(Key::LeftArrow);
+    assert!(plot(1) == second);
+    shift(Key::LeftArrow);
+    assert!(plot(0) == first);
     assert_eq!(
         (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
         (1, 8)
