@@ -339,6 +339,31 @@ fn historical_filter_previews_real_rows_and_commits_only_on_acceptance() {
     type_query("0d vel");
     key(Key::Return);
     assert_eq!(ui.get_native_frame_index(), 6);
+    let jump_result = |target| {
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Control.into(),
+        });
+        key(target);
+        ui.window().dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Control.into(),
+        });
+    };
+    key(Key::Return);
+    type_query("pressao");
+    jump_result(Key::End);
+    assert_eq!(ui.get_native_frame_index(), 6);
+    key(Key::Return);
+    assert_eq!(ui.get_native_frame_index(), 8);
+    key(Key::Return);
+    type_query("pressao");
+    jump_result(Key::End);
+    jump_result(Key::Home);
+    key(Key::Return);
+    assert_eq!(ui.get_native_frame_index(), 7);
+    key(Key::Return);
+    type_query("0d vel");
+    key(Key::Return);
+    assert_eq!(ui.get_native_frame_index(), 6);
     // Replacing a model while browsing must not accept an obsolete row.
     key(Key::Return);
     type_query("rpm");

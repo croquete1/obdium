@@ -1,3 +1,4 @@
+import { Button } from "workbench-button.slint";
 import { ScrollView } from "std-widgets.slint";
 import { WorkbenchTheme, UnavailableMark } from "workbench-theme.slint";
 
@@ -172,7 +173,14 @@ export component ComboBox inherits FocusScope {
     }
 
     function browse(event: KeyEvent) -> EventResult {
-        if !root.available || event.modifiers.control || event.modifiers.meta { return reject; }
+        if !root.available || event.modifiers.meta { return reject; }
+        if event.modifiers.control {
+            if !root.searchable || event.modifiers.alt || event.modifiers.shift { return reject; }
+            if event.text == Key.Home { root.candidate = 0; }
+            else if event.text == Key.End { root.candidate = max(0, root.count - 1); }
+            else { return reject; }
+            return accept;
+        }
         if event.text == Key.Escape || (event.modifiers.alt && event.text == Key.UpArrow) {
             menu.close();
         } else if event.text == Key.Return || (!root.searchable && event.text == " ") {
@@ -274,7 +282,7 @@ export component ComboBox inherits FocusScope {
     }
 
     menu := PopupWindow {
-        width: max(root.width, root.searchable ? 310px : 240px);
+        width: max(root.width, root.searchable ? 360px : 240px);
         x: (root.width - self.width) / 2;
         // A no-match announcement takes one row. Keep the search and current
         // value visible without covering the page with unused result slots.
@@ -305,6 +313,15 @@ export component ComboBox inherits FocusScope {
                             placeholder-text: self.label;
                             text <=> root.query;
                             edited(value) => { root.candidate = value == "" ? max(0, root.current-index) : 0; }
+                        }
+                        if root.filtering : Button {
+                            text: @tr("Clear");
+                            accessible-label: @tr("Clear search");
+                            clicked => {
+                                root.query = "";
+                                root.candidate = max(0, root.current-index);
+                                search.focus();
+                            }
                         }
                         Text {
                             private property <int> preview: root.original(root.candidate);
@@ -364,7 +381,7 @@ export component ComboBox inherits FocusScope {
                                 accessible-label: self.text;
                             }
                             if menu.width >= 570px : Text {
-                                text: @tr("Enter to select · Esc to cancel");
+                                text: (menu.width >= 780px ? "Ctrl+Home / Ctrl+End · " : "") + @tr("Enter to select · Esc to cancel");
                                 color: WorkbenchTheme.foreground;
                                 font-size: WorkbenchTheme.body-font-size;
                                 vertical-alignment: center;
@@ -397,7 +414,7 @@ export component ComboBox inherits FocusScope {
                                 background: self.preview ? WorkbenchTheme.section-fill
                                     : hit.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
                                 border-width: self.preview ? 2px : hit.has-hover ? 1px : 0px;
-                                border-color: WorkbenchTheme.accent;
+                                border-color: self.preview ? WorkbenchTheme.foreground : WorkbenchTheme.accent;
                                 accessible-role: list-item;
                                 accessible-label: self.label;
                                 accessible-enabled: root.available;
