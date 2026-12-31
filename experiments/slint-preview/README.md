@@ -118,6 +118,17 @@ uses its own largest absolute change as its scale. A dot means no change.
 A cross marks an interval without two valid readings. These are differences,
 not rates per second.
 
+Hold a card in the live or recorded dashboard. In the line view, drag
+or press Left and Right to inspect readings and gaps. Shift+Up and
+Shift+Down jump to the highest and lowest readings. Escape returns
+to the latest position. Times refer to the first visible live sample or
+the recording origin. This cursor does not move playback or pause polling.
+
+Manual and reported-code lookups share a local catalogue result.
+The English description is separate from the source and technical note.
+Warnings distinguish absent entries and codes requiring vehicle context
+from catalogue failures.
+
 In the monitor sidebar, tall marks locate gaps in read order for each
 series. One mark can represent several missed requests. A valid zero
 remains a reading. The strip uses positions in each series, so marks on
