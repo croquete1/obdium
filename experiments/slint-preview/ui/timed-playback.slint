@@ -1,4 +1,5 @@
-import { Button, Slider } from "std-widgets.slint";
+import { Slider } from "std-widgets.slint";
+import { Button } from "workbench-button.slint";
 import { ComboBox } from "choice.slint";
 import { TracePage, ChartViewport, ChartData, WatchAction, MonitorSummary } from "live-workbench.slint";
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert } from "workbench-theme.slint";
@@ -73,6 +74,36 @@ component PlaybackButton inherits Button {
     horizontal-stretch: 0;
 }
 
+export component PlaybackEntry inherits WorkbenchResultCard {
+    in property <bool> available;
+    in property <bool> exporting;
+    callback open(bool);
+    forward-focus: timeline;
+    Caption {
+        text: PlaybackPanel.loaded
+            ? PlaybackPanel.origin + " · " + PlaybackPanel.state-label
+                + " · " + @tr("Instant {} of {}", PlaybackPanel.instant, PlaybackPanel.total)
+                + " · " + PlaybackPanel.elapsed + " / " + PlaybackPanel.duration
+            : @tr("Compare parameters and ECUs on a shared timeline. Open a monitor export or try a simulation.");
+    }
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        timeline := PlaybackButton {
+            horizontal-stretch: 1;
+            text: PlaybackPanel.loaded ? @tr("Return to timeline") : @tr("Monitor timeline…");
+            primary: PlaybackPanel.loaded;
+            enabled: root.available;
+            clicked => { root.open(false); }
+        }
+        if !PlaybackPanel.loaded : PlaybackButton {
+            horizontal-stretch: 1;
+            text: @tr("Try an example");
+            enabled: root.available && !root.exporting;
+            clicked => { root.open(true); }
+        }
+    }
+}
+
 component FileOverview inherits HorizontalLayout {
     in property <bool> enabled;
     height: WorkbenchTheme.control-height;
@@ -121,7 +152,18 @@ component FileOverview inherits HorizontalLayout {
     }
 }
 
+component TransportState inherits Caption {
+    text: PlaybackPanel.state-label;
+    color: WorkbenchTheme.accent;
+    font-weight: 600;
+    horizontal-alignment: right;
+}
+
 component RecordingPosition inherits VerticalLayout {
+    // At short heights a second line here can push the last statistics
+    // under the viewport. Keep the same slider and the spoken index.
+    out property <bool> brief: root.compact && !root.stacked && !root.overview && root.width >= 440px;
+    private property <string> instant-label: @tr("Instant {} of {}", PlaybackPanel.instant, PlaybackPanel.total);
     in property <bool> overview;
     if root.overview && PlaybackPanel.density.length > 1 : FileOverview { enabled: root.enabled; }
     in property <bool> stacked;
@@ -137,15 +179,10 @@ component RecordingPosition inherits VerticalLayout {
             font-size: 15px;
             horizontal-stretch: 1;
         }
-        Caption {
-            text: PlaybackPanel.state-label;
-            color: WorkbenchTheme.accent;
-            font-weight: 600;
-            horizontal-alignment: right;
-        }
+        TransportState { }
     }
     HorizontalLayout {
-        spacing: 10px;
+        spacing: root.brief ? 6px : 10px;
         if !root.stacked : Caption {
             text: root.clock;
             font-weight: 600;
@@ -162,17 +199,14 @@ component RecordingPosition inherits VerticalLayout {
             accessible-label: @tr("Playback position");
             changed(value) => { PlaybackPanel.request(PlaybackAction.seek, round(value)); }
         }
+        if root.brief : TransportState { }
         VerticalLayout {
-            min-width: 128px;
+            min-width: root.brief ? 44px : 128px;
             alignment: center;
-            if root.compact && !root.stacked : Caption {
-                text: PlaybackPanel.state-label;
-                color: WorkbenchTheme.accent;
-                font-weight: 600;
-                horizontal-alignment: right;
-            }
+            if root.compact && !root.stacked && !root.brief : TransportState { }
             Caption {
-                text: @tr("Instant {} of {}", PlaybackPanel.instant, PlaybackPanel.total);
+                text: root.brief ? PlaybackPanel.instant + " / " + PlaybackPanel.total : root.instant-label;
+                accessible-label: root.instant-label;
                 horizontal-alignment: right;
             }
         }
@@ -255,7 +289,7 @@ component PlaybackColumns inherits Rectangle {
     in property <length> transport-x;
     in property <bool> side-clock;
     in property <bool> busy;
-    out property <length> position-inset: clock.visible ? clock.height + 4px : 0px;
+    out property <length> position-inset: clock.visible ? clock.height + (clock.brief ? 2px : 4px) : 0px;
 
     vertical-stretch: 1;
     min-height: columns.min-height;

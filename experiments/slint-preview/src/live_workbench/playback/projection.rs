@@ -238,6 +238,7 @@ impl Player {
             ModelRc::default()
         };
         ChartData {
+            stacked: self.view.stacked(),
             common_ticks: presentation::common_ticks(&rows),
             pair: axis.pair,
             layouts,

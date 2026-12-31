@@ -696,13 +696,13 @@ fn row<S>(
                 result.min_offset = extreme_offset(points, times, measured.low);
                 result.max_offset = extreme_offset(points, times, measured.high);
             }
-            if single_trace && result.gaps > 0 && !span.is_zero() {
+            if (single_trace || view.stacked()) && result.gaps > 0 && !span.is_zero() {
                 result.breaks = observation_gaps(points, start, span);
             }
             if single_trace && measured.low < measured.high {
                 shade_deviations(&mut result, points, vertical, stats.mean, start, span);
             }
-            if let Some(index) = pair_lane.filter(|_| !span.is_zero()) {
+            if let Some(index) = pair_lane.filter(|_| !span.is_zero() && !view.stacked()) {
                 result.symbols = comparison_symbols(points, vertical, start, span, index);
             }
             result.overlay = overlay(points, vertical, start, span).into();
@@ -715,6 +715,10 @@ fn row<S>(
                 .map(|v| slint::SharedString::from(vertical.label(v)))
                 .to_vec(),
             ));
+            // Lanes carry their own permanent key outside the plot.
+            if view.stacked() {
+                return result;
+            }
             // The numbered key sits on an actual observation. Spread labels
             // along the time axis without inventing a point inside a gap.
             let cursor_x = selected.map(|at| axis::horizontal(at, start, span));

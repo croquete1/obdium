@@ -29,7 +29,12 @@ export global WorkbenchTheme {
     out property <brush> header-secondary: #D1E6EB;
     out property <brush> surface: known-scheme ? (dark ? #1B2227 : #F5F7F8) : Palette.background;
     out property <brush> panel: known-scheme ? (dark ? #242E34 : #E7EEF0) : Palette.alternate-background;
-    out property <brush> border: known-scheme ? (dark ? #3B4B53 : #CAD6DB) : Palette.border;
+    out property <brush> border: known-scheme ? (dark ? #71818A : #6F828B) : Palette.border;
+    out property <brush> inactive-ink: known-scheme ? (dark ? #B5C5CE : #495D68) : Palette.foreground;
+    out property <brush> inactive-fill: known-scheme ? (dark ? #26343C : #E1E9ED) : Palette.background;
+    // Interactive edges touch the field, its hover fill and the surrounding surface.
+    out property <brush> section-fill: known-scheme ? (dark ? #21464F : #CAE7EC) : Palette.alternate-background;
+    out property <brush> control-border: known-scheme ? (dark ? #829AA4 : #637C87) : Palette.foreground;
     out property <brush> accent: known-scheme ? (dark ? #79CAD2 : #166675) : Palette.foreground;
     out property <brush> foreground: known-scheme ? (dark ? #E5EDF0 : #25323A) : Palette.foreground;
     out property <brush> observed: known-scheme ? (dark ? #8DD4AB : #24613D) : Palette.foreground;
@@ -40,6 +45,23 @@ export global WorkbenchTheme {
     out property <brush> chart-magenta: known-scheme ? (dark ? #f1a2e8 : #92237f) : Palette.foreground;
     // Data guides need stronger contrast than decorative panel separators.
     out property <brush> chart-grid: known-scheme ? (dark ? #61747D : #82939B) : Palette.foreground;
+}
+
+// Shared non-interactive mark. Never add a focus stop to a disabled field.
+export component UnavailableMark inherits Rectangle {
+    width: 12px;
+    height: 12px;
+    border-radius: 6px;
+    border-width: 1.5px;
+    border-color: WorkbenchTheme.inactive-ink;
+    accessible-role: none;
+    Rectangle {
+        x: 3px;
+        y: 5px;
+        width: 6px;
+        height: 2px;
+        background: WorkbenchTheme.inactive-ink;
+    }
 }
 
 export component WorkbenchHeading inherits Text {
@@ -172,6 +194,7 @@ export struct SamplePoint {
 }
 
 export struct ChartMarks {
+    offset: int,
     samples: [SamplePoint],
     readings: [ChartReading],
     positions: int,
@@ -277,6 +300,7 @@ export component WorkbenchChart inherits Rectangle {
     in property <float> q3-y: -1;
     in property <float> mean-y: -1;
     in property <bool> show-latest;
+    in property <bool> latest-visible: true;
     in property <[int]> turns;
     in property <int> rise-at;
     in property <int> fall-at;
@@ -372,7 +396,7 @@ export component WorkbenchChart inherits Rectangle {
         Text {
             visible: pin.clear-of(parent.x + self.x, self.width)
                 && (!root.anchored || abs(parent.x + self.x + self.width / 2 - root.anchor-x) > self.width / 2 + 12px);
-            text: "#" + (parent.slot + 1);
+            text: "#" + (root.marks.offset + parent.slot + 1);
             x: min(-self.width / 2, root.width - parent.x - self.width - 3px);
             y: parent.height + 2px;
             width: self.preferred-width;
@@ -592,7 +616,7 @@ export component WorkbenchChart inherits Rectangle {
     // Keep dense histories legible. Never infer a point across a gap.
     for sample in root.positions > 1 && root.graph-width * 0.96 >= (root.positions - 1) * 14px
         ? root.marks.samples : [] : Rectangle {
-        visible: sample.slot != root.marks.latest-index
+        visible: (!root.latest-visible || sample.slot != root.marks.latest-index)
             && (!root.inspecting || sample.slot != root.positions - root.cursor - 1);
         width: 7px;
         height: 7px;
@@ -607,10 +631,10 @@ export component WorkbenchChart inherits Rectangle {
         visible: root.inspecting;
         available: root.width;
         anchor: root.position-x(root.positions - root.cursor - 1);
-        label: "#" + (root.positions - root.cursor);
+        label: "#" + (root.marks.offset + root.positions - root.cursor);
         y: root.graph-height + 10px;
     }
-    if root.positions > 0 : ChartLatestPoint {
+    if root.positions > 0 && root.latest-visible : ChartLatestPoint {
         ink: root.ink;
         x: root.position-x(root.marks.latest-index) - self.width / 2;
         y: 8px + root.graph-height * root.marks.latest-y / 100 - self.height / 2;
@@ -643,7 +667,7 @@ export component WorkbenchChart inherits Rectangle {
             border-radius: WorkbenchTheme.radius-sm;
             background: WorkbenchTheme.foreground;
             title := Text {
-                text: (index == 0 ? @tr("Minimum") : @tr("Maximum")) + " #" + (index == 0 ? root.low-position : root.high-position);
+                text: (index == 0 ? @tr("Minimum") : @tr("Maximum")) + " #" + (root.marks.offset + (index == 0 ? root.low-position : root.high-position));
                 color: WorkbenchTheme.plot;
                 font-size: 12px;
                 font-weight: 600;

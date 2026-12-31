@@ -152,6 +152,120 @@ fn caption(ui: &PreviewWindow, recorded: bool) -> slint::SharedString {
 }
 
 #[test]
+fn unavailable_trend_actions_keep_their_ink_and_edges_in_both_schemes() {
+    use slint::platform::Key;
+
+    let ui = trend_window(false);
+    let y = plot_middle(&ui);
+    for (scheme, fill, ink, edge) in [
+        (
+            1,
+            [225, 233, 237, 255],
+            [73, 93, 104, 255],
+            [99, 124, 135, 255],
+        ),
+        (
+            2,
+            [38, 52, 60, 255],
+            [181, 197, 206, 255],
+            [130, 154, 164, 255],
+        ),
+    ] {
+        ui.invoke_prepare_visual_evidence(1, scheme, false, false, true);
+        ui.invoke_show_live_chart_evidence();
+        slint::platform::update_timers_and_animations();
+        click_at(&ui, 501., y);
+        press_key(&ui, Key::Home.into());
+        assert_eq!(ui.get_live_inspection(), 1);
+        let snapshot = ui.window().take_snapshot().unwrap();
+        let stride = snapshot.width() as usize * 4;
+        // The first stepper is 36px wide and sits on the leading edge of
+        // the cursor row. Sample inside it, excluding rounded corners.
+        let rows: Vec<_> = snapshot
+            .as_bytes()
+            .chunks_exact(stride)
+            .skip(y as usize)
+            .map(|r| &r.as_chunks::<4>().0[34..58])
+            .collect();
+        let top = rows
+            .iter()
+            .position(|row| row.iter().all(|p| *p == fill))
+            .expect("unavailable step must have an opaque fill");
+        assert!(top > 0 && rows[top - 1].iter().all(|p| *p == edge));
+        let button = &rows[top..top + 32];
+        assert!(
+            button
+                .iter()
+                .filter(|row| row.iter().all(|p| *p == fill))
+                .count()
+                >= 26
+        );
+        assert!(
+            button
+                .iter()
+                .any(|row| row.iter().filter(|p| **p == ink).count() >= 4),
+            "minus sign lost contrast in scheme {scheme}"
+        );
+        click_at(&ui, 46., (y as usize + top + 16) as f32);
+        assert_eq!(ui.get_live_inspection(), 1);
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
+fn zoom_live_keeps_absolute_positions_gaps_and_reference_without_polling() {
+    use slint::platform::Key;
+    let ui = trend_window(false);
+    ui.on_read_live(|_| panic!("zoom must not read the sensor"));
+    let y = plot_middle(&ui);
+    click_at(&ui, 501., y);
+    press_key(&ui, "b".into());
+    assert_eq!((ui.get_live_anchor(), ui.get_live_inspection()), (2, 4));
+    press_key(&ui, "z".into());
+    click_at(&ui, 115., y);
+    assert_eq!(caption(&ui, false), "#2/5 · +1 s · 1000 RPM");
+    click_at(&ui, 501., y);
+    assert_eq!(caption(&ui, false), "#3/5 · No sample");
+    click_at(&ui, 900., y);
+    assert_eq!(ui.get_live_inspection(), 4);
+    press_key(&ui, Key::Escape.into());
+    assert_eq!((ui.get_live_anchor(), ui.get_live_inspection()), (2, 4));
+    click_at(&ui, 115., y);
+    assert_eq!(caption(&ui, false), "#1/5 · +0 s · 0 RPM");
+    press_key(&ui, Key::Escape.into());
+    assert_eq!((ui.get_live_anchor(), ui.get_live_inspection()), (0, 0));
+    ui.hide().unwrap();
+}
+
+#[test]
+fn zoom_recording_respects_reverse_selection_and_restores_the_full_file_on_exit() {
+    use slint::platform::Key;
+    let ui = trend_window(true);
+    let y = plot_middle(&ui);
+    click_at(&ui, 557., y);
+    press_key(&ui, "a".into());
+    press_key(&ui, Key::PageUp.into());
+    press_key(&ui, Key::LeftArrow.into());
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (5, 2)
+    );
+    press_key(&ui, "z".into());
+    click_at(&ui, 900., y);
+    assert_eq!(ui.get_recorded_inspection(), 5);
+    click_at(&ui, 115., y);
+    assert_eq!(ui.get_recorded_inspection(), 2);
+    press_key(&ui, Key::RightArrow.into());
+    assert!(caption(&ui, true).contains("No sample"));
+    press_key(&ui, Key::End.into());
+    assert_eq!(ui.get_recorded_inspection(), 8);
+    click_at(&ui, 115., y);
+    assert_eq!(ui.get_recorded_inspection(), 1);
+    assert_eq!(ui.get_recorded_anchor(), 5);
+    ui.hide().unwrap();
+}
+
+#[test]
 fn live_cursor_steps_to_a_zero_and_latest_then_closes_without_requesting_data() {
     use slint::platform::Key;
 
@@ -675,7 +789,8 @@ fn band_steps_visit_consecutive_readings_then_cross_a_gap_and_return() {
             ],
         )
     });
-    click_at(&ui, 557., plot_middle(&ui));
+    let middle = plot_middle(&ui);
+    click_at(&ui, 557., middle);
     let shift = |key: Key| {
         ui.window().dispatch_event(WindowEvent::KeyPressed {
             text: Key::Shift.into(),
@@ -696,16 +811,22 @@ fn band_steps_visit_consecutive_readings_then_cross_a_gap_and_return() {
     press_key(&ui, "5".into());
     let plot = |active: usize| {
         let image = ui.window().take_snapshot().unwrap();
-        // Compare the 960px fixture's plot, excluding the fading scrollbar at x=954.
+        // Anchor the crop to the rendered plot. The recording section bar
+        // moves it vertically without changing the slots or their markers.
         let stride = image.width() as usize * 4;
         let pixels = image.as_bytes();
         let mut area = Vec::new();
         let mut ink = [0; 3];
-        for (y, row) in pixels.chunks_exact(stride).enumerate().skip(240).take(160) {
+        for (y, row) in pixels
+            .chunks_exact(stride)
+            .skip(middle as usize - 80)
+            .take(160)
+            .enumerate()
+        {
             area.extend_from_slice(&row[28 * 4..918 * 4]);
             // All three values are in the top band. Exclude the dark #8 axis badge
             // from the marker count while retaining it in the return-trip comparison.
-            if y >= 320 {
+            if y >= 80 {
                 continue;
             }
             // Entries 11, 12 and 17 occupy slots 5, 6 and 8 on this axis.
@@ -835,5 +956,28 @@ fn shift_drag_and_arrows_keep_the_first_observed_slot_across_gaps() {
         text: Key::Shift.into(),
     });
     verify_viewport(&ui).unwrap();
+    ui.hide().unwrap();
+}
+
+#[test]
+fn short_screen_fits_the_cursor_controls_and_the_last_chart_reading_after_layout() {
+    let ui = headless_window();
+    crate::configure_measurements(&ui);
+    ui.invoke_prepare_visual_evidence(1, 1, false, false, true);
+    populate_chart(&ui).unwrap();
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    let series = ui.get_live_trends().row_data(0).unwrap();
+    ui.invoke_inspect_live(series.source, 3);
+    for lang in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(&ui, lang).unwrap();
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+        position_evidence(&ui, "chart");
+        ui.window().take_snapshot().unwrap();
+        assert_eq!(ui.get_live_inspection(), 3);
+        assert!(ui.get_live_chart_fits(), "gap cursor, {lang:?}");
+        verify_viewport(&ui).unwrap();
+    }
     ui.hide().unwrap();
 }

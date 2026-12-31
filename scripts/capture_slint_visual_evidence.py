@@ -144,6 +144,25 @@ def comparison_cases():
 MONITOR_KEYS = ("monitor-compare", "monitor-cursor", "monitor-session-compare", "monitor-session-cursor")
 
 
+def lane_cases():
+    # Keep both the six-trace session and the five-trace demonstration.
+    for appearance, language, size in itertools.product((1, 2), ("en", "pt_PT"), SIZES):
+        panels = "open" if size[0] <= 1024 else "closed"
+        for page, fixture in ((1, "monitor-lanes"), (1, "monitor-session-lanes"), (5, "playback-session-lanes")):
+            yield page, appearance, language, *size, panels, 1.0, fixture
+        if size == (960, 540):
+            for page, fixture in ((1, "monitor-session-lanes-wide"), (5, "playback-session-lanes-wide")):
+                yield page, appearance, language, *size, "closed", 1.0, fixture
+
+
+def scaled_lane_cases():
+    # The compact window fits the CI display even at double density.
+    for page, appearance, language, width, height, panels, _, fixture in lane_cases():
+        if (width, height) == (960, 540):
+            for scale in (1.25, 1.5, 2.0):
+                yield page, appearance, language, width, height, panels, scale, fixture
+
+
 def monitor_key_cases():
     # Closing the panels should leave a full-width plot and a legible
     # key. Also check six running sources with the readings pane open.
@@ -201,10 +220,20 @@ def expanded_checks(fixture, panels, appearance):
 def validate_file_peak(pixels, appearance):
     """The compact playback example has a 42 s domain and a first peak at 4 s."""
     ink = bytes.fromhex("166675" if appearance == 1 else "79cad2")
-    # At 960 x 540 with both panels visible the plot runs from 563 to 926.
+    # Both menu widths are supported at 960 x 540. Locate the opaque
+    # vertical frame edges independently of the dashed observation marker.
+    edge = bytes.fromhex("82939b" if appearance == 1 else "61747d")
+    edges = [
+        x for x in range(470, 950)
+        if sum(pixels[3 * (960 * y + x):3 * (960 * y + x + 1)] == edge for y in range(310, 500)) >= 120
+    ]
+    if len(edges) != 2 or edges[1] - edges[0] < 400:
+        raise ValueError(f"missing or ambiguous peak frame: {edges[:3]}")
+    # This two-speed fixture has a 52 px value axis and an 8 px end inset.
+    start, end = edges[0] + 52, edges[1] + 1 - 8
+    expected = round(start + (end - start) * (0.02 + 0.96 * 4 / 42))
     # Count separate dashes to exclude strokes of the data series or text.
-    expected = round(563 + (926 - 563) * (0.02 + 0.96 * 4 / 42))
-    for x in range(expected - 8, expected + 9):
+    for x in range(expected - 4, expected + 5):
         hits = [y for y in range(310, 500)
                 if pixels[3 * (960 * y + x):3 * (960 * y + x + 1)] == ink]
         if sum(b - a >= 4 for a, b in zip(hits, hits[1:])) >= 12:
@@ -434,6 +463,52 @@ def comparison_ink_rows(strip, appearance, left, right, start, stop):
     return rows
 
 
+def validate_lane_viewport(pixels, width, height, appearance, fixture, scale=1.0):
+    """Require a separate visible trace for each key and the final time tick."""
+    plot, *colors = map(bytes.fromhex, {
+        1: ("ffffff", "166675", "87551d", "24613d", "a43838", "5145ac", "92237f"),
+        2: ("161d21", "79cad2", "f2bf75", "8dd4ab", "f2a5a4", "b7adff", "f1a2e8"),
+    }[appearance])
+    if scale not in (1.0, 1.25, 1.5, 2.0) or len(pixels) != width * height * 3:
+        raise ValueError("invalid lane image size or scale")
+
+    def strip(y, left, right):
+        return pixels[(width * y + left) * 3:(width * y + right) * 3]
+
+    # Sample the chart interior, excluding the keys and the scrollbar.
+    # A single colored cursor marker must not count as a visible trace.
+    interior = [strip(y, width * 71 // 100, width * 95 // 100) for y in range(height)]
+    bottom = next((y for y in reversed(range(height // 2, height))
+                   if interior[y].count(plot) > width * 0.15), None)
+    if bottom is None:
+        raise ValueError(f"missing lane area: {fixture}")
+    last = -1
+    count = 5 if fixture == "monitor-lanes" else 6
+    for number, color in enumerate(colors[:count], start=1):
+        # The median by painted pixel is insensitive to an occasional
+        # warning dash in another lane or a control in the same color.
+        weights = [(y, interior[y].count(color)) for y in range(height * 3 // 10, bottom)]
+        total = sum(weight for _, weight in weights)
+        if total < width // 10:
+            raise ValueError(f"missing trace {number}: {fixture}")
+        remaining = (total + 1) // 2
+        for y, weight in weights:
+            remaining -= weight
+            if remaining <= 0:
+                if y < last + round(16 * scale):
+                    raise ValueError(f"overlapping trace {number}: {fixture}")
+                last = y
+                break
+    # The renderer reports physical pixels. Locate the tick and require
+    # a full label at the same logical distance from the plot at every DPI.
+    rows = comparison_ink_rows(
+        strip, appearance, width - round(110 * scale), width - round(16 * scale),
+        bottom + round(5 * scale), min(height, bottom + round(30 * scale)),
+    )
+    if rows < 6 * scale:
+        raise ValueError(f"clipped lane time axis: {fixture}")
+
+
 def validate_monitor_key(pixels, width, height, appearance, fixture):
     """Require the last key and its value below a full-width plot, not on it."""
     if (width, height) != (960, 540) or len(pixels) != width * height * 3:
@@ -607,7 +682,8 @@ def validate_trend_cursor(pixels, width, height, appearance, recorded, reference
 
 
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
-                menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False):
+                menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
+                lanes=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -627,6 +703,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
             pixels, width, height, monitor_theme, side_panel=side_panel, menu_open=menu_open,
             check_statistics=True,
         )
+    if lanes is not None:
+        validate_lane_viewport(pixels, width, height, *lanes)
     if comparison is not None:
         validate_comparison_viewport(pixels, width, height, *comparison)
     if expanded is not None:
@@ -675,7 +753,7 @@ def capture_matrix(binary, directory):
         cases(), monitor_cases(), session_monitor_cases(), playback_cases(), comparison_cases(),
         timeline_session_cases(), compact_timeline_cases(), monitor_key_cases(), local_workspace_cases(),
         expanded_sidebar_cases(), trend_inspection_cases(), wide_chart_cases(), recorded_pair_cases(),
-        collapsed_pending_cases(), desktop_grid_cases(),
+        collapsed_pending_cases(), desktop_grid_cases(), lane_cases(), scaled_lane_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -706,6 +784,7 @@ def capture_matrix(binary, directory):
                 "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference", "recorded-chart-distribution",
             ) else None,
             expanded=expanded_checks(fixture, panels, appearance),
+            lanes=(appearance, fixture, actual_scale) if fixture.endswith(("-lanes", "-lanes-wide")) else None,
             file_peak=fixture == "playback-ecu" and panels == "open" and (width, height, scale) == (960, 540, 1.0),
             pair_theme=appearance if fixture == "playback-ecu" or (
                 fixture in ("monitor-ecu", "monitor-ecu-wide") and panels == "open"

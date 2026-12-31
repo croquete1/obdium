@@ -82,6 +82,7 @@ struct View {
     inspect_latest: bool,
     max_cursor: usize,
     isolated: usize,
+    separate_traces: bool,
 }
 
 impl Default for View {
@@ -98,6 +99,7 @@ impl Default for View {
             inspect_latest: false,
             max_cursor: 0,
             isolated: 0,
+            separate_traces: false,
         }
     }
 }
@@ -105,6 +107,14 @@ impl Default for View {
 impl View {
     fn limit(&self) -> usize {
         WINDOWS[self.window]
+    }
+
+    fn can_separate(&self) -> bool {
+        self.mode == 1 && self.isolated == 0 && self.page_len > 1
+    }
+
+    fn stacked(&self) -> bool {
+        self.separate_traces && self.can_separate()
     }
 
     fn displays(&self, index: usize) -> bool {
@@ -234,6 +244,11 @@ impl View {
         // Reset dependent selections only after validating the requested
         // change against the last projected page, including a partial page.
         match action {
+            // Both layouts share the same union of observation times. Moving
+            // between them never seeks, changes the selection or pauses a run.
+            Stack if self.can_separate() && matches!(value, 0 | 1) => {
+                self.separate_traces = value == 1;
+            }
             Isolate | Detail
                 if ((action == Isolate && self.mode == 1)
                     || (action == Detail && self.mode != 1))
@@ -733,7 +748,9 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     let selection = matches!(fixture, "monitor-selection" | "monitor-session-selection");
     let pending = fixture == "monitor-session-pending";
     let paired = fixture == "monitor-ecu";
-    let inspecting = paired || matches!(fixture, "monitor-cursor" | "monitor-session-cursor");
+    let stacked = matches!(fixture, "monitor-lanes" | "monitor-session-lanes");
+    let inspecting =
+        paired || stacked || matches!(fixture, "monitor-cursor" | "monitor-session-cursor");
     let detail = matches!(fixture, "monitor-detail" | "monitor-distribution");
     let compare = inspecting || matches!(fixture, "monitor-compare" | "monitor-session-compare");
     let export =
@@ -843,6 +860,11 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
             .navigate(WatchAction::Cursor, 1, board.sources.len());
         // At 12 s there is no 7E9 reply. At 42 s both speeds are known.
         let both = session || paired;
+        if stacked {
+            board
+                .view
+                .navigate(WatchAction::Stack, 1, board.sources.len());
+        }
         board.view.navigate(
             WatchAction::CursorAt,
             if both { 8 } else { 23 },
@@ -851,7 +873,8 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         board.present(ui, Default::default(), now);
         let traces = panel.get_traces();
         let first = usize::from(!paired);
-        if panel.get_cursor_time() != if both { "42" } else { "12" }
+        if panel.get_stacked() != stacked
+            || panel.get_cursor_time() != if both { "42" } else { "12" }
             || (paired
                 && (panel.get_layout_index() != 3 || panel.get_common_ticks().row_count() != 3))
             || traces

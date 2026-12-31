@@ -510,6 +510,24 @@ pub(super) fn benchmark() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+// Resolve the target against the rendered, translated layout. Cursor controls
+// and filtered response rows can change the scroll range after show().
+fn position_evidence(ui: &PreviewWindow, fixture: &str) {
+    if fixture == "chart" {
+        ui.invoke_show_live_chart_evidence();
+    } else if fixture == "recorded-chart" {
+        ui.invoke_show_recorded_chart_evidence();
+    } else if fixture == "frame" {
+        ui.invoke_show_frame_evidence();
+    }
+    if ui.get_visual_evidence_catalogue() {
+        ui.invoke_show_catalogue_evidence();
+    }
+    if ui.get_visual_evidence_import() {
+        ui.invoke_show_imported_settings_evidence();
+    }
+}
+
 fn argument(args: &mut impl Iterator<Item = OsString>) -> io::Result<String> {
     args.next()
         .and_then(|value| value.into_string().ok())
@@ -784,8 +802,10 @@ pub(super) fn run(
             | "monitor-distribution-wide"
             | "monitor-ecu-wide"
             | "monitor-session-cursor-wide"
+            | "monitor-session-lanes-wide"
             | "playback-panels-wide"
             | "playback-session-cursor-wide"
+            | "playback-session-lanes-wide"
             | "playback-connected-wide"
     );
     let fixture = if wide {
@@ -823,6 +843,8 @@ pub(super) fn run(
                 | "monitor-session-compare"
                 | "monitor-cursor"
                 | "monitor-session-cursor"
+                | "monitor-lanes"
+                | "monitor-session-lanes"
                 | "monitor-histogram"
                 | "monitor-export"
                 | "monitor-session-selection"
@@ -842,6 +864,7 @@ pub(super) fn run(
                 | "playback-session"
                 | "playback-session-compare"
                 | "playback-session-cursor"
+                | "playback-session-lanes"
                 | "playback-session-pending"
                 | "frame"
                 | "capture-consent"
@@ -937,8 +960,16 @@ pub(super) fn run(
     ui.window()
         .set_size(LogicalSize::new(width as f32, height as f32));
     ui.show()?;
+    let result = Rc::new(RefCell::new(None));
+    let completed = Rc::clone(&result);
+    let weak = ui.as_weak();
     if wide {
-        if page == 5 && fixture != "playback-session-cursor" {
+        if page == 5
+            && !matches!(
+                fixture.as_str(),
+                "playback-session-cursor" | "playback-session-lanes"
+            )
+        {
             ui.global::<crate::PlaybackPanel>()
                 .invoke_navigate(crate::WatchAction::Detail, 1);
         }
@@ -964,27 +995,14 @@ pub(super) fn run(
             ui.invoke_inspect_recorded(5);
         }
     }
-    if fixture == "chart" {
-        ui.invoke_show_live_chart_evidence();
-    } else if fixture == "recorded-chart" {
-        ui.invoke_show_recorded_chart_evidence();
-    } else if fixture == "frame" {
-        ui.invoke_show_frame_evidence();
-    }
-    if ui.get_visual_evidence_catalogue() {
-        ui.invoke_show_catalogue_evidence();
-    }
-    if ui.get_visual_evidence_import() {
-        ui.invoke_show_imported_settings_evidence();
-    }
-    let result = Rc::new(RefCell::new(None));
-    let completed = Rc::clone(&result);
-    let weak = ui.as_weak();
     Timer::single_shot(Duration::from_millis(300), move || {
         let capture_result = weak
             .upgrade()
             .ok_or_else(|| io::Error::other("visual evidence window was dropped"))
-            .and_then(|ui| capture(&ui, &path));
+            .and_then(|ui| {
+                position_evidence(&ui, &fixture);
+                capture(&ui, &path)
+            });
         *completed.borrow_mut() = Some(capture_result);
         if let Err(error) = slint::quit_event_loop() {
             *completed.borrow_mut() = Some(Err(io::Error::other(error.to_string())));

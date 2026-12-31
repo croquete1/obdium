@@ -56,6 +56,7 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     let index = options.language.index();
     panel.on_number(move |text| localize_measurement(text, index));
     panel.set_synthetic(input.simulated);
+    panel.set_stacked(input.view.stacked() && count > 1);
     panel.set_common_ticks(super::super::presentation::common_ticks(&rows));
     panel.set_traces(ModelRc::new(VecModel::from(rows)));
     panel.set_mode(input.view.mode);

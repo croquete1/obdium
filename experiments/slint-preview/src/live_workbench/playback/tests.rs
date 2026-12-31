@@ -905,6 +905,60 @@ fn paired_difference_in_a_recording_uses_the_cursor_and_never_the_playhead_as_a_
 }
 
 #[test]
+fn recordings_offer_a_paused_example_and_resume_it_without_replacing_the_file() {
+    use crate::test_window::click_at;
+    use slint::platform::WindowEvent;
+
+    let f = Fixture::new();
+    let ui = &f.ui;
+    ui.set_timeline_open(false);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let render = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap()
+    };
+    let snapshot = render();
+    let stride = snapshot.width() as usize * 4;
+    // The local example is on the right of the first recordings card.
+    let top = snapshot
+        .as_bytes()
+        .chunks_exact(stride)
+        .enumerate()
+        .find_map(|(y, row)| {
+            (y > 115
+                && row[880 * 4..884 * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| *p == [255; 4]))
+            .then_some(y)
+        })
+        .expect("no offline example on the recordings page");
+    click_at(ui, 880., top as f32 + 13.);
+    render();
+    let panel = ui.global::<PlaybackPanel>();
+    assert!(ui.get_timeline_visible() && ui.get_offline_playback());
+    assert_eq!(panel.get_kind(), RecordingKind::Example);
+    assert!(!panel.get_playing());
+    panel.invoke_request(PlaybackAction::Next, 0);
+    render();
+    assert_eq!(panel.get_instant(), 2);
+    ui.set_timeline_open(false);
+    render();
+    // Returning through the same location must never reload an example.
+    click_at(ui, 880., top as f32 + 13.);
+    render();
+    assert!(ui.get_timeline_visible());
+    assert_eq!(panel.get_instant(), 2);
+    assert!(!panel.get_playing());
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
+}
+
+#[test]
 fn keyboard_follows_the_example_into_playback_without_retraversing_the_sidebar() {
     use crate::core_boundary_tests::press_key;
     use slint::platform::{Key, WindowEvent};
@@ -1117,6 +1171,36 @@ fn the_reading_list_opens_the_right_recorded_ecu_without_moving_the_playhead() {
     }
     assert!(f.targets.borrow().is_empty());
     ui.hide().unwrap();
+}
+
+#[test]
+fn switching_recorded_lanes_keeps_the_file_position_and_the_missing_reply() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    panel.invoke_navigate(WatchAction::Mode, 1);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    panel.invoke_navigate(WatchAction::CursorAt, 16);
+    for stacked in [true, false] {
+        panel.invoke_navigate(WatchAction::Stack, i32::from(stacked));
+        let data = panel.get_plot();
+        assert_eq!(data.stacked, stacked);
+        assert_eq!(data.cursor_time, "12");
+        assert_eq!(data.traces.row_data(1).unwrap().cursor, "54");
+        let missing = data.traces.row_data(2).unwrap();
+        assert!(missing.cursor.is_empty());
+        assert_eq!(missing.breaks.row_count(), usize::from(stacked));
+        assert_eq!(panel.get_elapsed(), "00:42.000");
+        assert!(!panel.get_playing());
+    }
+    panel.invoke_navigate(WatchAction::Cursor, 0);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    panel.invoke_navigate(WatchAction::Stack, 1);
+    assert!(panel.get_playing());
+    assert!(panel.get_plot().stacked);
+    assert!(!panel.get_plot().inspecting);
+    assert!(f.targets.borrow().is_empty());
 }
 
 #[test]

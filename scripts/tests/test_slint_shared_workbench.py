@@ -56,9 +56,16 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
         self.assertEqual(chart.count("viewbox-height: 100;"), 2)
         self.assertIn('commands: "M 0 8.18 L 100 8.18 M 0 50 L 100 50 M 0 91.82 L 100 91.82";', chart)
         self.assertIn("commands: root.commands;", chart)
-        self.assertIn("commands: trend.commands;", self.ui)
+        detail = UI.with_name("trend-inspection.slint").read_text(encoding="utf-8")
+        self.assertEqual(self.ui.count("full-commands: trend.commands;"), 2)
+        self.assertIn("commands: root.state.zoomed ? root.state.detail.commands : root.full-commands;", detail)
+        self.assertEqual(self.ui.count("localize(value) => { return root.measurement-text(value, root.language-index); }"), 2)
         for label, y in (("top", "0.0818"), ("middle", "0.5"), ("bottom", "0.9182")):
-            self.assertIn(f"tick-{label}: root.measurement-text(trend.tick-{label}, root.language-index);", self.ui)
+            self.assertEqual(self.ui.count(f"full-{label}: trend.tick-{label};"), 2)
+            self.assertIn(
+                f"tick-{label}: root.localize(root.state.zoomed ? root.state.detail.tick-{label} : root.full-{label});",
+                detail,
+            )
             self.assertIn(f"text: root.tick-{label};", chart)
             self.assertIn(f"y: 8px + root.graph-height * {y} - self.height / 2;", chart)
         self.assertEqual(chart.count("Path {\n        x: root.tick-gutter;"), 2)
@@ -69,7 +76,9 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
         self.assertIn(": root.marks.cursor-y) / 100", chart)
         self.assertEqual(self.ui.count(":= TrendControls {"), 2)
         self.assertIn("root.position-x(root.marks.latest-index)", chart)
-        self.assertEqual(self.ui.count("marks: trend.marks;"), 2)
+        self.assertEqual(self.ui.count("full-marks: trend.marks;"), 2)
+        self.assertIn("marks: root.state.zoomed ? root.state.detail.marks : root.full-marks;", detail)
+        self.assertIn("root.marks.offset + root.positions - root.cursor", chart)
         self.assertEqual(chart.count("width: parent.width - root.tick-gutter - 8px;"), 2)
         self.assertIn("text: root.live-trend-summary(trend);", self.ui)
 

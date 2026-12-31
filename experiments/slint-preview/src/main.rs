@@ -328,6 +328,7 @@ fn configure_measurements(ui: &PreviewWindow) {
     ui.on_turn_index(chart_markers::turn_index);
     ui.on_band_runs(chart_markers::band_runs);
     ui.on_trend_interval(chart_markers::interval);
+    ui.on_trend_slice(chart_markers::zoom);
     ui.on_gap_context(chart_markers::gap_context);
     ui.on_adjacent_gap(chart_markers::adjacent_gap);
     ui.on_trend_difference(chart_markers::difference);

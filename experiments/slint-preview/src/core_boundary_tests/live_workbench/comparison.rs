@@ -81,6 +81,107 @@ fn png_keeps_the_comparison_cursor_and_the_isolated_signal_key() {
 }
 
 #[test]
+fn separated_traces_preserve_the_inspected_values_and_the_png_time_axis() {
+    let f = Fixture::simulated(29);
+    let root = directory("comparison-lanes");
+    let panel = f.ui.global::<WatchPanel>();
+    let action = |kind, value| panel.invoke_control(kind, value, 0);
+    action(WatchAction::Stack, 1);
+    action(WatchAction::Mode, 1);
+    action(WatchAction::Cursor, 1);
+    action(WatchAction::CursorAt, 23);
+    let before = panel.get_plot();
+    assert!(!before.stacked);
+    assert_eq!(before.cursor_time, "12");
+    action(WatchAction::Stack, 1);
+    action(WatchAction::Stack, -1);
+    action(WatchAction::Stack, 2);
+    let lanes = panel.get_plot();
+    assert!(lanes.stacked);
+    assert_eq!(lanes.traces.row_count(), 6);
+    assert_eq!(lanes.cursor_time, before.cursor_time);
+    assert_eq!(lanes.cursor_x, before.cursor_x);
+    assert!(lanes
+        .cursor_positions
+        .iter()
+        .eq(before.cursor_positions.iter()));
+    for (row, old) in lanes.traces.iter().zip(before.traces.iter()) {
+        assert_eq!(row.overlay, old.overlay);
+        assert!(row.ticks.iter().eq(old.ticks.iter()));
+        assert_eq!(
+            (row.source, row.code, row.unit),
+            (old.source, old.code, old.unit)
+        );
+        assert_eq!(row.cursor, old.cursor);
+        assert!(!row.has_marker);
+    }
+    let speed = lanes.traces.row_data(1).unwrap();
+    let interrupted = lanes.traces.row_data(2).unwrap();
+    assert_eq!(speed.cursor, "54");
+    assert_eq!(speed.breaks.row_count(), 0);
+    assert_eq!(interrupted.cursor, "");
+    assert!(interrupted
+        .breaks
+        .iter()
+        .any(|gap| gap.left < lanes.cursor_x && lanes.cursor_x < gap.right));
+
+    let png = f.save(root.join("lanes.png"), WatchFormat::Png, true);
+    let (width, pixels) = decoded_plot(&png);
+    assert_eq!(pixels.len(), width * 738 * 4);
+    // The exported ruler starts after the page margin and lane labels.
+    let x = 24 + 244 + ((width - 48 - 244 - 8) * (2 * 56 + 96 * 12)) / (100 * 56);
+    let rows = pixels.chunks_exact(4 * width);
+    let ruler = rows
+        .clone()
+        .filter(|row| {
+            row[4 * (x - 1)..4 * (x + 2)]
+                .as_chunks::<4>()
+                .0
+                .contains(&[0x25, 0x32, 0x3a, 0xff])
+        })
+        .count();
+    assert!(ruler > 245, "missing common cursor at 12 s ({ruler} rows)");
+    // Check trace ink inside the plot, away from the badges and axis.
+    let colors = [
+        [0x16, 0x66, 0x75],
+        [0x87, 0x55, 0x1d],
+        [0x24, 0x61, 0x3d],
+        [0xa4, 0x38, 0x38],
+        [0x51, 0x45, 0xac],
+        [0x92, 0x23, 0x7f],
+    ];
+    let centers = colors.map(|color| {
+        let mut ys = Vec::new();
+        for (y, line) in rows.clone().enumerate() {
+            for pixel in &line.as_chunks::<4>().0[330..width - 60] {
+                if pixel[..3] == color {
+                    ys.push(y);
+                }
+            }
+        }
+        assert!(ys.len() > 350, "missing line {color:?}");
+        ys[ys.len() / 2]
+    });
+    assert!(
+        centers.windows(2).all(|pair| pair[0] + 15 < pair[1]),
+        "overlapping lanes {centers:?}"
+    );
+    action(WatchAction::CursorAt, lanes.max_cursor);
+    assert_eq!(panel.get_traces().row_data(2).unwrap().cursor, "0");
+    action(WatchAction::Isolate, 3);
+    action(WatchAction::Stack, 0);
+    assert!(!panel.get_stacked());
+    assert_eq!(panel.get_isolated(), 3);
+    action(WatchAction::Isolate, 0);
+    assert!(panel.get_stacked());
+    action(WatchAction::Stack, 0);
+    assert!(!panel.get_stacked());
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
 fn compact_ranges_replace_the_readings_in_place_and_keep_the_same_selection() {
     use slint::platform::WindowEvent;
     let f = Fixture::simulated(29);
@@ -674,16 +775,19 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
         let [top, bottom] = borders[..] else {
             panic!("Expected an entire difference plot in the readings pane: {borders:?}");
         };
+        // Preserve the time labels, 36 px jump targets and the pane inset,
+        // including fonts with a taller line box on Windows.
         assert!(
-            bottom >= top + 95 && bottom + 58 < rows.len(),
-            "plot {top}..{bottom}"
+            bottom >= top + 95 && bottom + 76 <= rows.len(),
+            "plot {top}..{bottom} in {} rows",
+            rows.len()
         );
         (top, bottom)
     };
     snapshot();
     let initial = snapshot();
     let (top, _) = plot_bounds(&initial);
-    // The mean labels can wrap. Locate the button surface above them.
+    // The mean labels can wrap. Locate the ECU button's bottom border above them.
     let toggle_y = initial
         .as_bytes()
         .as_chunks::<{ 960 * 4 }>()
@@ -693,11 +797,11 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
         .enumerate()
         .rev()
         .find(|(_, row)| {
-            row[200 * 4..204 * 4]
+            row[200 * 4..234 * 4]
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .all(|&pixel| pixel == [247, 249, 250, 255])
+                .all(|&pixel| pixel == [99, 124, 135, 255])
         })
         .expect("ECU button above the difference plot")
         .0 as f32
@@ -947,8 +1051,30 @@ fn compact_histogram_inspects_reading_order_without_losing_the_selection() {
         .count();
     assert!(falling > 80, "negative bars: {falling}");
     assert_eq!(panel.get_cursor(), trace.change_start - 1);
-    // The middle of 29 chronological slots is 14 positions back.
-    click_at(ui, 793., 399.);
+    // The navigation column changes width with its labels. Locate the
+    // rendered zero line, then select the middle of all 29 time slots.
+    let axis = changes
+        .as_bytes()
+        .chunks_exact(changes.width() as usize * 4)
+        .enumerate()
+        .find_map(|(y, row)| {
+            let pixels = &row.as_chunks::<4>().0[625..932];
+            let line = [37, 50, 58, 255];
+            if pixels.iter().filter(|&&p| p == line).count() < 150 {
+                return None;
+            }
+            // The adjacent focused button uses the same ink for its
+            // two-pixel border. Require a horizontal run at both ends.
+            let stroke = [line; 6];
+            let left = pixels.windows(stroke.len()).position(|run| run == stroke)?;
+            let right = pixels
+                .windows(stroke.len())
+                .rposition(|run| run == stroke)?
+                + stroke.len();
+            (right - left > 245).then_some((625 + (left + right) / 2, y))
+        })
+        .expect("expected the zero line across the signed histogram");
+    click_at(ui, axis.0 as f32, axis.1 as f32);
     assert_eq!(panel.get_cursor(), 14);
     click_at(ui, 575., 356.);
     assert_eq!(panel.get_cursor(), 14);

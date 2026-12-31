@@ -258,6 +258,83 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "final comparison reading"):
                 CAPTURE.validate_comparison_viewport(pixels, width, height, 2, fixture, True)
 
+    def test_lane_cases_cover_every_size_with_both_time_origins(self):
+        cases = list(CAPTURE.lane_cases())
+        self.assertEqual(len(cases), 12 * len(CAPTURE.SIZES) + 8)
+        self.assertEqual(len(set(cases)), len(cases))
+        self.assertTrue(set(cases).isdisjoint(CAPTURE.comparison_cases()))
+        for page, appearance, language, width, height, panels, scale, fixture in cases:
+            self.assertEqual(page, 5 if fixture.startswith("playback-") else 1)
+            self.assertEqual(scale, 1.0)
+            self.assertEqual(panels, "open" if width <= 1024 and not fixture.endswith("-wide") else "closed")
+            self.assertIn((width, height), CAPTURE.SIZES)
+            self.assertIn(language, ("pt_PT", "en"))
+            self.assertIn(appearance, (1, 2))
+
+    def test_lane_evidence_rejects_missing_overlapping_and_clipped_readings(self):
+        width, height = 960, 540
+
+        def validate(positions, tick=True):
+            pixels = bytearray(width * height * 3)
+            for y in range(244, 505):
+                offset = (y * width + 600) * 3
+                pixels[offset:offset + 960] = b"\xff" * 960
+            colors = ("166675", "87551d", "24613d", "a43838", "5145ac", "92237f")
+            for y, ink in zip(positions, colors):
+                offset = (y * width + 710) * 3
+                pixels[offset:offset + 450] = bytes.fromhex(ink) * 150
+            for y in range(507, 535):
+                offset = (y * width + 800) * 3
+                pixels[offset:offset + 480] = b"\xff" * 480
+                if tick and 515 <= y <= 524:
+                    pixels[offset + 210:offset + 240] = bytes.fromhex("25323a") * 10
+            CAPTURE.validate_lane_viewport(pixels, width, height, 1, "playback-session-lanes")
+
+        rows = [260, 302, 345, 390, 430, 475]
+        validate(rows)
+        with self.assertRaisesRegex(ValueError, "missing trace 6"):
+            validate(rows[:-1])
+        with self.assertRaisesRegex(ValueError, "overlapping trace 6"):
+            validate(rows[:-1] + [433])
+        with self.assertRaisesRegex(ValueError, "clipped lane time axis"):
+            validate(rows, tick=False)
+
+    def test_lane_scaling_covers_every_compact_view_without_replacing_normal_dpi(self):
+        base = set(CAPTURE.lane_cases())
+        scaled = list(CAPTURE.scaled_lane_cases())
+        self.assertEqual(len(scaled), 60)
+        self.assertEqual(set(scaled), {
+            (*case[:6], scale, case[-1])
+            for case in base if case[3:5] == (960, 540)
+            for scale in (1.25, 1.5, 2.0)
+        })
+        self.assertTrue(base.isdisjoint(scaled))
+
+    def test_double_density_lane_ticks_and_trace_separation_are_measured_in_logical_pixels(self):
+        width, height = 1920, 1080
+
+        def validate(last, tick_height):
+            pixels = bytearray(bytes.fromhex("e7eef0") * (width * height))
+            for y in range(600, 966):
+                start = (y * width + 1200) * 3
+                pixels[start:start + 1920] = b"\xff" * 1920
+            colors = ("166675", "87551d", "24613d", "a43838", "5145ac", "92237f")
+            for y, color in zip([620, 680, 740, 800, 860, last], colors):
+                start = (y * width + 1420) * 3
+                pixels[start:start + 900] = bytes.fromhex(color) * 300
+            # The axis starts 25 physical pixels below the plot at 200%.
+            for y in range(990, 990 + tick_height):
+                start = (y * width + 1820) * 3
+                pixels[start:start + 90] = bytes.fromhex("25323a") * 30
+            CAPTURE.validate_lane_viewport(pixels, width, height, 1, "playback-session-lanes", 2.0)
+
+        validate(920, 19)
+        with self.assertRaisesRegex(ValueError, "overlapping trace 6"):
+            validate(884, 19)
+        for partial in (0, 10):
+            with self.subTest(rows=partial), self.assertRaisesRegex(ValueError, "clipped lane time axis"):
+                validate(920, partial)
+
     def test_comparison_cursor_covers_exact_times_a_gap_and_an_isolated_recording(self):
         actual = list(CAPTURE.comparison_cases())
         self.assertEqual(len(actual), 16 * len(CAPTURE.SIZES))
@@ -649,6 +726,15 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                         offset = 3 * (960 * y + x)
                         pixels[offset:offset + 6] = ink * 2
 
+            edge = bytes.fromhex("82939b" if theme == 1 else "61747d")
+
+            def frame(left, color):
+                for x in (left, 933):
+                    for y in range(315, 490):
+                        offset = 3 * (960 * y + x)
+                        pixels[offset:offset + 3] = color
+
+            frame(511, edge)
             mark(669)  # 12 s cursor, no unique pair
             with self.assertRaisesRegex(ValueError, "missing peak"):
                 CAPTURE.validate_file_peak(pixels, theme)
@@ -659,6 +745,17 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for x in range(270, 460, 14):
                 offset = 3 * (960 * 380 + x)
                 pixels[offset:offset + 21] = guide * 7
+            CAPTURE.validate_file_peak(pixels, theme)
+
+            # A text-only menu is 24 px narrower. Keeping the old peak at
+            # x=605 would now put it over the wrong pair of observations.
+            frame(511, bytes(3))
+            with self.assertRaisesRegex(ValueError, "peak frame"):
+                CAPTURE.validate_file_peak(pixels, theme)
+            frame(487, edge)
+            with self.assertRaisesRegex(ValueError, "missing peak"):
+                CAPTURE.validate_file_peak(pixels, theme)
+            mark(581)
             CAPTURE.validate_file_peak(pixels, theme)
 
     def test_difference_plot_leaves_room_for_the_jump_controls_in_both_themes(self):

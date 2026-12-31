@@ -1,10 +1,81 @@
-import { CheckBox, ScrollView } from "std-widgets.slint";
-import { WorkbenchTheme } from "workbench-theme.slint";
+import { ScrollView } from "std-widgets.slint";
+import { WorkbenchTheme, UnavailableMark } from "workbench-theme.slint";
 
-// The native checkbox toggles on a pointer click, but its zero-width
-// focus scope stays behind. The next Tab must follow this control.
-export component WorkbenchCheckBox inherits CheckBox {
-    toggled => { self.focus(); }
+// The indicator, caption and any accompanying sensor description form one
+// target. The adjacent sampling period remains a separate focus stop.
+export component WorkbenchCheckBox inherits FocusScope {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled();
+    min-width: contents.min-width;
+    min-height: max(28px, contents.min-height);
+    preferred-width: contents.preferred-width;
+    preferred-height: max(28px, contents.preferred-height);
+    vertical-stretch: 0;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.activate(); }
+    function activate() {
+        if root.enabled && root.visible {
+            root.focus();
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+    key-pressed(event) => {
+        if event.modifiers.alt || event.modifiers.control || event.modifiers.meta
+            || (event.text != Key.Space && event.text != Key.Return) { return reject; }
+        if !event.repeat { root.activate(); }
+        return accept;
+    }
+    Rectangle {
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: WorkbenchTheme.accent;
+        border-radius: WorkbenchTheme.radius-sm;
+    }
+    contents := HorizontalLayout {
+        padding: WorkbenchTheme.space-1;
+        spacing: WorkbenchTheme.space-2;
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            cross-axis-self-alignment: center;
+            background: !root.enabled ? WorkbenchTheme.panel
+                : root.checked ? WorkbenchTheme.accent : WorkbenchTheme.plot;
+            border-color: !root.enabled || hit.has-hover ? WorkbenchTheme.foreground : WorkbenchTheme.accent;
+            border-width: WorkbenchTheme.border-width * 2;
+            border-radius: WorkbenchTheme.radius-sm;
+            if root.checked : Path {
+                width: 20px;
+                height: 20px;
+                viewbox-width: 20;
+                viewbox-height: 20;
+                commands: "M 4 10 L 8 14 L 16 6";
+                stroke: root.enabled ? WorkbenchTheme.plot : WorkbenchTheme.foreground;
+                stroke-width: 2px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                fill: transparent;
+            }
+        }
+        if root.text != "" : Text {
+            text: root.text;
+            color: WorkbenchTheme.foreground;
+            font-size: WorkbenchTheme.body-font-size;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+        @children
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.activate(); }
+    }
 }
 
 export global ChoiceLookup {
@@ -15,6 +86,7 @@ export global ChoiceLookup {
 // Use the same selection path for the keyboard, pointer and accessibility API.
 export component ComboBox inherits FocusScope {
     in property <[string]> model;
+    in property <string> placeholder;
     in-out property <int> current-index: 0;
     out property <string> current-value: root.current-index >= 0 && root.current-index < root.model.length
         ? root.model[root.current-index] : "";
@@ -99,17 +171,19 @@ export component ComboBox inherits FocusScope {
     key-pressed(event) => { return root.handle-key(event); }
 
     Rectangle {
-        background: !root.available || trigger.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+        background: !root.available ? WorkbenchTheme.inactive-fill
+            : trigger.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
         border-width: root.highlighted ? 2px : 1px;
-        border-color: root.highlighted ? WorkbenchTheme.accent : root.available ? WorkbenchTheme.chart-grid : WorkbenchTheme.border;
-        border-radius: 5px;
+        border-color: !root.available ? WorkbenchTheme.control-border
+            : root.highlighted || trigger.has-hover ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+        border-radius: WorkbenchTheme.radius-sm;
         HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            spacing: 8px;
+            padding-left: WorkbenchTheme.space-3;
+            padding-right: WorkbenchTheme.space-3;
+            spacing: WorkbenchTheme.space-2;
             Text {
-                text: root.current-value;
-                color: WorkbenchTheme.foreground;
+                text: root.current-value == "" ? root.placeholder : root.current-value;
+                color: root.available ? WorkbenchTheme.foreground : WorkbenchTheme.inactive-ink;
                 font-size: WorkbenchTheme.body-font-size;
                 overflow: elide;
                 vertical-alignment: center;
@@ -117,6 +191,7 @@ export component ComboBox inherits FocusScope {
             }
             Rectangle {
                 width: 12px;
+                if !root.available : UnavailableMark { y: (parent.height - self.height) / 2; }
                 if root.available : Path {
                     width: 12px;
                     height: 7px;

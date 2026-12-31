@@ -173,6 +173,7 @@ impl Board {
             panel.set_sources(ModelRc::default());
             panel.set_layouts(crate::ChartLayouts::default());
             panel.set_layout_index(0);
+            panel.set_stacked(false);
             panel.set_common_ticks(ModelRc::default());
             panel.set_pair(Default::default());
             panel.set_legend(ModelRc::default());
@@ -222,6 +223,7 @@ impl Board {
             row.title = localized_live_pid_name(ui, lane.pid);
             row.source = source_text(ui, lane.source);
         }
+        panel.set_stacked(self.view.stacked());
         panel.set_common_ticks(common_ticks(&rows));
         panel.set_pair(span.pair);
         self.view.update_limit(span.steps);

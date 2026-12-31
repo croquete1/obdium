@@ -73,6 +73,91 @@ fn window() -> PreviewWindow {
 }
 
 #[test]
+fn parameter_title_toggles_the_pid_and_tab_edits_only_its_period() {
+    use crate::core_boundary_tests::click_at;
+    use crate::test_window::press_key;
+    use slint::platform::{Key, WindowEvent};
+    let (session, worker, _) = new_failure_session();
+    let f = Fixture::new(setup(session), worker);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, false, false, false);
+    ui.set_monitor_open(true);
+    ui.set_demo_active(true);
+    assert!(f.demo.borrow_mut().start());
+    f.controller.tick(ui, f.clock.get(), true);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::All, 0, 0);
+    if panel.get_selected() > 0 {
+        panel.invoke_control(WatchAction::All, 0, 0);
+    }
+    assert_eq!(panel.get_selected(), 0);
+    slint::platform::update_timers_and_animations();
+    let img = ui.window().take_snapshot().unwrap();
+    let top = img
+        .as_bytes()
+        .chunks_exact(img.width() as usize * 4)
+        .position(|row| {
+            row.as_chunks::<4>().0[36..340]
+                .iter()
+                .filter(|pixel| **pixel == [0xe7, 0xee, 0xf0, 255])
+                .count()
+                > 270
+        })
+        .expect("visible first sensor");
+    // The disabled period needs its own surface and outline, even on a
+    // sensor card with the same background as the rest of the picker.
+    let period_rows = |bytes: &[u8], color: [u8; 4]| {
+        bytes
+            .chunks_exact(img.width() as usize * 4)
+            .skip(top)
+            .take(80)
+            .filter(|row| {
+                row.as_chunks::<4>().0[340..480]
+                    .iter()
+                    .filter(|&&p| p == color)
+                    .count()
+                    >= 56
+            })
+            .count()
+    };
+    let inactive = [225, 233, 237, 255];
+    let border = [99, 124, 135, 255];
+    assert!(
+        period_rows(img.as_bytes(), inactive) >= 20,
+        "period blends into its card"
+    );
+    assert!(period_rows(img.as_bytes(), border) >= 2);
+    let row = || panel.get_choices().row_data(0).unwrap();
+    let first = row();
+    click_at(ui, 165., top as f32 + 34.);
+    assert_eq!(
+        panel.get_selected(),
+        1,
+        "the parameter title is part of the target"
+    );
+    assert!(row().selected);
+    let active = ui.window().take_snapshot().unwrap();
+    assert_eq!(period_rows(active.as_bytes(), inactive), 0);
+    assert!(period_rows(active.as_bytes(), [255; 4]) >= 20);
+    assert!(period_rows(active.as_bytes(), border) >= 2);
+    press_key(ui, " ".into());
+    assert_eq!(panel.get_selected(), 0);
+    press_key(ui, " ".into());
+    assert_eq!(panel.get_selected(), 1);
+    press_key(ui, Key::Tab.into());
+    press_key(ui, Key::DownArrow.into());
+    assert_eq!((row().pid, row().period), (first.pid, first.period + 1));
+    assert!(row().selected);
+    assert!(!f.controller.active());
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+}
+
+#[test]
 fn start_is_explicit_results_stay_per_ecu_and_disconnect_retires_the_display() {
     let ui = window();
     let (inputs, worker) = probe("7E8 06 41 00 00 18 00 00\r7E9 06 41 00 00 08 00 00");

@@ -1552,11 +1552,248 @@ msgstr "Instante único"
 msgid "Time from start of file · Same PID and unit share a scale. Select a trace to inspect overlaps."
 msgstr "Desde o início do ficheiro · Escala por PID e unidade. Selecione uma série para ver as sobreposições."
 
+msgid "Gap · {} s between readings"
+msgstr "Lacuna · {} s entre leituras"
+
+msgid "Largest Δ · {} s"
+msgstr "Maior Δ · {} s"
+
+msgid "Select a reading"
+msgstr "Selecione uma leitura"
+
+msgid "Largest rise"
+msgstr "Maior subida"
+
+msgid "Largest fall"
+msgstr "Maior descida"
+
+msgid "No rise"
+msgstr "Sem subida"
+
+msgid "No fall"
+msgstr "Sem descida"
+
+msgid "Go to end"
+msgstr "Ir para o fim"
+
+msgid "Go to start"
+msgstr "Ir para o início"
+
+msgid "All readings equal"
+msgstr "Todas as leituras iguais"
+
+msgid "Count by equal range · minimum to maximum"
+msgstr "Leituras por faixa de igual amplitude · mínimo a máximo"
+
+msgid "Cursor in band {}"
+msgstr "Cursor na faixa {}"
+
+msgid "Cursor in gap"
+msgstr "Cursor numa lacuna"
+
+msgid "Band {} · {} readings"
+msgstr "Faixa {} · {} leituras"
+
+msgid "Trend"
+msgstr "Tendência"
+
+msgid "Sign changes · {}"
+msgstr "Inversões · {}"
+
+msgid "Difference turned positive"
+msgstr "A diferença passou a positiva"
+
+msgid "Difference turned negative"
+msgstr "A diferença passou a negativa"
+
+msgid "Next sign change"
+msgstr "Próxima inversão"
+
+msgid "Previous sign change"
+msgstr "Inversão anterior"
+
+msgid "R next sign change, Shift+R previous"
+msgstr "R para a próxima inversão, Shift+R para a anterior"
+
+msgid "Band {} · {}"
+msgstr "Faixa {} · {}"
+
+msgid "Select a bar to locate readings"
+msgstr "Selecione uma barra para localizar leituras"
+
+msgid "Locate band {} · {} readings"
+msgstr "Localizar faixa {} · {} leituras"
+
+msgid "Show changes"
+msgstr "Ver variações"
+
+msgid "Show values"
+msgstr "Ver valores"
+
+msgid "No adjacent pair"
+msgstr "Sem par consecutivo"
+
+msgid "Start of largest change"
+msgstr "Início da maior variação"
+
+msgid "End of largest change"
+msgstr "Fim da maior variação"
+
+msgid "Missing {} · Multiple {}"
+msgstr "Em falta {} · Várias {}"
+
+msgid "Return to first missing or multiple reading"
+msgstr "Voltar à primeira leitura em falta ou múltipla"
+
+msgid "Next missing or multiple reading"
+msgstr "Próxima leitura em falta ou múltipla"
+
+msgid "Previous run"
+msgstr "Série anterior"
+
+msgid "Next run"
+msgstr "Série seguinte"
+
+msgid "Run {} of {}"
+msgstr "Sequência {} de {}"
+
+msgid "Point"
+msgstr "Ponto"
+
+msgid "Previous reading in band"
+msgstr "Leitura anterior da faixa"
+
+msgid "Next reading in band"
+msgstr "Leitura seguinte da faixa"
+
+msgid "By position · ■ First {} · □ Last {} · Gaps {} / {}"
+msgstr "Por posição · ■ Primeiras {} · □ Últimas {} · Lacunas {} / {}"
+
+msgid "Compare halves"
+msgstr "Comparar metades"
+
+msgid "Totals"
+msgstr "Totais"
+
+msgid "First half {} · Second half {}"
+msgstr "Primeira metade {} · Segunda metade {}"
+
+msgid "Mean · ■ {} → □ {}"
+msgstr "Média · ■ {} → □ {}"
+
+msgid "Percentages"
+msgstr "Percentagens"
+
+msgid "0–100% · ■ {} readings · □ {} readings · Gaps {} / {}"
+msgstr "0–100% · ■ {} leituras · □ {} leituras · Lacunas {} / {}"
+
+msgid "0–100% · {} readings · {} gaps excluded"
+msgstr "0–100% · {} leituras · {} lacunas excluídas"
+
+msgid "Ranges in {} · Solid bars show the first half and outlines the second when comparing."
+msgstr "Intervalos em {} · Na comparação, as barras preenchidas indicam a primeira metade e os contornos a segunda."
+
+msgid "Pairs"
+msgstr "Pares"
+
+msgid "Difference"
+msgstr "Diferença"
+
+msgid "Ranges in {} · Difference in percentage points above or below zero."
+msgstr "Intervalos em {} · Diferença em pontos percentuais acima ou abaixo de zero."
+
+msgid "Last − first · ±100 pp · {} / {} readings"
+msgstr "Segunda − primeira · ±100 pp · {} / {} leituras"
+
+msgid "Comparison needs readings in both halves"
+msgstr "São necessárias leituras nas duas metades"
+
+msgid "Local peak"
+msgstr "Máximo local"
+
+msgid "Local valley"
+msgstr "Mínimo local"
+
+msgid "Turns"
+msgstr "Extremos"
+
+msgid "Next peak or valley (T), previous (Shift+T)"
+msgstr "Extremo seguinte (T), anterior (Shift+T)"
+
+msgid "Shift+drag or Shift+arrows to select a range"
+msgstr "Selecionar intervalo com Shift + arrasto ou Shift + setas"
+
+msgid "Range: Shift+drag or Shift+←/→"
+msgstr "Shift+arrasto ou Shift+←/→"
+
+msgid "At least {} {} · {} of {}"
+msgstr "Pelo menos {} {} · {} de {}"
+
+msgid "From minimum"
+msgstr "Desde o mínimo"
+
+msgid "From maximum"
+msgstr "Desde o máximo"
+
+msgid "Accumulate from minimum"
+msgstr "Acumular desde o mínimo"
+
+msgid "Accumulate from maximum"
+msgstr "Acumular desde o máximo"
+
+msgid "At or above lower edge"
+msgstr "Igual ou superior ao limite inferior"
+
+msgid "In this bin: {} · Cumulative: {} of {}"
+msgstr "Neste intervalo: {} · Acumulado: {} de {}"
+
+msgid "Select a bar to inspect its threshold"
+msgstr "Selecione uma barra para consultar o limite"
+
+msgid "Below: {} · In bin: {} · Above: {}"
+msgstr "Abaixo: {} · No intervalo: {} · Acima: {}"
+
+msgid "Select a bar to compare intervals"
+msgstr "Selecione uma barra para comparar intervalos"
+
+msgid "Rises"
+msgstr "Subidas"
+
+msgid "Falls"
+msgstr "Descidas"
+
+msgid "Unchanged"
+msgstr "Sem variação"
+
+msgid "Unpaired"
+msgstr "Sem par"
+
+msgid "Lanes"
+msgstr "Faixas"
+
+msgid "Separate traces on the same time axis"
+msgstr "Separar as séries no mesmo eixo temporal"
+
+msgid "Full chart"
+msgstr "Gráfico completo"
+
+msgid "Zoom"
+msgstr "Ampliar"
+
+msgid "Zoom to the selected range"
+msgstr "Ampliar o intervalo selecionado"
+
+msgid "Restore the full chart"
+msgstr "Repor o gráfico completo"
+
+msgid "Positions #{}–#{} of {} · Local scale ({}) · Z or Esc to restore"
+msgstr "Posições #{}–#{} de {} · Escala local ({}) · Z ou Esc para repor"
+
 msgid "Monitor exports · JSON"
 msgstr "Exportações do monitor · JSON"
 
-msgid "Review all recorded parameters together, compare ECUs or try an example."
-msgstr "Reveja os parâmetros em conjunto, compare as ECU ou explore um exemplo."
+msgid "Compare parameters and ECUs on a shared timeline. Open a monitor export or try a simulation."
+msgstr "Compare parâmetros e ECU na mesma cronologia. Abra uma exportação do monitor ou explore uma simulação."
 
 msgid "Adapter · Capabilities observed"
 msgstr "Adaptador · Capacidades observadas"
@@ -4630,219 +4867,3 @@ msgstr "Gravação interrompida · Ctrl+6"
 
 msgid "Recording limit reached · Ctrl+6"
 msgstr "Limite de gravação atingido · Ctrl+6"
-
-msgid "Gap · {} s between readings"
-msgstr "Lacuna · {} s entre leituras"
-
-msgid "Largest Δ · {} s"
-msgstr "Maior Δ · {} s"
-
-msgid "Select a reading"
-msgstr "Selecione uma leitura"
-
-msgid "Largest rise"
-msgstr "Maior subida"
-
-msgid "Largest fall"
-msgstr "Maior descida"
-
-msgid "No rise"
-msgstr "Sem subida"
-
-msgid "No fall"
-msgstr "Sem descida"
-
-msgid "Go to end"
-msgstr "Ir para o fim"
-
-msgid "Go to start"
-msgstr "Ir para o início"
-
-msgid "All readings equal"
-msgstr "Todas as leituras iguais"
-
-msgid "Count by equal range · minimum to maximum"
-msgstr "Leituras por faixa de igual amplitude · mínimo a máximo"
-
-msgid "Cursor in band {}"
-msgstr "Cursor na faixa {}"
-
-msgid "Cursor in gap"
-msgstr "Cursor numa lacuna"
-
-msgid "Band {} · {} readings"
-msgstr "Faixa {} · {} leituras"
-
-msgid "Trend"
-msgstr "Tendência"
-
-msgid "Sign changes · {}"
-msgstr "Inversões · {}"
-
-msgid "Difference turned positive"
-msgstr "A diferença passou a positiva"
-
-msgid "Difference turned negative"
-msgstr "A diferença passou a negativa"
-
-msgid "Next sign change"
-msgstr "Próxima inversão"
-
-msgid "Previous sign change"
-msgstr "Inversão anterior"
-
-msgid "R next sign change, Shift+R previous"
-msgstr "R para a próxima inversão, Shift+R para a anterior"
-
-msgid "Band {} · {}"
-msgstr "Faixa {} · {}"
-
-msgid "Select a bar to locate readings"
-msgstr "Selecione uma barra para localizar leituras"
-
-msgid "Locate band {} · {} readings"
-msgstr "Localizar faixa {} · {} leituras"
-
-msgid "Show changes"
-msgstr "Ver variações"
-
-msgid "Show values"
-msgstr "Ver valores"
-
-msgid "No adjacent pair"
-msgstr "Sem par consecutivo"
-
-msgid "Start of largest change"
-msgstr "Início da maior variação"
-
-msgid "End of largest change"
-msgstr "Fim da maior variação"
-
-msgid "Missing {} · Multiple {}"
-msgstr "Em falta {} · Várias {}"
-
-msgid "Return to first missing or multiple reading"
-msgstr "Voltar à primeira leitura em falta ou múltipla"
-
-msgid "Next missing or multiple reading"
-msgstr "Próxima leitura em falta ou múltipla"
-
-msgid "Previous run"
-msgstr "Série anterior"
-
-msgid "Next run"
-msgstr "Série seguinte"
-
-msgid "Run {} of {}"
-msgstr "Sequência {} de {}"
-
-msgid "Point"
-msgstr "Ponto"
-
-msgid "Previous reading in band"
-msgstr "Leitura anterior da faixa"
-
-msgid "Next reading in band"
-msgstr "Leitura seguinte da faixa"
-
-msgid "By position · ■ First {} · □ Last {} · Gaps {} / {}"
-msgstr "Por posição · ■ Primeiras {} · □ Últimas {} · Lacunas {} / {}"
-
-msgid "Compare halves"
-msgstr "Comparar metades"
-
-msgid "Totals"
-msgstr "Totais"
-
-msgid "First half {} · Second half {}"
-msgstr "Primeira metade {} · Segunda metade {}"
-
-msgid "Mean · ■ {} → □ {}"
-msgstr "Média · ■ {} → □ {}"
-
-msgid "Percentages"
-msgstr "Percentagens"
-
-msgid "0–100% · ■ {} readings · □ {} readings · Gaps {} / {}"
-msgstr "0–100% · ■ {} leituras · □ {} leituras · Lacunas {} / {}"
-
-msgid "0–100% · {} readings · {} gaps excluded"
-msgstr "0–100% · {} leituras · {} lacunas excluídas"
-
-msgid "Ranges in {} · Solid bars show the first half and outlines the second when comparing."
-msgstr "Intervalos em {} · Na comparação, as barras preenchidas indicam a primeira metade e os contornos a segunda."
-
-msgid "Pairs"
-msgstr "Pares"
-
-msgid "Difference"
-msgstr "Diferença"
-
-msgid "Ranges in {} · Difference in percentage points above or below zero."
-msgstr "Intervalos em {} · Diferença em pontos percentuais acima ou abaixo de zero."
-
-msgid "Last − first · ±100 pp · {} / {} readings"
-msgstr "Segunda − primeira · ±100 pp · {} / {} leituras"
-
-msgid "Comparison needs readings in both halves"
-msgstr "São necessárias leituras nas duas metades"
-
-msgid "Local peak"
-msgstr "Máximo local"
-
-msgid "Local valley"
-msgstr "Mínimo local"
-
-msgid "Turns"
-msgstr "Extremos"
-
-msgid "Next peak or valley (T), previous (Shift+T)"
-msgstr "Extremo seguinte (T), anterior (Shift+T)"
-
-msgid "Shift+drag or Shift+arrows to select a range"
-msgstr "Selecionar intervalo com Shift + arrasto ou Shift + setas"
-
-msgid "Range: Shift+drag or Shift+←/→"
-msgstr "Shift+arrasto ou Shift+←/→"
-
-msgid "At least {} {} · {} of {}"
-msgstr "Pelo menos {} {} · {} de {}"
-
-msgid "From minimum"
-msgstr "Desde o mínimo"
-
-msgid "From maximum"
-msgstr "Desde o máximo"
-
-msgid "Accumulate from minimum"
-msgstr "Acumular desde o mínimo"
-
-msgid "Accumulate from maximum"
-msgstr "Acumular desde o máximo"
-
-msgid "At or above lower edge"
-msgstr "Igual ou superior ao limite inferior"
-
-msgid "In this bin: {} · Cumulative: {} of {}"
-msgstr "Neste intervalo: {} · Acumulado: {} de {}"
-
-msgid "Select a bar to inspect its threshold"
-msgstr "Selecione uma barra para consultar o limite"
-
-msgid "Below: {} · In bin: {} · Above: {}"
-msgstr "Abaixo: {} · No intervalo: {} · Acima: {}"
-
-msgid "Select a bar to compare intervals"
-msgstr "Selecione uma barra para comparar intervalos"
-
-msgid "Rises"
-msgstr "Subidas"
-
-msgid "Falls"
-msgstr "Descidas"
-
-msgid "Unchanged"
-msgstr "Sem variação"
-
-msgid "Unpaired"
-msgstr "Sem par"

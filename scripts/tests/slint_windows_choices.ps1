@@ -230,6 +230,27 @@ function Invoke-MonitorButton([string]$Label) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Set-ComparisonLanes([bool]$Enabled) {
+    $label = 'Separate traces on the same time axis'
+    $role = [Windows.Automation.ControlType]::Button
+    $pattern = [Windows.Automation.TogglePattern]::Pattern
+    $expected = if ($Enabled) {
+        [Windows.Automation.ToggleState]::On
+    } else {
+        [Windows.Automation.ToggleState]::Off
+    }
+    $toggle = (Get-TestControl $label $role).GetCurrentPattern($pattern)
+    if ($toggle.Current.ToggleState -eq $expected) { throw 'Unexpected initial lane state' }
+    $toggle.Toggle()
+    $deadline = $clock.Elapsed.TotalSeconds + 5
+    do {
+        $state = (Get-TestControl $label $role).GetCurrentPattern($pattern)
+        if ($state.Current.ToggleState -eq $expected) { return }
+        Start-Sleep -Milliseconds 25
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    throw 'The comparison layout did not change'
+}
+
 function Wait-MonitorHistory([int]$SelectedCount) {
     # All selected parameters share the first timestamp. Wait for a later
     # observation before pausing, even if a slow UIA client missed a cycle.
@@ -294,12 +315,14 @@ function Assert-OfflineMonitor {
     Assert-Selection 'Show a single trace' 'All traces'
     Wait-MonitorHistory $intervals.Count
     Invoke-MonitorButton 'Pause and inspect'
+    Set-ComparisonLanes $true
     $null = Get-TestControl 'Resume monitoring' $buttonRole
     $null = Get-TestControl 'Earlier comparison time' $buttonRole
     Assert-DisabledButton 'Later comparison time'
     Invoke-MonitorButton 'Earlier comparison time'
     Invoke-MonitorButton 'Later comparison time'
     $null = Get-TestControl 'Show readings' $buttonRole
+    Set-ComparisonLanes $false
     Assert-DisabledButton 'Later comparison time'
     Invoke-MonitorButton 'Close cursor'
     $null = Get-TestControl 'Inspect readings' $buttonRole
@@ -552,10 +575,14 @@ function Assert-OfflineTimeline {
     (Get-TestControl 'Playback position' ([Windows.Automation.ControlType]::Slider)).GetCurrentPattern(
         [Windows.Automation.RangeValuePattern]::Pattern).SetValue(2500)
     $null = Get-TestControl 'Instant 8 of 29' $textRole
+    Set-ComparisonLanes $true
     Invoke-MonitorButton 'Inspect readings'
     $null = Get-TestControl 'Cursor · 14 s' $textRole
     Assert-DisabledButton 'Later comparison time'
     Invoke-MonitorButton 'Earlier comparison time'
+    $null = Get-TestControl 'Cursor · 12 s' $textRole
+    $null = Get-TestControl 'Instant 8 of 29' $textRole
+    Set-ComparisonLanes $false
     $null = Get-TestControl 'Cursor · 12 s' $textRole
     $null = Get-TestControl 'Instant 8 of 29' $textRole
     Invoke-MonitorButton 'Later comparison time'
@@ -637,4 +664,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, bar and table navigation in expanded histograms, wide chart and timeline controls, cursor retention across grid changes, live comparison stepping, same-PID differences and unpaired instants, recording observation times, timed playback, comparison at distinct observation times and copy confirmation.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, bar and table navigation in expanded histograms, wide chart and timeline controls, cursor retention across grid changes, live and recorded comparison lanes, live comparison stepping, same-PID differences and unpaired instants, recording observation times, timed playback, comparison at distinct observation times and copy confirmation.'

@@ -37,6 +37,7 @@ pub(crate) fn marks(heights: &[Option<f32>], cursor: usize) -> ChartMarks {
         ModelRc::default()
     };
     ChartMarks {
+        offset: 0,
         samples,
         positions: heights.len() as i32,
         missing: if missing.is_empty() {
@@ -235,17 +236,64 @@ pub(crate) fn band_runs(
     slint::ModelRc::new(slint::VecModel::from(runs))
 }
 
+// Project the selected slots, including leading and trailing losses. Use
+// the typed values rather than parsing rounded axis or localized labels.
+pub(crate) fn zoom(marks: ChartMarks, first: i32, last: i32) -> crate::TrendSlice {
+    if marks.offset != 0
+        || first < 1
+        || first >= last
+        || last > marks.positions
+        || (first == 1 && last == marks.positions)
+    {
+        return crate::TrendSlice::default();
+    }
+    let Some(model) = marks.readings.as_any().downcast_ref::<Readings>() else {
+        return crate::TrendSlice::default();
+    };
+    let Some(slice) = model.slots.get((first - 1) as usize..last as usize) else {
+        return crate::TrendSlice::default();
+    };
+    let values = slice.iter().map(|slot| slot.0);
+    if values.clone().flatten().nth(1).is_none() {
+        return crate::TrendSlice::default();
+    }
+    let Some(plot) = crate::diagnostic_view::chart_slots(values) else {
+        return crate::TrendSlice::default();
+    };
+    let mut visible = inspectable(
+        &plot.heights,
+        slice
+            .iter()
+            .map(|&(value, reference, _)| (value, reference)),
+        model.unit,
+    );
+    visible.offset = first - 1;
+    let [tick_top, tick_middle, tick_bottom] = plot.ticks.map(slint::SharedString::from);
+    crate::TrendSlice {
+        marks: visible,
+        commands: plot.commands.into(),
+        tick_top,
+        tick_middle,
+        tick_bottom,
+    }
+}
+
 pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::TrendRange {
     let mut result = crate::TrendRange::default();
     let start = anchor.min(current);
     let end = anchor.max(current);
-    if start < 1 || end > marks.positions {
+    // External positions stay one-based and absolute, even when the
+    // displayed ordinate and the marker model belong to a smaller range.
+    if marks.offset < 0 || start <= marks.offset || end - marks.offset > marks.positions {
         return result;
     }
     let Some(model) = marks.readings.as_any().downcast_ref::<Readings>() else {
         return result;
     };
-    let Some(slice) = model.slots.get((start - 1) as usize..end as usize) else {
+    let Some(slice) = model
+        .slots
+        .get((start - marks.offset - 1) as usize..(end - marks.offset) as usize)
+    else {
         return result;
     };
     // Only observed endpoint timestamps establish elapsed time. File
@@ -303,7 +351,7 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
             let fraction = (f64::from(value) - f64::from(low)) / (f64::from(high) - f64::from(low));
             ((fraction * band_count as f64) as usize).min(band_count - 1)
         };
-        result.cursor_band = model.slots[(current - 1) as usize]
+        result.cursor_band = slice[(current - start) as usize]
             .0
             .map_or(0, |v| band(v) as i32 + 1);
         // Keep one entry per original position so gaps never shift highlighted marks.
@@ -480,6 +528,65 @@ mod tests {
     use super::*;
     use crate::diagnostic_view::chart_slots;
     use slint::Model;
+
+    #[test]
+    fn zoom_redraws_the_scale_without_renumbering_extrema_or_closing_a_gap() {
+        use obdium::scalar::Unit;
+        let values = [
+            Some(4000.),
+            Some(100.),
+            None,
+            Some(0.),
+            Some(200.),
+            Some(150.),
+            None,
+        ];
+        let plot = chart_slots(values.into_iter()).unwrap();
+        let data = inspectable(
+            &plot.heights,
+            values
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| (v, Reference::Entry(10 + i * 2))),
+            Unit::RPM,
+        );
+        let window = zoom(data.clone(), 2, 6);
+        assert_eq!(window.tick_top, "200");
+        assert_eq!(window.tick_middle, "100");
+        assert_eq!(window.tick_bottom, "0");
+        assert_eq!(window.commands.matches("M ").count(), 3); // Isolated cross then a new line.
+        let visible = window.marks;
+        assert_eq!((visible.offset, visible.positions), (1, 5));
+        assert_eq!(visible.readings.row_data(0).unwrap().reference, "12");
+        assert_eq!(visible.missing.iter().collect::<Vec<_>>(), [1]);
+        assert_eq!(visible.readings.row_data(2).unwrap().value, "0");
+        let before = interval(data.clone(), 6, 2);
+        let after = interval(visible.clone(), 6, 2);
+        assert_eq!(
+            (after.samples, after.gaps, after.low_at, after.high_at),
+            (4, 1, 4, 5)
+        );
+        assert_eq!(after.mean, before.mean);
+        assert_eq!(after.cursor_band, before.cursor_band);
+        assert_eq!(after.median, before.median);
+        assert!(after.median_y < before.median_y);
+        assert!(after.elapsed.is_empty());
+        assert_eq!(interval(visible.clone(), 6, 3).cursor_band, 0);
+        assert_eq!(interval(visible.clone(), 1, 6).samples, 0);
+        assert_eq!(interval(visible.clone(), 4, 7).samples, 0);
+        assert_eq!(zoom(visible, 2, 3).marks.positions, 0);
+        for (start, end) in [
+            (0, 3),
+            (2, 2),
+            (6, 2),
+            (1, 7),
+            (2, 8),
+            (2, 3),
+            (i32::MIN, i32::MAX),
+        ] {
+            assert_eq!(zoom(data.clone(), start, end).marks.positions, 0);
+        }
+    }
 
     #[test]
     fn deltas_precede_display_rounding_and_never_fill_missing_slots() {

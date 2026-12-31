@@ -3,18 +3,18 @@ import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
 import { ChartMarks } from "workbench-theme.slint";
 export { ChartMarks }
-import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
+import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchShortcutScope } from "workbench-theme.slint";
 
 import { LiveWorkbench, MonitorTabs, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, ChartLayouts, ChartPair, PairStatus, PairPoint, Percentile, ObservationGap, TraceSymbol } from "live-workbench.slint";
 export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, ChartLayouts, ChartPair, PairStatus, PairPoint, Percentile, ObservationGap, TraceSymbol }
 
-import { TimedPlayback, PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback } from "timed-playback.slint";
+import { TimedPlayback, PlaybackEntry, PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback } from "timed-playback.slint";
 export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
 
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
-export { BandRun, TrendRange, TrendChanges, GapContext } from "trend-inspection.slint";
-import { BandRun, IntervalHistogram, TrendControls, TrendRange, TrendChanges, GapContext } from "trend-inspection.slint";
+export { BandRun, TrendRange, TrendChanges, GapContext, TrendSlice } from "trend-inspection.slint";
+import { BandRun, IntervalHistogram, TrendControls, TrendPlot, TrendRange, TrendChanges, GapContext, TrendSlice } from "trend-inspection.slint";
 import { ChartAreaButton } from "chart-area.slint";
 export { ChartReading, SamplePoint } from "workbench-theme.slint";
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
@@ -1303,6 +1303,7 @@ export component PreviewWindow inherits Window {
     pure callback trend-changes(ChartMarks) -> TrendChanges;
     pure callback band-runs([int], int, int) -> [BandRun];
     pure callback trend-interval(ChartMarks, int, int) -> TrendRange;
+    pure callback trend-slice(ChartMarks, int, int) -> TrendSlice;
     pure callback gap-context(ChartMarks, int) -> GapContext;
     pure callback adjacent-gap(ChartMarks, int, bool) -> int;
     public pure function distribution-summary(data: TrendRange, unit: string) -> string {
@@ -2887,7 +2888,7 @@ export component PreviewWindow inherits Window {
         && live-charts.y + live-scroll.content-y >= -1px
         && live-charts.y + live-scroll.content-y + live-charts.height <= live-scroll.visible-height + 1px;
     public function show-live-chart-evidence() {
-        if root.visual-evidence-chart && root.workbench-page == 1 && !root.live-chart-fits {
+        if root.visual-evidence-chart && root.workbench-page == 1 {
             live-scroll.content-y = min(0px, max(live-scroll.visible-height - live-scroll.content-height, -live-charts.y));
         }
     }
@@ -3651,6 +3652,8 @@ export component PreviewWindow inherits Window {
                                     text: manual-controls.show-bands
                                         ? manual-controls.share-deltas ? @tr("Ranges in {} · Difference in percentage points above or below zero.", root.unit-text(trend.unit))
                                         : @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
+                                        : manual-controls.zoomed ? @tr("Positions #{}–#{} of {} · Local scale ({}) · Z or Esc to restore",
+                                            manual-controls.zoom-first, manual-controls.zoom-last, manual-controls.count, root.unit-text(trend.unit))
                                         : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit))
                                             + " " + @tr("Range: Shift+drag or Shift+←/→");
                                     wrap: word-wrap;
@@ -3667,36 +3670,17 @@ export component PreviewWindow inherits Window {
                                     compact: root.height < 640px;
                                     limits(index) => { return root.band-label(self.interval, index); }
                                 }
-                                if !manual-controls.show-bands : WorkbenchChart {
+                                if !manual-controls.show-bands : TrendPlot {
                                     compact: root.height < 640px;
-                                    interactive: manual-controls.available;
-                                    selected-position: manual-controls.selection;
-                                    anchor-position: manual-controls.anchor;
-                                    highlighted: manual-controls.highlighted;
-                                    membership: manual-controls.interval.membership;
-                                    match-position: manual-controls.match-position;
-                                    gap-first: manual-controls.gaps.first;
-                                    gap-last: manual-controls.gaps.last;
-                                    segment-start: manual-controls.segment-start;
-                                    segment-end: manual-controls.segment-end;
-                                    low-position: manual-controls.interval.low-at;
-                                    high-position: manual-controls.interval.high-at;
-                                    q1-y: manual-controls.interval.median != "" ? manual-controls.interval.q1-y : -1;
-                                    median-y: manual-controls.interval.median != "" ? manual-controls.interval.median-y : -1;
-                                    q3-y: manual-controls.interval.median != "" ? manual-controls.interval.q3-y : -1;
-                                    mean-y: manual-controls.interval.samples > 1 ? manual-controls.interval.mean-y : -1;
-                                    turns: manual-controls.changes.turns;
-                                    rise-at: manual-controls.changes.rise-at;
-                                    fall-at: manual-controls.changes.fall-at;
-                                    selected-label: self.selected-position > 0 && self.selected-position <= trend.marks.readings.length
-                                        ? root.measurement-text(trend.marks.readings[self.selected-position - 1].value, root.language-index) : "";
+                                    state: manual-controls.plot;
+                                    full-commands: trend.commands;
+                                    full-marks: trend.marks;
+                                    full-top: trend.tick-top;
+                                    full-middle: trend.tick-middle;
+                                    full-bottom: trend.tick-bottom;
+                                    localize(value) => { return root.measurement-text(value, root.language-index); }
                                     inspect(back) => { manual-controls.inspect(back); }
                                     start-range(back) => { manual-controls.start-range(back); }
-                                    commands: trend.commands;
-                                    marks: trend.marks;
-                                    tick-top: root.measurement-text(trend.tick-top, root.language-index);
-                                    tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
-                                    tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
                                 }
                                 if !trend.sample-singular : HorizontalBox {
                                     padding: 0px;
@@ -3705,6 +3689,7 @@ export component PreviewWindow inherits Window {
                                         text: @tr("Newest");
                                         horizontal-alignment: right;
                                     }
+                                    visible: !manual-controls.zoomed;
                                 }
                                 manual-controls := TrendControls {
                                     runs: root.band-runs(self.interval.membership, self.highlighted, min(self.anchor, self.selection));
@@ -3716,7 +3701,8 @@ export component PreviewWindow inherits Window {
                                     gaps: root.gap-context(trend.marks, self.selection);
                                     previous-gap: root.adjacent-gap(trend.marks, self.selection, false);
                                     next-gap: root.adjacent-gap(trend.marks, self.selection, true);
-                                    interval: root.trend-interval(trend.marks, self.anchor, self.selection);
+                                    detail: root.trend-slice(trend.marks, self.zoom-first, self.zoom-last);
+                                    interval: root.trend-interval(self.zoomed ? self.detail.marks : trend.marks, self.anchor, self.selection);
                                     changes: root.trend-changes(trend.marks);
                                     turn-index: root.turn-index(self.changes.turns, self.selection);
                                     rise: root.measurement-text(self.changes.rise, root.language-index) + " " + root.unit-text(trend.unit);
@@ -4598,18 +4584,13 @@ export component PreviewWindow inherits Window {
                             text: @tr("Monitor exports · JSON");
                             font-size: 18px;
                         }
-                        Text {
-                            text: @tr("Review all recorded parameters together, compare ECUs or try an example.");
-                            wrap: word-wrap;
-                        }
-                        timeline-link := Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: PlaybackPanel.loaded ? @tr("Return to timeline") : @tr("Monitor timeline…");
-                            primary: true;
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            enabled: recordings-scroll.visible && !root.recording-replay-pending;
-                            clicked => { root.timeline-open = true; }
+                        timeline-link := PlaybackEntry {
+                            available: recordings-scroll.visible && !root.recording-replay-pending;
+                            exporting: root.exporting;
+                            open(example) => {
+                                root.timeline-open = true;
+                                if example { PlaybackPanel.request(PlaybackAction.example, 0); }
+                            }
                         }
                         Text {
                             text: @tr("Offline recording summary");
@@ -4785,6 +4766,8 @@ export component PreviewWindow inherits Window {
                                     text: file-controls.show-bands
                                         ? file-controls.share-deltas ? @tr("Ranges in {} · Difference in percentage points above or below zero.", root.unit-text(trend.unit))
                                         : @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
+                                        : file-controls.zoomed ? @tr("Positions #{}–#{} of {} · Local scale ({}) · Z or Esc to restore",
+                                            file-controls.zoom-first, file-controls.zoom-last, file-controls.count, root.unit-text(trend.unit))
                                         : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit))
                                             + " " + @tr("Range: Shift+drag or Shift+←/→");
                                     wrap: word-wrap;
@@ -4803,36 +4786,17 @@ export component PreviewWindow inherits Window {
                                     compact: root.height < 640px;
                                     limits(index) => { return root.band-label(self.interval, index); }
                                 }
-                                if !file-controls.show-bands : WorkbenchChart {
+                                if !file-controls.show-bands : TrendPlot {
                                     compact: root.height < 640px;
-                                    interactive: file-controls.available;
-                                    selected-position: file-controls.selection;
-                                    anchor-position: file-controls.anchor;
-                                    highlighted: file-controls.highlighted;
-                                    membership: file-controls.interval.membership;
-                                    match-position: file-controls.match-position;
-                                    gap-first: file-controls.gaps.first;
-                                    gap-last: file-controls.gaps.last;
-                                    segment-start: file-controls.segment-start;
-                                    segment-end: file-controls.segment-end;
-                                    low-position: file-controls.interval.low-at;
-                                    high-position: file-controls.interval.high-at;
-                                    q1-y: file-controls.interval.median != "" ? file-controls.interval.q1-y : -1;
-                                    median-y: file-controls.interval.median != "" ? file-controls.interval.median-y : -1;
-                                    q3-y: file-controls.interval.median != "" ? file-controls.interval.q3-y : -1;
-                                    mean-y: file-controls.interval.samples > 1 ? file-controls.interval.mean-y : -1;
-                                    turns: file-controls.changes.turns;
-                                    rise-at: file-controls.changes.rise-at;
-                                    fall-at: file-controls.changes.fall-at;
-                                    selected-label: self.selected-position > 0 && self.selected-position <= trend.marks.readings.length
-                                        ? root.measurement-text(trend.marks.readings[self.selected-position - 1].value, root.language-index) : "";
+                                    state: file-controls.plot;
+                                    full-commands: trend.commands;
+                                    full-marks: trend.marks;
+                                    full-top: trend.tick-top;
+                                    full-middle: trend.tick-middle;
+                                    full-bottom: trend.tick-bottom;
+                                    localize(value) => { return root.measurement-text(value, root.language-index); }
                                     inspect(back) => { file-controls.inspect(back); }
                                     start-range(back) => { file-controls.start-range(back); }
-                                    commands: trend.commands;
-                                    marks: trend.marks;
-                                    tick-top: root.measurement-text(trend.tick-top, root.language-index);
-                                    tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
-                                    tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
                                 }
                                 file-controls := TrendControls {
                                     runs: root.band-runs(self.interval.membership, self.highlighted, min(self.anchor, self.selection));
@@ -4844,7 +4808,8 @@ export component PreviewWindow inherits Window {
                                     gaps: root.gap-context(trend.marks, self.selection);
                                     previous-gap: root.adjacent-gap(trend.marks, self.selection, false);
                                     next-gap: root.adjacent-gap(trend.marks, self.selection, true);
-                                    interval: root.trend-interval(trend.marks, self.anchor, self.selection);
+                                    detail: root.trend-slice(trend.marks, self.zoom-first, self.zoom-last);
+                                    interval: root.trend-interval(self.zoomed ? self.detail.marks : trend.marks, self.anchor, self.selection);
                                     changes: root.trend-changes(trend.marks);
                                     turn-index: root.turn-index(self.changes.turns, self.selection);
                                     rise: root.measurement-text(self.changes.rise, root.language-index) + " " + root.unit-text(trend.unit);
