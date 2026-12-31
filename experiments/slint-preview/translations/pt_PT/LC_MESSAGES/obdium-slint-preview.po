@@ -1393,6 +1393,15 @@ msgstr "Gravação"
 msgid "Units"
 msgstr "Unidades"
 
+msgid "Both recording limits are at least 90% used."
+msgstr "Ambos os limites de gravação atingiram pelo menos 90%."
+
+msgid "At least 90% of the exchange limit is used."
+msgstr "Atingiu pelo menos 90% do limite de pedidos."
+
+msgid "At least 90% of recording space is used, including conversion."
+msgstr "A gravação ocupa pelo menos 90% do espaço, incluindo a conversão."
+
 msgid "Exchange limit"
 msgstr "Limite de pedidos"
 

@@ -3863,6 +3863,11 @@ export component PreviewWindow inherits Window {
         : root.capture-phase == CapturePhase.interrupted ? @tr("Recording interrupted · Ctrl+6")
         : root.capture-phase == CapturePhase.limit-reached ? @tr("Recording limit reached · Ctrl+6")
         : root.capture-count > 0 ? @tr("Unsaved recording · Ctrl+6") : @tr("Record requests…");
+    out property <string> capture-capacity: root.capture-phase != CapturePhase.recording ? ""
+        : root.capture-usage.requests >= 90 && root.capture-usage.storage >= 90
+            ? @tr("Both recording limits are at least 90% used.")
+        : root.capture-usage.requests >= 90 ? @tr("At least 90% of the exchange limit is used.")
+        : root.capture-usage.storage >= 90 ? @tr("At least 90% of recording space is used, including conversion.") : "";
     out property <string> capture-warning: root.capture-exit-notice
         ? @tr("Save or discard this recording before closing the application.")
         : root.capture-denied ? @tr("Recording action unavailable. Check the connection and the confirmation.") : "";
@@ -6507,6 +6512,7 @@ export component PreviewWindow inherits Window {
                             storage-usage: root.capture-usage.storage;
                             feedback: root.capture-feedback;
                             warning: root.capture-warning;
+                            capacity: root.capture-capacity;
                             consent <=> root.capture-consent;
                             confirm-discard <=> root.capture-confirm-discard;
                             action(command) => { root.control-capture(command); }

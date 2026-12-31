@@ -429,3 +429,21 @@ fn an_interruption_keeps_the_prefix_and_a_revoked_picker_cannot_create_a_file() 
     assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
     fs::remove_dir(root).unwrap();
 }
+
+#[test]
+fn capacity_alert_names_each_recording_budget_only_while_active() {
+    let ui = headless_window();
+    crate::configure_measurements(&ui);
+    apply_ui_language(&ui, UiLanguage::English).unwrap();
+    ui.set_capture_phase(CapturePhase::Recording);
+    ui.set_capture_count(89_999);
+    assert!(ui.get_capture_capacity().is_empty());
+    ui.set_capture_count(90_000);
+    assert!(ui.get_capture_capacity().contains("exchange limit"));
+    ui.set_capture_bytes(16_000_000);
+    assert!(ui.get_capture_capacity().contains("Both"));
+    ui.set_capture_count(1_000);
+    assert!(ui.get_capture_capacity().contains("including conversion"));
+    ui.set_capture_phase(CapturePhase::Interrupted);
+    assert!(ui.get_capture_capacity().is_empty());
+}

@@ -6,25 +6,57 @@ export enum CapturePhase { idle, recording, stopped, interrupted, limit-reached 
 export enum CaptureAction { start, stop, save, discard }
 
 // The heading announces the state and both totals together. Keep the
-// two visual columns out of the assistive tree to avoid repeated updates.
+// visual totals out of the assistive tree to avoid repeated updates.
 component RecordingTotal inherits VerticalLayout {
     in property <string> label;
     in property <string> value;
     in property <string> budget;
     in property <int> usage;
     horizontal-stretch: 1;
-    Text {
+    in property <bool> compact;
+    spacing: root.compact ? 0px : 3px;
+    if !root.compact : HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        Text {
+            text: root.label;
+            horizontal-stretch: 1;
+            color: WorkbenchTheme.foreground;
+            accessible-role: none;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.value;
+            color: WorkbenchTheme.foreground;
+            font-weight: WorkbenchTheme.section-title-weight;
+            accessible-role: none;
+            horizontal-alignment: right;
+        }
+    }
+    if root.compact : Text {
         text: root.label;
         color: WorkbenchTheme.foreground;
         accessible-role: none;
         wrap: word-wrap;
     }
-    Text {
+    if root.compact : Text {
+        wrap: word-wrap;
         text: root.value;
-        color: WorkbenchTheme.accent;
-        font-size: WorkbenchTheme.section-title-size;
         font-weight: WorkbenchTheme.section-title-weight;
+        color: WorkbenchTheme.foreground;
         accessible-role: none;
+    }
+    Rectangle {
+        height: root.compact ? 6px : 10px;
+        background: WorkbenchTheme.plot;
+        border-width: 1px;
+        border-color: WorkbenchTheme.control-border;
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            height: parent.height - 4px;
+            width: (parent.width - 4px) * root.usage / 100;
+            background: root.usage >= 90 ? WorkbenchTheme.warning : WorkbenchTheme.accent;
+        }
     }
     Text {
         text: @tr("{} · {}%", root.budget, root.usage);
@@ -33,17 +65,6 @@ component RecordingTotal inherits VerticalLayout {
         wrap: word-wrap;
         accessible-role: text;
         accessible-label: self.text;
-    }
-    Rectangle {
-        height: 6px;
-        background: WorkbenchTheme.plot;
-        border-width: 1px;
-        border-color: WorkbenchTheme.chart-grid;
-        Rectangle {
-            x: 0px;
-            width: parent.width * root.usage / 100;
-            background: root.usage >= 90 ? WorkbenchTheme.warning : WorkbenchTheme.accent;
-        }
     }
 }
 
@@ -60,6 +81,7 @@ export component SessionRecording inherits WorkbenchResultCard {
     in property <string> requests;
     in property <string> bytes;
     in property <string> feedback;
+    in property <string> capacity;
     in property <string> warning;
     in-out property <bool> consent;
     in-out property <bool> confirm-discard;
@@ -84,13 +106,25 @@ export component SessionRecording inherits WorkbenchResultCard {
         accessible-role: text;
         accessible-live-region: assertive;
     }
-    if root.summary != "" : HorizontalLayout {
+    if root.capacity != "" : WorkbenchAlert {
+        text: root.capacity;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-live-region: polite;
+    }
+    if root.summary != "" && !root.finished : VerticalLayout {
         spacing: WorkbenchTheme.space-2;
         RecordingTotal { label: @tr("Complete exchanges"); value: root.requests; budget: @tr("Exchange limit"); usage: root.request-usage; }
         RecordingTotal { label: @tr("JSON Lines size"); value: @tr("{} bytes", root.bytes); budget: @tr("Space incl. conversion"); usage: root.storage-usage; }
     }
+    if root.summary != "" && root.finished : HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        RecordingTotal { compact: true; label: @tr("Complete exchanges"); value: root.requests; budget: @tr("Exchange limit"); usage: root.request-usage; }
+        RecordingTotal { compact: true; label: @tr("JSON Lines size"); value: @tr("{} bytes", root.bytes); budget: @tr("Space incl. conversion"); usage: root.storage-usage; }
+    }
     if root.feedback != "" : Text {
         text: root.feedback;
+        color: WorkbenchTheme.foreground;
         wrap: word-wrap;
         accessible-role: text;
         accessible-live-region: polite;
