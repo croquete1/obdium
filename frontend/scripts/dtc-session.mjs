@@ -10,10 +10,12 @@ function newRequestId() {
 export function createDtcSessionGuard(makeRequestId = newRequestId, makeReadinessId = nextReadinessRequestId) {
   let highest = 0n;
   let active = null;
+  let demo = false;
   const activeSessionId = () => active === null ? null : active.toString();
 
   return {
     activeSessionId,
+    isDemoSession: () => active !== null && demo,
     ...requestChannel(activeSessionId, makeRequestId),
     readiness: requestChannel(activeSessionId, makeReadinessId),
     observe(status) {
@@ -29,11 +31,13 @@ export function createDtcSessionGuard(makeRequestId = newRequestId, makeReadines
         if (id === highest) return active === id ? "duplicate" : "ignore";
         highest = id;
         active = id;
+        demo = status.serialPort === "DEMO MODE";
         return "connected";
       }
       if (id === highest && active === null) return "ignore";
       highest = id;
       active = null;
+      demo = false;
       return "disconnected";
     },
   };

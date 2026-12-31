@@ -55,6 +55,19 @@ test("cleanup errors do not prevent other resources from being released", () => 
   assert.deepEqual(errors, ["cleanup failed"]);
 });
 
+test("async unlisten failures are observed even after a new selection takes over", async () => {
+  const errors = [];
+  const registry = createTrackerRegistry(error => errors.push(error.message));
+  const retired = registry.begin("rpm");
+  retired.attach(async () => { throw new Error("unlisten failed"); });
+  const current = registry.begin("rpm");
+  retired.attach(async () => { throw new Error("late cleanup failed"); });
+  await Promise.resolve();
+  assert.deepEqual(errors, ["unlisten failed", "late cleanup failed"]);
+  assert.equal(current.isCurrent(), true);
+  registry.stopAll();
+});
+
 test("one hundred reconnect cycles release every registered resource", () => {
   const registry = createTrackerRegistry();
   let released = 0;
@@ -184,7 +197,7 @@ test("failure of readiness dispatch is observed by caller", async () => {
   assert.deepEqual(events, ["get-pids", "get-readiness-tests"]);
 });
 
-function vehicleFixture() {
+function vehicleFixture(overrides = {}) {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
   const start = source.indexOf('listen("update-card"');
   const end = source.indexOf("const dtcScanButton =", start);
@@ -229,6 +242,7 @@ function vehicleFixture() {
     resumeGraphTracking() {}, stopGraphTracking() {}, addNotification() {},
     saveConnectionConfig() {}, runConnectionQueries() {}, Node: { TEXT_NODE: 3 },
     emit(name, payload) { if (name === "update-graphs") graphs.push(payload); },
+    ...overrides,
   });
   const status = (sessionId, connected) => handlers.get("connection-status")({
     payload: { sessionId, connected, serialPort: "FAKE", baudRate: 38400, protocol: 6 },
@@ -241,6 +255,98 @@ function vehicleFixture() {
   });
   return { status, details, vin, make, window, handlers, dashboard, graphs, card };
 }
+
+test("replaced connections release both initialization timers without waiting for a tick", async () => {
+  const timers = new Map();
+  const dispatched = [];
+  let nextTimer = 0;
+  let request = 0;
+  const dtcSession = createDtcSessionGuard(undefined, () => (++request).toString(16).padStart(32, "0"));
+  const app = vehicleFixture({
+    dtcSession,
+    runConnectionQueries: options => runConnectionQueries({ ...options, readiness: dtcSession.readiness }),
+    setTimeout(callback, ms) {
+      timers.set(++nextTimer, { callback, ms });
+      return nextTimer;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    emit(name, payload) { dispatched.push([name, payload.sessionId ?? payload]); },
+  });
+  const pending = [];
+  for (let id = 1; id <= 100; id++) {
+    pending.push(app.status(String(id), true));
+    assert.equal(timers.size, 1);
+    const first = timers.get(nextTimer);
+    assert.equal(first.ms, 7000);
+    if (id % 2 === 0) {
+      timers.delete(nextTimer);
+      first.callback();
+      await new Promise(setImmediate);
+      assert.equal(timers.get(nextTimer).ms, 2000);
+    }
+    await app.status(String(id), true);
+    assert.equal(timers.size, 1);
+  }
+  await app.status("100", false);
+  assert.equal(timers.size, 0);
+  await Promise.all(pending);
+  assert.deepEqual(dispatched, Array.from({ length: 50 }, (_, index) => ["get-pids", String((index + 1) * 2)]));
+});
+
+test("100 connection cycles only dispatch initialization for the current generation", async () => {
+  const sent = [];
+  const delayed = [];
+  let sequence = 0;
+  const dtcSession = createDtcSessionGuard(undefined, () => (++sequence).toString(16).padStart(32, "0"));
+  const app = vehicleFixture({
+    dtcSession,
+    runConnectionQueries: options => runConnectionQueries({
+      ...options,
+      readiness: dtcSession.readiness,
+      delay: () => new Promise(resolve => delayed.push(resolve)),
+    }),
+    emit(event, request) {
+      sent.push([event, typeof request === "string" ? request : request.sessionId]);
+    },
+  });
+  const expected = [];
+  let retired;
+  for (let cycle = 1; cycle <= 100; cycle++) {
+    const id = String(cycle);
+    const connection = app.status(id, true);
+    await app.status(id, true);
+    if (retired) {
+      delayed.shift()();
+      await retired;
+      await app.status(String(cycle - 1), false);
+      app.card(String(cycle - 1));
+      assert.equal(app.dashboard.childNodes.length, 0);
+      assert.equal(dtcSession.activeSessionId(), id);
+    }
+    assert.equal(delayed.length, 1);
+    if (cycle % 3 !== 1) {
+      delayed.shift()();
+      // Drain the first dispatch before retiring the second delay.
+      await new Promise(setImmediate);
+      expected.push(["get-pids", id]);
+      assert.equal(delayed.length, 1);
+    }
+    if (cycle % 3 === 0) {
+      delayed.shift()();
+      await connection;
+      expected.push(["get-readiness-tests", id]);
+      retired = null;
+    } else {
+      retired = connection;
+    }
+    await app.status(id, false);
+    assert.equal(dtcSession.activeSessionId(), null);
+  }
+  delayed.shift()();
+  await retired;
+  assert.equal(delayed.length, 0);
+  assert.deepEqual(sent, expected);
+});
 
 test("actual card listener rejects delayed events on both sides of reconnect, even while paused", async () => {
   const { status, dashboard, graphs, card, window } = vehicleFixture();
@@ -390,6 +496,7 @@ test("actual status handler re-enables connection controls after failed connecti
       demoStatus, connectionLabel, connectionIcon,
       document: {
         querySelector: () => ({ textContent: "" }),
+        querySelectorAll: () => [],
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
       },
       replaceReadinessSnapshot() {},
@@ -771,6 +878,7 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   };
   const window = { connected: true };
   const graphOptions = [];
+  const resumed = [];
   const notifications = [];
   let handler;
   const dtcSession = createDtcSessionGuard();
@@ -782,6 +890,7 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
       handler = callback;
     },
     document: {
+      querySelectorAll: () => [],
       getElementById: id => id === "pid-list" ? list : header,
       createElement() {
         const name = { textContent: "" };
@@ -798,6 +907,7 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
       },
     },
     listenExpandPID() {}, addNotification: (...args) => notifications.push(args),
+    stopGraphTracking() {}, resumeGraphTracking: rows => resumed.push(rows),
     addGraphDropdownOption: (...args) => graphOptions.push(args),
   };
   runInNewContext(source.slice(helperStart, helperEnd) + "\n" +
@@ -816,6 +926,7 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   assert.equal(header.textContent, "VIEW PIDS (1)");
   assert.equal(graphOptions.length, 1);
   assert.equal(notifications.length, 1);
+  assert.equal(resumed.at(-1)[0].pid, "0C");
   const firstRow = rows[1];
   for (const id of ["1", 2, "02", null]) {
     receive([], id);
@@ -833,11 +944,13 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   assert.equal(rows[1].querySelector(".name").textContent, "[UNSUPPORTED]  " + entry.pidName.toUpperCase());
   assert.equal(rows[1].querySelector(".pid-sources").textContent, "CAN11 7E8 UNSUPPORTED");
   assert.equal(notifications.length, 2);
-  assert.equal(graphOptions.length, 2);
+  assert.equal(graphOptions.length, 1);
+  assert.equal(resumed.at(-1).length, 0);
   receive([entry, { ...entry, supported: "true" }]);
   assert.deepEqual(rows, [custom]);
   assert.equal(header.textContent, "VIEW PIDS (UNAVAILABLE)");
-  assert.equal(graphOptions.length, 2);
+  assert.equal(graphOptions.length, 1);
+  assert.equal(resumed.at(-1).length, 0);
   assert.equal(notifications.length, 2);
   receive([{ ...entry, supported: false }]);
   assert.equal(notifications.length, 3);
@@ -851,16 +964,21 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   receive([entry]);
   assert.deepEqual(rows, [custom]);
   assert.equal(header.textContent, "VIEW PIDS (UNAVAILABLE)");
-  assert.equal(graphOptions.length, 4);
+  assert.equal(graphOptions.length, 1);
   assert.equal(notifications.length, 4);
   window.connected = true;
   receive([{ ...entry, supported: false }]);
-  assert.equal(graphOptions.length, 5);
+  assert.equal(graphOptions.length, 1);
   assert.equal(notifications.length, 5);
   receive([entry], "2", { report: undefined, failure: "timeout" });
   assert.equal(rows[1].querySelector(".name").textContent, "[UNKNOWN]  " + entry.pidName.toUpperCase());
   assert.equal(header.textContent, "VIEW PIDS (SUPPORT UNAVAILABLE)");
   assert.equal(rows[1].querySelector(".pid-sources").textContent, "TIMEOUT");
+  assert.equal(resumed.at(-1).length, 0);
+  receive([entry, { ...entry, pid: "0D", pidName: " " + entry.pidName.toUpperCase() }]);
+  assert.equal(rows.length, 3);
+  assert.equal(resumed.at(-1).length, 0);
+  assert.equal(graphOptions.length, 1);
   const report = {
     reportedProtocol: 6, continuationPending: false, ecus: [
       { source: { kind: "can11", identifier: 0x7E8 }, pids: [{ pid: 12, support: "reported_supported" }] },
@@ -870,6 +988,7 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   receive([entry], "2", { report });
   assert.match(rows[1].querySelector(".name").textContent, /^\[MIXED\]/);
   assert.equal(rows[1].querySelector(".pid-sources").textContent, "CAN11 7E8 SUPPORTED · CAN11 7E9 UNSUPPORTED");
+  assert.equal(resumed.at(-1).length, 1);
   const mixed = rows[1];
   report.ecus[1].source.identifier = 0x7EA;
   receive([entry], "2", { report });
@@ -879,6 +998,24 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   assert.match(rows[1].querySelector(".pid-sources").textContent, /7EA/);
   receive([entry], "2", { report: { ...report, continuationPending: true } });
   assert.deepEqual(rows, [custom]);
+
+  // DEMO MODE has no ECU inventory. Its choices are manual and clearly simulated.
+  const unprobed = { report: undefined, failure: "unavailable" };
+  const options = graphOptions.length;
+  dtcSession.observe({ connected: true, sessionId: "3", serialPort: "DEMO MODE" });
+  receive([entry], "3", unprobed);
+  assert.equal(graphOptions.length, options + 1);
+  assert.equal(graphOptions.at(-1)[4], true);
+  assert.equal(resumed.at(-1).length, 0);
+  assert.match(rows[1].querySelector(".name").textContent, /^\[UNKNOWN\]/);
+  assert.equal(header.textContent, "VIEW PIDS (DEMO MODE)");
+  receive([entry, { ...entry, pid: "0D" }], "3", unprobed);
+  assert.equal(graphOptions.length, options + 1);
+  dtcSession.observe({ connected: true, sessionId: "4", serialPort: "FAKE" });
+  dtcSession.observe({ connected: true, sessionId: "3", serialPort: "DEMO MODE" });
+  receive([entry], "4", unprobed);
+  assert.equal(graphOptions.length, options + 1);
+  assert.equal(header.textContent, "VIEW PIDS (SUPPORT UNAVAILABLE)");
 });
 
 test("actual connection status clears catalog on both transitions", () => {

@@ -7,7 +7,9 @@ export function createTrackerRegistry(onCleanupError = console.error) {
 
   function release(cleanup) {
     try {
-      cleanup();
+      // Tauri can finish unregistering after the ticket has been retired.
+      const result = cleanup();
+      if (result != null) Promise.resolve(result).catch(onCleanupError);
     } catch (error) {
       onCleanupError(error);
     }

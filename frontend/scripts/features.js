@@ -129,18 +129,19 @@ export function clearObdView() {
   obdGrid.innerHTML = "";
 }
 
-export async function addGraphDropdownOption(pid, name, unit, equation) {
+export async function addGraphDropdownOption(pid, name, unit, equation, demo = false) {
   if (!unit.trim() && !equation.trim()) {
     // likely a statement or cannot be represented as a draph (enum)
     // e,g: dtc's, fuel system status
     return;
   }
 
-  const label = name.toUpperCase();
+  const label = (demo ? "DEMO · " : "") + name.toUpperCase();
   const graphs = document.querySelectorAll("canvas");
   for (const graph of graphs) {
     const graphId = graph.id;
     const dropDownMenu = document.getElementById(graphId + "-menu");
+    if (!dropDownMenu) continue;
 
     // A single PID can supply multiple chart series, such as lambda and
     // voltage. Deduplicate deliveries of the same signal, not the whole PID.
@@ -153,13 +154,15 @@ export async function addGraphDropdownOption(pid, name, unit, equation) {
     const pidOption = document.createElement("li");
     pidOption.textContent = label;
     pidOption.dataset.value = pid;
+    pidOption.dataset.obdCatalog = "";
 
     dropDownMenu.appendChild(pidOption);
 
     // track click of dropdown menu
     pidOption.addEventListener("click", () => {
-      // switch graph metrics
-      trackGraph(graphId, name, unit);
+      // A detached option can still receive a queued click from the old catalog.
+      if (pidOption.parentElement !== dropDownMenu) return;
+      trackGraph(graphId, name, unit, pid);
     });
   }
 }
@@ -175,11 +178,16 @@ window.onGraphDisabled = (graphId) => {
 
 export function stopGraphTracking() {
   activeTrackers.stopAll();
-  if (typeof Chart === "undefined") return;
   for (const graphId of graphSelections.keys()) {
     try {
-      const graph = Chart.getChart(graphId);
+      const toggle = document.getElementById(graphId + "-selected");
+      if (toggle) {
+        toggle.dataset.value = "0";
+        toggle.textContent = "NONE SELECTED";
+      }
+      const graph = typeof Chart === "undefined" ? null : Chart.getChart(graphId);
       if (!graph) continue;
+      graph.options.scales.y.title.text = "";
       graph.data.labels = [];
       graph.data.datasets.forEach((dataset) => {
         dataset.data = [];
@@ -193,16 +201,24 @@ export function stopGraphTracking() {
   }
 }
 
-export function resumeGraphTracking() {
-  for (const [graphId, { name, unit }] of graphSelections) {
-    void trackGraph(graphId, name, unit);
+export function resumeGraphTracking(catalog) {
+  if (dtcSession.isDemoSession()) return;
+  for (const [graphId, { name, pid, demo }] of graphSelections) {
+    if (demo) continue;
+    const matches = catalog.filter(row => row.pid === pid && row.pidName === name);
+    if (matches.length !== 1) continue;
+    const toggle = document.getElementById(graphId + "-selected");
+    if (!toggle || toggle.disabled) continue;
+    toggle.dataset.value = pid;
+    toggle.textContent = name.toUpperCase();
+    void trackGraph(graphId, name, matches[0].unit, pid);
   }
 }
 
-export async function trackGraph(graphId, name, unit) {
+export async function trackGraph(graphId, name, unit, pid) {
   if (typeof Chart === "undefined" || window.graphsAvailable === false) return;
   if (window.charts && !Object.hasOwn(window.charts, graphId)) return;
-  graphSelections.set(graphId, { name, unit });
+  graphSelections.set(graphId, { name, pid, demo: dtcSession.isDemoSession() });
   const ticket = activeTrackers.begin(graphId);
   const sessionId = dtcSession.activeSessionId();
   const isCurrent = () => ticket.isCurrent() && window.connected && sessionId !== null &&

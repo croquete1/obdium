@@ -91,6 +91,23 @@ const dtcScanButton = document.getElementById("dtc-scan-button");
 dtcScanButton.addEventListener("click", scanCurrentTroubleCodes);
 
 let connectionGeneration = 0;
+let cancelConnectionDelay = null;
+
+// Retiring a session must also settle the awaiting listener, even if the
+// WebView is backgrounded and never delivers the pending timer.
+function waitForConnectionQuery(ms) {
+  return new Promise(resolve => {
+    const finish = () => {
+      if (cancelConnectionDelay !== finish) return;
+      cancelConnectionDelay = null;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    cancelConnectionDelay = finish;
+  });
+}
+
 let lastPidCatalogSignature = null;
 let currentVehicleVin = null;
 
@@ -115,6 +132,9 @@ function clearVehicleDetails() {
 
 function clearPidCatalog() {
   lastPidCatalogSignature = null;
+  for (const option of document.querySelectorAll(".graph-dropdown-menu [data-obd-catalog]")) {
+    option.remove();
+  }
   const list = document.getElementById("pid-list");
   // Preserve custom PID editor rows; only remove catalog-owned entries.
   for (const row of list.querySelectorAll("[data-obd-catalog]")) {
@@ -159,6 +179,7 @@ listen("connection-status", async (event) => {
   const transition = dtcSession.observe(event?.payload);
   if (transition === "ignore" || transition === "duplicate") return;
   cancelDisconnectConfirmation();
+  cancelConnectionDelay?.();
   clearVehicleDetails();
   document.getElementById("dashboard-cards").replaceChildren();
   const protocolDropdown = document.getElementById("protocol-menu");
@@ -183,7 +204,6 @@ listen("connection-status", async (event) => {
     clearDtcDisplay();
     clearPidCatalog();
     const generation = ++connectionGeneration;
-    resumeGraphTracking();
 
     // Features only accessible in real mode
     if (serialPort !== "DEMO MODE") {
@@ -223,12 +243,14 @@ listen("connection-status", async (event) => {
       updateUnitConversionDropdowns();
     }
 
-    const isCurrent = () => window.connected && connectionGeneration === generation;
+    const sessionId = event.payload.sessionId;
+    const isCurrent = () => window.connected && connectionGeneration === generation &&
+      dtcSession.activeSessionId() === sessionId;
     try {
       await runConnectionQueries({
-        sessionId: event.payload.sessionId,
+        sessionId,
         isCurrent,
-        delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        delay: waitForConnectionQuery,
         emit,
         firstDelay: serialPort === "DEMO MODE" ? 15000 : 7000,
       });
@@ -270,6 +292,7 @@ listen("update-pids", (event) => {
   if (!window.connected || sessionId === null || event?.payload?.sessionId !== sessionId) return;
   const pids = readPidCatalog(event.payload);
   if (!pids) {
+    stopGraphTracking();
     clearPidCatalog();
     return;
   }
@@ -277,6 +300,7 @@ listen("update-pids", (event) => {
   // Completion and refresh can deliver the same validated snapshot.
   const signature = JSON.stringify(pids);
   if (signature === lastPidCatalogSignature) return;
+  if (lastPidCatalogSignature !== null) stopGraphTracking();
   clearPidCatalog();
   const pidList = document.getElementById("pid-list");
   for (const pidInfo of pids) {
@@ -329,18 +353,33 @@ listen("update-pids", (event) => {
     pidList.appendChild(pidGroup);
 
     listenExpandPID(pidGroup);
+  }
 
+  // Graph samples identify signals by name only. An ambiguous name cannot be routed.
+  const signals = new Map();
+  for (const row of pids) {
+    const key = row.pidName.trim().toUpperCase();
+    signals.set(key, signals.has(key) ? null : row);
+  }
+  // Demo replay has a dictionary but no ECU capability probe. Offer manual
+  // simulated series without turning unknown support into a live selection.
+  const demo = dtcSession.isDemoSession() && event.payload.failure === "unavailable";
+  const graphable = [...signals.values()].filter(row =>
+    row && (row.hasSupport || demo) && (row.unit.trim() || row.formula.trim()));
+  for (const pidInfo of graphable) {
     addGraphDropdownOption(
       pidInfo.pid,
       pidInfo.pidName,
       pidInfo.unit,
       pidInfo.formula,
+      demo,
     );
   }
 
+  resumeGraphTracking(demo ? [] : graphable);
   const available = event.payload.failure === undefined;
-  document.getElementById("pid-list-header").textContent = available
-    ? "VIEW PIDS (" + pids.length + ")" : "VIEW PIDS (SUPPORT UNAVAILABLE)";
+  const summary = demo ? "DEMO MODE" : available ? pids.length : "SUPPORT UNAVAILABLE";
+  document.getElementById("pid-list-header").textContent = "VIEW PIDS (" + summary + ")";
   lastPidCatalogSignature = signature;
   addNotification("PID INDEX", available ? "Updated PID support by ECU." : pids[0].evidence);
 });

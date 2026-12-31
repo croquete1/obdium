@@ -78,7 +78,7 @@ export function readPidCatalog({ pids, report, failure }) {
       evidence.push(source + " " + state);
     }
     const status = states.size > 1 ? "MIXED" : states.values().next().value ?? "UNKNOWN";
-    return { mode, pid, pidName, unit, formula, status, evidence: failures.get(failure) ?? evidence.join(" · ") };
+    return { mode, pid, pidName, unit, formula, status, hasSupport: states.has("SUPPORTED"), evidence: failures.get(failure) ?? evidence.join(" · ") };
   });
   const rank = { SUPPORTED: 0, MIXED: 1, UNKNOWN: 2, UNSUPPORTED: 3 };
   return rows.sort((a, b) => rank[a.status] - rank[b.status]);
