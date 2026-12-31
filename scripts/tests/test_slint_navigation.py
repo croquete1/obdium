@@ -29,6 +29,8 @@ def assert_navigation(test, source):
                 r"accessible-role: button;\s*accessible-label: self\.text;\s*"
                 r"accessible-checkable: true;\s*"
                 rf"accessible-checked: root\.workbench-page == {index};\s*"
+                rf"destination: {index};\s*"
+                r"move-focus\(page\) => \{ root\.focus-destination\(page\); \}\s*"
                 rf"clicked\s*=>\s*\{{\s*root\.select-workbench-page\({index}\);\s*\}}\s*\}}"
             )
             test.assertRegex(source, pattern)

@@ -3811,6 +3811,11 @@ export component PreviewWindow inherits Window {
             }
             root.workbench-page = page;
             if page == 6 && root.capture-visible { settings-scroll.content-y = 0px; }
+            root.focus-destination(page);
+        }
+    }
+    function focus-destination(page: int) {
+        if root.workbench-navigation-open {
             if (page == 1) { nav-live.focus(); }
             else if (page == 2) { nav-diagnostics.focus(); }
             else if (page == 3) { nav-vehicle.focus(); }
@@ -3820,6 +3825,7 @@ export component PreviewWindow inherits Window {
             else if (page == 7) { nav-console.focus(); }
         }
     }
+    out property <int> current-destination: root.workbench-page;
     forward-focus: nav-live;
 
     // Presentation-only entry point for the isolated visual evidence harness.
@@ -3969,6 +3975,8 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             accessible-checkable: true;
                             accessible-checked: root.workbench-page == 1;
+                            destination: 1;
+                            move-focus(page) => { root.focus-destination(page); }
                             clicked => { root.select-workbench-page(1); }
                         }
                         nav-diagnostics := WorkbenchNavigation {
@@ -3981,6 +3989,8 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             accessible-checkable: true;
                             accessible-checked: root.workbench-page == 2;
+                            destination: 2;
+                            move-focus(page) => { root.focus-destination(page); }
                             clicked => { root.select-workbench-page(2); }
                         }
                         nav-vehicle := WorkbenchNavigation {
@@ -3993,6 +4003,8 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             accessible-checkable: true;
                             accessible-checked: root.workbench-page == 3;
+                            destination: 3;
+                            move-focus(page) => { root.focus-destination(page); }
                             clicked => { root.select-workbench-page(3); }
                         }
                         nav-demo := WorkbenchNavigation {
@@ -4005,6 +4017,8 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             accessible-checkable: true;
                             accessible-checked: root.workbench-page == 4;
+                            destination: 4;
+                            move-focus(page) => { root.focus-destination(page); }
                             clicked => { root.select-workbench-page(4); }
                         }
                         nav-recordings := WorkbenchNavigation {
@@ -4017,6 +4031,8 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             accessible-checkable: true;
                             accessible-checked: root.workbench-page == 5;
+                            destination: 5;
+                            move-focus(page) => { root.focus-destination(page); }
                             clicked => { root.select-workbench-page(5); }
                         }
                         nav-settings := WorkbenchNavigation {
@@ -4029,6 +4045,8 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             accessible-checkable: true;
                             accessible-checked: root.workbench-page == 6;
+                            destination: 6;
+                            move-focus(page) => { root.focus-destination(page); }
                             clicked => { root.select-workbench-page(6); }
                         }
                         nav-console := WorkbenchNavigation {
@@ -4041,6 +4059,8 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             accessible-checkable: true;
                             accessible-checked: root.workbench-page == 7;
+                            destination: 7;
+                            move-focus(page) => { root.focus-destination(page); }
                             clicked => { root.select-workbench-page(7); }
                         }
                     }

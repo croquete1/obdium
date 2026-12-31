@@ -387,3 +387,9 @@ As barras do modo 06 indicam frações e permitem selecionar categorias por cliq
 A pesquisa pode restringir a sequência ao início da resposta. O destaque mostra a posição da primeira ocorrência a partir de 1 e conta sobreposições. Mantém a resposta original e os avisos.
 
 215821b0030d1fd05bc7652d4e34c3c7decfb4df · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
+
+### Navegação por teclado · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+As setas verticais, Home e End deslocam o foco entre os sete destinos do menu. A seta indica o destino e a barra assinala a página aberta. Enter ou Espaço confirmam a escolha.
+
+2e40032fda138569ba570eb86b3d0381e2b42dd3 · cargo test --locked --offline --features test-support · Windows 412 · Linux 417 · Python Linux 461 · F22.09 IN_PROGRESS.

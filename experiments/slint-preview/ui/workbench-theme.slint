@@ -304,6 +304,8 @@ export component WorkbenchNavigation inherits FocusScope {
     in property <bool> selected;
     in property <image> icon;
     in property <string> text;
+    in property <int> destination;
+    callback move-focus(int);
     callback clicked();
     accessible-role: button;
     accessible-enabled: root.enabled;
@@ -311,6 +313,14 @@ export component WorkbenchNavigation inherits FocusScope {
     key-pressed(event) => {
         if !root.enabled || event.modifiers.alt || event.modifiers.control || event.modifiers.meta {
             return reject;
+        }
+        if !event.modifiers.shift && (event.text == Key.UpArrow || event.text == Key.DownArrow) {
+            root.move-focus(root.destination + (event.text == Key.UpArrow ? -1 : 1));
+            return accept;
+        }
+        if !event.modifiers.shift && (event.text == Key.Home || event.text == Key.End) {
+            root.move-focus(event.text == Key.Home ? 1 : 7);
+            return accept;
         }
         if event.text == " " || event.text == Key.Return {
             root.clicked();
@@ -344,6 +354,19 @@ export component WorkbenchNavigation inherits FocusScope {
             width: 3px;
             height: parent.height - 16px;
             background: root.selected ? root.ink : transparent;
+        }
+        // The chevron previews the keyboard destination. The solid rail stays on the active page.
+        if root.has-focus && !root.selected && !root.section : Path {
+            x: 5px;
+            y: (parent.height - self.height) / 2;
+            width: 9px;
+            height: 14px;
+            viewbox-width: 9;
+            viewbox-height: 14;
+            commands: "M1 1 L7 7 L1 13";
+            stroke: WorkbenchTheme.foreground;
+            stroke-width: 2px;
+            accessible-role: none;
         }
         if !root.section : Image {
             x: WorkbenchTheme.space-4;

@@ -387,3 +387,9 @@ Mode 06 bars show fractions and filter by pointer or keyboard. A second activati
 Search can match only the start of a response. Each badge gives the first one-based match position and counts overlapping occurrences. Original replies and warnings stay visible.
 
 215821b0030d1fd05bc7652d4e34c3c7decfb4df · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Keyboard navigation · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Up, Down, Home and End move focus across the seven menu entries. The chevron marks the destination and the solid bar marks the open page. Only Enter or Space activates the focused page from the menu keyboard handler.
+
+2e40032fda138569ba570eb86b3d0381e2b42dd3 · cargo test --locked --offline --features test-support · Windows 412 · Linux 417 · Python Linux 461 · F22.09 IN_PROGRESS.

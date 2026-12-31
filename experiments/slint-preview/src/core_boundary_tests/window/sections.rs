@@ -1693,3 +1693,26 @@ fn reported_code_lookup_uses_the_local_catalogue_without_reading_again() {
     assert!(ui.get_native_frame_panel_active());
     ui.hide().unwrap();
 }
+
+#[test]
+fn menu_arrows_preview_destinations_until_explicit_activation() {
+    let ui = open(1);
+    ui.invoke_prepare_visual_evidence(1, 1, false, true, false);
+    for page in 2..=7 {
+        press(&ui, Key::DownArrow.into());
+        assert_eq!(ui.get_current_destination(), page - 1);
+        press(&ui, Key::Return.into());
+        assert_eq!(ui.get_current_destination(), page);
+    }
+    for (key, page) in [
+        (Key::DownArrow, 7),
+        (Key::UpArrow, 6),
+        (Key::Home, 1),
+        (Key::UpArrow, 1),
+        (Key::End, 7),
+    ] {
+        press(&ui, key.into());
+        press(&ui, " ".into());
+        assert_eq!(ui.get_current_destination(), page);
+    }
+}
