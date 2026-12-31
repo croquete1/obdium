@@ -26,6 +26,14 @@ interval. Bar length represents the share of valid readings or complete
 pairs. Select the count to inspect the latest matching request. Empty
 intervals have no jump target. **Statistics** returns to the table.
 
+In **Statistics**, choose **Gaps** to inspect the selected gap or the most
+recent one. Each strip has one slot per request. Tall marks identify missing
+or non-numeric results. Select a slot to see both ECU responses at that
+request. The chart below uses elapsed time. The outer arrows step between
+gaps and the inner arrows find complete readings before or after a gap.
+With two ECUs, a complete request needs numeric responses from both.
+Choose **Chart** and **Latest** to resume following the newest request.
+
 In searchable lists, **Ctrl+Home** and **Ctrl+End** preview the first and
 last matching choices. **Clear** restores the list, **Enter** applies the
 preview and **Esc** leaves the original selection unchanged.
