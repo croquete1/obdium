@@ -2,9 +2,9 @@
 //! activates this collector. It never writes a file or issues a command.
 use super::{Command, CommandType, MAX_ADAPTER_REPLY_BYTES};
 
-/// The longest operation is a full PID inventory with the initial and final
-/// protocol checks. The session applies its own cumulative byte and entry limits.
-const MAX_EXCHANGES: usize = 8 + 2;
+/// A full PID inventory needs at most ten exchanges. A configured MAP/MAF
+/// read adds one configuration request and one measurement request.
+const MAX_EXCHANGES: usize = 8 + 2 + 2;
 
 /// A complete, ordered group of prompt-delimited responses. The raw bytes
 /// can contain identifiers and must not be logged.
@@ -49,10 +49,18 @@ pub(crate) struct ReadCapture {
     bytes: Vec<u8>,
     entries: usize,
     pending: Option<(String, CommandType)>,
+    transaction_id: Option<u64>,
     failed: bool,
 }
 
 impl ReadCapture {
+    pub(crate) fn for_transaction(transaction_id: u64) -> Self {
+        Self {
+            transaction_id: Some(transaction_id),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn sent(&mut self, command: &Command) {
         if self.failed
             || self.pending.is_some()
@@ -84,7 +92,14 @@ impl ReadCapture {
         };
         if self.failed
             || response.len() > MAX_ADAPTER_REPLY_BYTES
-            || super::write_recording_line(&mut self.bytes, &request, kind, response).is_err()
+            || super::write_recording_line(
+                &mut self.bytes,
+                &request,
+                kind,
+                response,
+                self.transaction_id,
+            )
+            .is_err()
         {
             self.failed = true;
             return;
@@ -128,6 +143,20 @@ mod tests {
         group.sent(&request);
         group.received("7E8 03 41 0D 00");
         assert!(group.finish().is_none());
+    }
+
+    #[test]
+    fn captured_exchanges_share_the_explicit_operation_identity() {
+        let mut group = ReadCapture::for_transaction(19);
+        group.sent(&Command::new_pid(b"0100"));
+        group.received("7E8 06 41 00 00 21 00 01");
+        group.sent(&Command::new_at(b"AT DPN"));
+        group.received("A6");
+        let lines = parse_recording(group.finish().unwrap().json_lines()).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert!(lines
+            .iter()
+            .all(|line| line["transaction_id"] == serde_json::json!(19)));
     }
 
     #[test]

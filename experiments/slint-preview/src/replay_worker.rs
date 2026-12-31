@@ -93,7 +93,11 @@ impl ReplayWorker {
                         }
                         ReplayRequest::Next(pid) => ReplayEvent::Response {
                             pid,
-                            result: core.next_ordered_live_read(pid),
+                            result: if pid.requires_verified_ecu_scale() {
+                                core.next_ordered_configured_live_read(pid)
+                            } else {
+                                core.next_ordered_live_read(pid)
+                            },
                         },
                         ReplayRequest::Monitor(query) => {
                             ReplayEvent::Monitor(query, query.read(&core))

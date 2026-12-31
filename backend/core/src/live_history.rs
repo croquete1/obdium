@@ -3,7 +3,7 @@
 //! Each ECU and PID remains a separate series. This history is session-local,
 //! is never persisted, and does not request or schedule vehicle data.
 
-use crate::live_data::{LivePid, LiveRead};
+use crate::live_data::{ConfiguredLiveRead, LivePid, LiveRead};
 use crate::pid_support::EcuSource;
 use crate::protocol::ObdProtocol;
 use crate::scalar::Unit;
@@ -101,6 +101,42 @@ impl LiveHistory {
         if read.pid.requires_verified_ecu_scale() {
             return;
         }
+        self.record_validated(read, observed_at);
+    }
+
+    pub fn record_configured(&mut self, configured: &ConfiguredLiveRead, observed_at: Instant) {
+        let read = configured.read();
+        if !read.pid.requires_verified_ecu_scale() {
+            return;
+        }
+        let configuration_pid = match read.pid {
+            LivePid::ManifoldAbsolutePressure => 0x4F,
+            LivePid::MassAirFlow => 0x50,
+            _ => return,
+        };
+        let evidence = configured.evidence();
+        if evidence.len() != read.readings.len()
+            || read.readings.iter().any(|reading| {
+                evidence
+                    .iter()
+                    .filter(|item| item.source == reading.source)
+                    .count()
+                    != 1
+            })
+            || evidence.iter().any(|item| {
+                item.configuration_pid != configuration_pid
+                    || !read
+                        .readings
+                        .iter()
+                        .any(|reading| reading.source == item.source)
+            })
+        {
+            return;
+        }
+        self.record_validated(read, observed_at);
+    }
+
+    fn record_validated(&mut self, read: &LiveRead, observed_at: Instant) {
         let expected_unit = unit_for(read.pid);
         for &source in &read.missing_sources {
             if let Some(series) = self.series_mut(read.pid, source) {

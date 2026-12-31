@@ -136,6 +136,41 @@ pub struct LiveRead {
     pub missing_sources: Vec<EcuSource>,
 }
 
+/// A checked live result whose ECU-specific scale evidence is retained with
+/// the decoded rows. Only an explicit configured read can construct this type.
+#[derive(Clone, Debug)]
+pub struct ConfiguredLiveRead {
+    read: LiveRead,
+    evidence: Vec<LiveScaleEvidence>,
+}
+
+impl ConfiguredLiveRead {
+    pub(crate) fn new(read: LiveRead, evidence: Vec<LiveScaleEvidence>) -> Self {
+        Self { read, evidence }
+    }
+
+    pub fn read(&self) -> &LiveRead {
+        &self.read
+    }
+
+    pub fn evidence(&self) -> &[LiveScaleEvidence] {
+        &self.evidence
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveScaleEvidence {
+    pub source: EcuSource,
+    pub configuration_pid: u8,
+    pub evidence: LiveScaleEvidenceKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveScaleEvidenceKind {
+    ReportedUnsupported,
+    ExplicitConfiguration([u8; 4]),
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum LiveReadError {
     #[error("No probed ECU reported support for the requested PID")]

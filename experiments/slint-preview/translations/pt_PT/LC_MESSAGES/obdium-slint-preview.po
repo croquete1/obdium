@@ -679,6 +679,15 @@ msgstr "{}: medição inválida"
 msgid "Measurement unavailable until its ECU-specific scale is verified"
 msgstr "Medição indisponível até ser verificada a escala específica da ECU"
 
+msgid "{}: {} {} (verified ECU-specific scale)"
+msgstr "{}: {} {} (escala específica da ECU verificada)"
+
+msgid "{}: {} {} (configuration PID reported unsupported; standard scale used)"
+msgstr "{}: {} {} (PID de configuração indicado como não suportado; foi usada a escala padrão)"
+
+msgid "{} (configuration PID reported unsupported; standard scale used)"
+msgstr "{} (PID de configuração indicado como não suportado; foi usada a escala padrão)"
+
 msgid "Select a reported-supported measurement to view its read history."
 msgstr "Selecione uma medição indicada como suportada para consultar o respetivo histórico."
 
@@ -1525,6 +1534,9 @@ msgstr "Registo {} · O adaptador indicou NO DATA"
 
 msgid "Entry {} · {} · {} · Raw bytes {}"
 msgstr "Registo {} · {} · {} · Bytes originais {}"
+
+msgid "{} (ECU-specific scale verified)"
+msgstr "{} (escala específica da ECU verificada)"
 
 msgid "Source not recorded"
 msgstr "Origem não registada"

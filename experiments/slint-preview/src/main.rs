@@ -43,7 +43,7 @@ use obdium::diagnostic_session::{
 };
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
-use obdium::live_data::{LivePid, LiveRead};
+use obdium::live_data::{ConfiguredLiveRead, LivePid, LiveRead};
 use obdium::oem_offline::{OemPackage, BUILT_IN_REGISTRY};
 use obdium::preview_services::{session, worker};
 use obdium::readiness::{ReadinessRead, ReadinessReadStatus};
@@ -2158,8 +2158,21 @@ fn slint_dtc_rows(read: &DtcRead) -> Vec<DtcResultRow> {
 }
 
 fn slint_live_rows(read: &LiveRead, preferences: UnitPreferences) -> Vec<LiveResultRow> {
-    diagnostic_view::live_display_rows(read, preferences)
-        .into_iter()
+    slint_live_display_rows(diagnostic_view::live_display_rows(read, preferences))
+}
+
+fn slint_configured_live_rows(
+    read: &ConfiguredLiveRead,
+    preferences: UnitPreferences,
+) -> Vec<LiveResultRow> {
+    slint_live_display_rows(diagnostic_view::configured_live_display_rows(
+        read,
+        preferences,
+    ))
+}
+
+fn slint_live_display_rows(rows: Vec<diagnostic_view::LiveDisplayRow<'_>>) -> Vec<LiveResultRow> {
+    rows.into_iter()
         .map(|row| LiveResultRow {
             payload: diagnostic_view::payload_text(row.payload).into(),
             source: row.source.into(),
@@ -2170,6 +2183,12 @@ fn slint_live_rows(read: &LiveRead, preferences: UnitPreferences) -> Vec<LiveRes
                     LiveResultKind::NoValidatedReadings
                 }
                 diagnostic_view::LiveDisplayKind::Value => LiveResultKind::Value,
+                diagnostic_view::LiveDisplayKind::ConfiguredValue => {
+                    LiveResultKind::ConfiguredValue
+                }
+                diagnostic_view::LiveDisplayKind::ReportedStandardValue => {
+                    LiveResultKind::ReportedStandardValue
+                }
                 diagnostic_view::LiveDisplayKind::InvalidMeasurement => {
                     LiveResultKind::InvalidMeasurement
                 }
@@ -4254,6 +4273,8 @@ fn scan_measurement_kind(kind: diagnostic_view::LiveDisplayKind) -> OemRowKind {
     use diagnostic_view::LiveDisplayKind;
     match kind {
         LiveDisplayKind::Value => OemRowKind::Value,
+        LiveDisplayKind::ConfiguredValue => OemRowKind::Value,
+        LiveDisplayKind::ReportedStandardValue => OemRowKind::Value,
         LiveDisplayKind::NoReply => OemRowKind::NoReply,
         LiveDisplayKind::NoValidatedReadings => OemRowKind::NoValidatedReadings,
         LiveDisplayKind::InvalidMeasurement => OemRowKind::InvalidMeasurement,
@@ -4931,10 +4952,11 @@ fn render_native_session_at(
     ui.set_live_result_present(live_read.is_some());
     if let Some(read) = live_read {
         ui.set_live_result_pid_index(diagnostic_view::live_pid_index(read.pid));
-        ui.set_live_result_rows(ModelRc::new(VecModel::from(slint_live_rows(
-            read,
-            unit_preferences,
-        ))));
+        let rows = session
+            .configured_live_read()
+            .map(|configured| slint_configured_live_rows(configured, unit_preferences))
+            .unwrap_or_else(|| slint_live_rows(read, unit_preferences));
+        ui.set_live_result_rows(ModelRc::new(VecModel::from(rows)));
     } else {
         ui.set_live_result_pid_index(-1);
         ui.set_live_result_rows(ModelRc::new(VecModel::from(Vec::new())));

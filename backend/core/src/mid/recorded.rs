@@ -104,7 +104,7 @@ mod tests {
 
     fn entry(request: &str, response: &str) -> ReplayEntry {
         serde_json::from_value(
-            serde_json::json!({"request":request,"response":response,"request_type":"Arbitrary"}),
+            serde_json::json!({"request":request,"response":response,"request_type":"Arbitrary","transaction_id":null}),
         )
         .unwrap()
     }

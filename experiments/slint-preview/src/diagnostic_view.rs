@@ -6,7 +6,9 @@ use obdium::custom_pid::{CustomPidEcuStatus, CustomPidRead};
 use obdium::diagnostic_worker::CapabilitySnapshot;
 use obdium::dtc_transaction::{decode_elm_dtc_transaction, DtcService};
 use obdium::isotp::CanId;
-use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
+use obdium::live_data::{
+    ConfiguredLiveRead, EcuLiveReading, LivePid, LiveRead, LiveScaleEvidenceKind,
+};
 use obdium::live_history::{LiveHistory, LiveHistorySample};
 use obdium::pid_support::{EcuSource, PidSupport};
 use obdium::readiness::{
@@ -308,7 +310,20 @@ pub(crate) fn live_display_sample(
     unit: Unit,
     target: Unit,
 ) -> Option<Scalar> {
-    if pid.requires_verified_ecu_scale() || unit != canonical_live_unit(pid) || !value.is_finite() {
+    live_display_sample_with_scale(pid, value, unit, target, false)
+}
+
+fn live_display_sample_with_scale(
+    pid: LivePid,
+    value: f32,
+    unit: Unit,
+    target: Unit,
+    scale_verified: bool,
+) -> Option<Scalar> {
+    if (pid.requires_verified_ecu_scale() && !scale_verified)
+        || unit != canonical_live_unit(pid)
+        || !value.is_finite()
+    {
         return None;
     }
     let raw = Scalar { value, unit };
@@ -323,6 +338,8 @@ pub(crate) fn live_display_sample(
 pub(crate) enum LiveDisplayKind {
     NoValidatedReadings,
     Value,
+    ConfiguredValue,
+    ReportedStandardValue,
     InvalidMeasurement,
     NoReply,
     UnverifiedScale,
@@ -354,7 +371,59 @@ pub(crate) fn live_display_rows(
     read: &LiveRead,
     preferences: UnitPreferences,
 ) -> Vec<LiveDisplayRow<'_>> {
-    if read.pid.requires_verified_ecu_scale() {
+    live_display_rows_with_evidence(read, preferences, None)
+}
+
+pub(crate) fn configured_live_display_rows(
+    configured: &ConfiguredLiveRead,
+    preferences: UnitPreferences,
+) -> Vec<LiveDisplayRow<'_>> {
+    configured_live_display_rows_with_evidence(
+        configured.read(),
+        configured.evidence(),
+        preferences,
+    )
+}
+
+fn configured_live_display_rows_with_evidence<'a>(
+    read: &'a LiveRead,
+    evidence: &[obdium::live_data::LiveScaleEvidence],
+    preferences: UnitPreferences,
+) -> Vec<LiveDisplayRow<'a>> {
+    live_display_rows_with_evidence(read, preferences, Some(evidence))
+}
+
+fn live_display_rows_with_evidence<'a>(
+    read: &'a LiveRead,
+    preferences: UnitPreferences,
+    evidence: Option<&[obdium::live_data::LiveScaleEvidence]>,
+) -> Vec<LiveDisplayRow<'a>> {
+    let expected_configuration_pid = match read.pid {
+        LivePid::ManifoldAbsolutePressure => Some(0x4F),
+        LivePid::MassAirFlow => Some(0x50),
+        _ => None,
+    };
+    let scale_verified = expected_configuration_pid.is_some_and(|configuration_pid| {
+        let Some(evidence) = evidence else {
+            return false;
+        };
+        evidence.len() == read.readings.len()
+            && read.readings.iter().all(|reading| {
+                evidence
+                    .iter()
+                    .filter(|item| item.source == reading.source)
+                    .count()
+                    == 1
+            })
+            && evidence.iter().all(|item| {
+                item.configuration_pid == configuration_pid
+                    && read
+                        .readings
+                        .iter()
+                        .any(|reading| reading.source == item.source)
+            })
+    });
+    if read.pid.requires_verified_ecu_scale() && !scale_verified {
         return vec![LiveDisplayRow {
             source: String::new(),
             value: String::new(),
@@ -376,15 +445,35 @@ pub(crate) fn live_display_rows(
     }
     for reading in &read.readings {
         let source = source_text(reading.source);
-        if let Some(value) =
-            live_display_sample(read.pid, reading.value.value, reading.value.unit, unit)
-        {
+        if let Some(value) = live_display_sample_with_scale(
+            read.pid,
+            reading.value.value,
+            reading.value.unit,
+            unit,
+            scale_verified,
+        ) {
+            let kind = if read.pid.requires_verified_ecu_scale() {
+                match evidence
+                    .and_then(|items| items.iter().find(|item| item.source == reading.source))
+                    .map(|item| item.evidence)
+                {
+                    Some(LiveScaleEvidenceKind::ExplicitConfiguration(_)) => {
+                        LiveDisplayKind::ConfiguredValue
+                    }
+                    Some(LiveScaleEvidenceKind::ReportedUnsupported) => {
+                        LiveDisplayKind::ReportedStandardValue
+                    }
+                    None => LiveDisplayKind::UnverifiedScale,
+                }
+            } else {
+                LiveDisplayKind::Value
+            };
             rows.push(LiveDisplayRow {
                 source,
                 value: value.value.to_string(),
                 unit: unit.as_str().to_string(),
                 payload: &reading.payload,
-                kind: LiveDisplayKind::Value,
+                kind,
             });
         } else {
             rows.push(LiveDisplayRow {
@@ -432,6 +521,18 @@ fn format_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
             LiveDisplayKind::Value => {
                 lines.push(format!("{}: {} {}", row.source, row.value, row.unit));
             }
+            LiveDisplayKind::ConfiguredValue => {
+                lines.push(format!(
+                    "{}: {} {} (verified ECU-specific scale)",
+                    row.source, row.value, row.unit
+                ));
+            }
+            LiveDisplayKind::ReportedStandardValue => {
+                lines.push(format!(
+                    "{}: {} {} (configuration PID reported unsupported; standard scale used)",
+                    row.source, row.value, row.unit
+                ));
+            }
             LiveDisplayKind::InvalidMeasurement => {
                 lines.push(format!("{}: invalid measurement", row.source));
             }
@@ -464,7 +565,7 @@ pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid>
     SENSOR_OPTIONS
         .into_iter()
         .map(|(_, pid)| pid)
-        .filter(|&pid| snapshot.supports_live(pid))
+        .filter(|&pid| snapshot.supports_live(pid) || snapshot.supports_configured_live(pid))
         .collect()
 }
 
@@ -1287,6 +1388,8 @@ mod tests {
                 LivePid::EngineSpeed,
                 LivePid::VehicleSpeed,
                 LivePid::IntakeAirTemperature,
+                LivePid::ManifoldAbsolutePressure,
+                LivePid::MassAirFlow,
                 LivePid::ThrottlePosition,
             ]
         );
@@ -1322,9 +1425,11 @@ mod tests {
         assert_eq!(live_code_index(Some(&first), "010c"), 1);
         assert_eq!(live_code_index(Some(&first), "010F"), 3);
         assert_eq!(live_code_index(Some(&other), "010F"), 1);
+        assert_eq!(live_code_index(Some(&other), "010B"), 2);
+        assert_eq!(live_code_index(Some(&other), "0110"), 3);
         for code in [
-            "", "010C", "010B", "0110", "010F ", " 010F", "01 0F", "010F\r", "010F\n04", "０10F",
-            "ATI", "04", "0800", "020F", "220F",
+            "", "010C", "010D", "010F ", " 010F", "01 0F", "010F\r", "010F\n04", "０10F", "ATI",
+            "04", "0800", "020F", "220F",
         ] {
             assert_eq!(live_code_index(Some(&other), code), 0, "{code:?}");
         }
@@ -1339,6 +1444,8 @@ mod tests {
                 LivePid::EngineSpeed,
                 LivePid::VehicleSpeed,
                 LivePid::IntakeAirTemperature,
+                LivePid::ManifoldAbsolutePressure,
+                LivePid::MassAirFlow,
                 LivePid::ThrottlePosition,
             ]
         );
@@ -1348,7 +1455,13 @@ mod tests {
             live_pid_at(&snapshot, 2),
             Some(LivePid::IntakeAirTemperature)
         );
-        for index in [-1, 4, i32::MAX] {
+        assert_eq!(
+            live_pid_at(&snapshot, 3),
+            Some(LivePid::ManifoldAbsolutePressure)
+        );
+        assert_eq!(live_pid_at(&snapshot, 4), Some(LivePid::MassAirFlow));
+        assert_eq!(live_pid_at(&snapshot, 5), Some(LivePid::ThrottlePosition));
+        for index in [-1, 6, i32::MAX] {
             assert_eq!(live_pid_at(&snapshot, index), None);
         }
         assert_eq!(
@@ -1358,34 +1471,48 @@ mod tests {
     }
 
     #[test]
-    fn native_selector_requires_reported_support_for_each_added_pid() {
-        let snapshot =
-            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+    fn native_selector_requires_reported_support_for_each_scale_sensitive_pid() {
+        let map_only =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 20 00 00")
                 .unwrap();
         assert_eq!(
-            supported_live_pids(&snapshot),
-            [LivePid::IntakeAirTemperature, LivePid::ThrottlePosition,]
+            supported_live_pids(&map_only),
+            [LivePid::ManifoldAbsolutePressure]
         );
+        assert!(!supported_live_pids(&map_only).contains(&LivePid::MassAirFlow));
+
+        let maf_only =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 01 00 00")
+                .unwrap();
+        assert_eq!(supported_live_pids(&maf_only), [LivePid::MassAirFlow]);
+        assert!(!supported_live_pids(&maf_only).contains(&LivePid::ManifoldAbsolutePressure));
+
+        let unreported =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 00 00 00")
+                .unwrap();
+        assert!(supported_live_pids(&unreported).is_empty());
     }
 
     #[test]
-    fn native_selector_hides_measurements_with_unresolved_ecu_scale() {
+    fn native_selector_offers_reported_scale_sensitive_pids_without_showing_unverified_values() {
         let snapshot =
             CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
                 .unwrap();
-
         let choices = supported_live_pids(&snapshot);
-        assert!(!choices.contains(&LivePid::ManifoldAbsolutePressure));
-        assert!(!choices.contains(&LivePid::MassAirFlow));
-        assert!(choices.contains(&LivePid::IntakeAirTemperature));
-        assert!(choices.contains(&LivePid::ThrottlePosition));
+        assert!(choices.contains(&LivePid::ManifoldAbsolutePressure));
+        assert!(choices.contains(&LivePid::MassAirFlow));
         let synthetic = sensor_choices(&snapshot);
         assert_eq!(
             synthetic
                 .iter()
                 .map(|choice| choice.pid)
                 .collect::<Vec<_>>(),
-            [LivePid::IntakeAirTemperature, LivePid::ThrottlePosition]
+            [
+                LivePid::IntakeAirTemperature,
+                LivePid::ManifoldAbsolutePressure,
+                LivePid::MassAirFlow,
+                LivePid::ThrottlePosition,
+            ]
         );
         let detail_rows = observed_capability_rows(&snapshot);
         for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
@@ -1395,6 +1522,21 @@ mod tests {
                     && row.pid == capability_pid_name(pid)
                     && row.status == CapabilitySupportStatus::ScaleUnverified
             }));
+
+            let unit = canonical_live_unit(pid);
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(42.0, unit, None),
+                    payload: vec![0x41, pid.number(), 42],
+                }],
+                missing_sources: Vec::new(),
+            };
+            let display_rows = live_display_rows(&read, UnitPreferences::default());
+            assert_eq!(display_rows.len(), 1);
+            assert_eq!(display_rows[0].kind, LiveDisplayKind::UnverifiedScale);
+            assert!(display_rows[0].value.is_empty() && display_rows[0].unit.is_empty());
         }
     }
 
@@ -1896,6 +2038,56 @@ mod tests {
             assert!(!detail.contains("100 kPa"));
             assert!(!detail.contains("50 g/s"));
         }
+    }
+
+    #[test]
+    fn configured_scale_rows_distinguish_ecu_configuration_from_reported_standard_scale() {
+        let source = EcuSource::Can11(0x7E8);
+        let read = LiveRead {
+            pid: LivePid::MassAirFlow,
+            readings: vec![EcuLiveReading {
+                source,
+                value: Scalar::new(10.0, Unit::GramsPerSecond, None),
+                payload: vec![0x41, 0x10, 0x19, 0x9A],
+            }],
+            missing_sources: Vec::new(),
+        };
+        for (evidence, expected_kind) in [
+            (
+                LiveScaleEvidenceKind::ExplicitConfiguration([10, 0, 0, 0]),
+                LiveDisplayKind::ConfiguredValue,
+            ),
+            (
+                LiveScaleEvidenceKind::ReportedUnsupported,
+                LiveDisplayKind::ReportedStandardValue,
+            ),
+        ] {
+            let rows = configured_live_display_rows_with_evidence(
+                &read,
+                &[obdium::live_data::LiveScaleEvidence {
+                    source,
+                    configuration_pid: 0x50,
+                    evidence,
+                }],
+                UnitPreferences::default(),
+            );
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, expected_kind);
+            assert_eq!(rows[0].value, "10");
+            assert_eq!(rows[0].unit, "g/s");
+        }
+
+        let mismatched_source = configured_live_display_rows_with_evidence(
+            &read,
+            &[obdium::live_data::LiveScaleEvidence {
+                source: EcuSource::Can11(0x7E9),
+                configuration_pid: 0x50,
+                evidence: LiveScaleEvidenceKind::ExplicitConfiguration([10, 0, 0, 0]),
+            }],
+            UnitPreferences::default(),
+        );
+        assert_eq!(mismatched_source[0].kind, LiveDisplayKind::UnverifiedScale);
+        assert!(mismatched_source[0].value.is_empty());
     }
 
     #[test]

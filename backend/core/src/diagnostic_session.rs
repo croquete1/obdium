@@ -24,10 +24,11 @@ use crate::diagnostic_worker::{
 };
 use crate::dtc_transaction::{DtcService, DtcTransactionError};
 use crate::freeze_frame::{FrameError, FrameRead};
-use crate::live_data::{LivePid, LiveRead, LiveReadError};
+use crate::live_data::{ConfiguredLiveRead, LivePid, LiveRead, LiveReadError};
 use crate::live_history::LiveHistory;
 pub use crate::obd::AdapterFailureKind;
 use crate::obd::{AdapterIdentity, Error as AdapterError};
+use crate::pid::scaling::ScalingError;
 use crate::pid_collection::CollectionError;
 use crate::pid_support::{EcuSource, PidInventory, PidSupport};
 use crate::readiness::{ReadinessDecodeError, ReadinessRead};
@@ -85,6 +86,11 @@ fn adapter_failure_notice(error: &AdapterError) -> DiagnosticSessionNotice {
 fn read_failure_notice(error: &NativeReadError) -> DiagnosticSessionNotice {
     match error {
         NativeReadError::Transport(error) => adapter_failure_notice(error),
+        NativeReadError::Inventory(
+            CollectionError::Initial(error)
+            | CollectionError::Transport { error, .. }
+            | CollectionError::Protocol(error),
+        ) => adapter_failure_notice(error),
         _ => DiagnosticSessionNotice::OperationFailed,
     }
 }
@@ -247,6 +253,7 @@ enum Operation {
     CollectPidInventory,
     AdapterIdentity,
     Live(LivePid),
+    ConfiguredLive(LivePid),
     Dtcs(DtcService),
     Readiness,
     Frame(Option<LivePid>),
@@ -279,6 +286,7 @@ pub struct DiagnosticSession {
     pid_inventory: Option<(PidInventory, Instant)>,
     adapter_identity: Option<(AdapterIdentity, Instant)>,
     live_read: Option<LiveRead>,
+    configured_live_read: Option<ConfiguredLiveRead>,
     live_observed_at: Option<Instant>,
     live_history: LiveHistory,
     recording: SessionRecording,
@@ -330,6 +338,7 @@ impl DiagnosticSession {
             pid_inventory: None,
             adapter_identity: None,
             live_read: None,
+            configured_live_read: None,
             live_observed_at: None,
             live_history: LiveHistory::default(),
             recording: SessionRecording::default(),
@@ -396,7 +405,14 @@ impl DiagnosticSession {
     }
 
     pub fn live_read(&self) -> Option<&LiveRead> {
-        self.live_read.as_ref()
+        self.configured_live_read
+            .as_ref()
+            .map(ConfiguredLiveRead::read)
+            .or(self.live_read.as_ref())
+    }
+
+    pub fn configured_live_read(&self) -> Option<&ConfiguredLiveRead> {
+        self.configured_live_read.as_ref()
     }
 
     pub fn live_observed_at(&self) -> Option<Instant> {
@@ -465,10 +481,9 @@ impl DiagnosticSession {
 
     pub fn can_read_live(&self, pid: LivePid) -> bool {
         self.has_current_probe()
-            && self
-                .capabilities
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.supports_live(pid))
+            && self.capabilities.as_ref().is_some_and(|snapshot| {
+                snapshot.supports_live(pid) || snapshot.supports_configured_live(pid)
+            })
     }
 
     pub fn can_read_dtc_service(&self, service: DtcService) -> bool {
@@ -643,19 +658,25 @@ impl DiagnosticSession {
         if !self.capability_checkpoint_available {
             return Err(DiagnosticSessionError::CapabilityProbeRequired);
         }
-        if pid.requires_verified_ecu_scale() {
-            self.live_read = None;
-            self.live_observed_at = None;
-            return Err(DiagnosticSessionError::UnresolvedLiveScale);
+        if pid.requires_verified_ecu_scale() && !snapshot.supports_configured_live(pid) {
+            return Err(DiagnosticSessionError::UnsupportedMeasurement);
         }
-        if !snapshot.supports_live(pid) {
+        if !pid.requires_verified_ecu_scale() && !snapshot.supports_live(pid) {
             return Err(DiagnosticSessionError::UnsupportedMeasurement);
         }
         self.failure = None;
         self.clear_read_results();
+        let (request, operation) = if pid.requires_verified_ecu_scale() {
+            (
+                DiagnosticRequest::ReadConfiguredLive(pid),
+                Operation::ConfiguredLive(pid),
+            )
+        } else {
+            (DiagnosticRequest::ReadLive(pid), Operation::Live(pid))
+        };
         let result = self.dispatch(
-            DiagnosticRequest::ReadLive(pid),
-            Operation::Live(pid),
+            request,
+            operation,
             DiagnosticSessionPhase::ReadingLive,
             DiagnosticSessionNotice::Reading,
         );
@@ -1064,12 +1085,28 @@ impl DiagnosticSession {
                 self.failure = None;
                 self.capability_checkpoint_available = false;
                 self.live_history.record(&read, observed_at);
+                self.configured_live_read = None;
                 self.live_read = Some(read);
                 self.live_observed_at = Some(observed_at);
                 self.phase = DiagnosticSessionPhase::Connected;
                 self.notice = DiagnosticSessionNotice::ReadComplete;
             }
             (Operation::Live(_), DiagnosticResult::Live(Err(error))) => {
+                self.cleanup_read_failure(error);
+            }
+            (Operation::ConfiguredLive(pid), DiagnosticResult::ConfiguredLive(Ok(read)))
+                if read.read().pid == pid =>
+            {
+                self.failure = None;
+                self.capability_checkpoint_available = false;
+                self.live_history.record_configured(&read, observed_at);
+                self.live_read = None;
+                self.configured_live_read = Some(read);
+                self.live_observed_at = Some(observed_at);
+                self.phase = DiagnosticSessionPhase::Connected;
+                self.notice = DiagnosticSessionNotice::ReadComplete;
+            }
+            (Operation::ConfiguredLive(_), DiagnosticResult::ConfiguredLive(Err(error))) => {
                 self.cleanup_read_failure(error);
             }
             (Operation::Dtcs(service), DiagnosticResult::Dtcs(Ok(read)))
@@ -1222,6 +1259,7 @@ impl DiagnosticSession {
         self.pid_inventory = None;
         self.adapter_identity = None;
         self.live_read = None;
+        self.configured_live_read = None;
         self.live_observed_at = None;
         self.report_owner = None;
         self.dtc_read = None;
@@ -1343,6 +1381,43 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
         NativeReadError::ProbeRequired => DiagnosticSessionFailure::ProbeRequired,
         NativeReadError::UnsupportedProtocol => DiagnosticSessionFailure::UnsupportedProtocol,
         NativeReadError::UnresolvedLiveScale => DiagnosticSessionFailure::UnresolvedLiveScale,
+        NativeReadError::Inventory(error) => match error {
+            CollectionError::Initial(error)
+            | CollectionError::Transport { error, .. }
+            | CollectionError::Protocol(error) => {
+                transport_failure(error, DiagnosticSessionFailure::TransportFailure)
+            }
+            CollectionError::InvalidRange { .. } => DiagnosticSessionFailure::InvalidResponse,
+            CollectionError::ProtocolChanged => DiagnosticSessionFailure::InventoryProtocolChanged,
+        },
+        NativeReadError::Scaling(error) => match error {
+            ScalingError::NoSupportedMeasurement(_) | ScalingError::UnsupportedPid(_) => {
+                DiagnosticSessionFailure::UnsupportedMeasurement
+            }
+            ScalingError::NegativeMafConfiguration { ecu, code }
+            | ScalingError::NegativeMeasurement { ecu, code } => {
+                DiagnosticSessionFailure::NegativeResponse {
+                    source: ecu.into(),
+                    code,
+                }
+            }
+            ScalingError::UnexpectedMeasurement(ecu)
+            | ScalingError::UnexpectedConfiguration(ecu) => {
+                DiagnosticSessionFailure::UnexpectedSource(ecu.into())
+            }
+            ScalingError::MissingConfiguration(_)
+            | ScalingError::MissingMeasurement(_)
+            | ScalingError::UnknownConfigurationSupport(_) => {
+                DiagnosticSessionFailure::UnresolvedLiveScale
+            }
+            ScalingError::Maxima(_)
+            | ScalingError::ConfigurationTransport(_)
+            | ScalingError::MeasurementTransport(_)
+            | ScalingError::InvalidMafConfiguration(_)
+            | ScalingError::ReservedMafConfiguration(_)
+            | ScalingError::MixedIdentifierWidths
+            | ScalingError::InvalidMeasurement(_) => DiagnosticSessionFailure::InvalidResponse,
+        },
         NativeReadError::Transport(AdapterError::NoData) | NativeReadError::NoDtcData => {
             DiagnosticSessionFailure::NoData
         }
@@ -1533,7 +1608,9 @@ mod tests {
 
     use super::*;
     use crate::isotp::CanId;
-    use crate::live_data::{EcuLiveReading, LiveRead};
+    use crate::live_data::{
+        ConfiguredLiveRead, EcuLiveReading, LiveRead, LiveScaleEvidence, LiveScaleEvidenceKind,
+    };
     use crate::pid_support::{EcuSource, PidSupport};
     use crate::protocol::ProtocolSelection;
     use crate::scalar::{Scalar, Unit};
@@ -1727,6 +1804,43 @@ mod tests {
             }],
             missing_sources: Vec::new(),
         }
+    }
+
+    fn configured_read(pid: LivePid) -> ConfiguredLiveRead {
+        let source = EcuSource::Can11(0x7E8);
+        let (value, unit, configuration_pid, configuration, payload) = match pid {
+            LivePid::ManifoldAbsolutePressure => (
+                100.0,
+                Unit::KiloPascal,
+                0x4F,
+                [0, 0, 0, 10],
+                vec![0x41, 0x0B, 255],
+            ),
+            LivePid::MassAirFlow => (
+                10.0,
+                Unit::GramsPerSecond,
+                0x50,
+                [10, 0, 0, 0],
+                vec![0x41, 0x10, 0x19, 0x9A],
+            ),
+            _ => panic!("expected scale-sensitive live PID"),
+        };
+        ConfiguredLiveRead::new(
+            LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source,
+                    value: Scalar::new(value, unit, None),
+                    payload,
+                }],
+                missing_sources: Vec::new(),
+            },
+            vec![LiveScaleEvidence {
+                source,
+                configuration_pid,
+                evidence: LiveScaleEvidenceKind::ExplicitConfiguration(configuration),
+            }],
+        )
     }
 
     fn complete_connect(session: &mut DiagnosticSession, state: &Rc<RefCell<FakeState>>) {
@@ -1934,7 +2048,7 @@ mod tests {
             );
             assert_eq!(
                 session.read_live(LivePid::MassAirFlow),
-                Err(DiagnosticSessionError::UnresolvedLiveScale)
+                Err(DiagnosticSessionError::UnsupportedMeasurement)
             );
             assert_eq!(state.borrow().requests.len(), 2);
             session.read_live(pid).unwrap();
@@ -2198,26 +2312,64 @@ mod tests {
             DiagnosticResult::Probe(Ok(snapshot)),
         );
         assert!(session.poll());
-        let requests_before_unresolved_reads = state.borrow().requests.len();
         for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
-            assert!(!session.can_read_live(pid));
-            assert_eq!(
-                session.read_live(pid),
-                Err(DiagnosticSessionError::UnresolvedLiveScale)
-            );
-            assert_eq!(
-                state.borrow().requests.len(),
-                requests_before_unresolved_reads,
-                "unresolved scale must not reach the worker"
-            );
+            assert!(session.can_read_live(pid));
+            session.read_live(pid).expect("explicit configured read");
+            assert!(matches!(
+                state.borrow().requests.last().map(|(_, request)| request),
+                Some(DiagnosticRequest::ReadConfiguredLive(requested)) if *requested == pid
+            ));
             assert!(session.live_read().is_none());
             assert!(session.live_observed_at().is_none());
             assert!(session.live_history().series_for(pid).next().is_none());
+
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::ConfiguredLive(Ok(configured_read(pid))),
+            );
+            assert!(session.poll());
+            assert_eq!(session.live_read().map(|read| read.pid), Some(pid));
+            assert_eq!(
+                session
+                    .configured_live_read()
+                    .map(|read| read.evidence().len()),
+                Some(1)
+            );
+            assert_eq!(
+                session
+                    .live_history()
+                    .series_for(pid)
+                    .next()
+                    .and_then(|series| series.samples().next())
+                    .map(|sample| sample.unit),
+                Some(if pid == LivePid::ManifoldAbsolutePressure {
+                    Unit::KiloPascal
+                } else {
+                    Unit::GramsPerSecond
+                })
+            );
+            if pid == LivePid::ManifoldAbsolutePressure {
+                session
+                    .probe()
+                    .expect("fresh configured capability evidence");
+                let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
+                    "A6",
+                    "7E8 06 41 00 00 23 80 00",
+                )
+                .expect("both scale-sensitive readings are reported");
+                complete(
+                    &state,
+                    last_sequence(&state),
+                    DiagnosticResult::Probe(Ok(snapshot)),
+                );
+                assert!(session.poll());
+            }
         }
     }
 
     #[test]
-    fn live_pids_without_verified_ecu_scale_are_not_selectable() {
+    fn configured_live_waits_for_same_operation_scale_evidence() {
         let (mut session, state) = session_with_fake();
         session.connect(target()).expect("connect request");
         complete_connect(&mut session, &state);
@@ -2231,17 +2383,38 @@ mod tests {
         assert!(session.poll());
 
         for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
-            assert!(!session.can_read_live(pid), "{pid:?} scale is unresolved");
-            assert_eq!(
-                session.read_live(pid),
-                Err(DiagnosticSessionError::UnresolvedLiveScale)
-            );
-            assert_eq!(
-                state.borrow().requests.len(),
-                2,
-                "no worker request is sent"
-            );
+            assert!(session.can_read_live(pid), "{pid:?} is reported supported");
+            session
+                .read_live(pid)
+                .expect("dispatch explicit scale read");
+            assert!(matches!(
+                state.borrow().requests.last().map(|(_, request)| request),
+                Some(DiagnosticRequest::ReadConfiguredLive(requested)) if *requested == pid
+            ));
+            assert!(session.live_read().is_none());
             assert!(session.live_history().series_for(pid).next().is_none());
+            if pid == LivePid::ManifoldAbsolutePressure {
+                complete(
+                    &state,
+                    last_sequence(&state),
+                    DiagnosticResult::ConfiguredLive(Ok(configured_read(pid))),
+                );
+                assert!(session.poll());
+                session
+                    .probe()
+                    .expect("refresh one-shot capability evidence");
+                let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
+                    "A6",
+                    "7E8 06 41 00 00 23 80 00",
+                )
+                .unwrap();
+                complete(
+                    &state,
+                    last_sequence(&state),
+                    DiagnosticResult::Probe(Ok(snapshot)),
+                );
+                assert!(session.poll());
+            }
         }
     }
 

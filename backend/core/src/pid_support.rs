@@ -3,7 +3,9 @@
 
 use crate::isotp::{parse_elm_obd_can_reply, CanId, CanReply, IsoTpError};
 use crate::protocol::{
-    parse_legacy_bitmap_replies, ObdProtocol, ProtocolEvidence, CAN_29_RESPONSE_IDS,
+    confirm_automatic_probe, confirm_legacy_probe, correlate_can_probes, parse_can_probes,
+    parse_legacy_bitmap_replies, parse_reported_protocol, ObdProtocol, ProtocolEvidence,
+    ProtocolSelection, CAN_29_RESPONSE_IDS,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -125,12 +127,37 @@ impl Pid00Inventory {
         protocol_reply: &str,
         pid00_reply: &str,
     ) -> Result<Self, crate::protocol::ProtocolError> {
-        use crate::protocol::{confirm_automatic_probe, parse_reported_protocol};
         let report = parse_reported_protocol(protocol_reply)?;
         Ok(Self::from_probe(confirm_automatic_probe(
             report,
             pid00_reply,
         )?))
+    }
+
+    /// Decode detached PID 00 evidence for either adapter-reported selection.
+    /// The report and ECU frames must agree on protocol and CAN identifier width.
+    pub fn from_offline_probe(
+        protocol_reply: &str,
+        pid00_reply: &str,
+    ) -> Result<Self, crate::protocol::ProtocolError> {
+        let report = parse_reported_protocol(protocol_reply)?;
+        let protocol = report
+            .protocol
+            .ok_or(crate::protocol::ProtocolError::Malformed)?;
+        let selection = if report.automatic {
+            ProtocolSelection::Automatic
+        } else {
+            ProtocolSelection::Manual(protocol)
+        };
+        let evidence = if protocol.can_parameters().is_some() {
+            let probes = parse_can_probes(pid00_reply)?;
+            let protocol = correlate_can_probes(selection, report, &probes)?;
+            ProtocolEvidence::Can(protocol, probes)
+        } else {
+            let (protocol, probes) = confirm_legacy_probe(selection, report, pid00_reply)?;
+            ProtocolEvidence::Legacy(protocol, probes)
+        };
+        Ok(Self::from_probe(evidence))
     }
 
     // Called only with the evidence returned by the existing validated probes.
@@ -188,6 +215,7 @@ impl EcuPid20 {
 #[derive(Debug, PartialEq, Eq)]
 pub enum PidRangeError {
     UnsupportedProtocol,
+    IncompleteInventory,
     NoContinuation,
     InvalidReply,
     UnexpectedSource,
@@ -496,6 +524,18 @@ impl CanPidInventory {
             return Err(PidRangeError::UnsupportedProtocol);
         }
         Ok(Self(PidInventory::new(initial)))
+    }
+
+    /// Convert a complete, validated CAN inventory without losing its
+    /// per-ECU continuation evidence.
+    pub fn from_complete_inventory(inventory: PidInventory) -> Result<Self, PidRangeError> {
+        if inventory.protocol().can_parameters().is_none() {
+            return Err(PidRangeError::UnsupportedProtocol);
+        }
+        if inventory.next_base().is_some() {
+            return Err(PidRangeError::IncompleteInventory);
+        }
+        Ok(Self(inventory))
     }
 
     pub fn next_base(&self) -> Option<u8> {

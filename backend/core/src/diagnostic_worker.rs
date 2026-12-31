@@ -12,7 +12,7 @@ use crate::adapter_discovery::ConnectionTarget;
 use crate::custom_pid::{CustomPidDefinition, CustomPidRead, CustomPidReadRequest};
 use crate::dtc_transaction::DtcService;
 use crate::freeze_frame::FrameRead;
-use crate::live_data::{LivePid, LiveRead};
+use crate::live_data::{ConfiguredLiveRead, LivePid, LiveRead};
 use crate::obd::AdapterIdentity;
 use crate::pid_collection::CollectionError;
 use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidInventory, PidSupport};
@@ -34,6 +34,7 @@ pub enum DiagnosticRequest {
     CollectPidInventory,
     ReadAdapterIdentity,
     ReadLive(LivePid),
+    ReadConfiguredLive(LivePid),
     ReadDtcs(DtcService),
     ReadReadiness,
     ReadFrame(Option<LivePid>),
@@ -52,6 +53,7 @@ impl DiagnosticRequest {
             Self::Probe
                 | Self::CollectPidInventory
                 | Self::ReadLive(_)
+                | Self::ReadConfiguredLive(_)
                 | Self::ReadDtcs(_)
                 | Self::ReadReadiness
                 | Self::ReadFrame(_)
@@ -63,6 +65,7 @@ impl DiagnosticRequest {
         Duration::from_secs(match self {
             Self::Connect(_) => 30,
             Self::Probe | Self::CollectPidInventory | Self::ReadFrame(_) => 12,
+            Self::ReadConfiguredLive(_) => 30,
             Self::ReadAdapterIdentity
             | Self::ReadLive(_)
             | Self::ReadDtcs(_)
@@ -120,6 +123,17 @@ impl CapabilitySnapshot {
                 .any(|ecu| ecu.support(pid.number()) == PidSupport::ReportedSupported)
     }
 
+    /// Reported PID support for a scale-sensitive read. This is a UI
+    /// availability hint only; dispatch still performs a fresh full inventory.
+    pub fn supports_configured_live(&self, pid: LivePid) -> bool {
+        pid.requires_verified_ecu_scale()
+            && self.protocol.can_parameters().is_some()
+            && self
+                .ecus
+                .iter()
+                .any(|ecu| ecu.support(pid.number()) == PidSupport::ReportedSupported)
+    }
+
     pub fn supports_readiness(&self) -> bool {
         self.ecus
             .iter()
@@ -156,6 +170,7 @@ pub enum DiagnosticResult {
     PidInventory(Result<PidInventory, CollectionError>),
     AdapterIdentity(Result<AdapterIdentity, NativeReadError>),
     Live(Result<LiveRead, NativeReadError>),
+    ConfiguredLive(Result<ConfiguredLiveRead, NativeReadError>),
     Dtcs(Result<DtcRead, NativeReadError>),
     Readiness(Result<ReadinessRead, NativeReadError>),
     Frame(Result<FrameRead, NativeReadError>),
@@ -244,13 +259,19 @@ impl DiagnosticWorker {
     ) -> io::Result<Self> {
         spawn_worker(move |shutdown| {
             let mut adapter = factory(shutdown);
+            let mut next_transaction_id = Some(0_u64);
             move |request, deadline, record| {
                 let capture = record && request.can_record();
                 let run = |adapter: &mut NativeAdapter| Self::execute(adapter, request, deadline);
                 if !capture {
                     return (run(&mut adapter), None);
                 }
-                let (result, recording) = adapter.capture_read(run);
+                let transaction_id = next_transaction_id;
+                next_transaction_id = transaction_id.and_then(|id| id.checked_add(1));
+                let (result, recording) = match transaction_id {
+                    Some(id) => adapter.capture_read_for_transaction(id, run),
+                    None => adapter.capture_read(run),
+                };
                 let recording = recording.filter(|_| result.accepts_recording());
                 (result, recording)
             }
@@ -278,6 +299,9 @@ impl DiagnosticWorker {
             DiagnosticRequest::ReadLive(pid) => {
                 DiagnosticResult::Live(adapter.read_live(pid, || Instant::now() < deadline))
             }
+            DiagnosticRequest::ReadConfiguredLive(pid) => DiagnosticResult::ConfiguredLive(
+                adapter.read_can_configured_live(pid, || Instant::now() < deadline),
+            ),
             DiagnosticRequest::ReadDtcs(service) => {
                 DiagnosticResult::Dtcs(adapter.read_dtcs(service, || Instant::now() < deadline))
             }
