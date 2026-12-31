@@ -275,6 +275,21 @@ fn custom_example_exposes_real_zero_negative_response_and_adapter_gap_without_tr
     assert_eq!(bins[1].high, "-7");
     assert_eq!(bins[2].back, 3);
     assert_eq!(bins[4].high, "28");
+    let last = &bins[4];
+    assert_eq!(last.attempts.iter().collect::<Vec<_>>(), [8, 7]);
+    let navigate =
+        |cursor, earlier| panel.invoke_band_neighbor(last.attempts.clone(), cursor, earlier);
+    assert_eq!(navigate(8, true), 0);
+    assert_eq!(navigate(7, false), 0);
+    assert_eq!(navigate(8, false), 7);
+    assert_eq!(navigate(7, true), 8);
+    panel.invoke_control(CustomTrendAction::Inspect, navigate(1, true), "".into());
+    assert_eq!(panel.get_cursor().back, 7);
+    assert_eq!(panel.get_distribution(), 3);
+    assert_eq!(
+        panel.invoke_band_neighbor(bins[0].attempts.clone(), 1, true),
+        0
+    );
     panel.invoke_control(CustomTrendAction::Inspect, bins[4].back, "".into());
     assert_eq!(panel.get_cursor().back, 7);
     panel.invoke_control(

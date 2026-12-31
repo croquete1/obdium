@@ -11,7 +11,7 @@ export struct CustomPoint {
     kind: CustomReadingKind, time: string, value: string, code: string,
     equivalent: string, equivalent-unit: string, x: float, y: float, band: ObservationGap,
 }
-export struct CustomBucket { low: string, high: string, count: int, back: int }
+export struct CustomBucket { attempts: [int], low: string, high: string, count: int, back: int }
 export struct CustomQuartile { value: string, back: int, position: float }
 export struct CustomLine {
     quartiles: [CustomQuartile],
@@ -66,6 +66,7 @@ export global CustomTrendPanel {
     out property <int> index: self.count - self.cursor.back;
     out property <bool> paired: self.curve.second-index >= 0 && self.curve.peer.source != "";
     out property <string> position: @tr("Attempt {} of {}", self.index + 1, self.count);
+    pure callback band-neighbor([int], int, bool) -> int;
     callback control(CustomTrendAction, int, string);
 
     public pure function describe(point: CustomPoint, unit: string) -> string {
@@ -580,10 +581,10 @@ component TrendDistribution inherits Rectangle {
             accessible-label: self.text;
         }
         for bucket in root.series.buckets : HorizontalLayout {
-            spacing: 8px;
+            spacing: 4px;
             min-height: 32px;
             Cell {
-                width: root.width * 0.32;
+                width: root.width * 0.29;
                 text: bucket.count == 0 ? "—" : WatchPanel.number(bucket.low)
                     + (bucket.high == bucket.low ? "" : " … " + WatchPanel.number(bucket.high));
                 font-weight: 600;
@@ -592,19 +593,39 @@ component TrendDistribution inherits Rectangle {
             }
             Rectangle {
                 horizontal-stretch: 1;
-                height: 16px;
+                height: 22px;
                 cross-axis-self-alignment: center;
                 background: WorkbenchTheme.panel;
-                border-radius: 3px;
+                private property <length> slot: self.width / max(1, CustomTrendPanel.count);
+                for back in bucket.attempts : Rectangle {
+                    private property <bool> current: !CustomTrendPanel.cursor.expired && CustomTrendPanel.cursor.back == back;
+                    x: (CustomTrendPanel.count - back) * parent.slot;
+                    width: max(1px, parent.slot - 1px);
+                    height: self.current ? 10px : 5px;
+                    y: parent.height - self.height;
+                    background: self.current ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                }
+                border-radius: 1px;
                 if bucket.count > 0 : Rectangle {
                     x: 0px;
+                    y: 0px;
+                    height: 12px;
                     width: max(2px, parent.width * bucket.count / max(1, root.series.valid));
                     background: CustomTrendPanel.distribution == 2 ? WorkbenchTheme.chart-violet : WorkbenchTheme.accent;
-                    border-radius: 3px;
+                    border-radius: 1px;
                 }
             }
+            for earlier in [true, false] : TrendButton {
+                width: WorkbenchTheme.control-height;
+                private property <int> target: CustomTrendPanel.band-neighbor(bucket.attempts, CustomTrendPanel.cursor.back, earlier);
+                enabled: !CustomTrendPanel.cursor.expired && self.target > 0;
+                text: earlier ? "‹" : "›";
+                accessible-label: (earlier ? @tr("Previous reading in band") : @tr("Next reading in band"))
+                    + " · " + root.title + " · " + WatchPanel.number(bucket.low) + " … " + WatchPanel.number(bucket.high) + " " + root.unit;
+                clicked => { CustomTrendPanel.control(CustomTrendAction.inspect, self.target, ""); }
+            }
             TrendButton {
-                width: 84px;
+                width: 62px;
                 text: bucket.count + "/" + root.series.valid;
                 enabled: bucket.count > 0;
                 accessible-label: root.title + " · " + @tr("Readings") + " " + self.text + " · "
@@ -637,6 +658,8 @@ export component CustomHistory inherits Rectangle {
         + " · " + @tr("Unverified formula");
     private property <string> age: @tr("Last attempt {} s ago", CustomTrendPanel.age);
     private property <bool> difference: CustomTrendPanel.show-delta && CustomTrendPanel.paired;
+    private property <CustomLine> histogram-line: root.distribution == 1 ? root.data.primary : root.distribution == 2 ? root.data.peer : root.data.difference;
+    private property <CustomPoint> histogram-point: root.histogram-line.points[CustomTrendPanel.index];
     private property <CustomPoint> pair: root.data.difference.points[CustomTrendPanel.index];
     private property <string> delta: root.pair.kind == CustomReadingKind.value
         ? "Δ " + WatchPanel.number(root.pair.value) + " " + root.unit : @tr("No pair");
@@ -732,7 +755,7 @@ export component CustomHistory inherits Rectangle {
             }
         }
         if root.distribution > 0 : TrendDistribution {
-            series: root.distribution == 1 ? root.data.primary : root.distribution == 2 ? root.data.peer : root.data.difference;
+            series: root.histogram-line;
             unit: root.unit;
             max-height: 236px;
             vertical-stretch: 1;
@@ -787,7 +810,8 @@ export component CustomHistory inherits Rectangle {
                 text: root.cursor.zoom-expired ? @tr("Zoom") + " · " + @tr("Full chart") : root.cursor.reference-expired && !CustomTrendPanel.statistics && !CustomTrendPanel.reviewing
                     ? @tr("Reference expired") : CustomTrendPanel.reviewing && !root.cursor.expired && root.cursor.gap-number > 0
                     ? @tr("Gap") + " " + root.cursor.gap-number + "/" + root.cursor.gaps
-                    : root.distribution > 0 && root.show-plot ? (root.difference ? root.delta : root.motion)
+                    : root.distribution > 0 ? (root.cursor.expired ? root.motion
+                        : root.histogram-point.kind == CustomReadingKind.value ? WatchPanel.number(root.histogram-point.value) + " " + root.unit : @tr("Gap"))
                     : CustomTrendPanel.statistics ? WatchPanel.number(root.data.start) + " – "
                     + WatchPanel.number(root.data.end) + " s"
                     : root.cursor.expired ? root.motion : root.difference ? root.delta : root.motion;
@@ -799,7 +823,7 @@ export component CustomHistory inherits Rectangle {
                 horizontal-stretch: 1;
             }
             Cell {
-                text: CustomTrendPanel.statistics && !(root.distribution > 0 && root.show-plot) ? root.unit + " · " + @tr("Readings") + " · " + CustomTrendPanel.count
+                text: CustomTrendPanel.statistics && root.distribution == 0 ? root.unit + " · " + @tr("Readings") + " · " + CustomTrendPanel.count
                     : CustomTrendPanel.position + " · " + root.timing;
                 accessible-role: text;
                 accessible-label: self.text;
@@ -869,7 +893,7 @@ export component CustomHistory inherits Rectangle {
         if root.distribution > 0 : Cell {
             height: 22px;
             horizontal-alignment: left;
-            text: @tr("Observed values · Select a count to inspect the latest reading");
+            text: @tr("Arrows step through matching readings. Select a count for the latest.");
             accessible-role: text;
             accessible-label: self.text;
         }

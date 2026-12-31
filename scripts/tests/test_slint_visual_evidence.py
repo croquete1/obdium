@@ -53,6 +53,19 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "histogram"):
                     CAPTURE.validate_custom_histogram(broken, 100, 52, theme)
 
+    def test_band_attempts_reject_missing_duplicate_or_misplaced_marks(self):
+        for theme, color in [(1, "25323a"), (2, "e5edf0")]:
+            def chart(counts):
+                tick = bytes.fromhex(color) * 2 + bytes(3)
+                return b"".join((tick * count).ljust(120, bytes(1)) * 5 + bytes(120 * 10)
+                                for count in counts)
+
+            geometry = (0, 40, [-1, 14, 29, 44])
+            CAPTURE.validate_band_attempts(chart([2, 10, 8, 2]), 40, 60, theme, geometry)
+            for counts in ([2, 9, 8, 2], [2, 10, 9, 2], [2, 8, 10, 2]):
+                with self.assertRaisesRegex(ValueError, "histogram attempts"):
+                    CAPTURE.validate_band_attempts(chart(counts), 40, 60, theme, geometry)
+
     def test_custom_statistics_require_complete_gap_strips_in_source_order(self):
         for theme, color in [(1, "87551d"), (2, "f2bf75")]:
             def strip(count):

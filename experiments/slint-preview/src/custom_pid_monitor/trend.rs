@@ -243,6 +243,17 @@ impl CustomPidMonitor {
 
 pub(crate) fn attach(ui: &PreviewWindow, monitor: &Rc<RefCell<CustomPidMonitor>>) {
     let weak = ui.as_weak();
+    // Offsets descend from oldest to newest. Never wrap at either edge.
+    ui.global::<CustomTrendPanel>()
+        .on_band_neighbor(|attempts, cursor, earlier| {
+            use slint::Model;
+            if earlier {
+                attempts.iter().take_while(|back| *back > cursor).last()
+            } else {
+                attempts.iter().find(|back| *back < cursor)
+            }
+            .unwrap_or_default()
+        });
     let monitor = Rc::clone(monitor);
     // Example readings have no path to the live scheduler, export or session.
     let preview = RefCell::new(None::<CustomPidMonitor>);

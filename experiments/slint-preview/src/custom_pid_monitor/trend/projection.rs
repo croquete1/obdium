@@ -146,6 +146,7 @@ const HISTOGRAM_BINS: usize = 5;
 #[derive(Default)]
 struct Distribution {
     buckets: [CustomBucket; HISTOGRAM_BINS],
+    attempts: [Vec<i32>; HISTOGRAM_BINS],
     low: [f64; HISTOGRAM_BINS],
     high: [f64; HISTOGRAM_BINS],
 }
@@ -165,6 +166,7 @@ impl Distribution {
         if bucket.count == 0 || value > self.high[index] {
             self.high[index] = value;
         }
+        self.attempts[index].push(back);
         bucket.count += 1;
         bucket.back = back;
     }
@@ -179,8 +181,10 @@ impl Distribution {
             self.buckets
                 .into_iter()
                 .take(n)
+                .zip(self.attempts)
                 .enumerate()
-                .map(|(i, mut bucket)| {
+                .map(|(i, (mut bucket, attempts))| {
+                    bucket.attempts = model(attempts);
                     if bucket.count > 0 {
                         bucket.low = number(self.low[i]);
                         bucket.high = number(self.high[i]);

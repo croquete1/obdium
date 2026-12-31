@@ -303,12 +303,27 @@ def validate_custom_histogram(pixels, width, height, appearance):
                 bars.append((top, y, max(longest, length)))
             else:
                 bars.append((y, y, length))
-    for bars in columns.values():
+    for x, bars in columns.items():
         sizes = [size for top, end, size in bars if end - top >= 7]
         if len(sizes) == 4 and all(abs(size - sizes[1] * count / 10) <= 2
                                    for size, count in zip(sizes, (2, 10, 8, 2))):
-            return
+            return x, round(sizes[1] * 22 / 10), [end for top, end, _ in bars if end - top >= 7]
     raise ValueError(f"misaligned or incorrect custom PID histogram at {width}x{height}")
+
+
+def validate_band_attempts(pixels, width, height, appearance, geometry):
+    """The selected request is a gap. Each complete pair has one foreground tick."""
+    x, span, bottoms = geometry
+    ink = bytes.fromhex("25323a" if appearance == 1 else "e5edf0")
+    pattern = re.compile(b"(?:" + re.escape(ink) + b")+")
+    for bottom, expected in zip(bottoms, (2, 10, 8, 2), strict=True):
+        counts = []
+        for y in range(bottom + 1, min(height, bottom + 13)):
+            start = (y * width + x) * 3
+            row = pixels[start:start + span * 3]
+            counts.append(sum(m.start() % 3 == 0 for m in pattern.finditer(row)))
+        if counts.count(expected) < 3:
+            raise ValueError(f"incorrect histogram attempts at {width}x{height}: {expected} expected")
 
 
 def validate_custom_anchor(pixels, width, height, appearance):
@@ -1283,7 +1298,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
     if gap_inspection is not None:
         validate_gap_inspection(pixels, width, height, gap_inspection)
     if custom_histogram is not None:
-        validate_custom_histogram(pixels, width, height, custom_histogram)
+        geometry = validate_custom_histogram(pixels, width, height, custom_histogram)
+        validate_band_attempts(pixels, width, height, custom_histogram, geometry)
     if custom_statistics is not None:
         validate_custom_statistics(pixels, width, height, custom_statistics)
     if monitor_theme is not None:
