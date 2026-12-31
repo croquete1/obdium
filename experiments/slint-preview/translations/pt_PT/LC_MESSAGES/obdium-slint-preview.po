@@ -1174,6 +1174,12 @@ msgstr "Filtrar perfis offline por ECU"
 msgid "Choose a code below or enter it in the field."
 msgstr "Escolha um código abaixo ou escreva-o no campo."
 
+msgid "Look up only codes reported by multiple ECUs ({})"
+msgstr "Consultar apenas códigos comunicados por várias ECU ({})"
+
+msgid "Only the code list is filtered. Totals and replies are unchanged."
+msgstr "O filtro aplica-se à lista de códigos. Os totais e as respostas mantêm-se."
+
 msgid "Differences by ECU"
 msgstr "Diferenças por ECU"
 

@@ -185,6 +185,7 @@ export struct DtcResultRow {
 }
 
 export struct DtcBreakdown {
+    shared-codes: [string],
     lookup-codes: [string],
     reported: int, zero: int, missing: int, unverified: int,
     attention: [DtcResultRow],
@@ -325,8 +326,10 @@ component DtcResponses inherits VerticalLayout {
     out property <string> selected-code: root.code;
     private property <string> requested;
     private property <int> code-index;
-    private property <string> code: root.code-index >= 0 && root.code-index < root.counts.lookup-codes.length
-        ? root.counts.lookup-codes[root.code-index] : "";
+    private property <[string]> choices: shared.visible && shared.checked
+        ? root.counts.shared-codes : root.counts.lookup-codes;
+    private property <string> code: root.code-index >= 0 && root.code-index < root.choices.length
+        ? root.choices[root.code-index] : "";
     in property <[DtcResultRow]> focused-rows;
     changed code => { root.requested = ""; focus-code.checked = false; }
     in property <[DtcResultRow]> rows;
@@ -337,8 +340,8 @@ component DtcResponses inherits VerticalLayout {
     out property <[DtcResultRow]> selected: root.filter(root.rows, root.selection, root.sources);
     pure callback describe(DtcResultRow) -> string;
     spacing: WorkbenchTheme.space-1;
-    changed rows => { focus-code.checked = false; hide.checked = false; root.selection = 0; root.code-index = 0; root.requested = ""; }
-    changed selection => { focus-code.checked = false; hide.checked = false; root.code-index = 0; root.requested = ""; }
+    changed rows => { shared.checked = false; focus-code.checked = false; hide.checked = false; root.selection = 0; root.code-index = 0; root.requested = ""; }
+    changed selection => { shared.checked = false; focus-code.checked = false; hide.checked = false; root.code-index = 0; root.requested = ""; }
     if root.sources.keys.length > 2 : ComboBox {
         preferred-height: WorkbenchTheme.control-height;
         accessible-label: @tr("Filter trouble codes by responding ECU");
@@ -360,11 +363,30 @@ component DtcResponses inherits VerticalLayout {
         summary: @tr("Replies with codes {} · Zero codes {} · No reply {} · Unverified {}",
             root.counts.reported, root.counts.zero, root.counts.missing, root.counts.unverified);
     }
+    shared := WorkbenchCheckBox {
+        visible: root.counts.shared-codes.length > 0;
+        enabled: self.visible;
+        text: @tr("Look up only codes reported by multiple ECUs ({})", root.counts.shared-codes.length);
+        accessible-label: self.text;
+        changed checked => {
+            root.code-index = 0;
+            root.requested = "";
+            focus-code.checked = false;
+        }
+    }
+    if shared.visible && shared.checked : Text {
+        text: @tr("Only the code list is filtered. Totals and replies are unchanged.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
     if root.counts.lookup-codes.length > 0 : HorizontalLayout {
         spacing: WorkbenchTheme.space-2;
         ComboBox {
             preferred-height: WorkbenchTheme.control-height;
-            model: root.counts.lookup-codes;
+            model: root.choices;
             current-index <=> root.code-index;
             accessible-label: @tr("Reported DTC for local lookup");
         }
@@ -378,6 +400,8 @@ component DtcResponses inherits VerticalLayout {
     }
     if root.reporters != "" : Rectangle {
         background: WorkbenchTheme.section-fill;
+        border-color: WorkbenchTheme.accent;
+        border-width: shared.visible && shared.checked ? 2px : 0px;
         border-radius: WorkbenchTheme.radius-sm;
         height: origin.preferred-height;
         origin := VerticalLayout {

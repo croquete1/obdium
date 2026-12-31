@@ -369,3 +369,9 @@ Page Up and Page Down step through choices. Menu height accounts for both margin
 Comparison preserves totals and protocol warnings. It groups differing PID states across distinct identified ECUs. Unverified scales use the same error ink in the summary and detail.
 
 17bd2a789c58b03d68ef8567d0e92a2f6f458cb5 · cargo test --locked --offline --features test-support · Windows 410 · Linux 415 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Codes shared by multiple ECUs · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Across four DTC views the lookup filter includes only valid codes reported by multiple identified ECUs. Continuations from one ECU do not duplicate sources and totals remain visible.
+
+f04d01dfdf33f89f470611956378c90d5d79d465 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

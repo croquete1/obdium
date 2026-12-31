@@ -1088,6 +1088,14 @@ fn dtc_source_filter_counts_replies_once_and_keeps_missing_sources() {
             ..row(if kind == Kind::Codes { "7EB" } else { "7EC" }, kind, false)
         });
     }
+    assert_eq!(counts.shared_codes.row_count(), 0);
+    extra.push(DtcResultRow {
+        lookup_codes: ModelRc::new(VecModel::from(vec!["P0300".into()])),
+        ..row("", Kind::Codes, false)
+    });
+    let shared = ui.invoke_dtc_breakdown(ModelRc::new(VecModel::from(extra.clone())));
+    assert_eq!(shared.shared_codes.iter().collect::<Vec<_>>(), ["P0310"]);
+    assert_eq!((shared.missing, shared.unverified, shared.zero), (2, 1, 2));
     assert_eq!(
         sources(ModelRc::new(VecModel::from(extra)), "P0310"),
         "7E8 · 7EB"

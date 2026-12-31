@@ -369,3 +369,9 @@ Page Up e Page Down percorrem os seletores. A altura inclui ambas as margens. As
 A comparação mantém os totais globais e avisos de protocolo. Só agrupa diferenças de estado de um PID comunicado por ECU distintas identificadas. As escalas não verificadas usam a mesma cor de erro no resumo e no detalhe.
 
 17bd2a789c58b03d68ef8567d0e92a2f6f458cb5 · cargo test --locked --offline --features test-support · Windows 410 · Linux 415 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
+
+### Códigos comuns a várias ECU · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Nas quatro vistas DTC, o filtro de consulta considera apenas códigos válidos comunicados por várias ECU identificadas. As continuações da mesma resposta não duplicam origens e os totais permanecem disponíveis.
+
+f04d01dfdf33f89f470611956378c90d5d79d465 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.

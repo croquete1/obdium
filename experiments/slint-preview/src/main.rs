@@ -934,23 +934,40 @@ fn configure_measurements(ui: &PreviewWindow) {
     ui.on_dtc_breakdown(|rows| {
         use slint::ModelExt;
         let mut counts = DtcBreakdown::default();
-        let mut codes = std::collections::BTreeSet::new();
+        // Keep only the first identified source and whether another
+        // source reported the code. Continuations do not add ECUs.
+        let mut codes = std::collections::BTreeMap::new();
         for row in rows.iter() {
             match row.kind {
                 DtcResultKind::Codes => {
                     counts.reported += i32::from(!row.continuation);
-                    codes.extend(
-                        row.lookup_codes
-                            .iter()
-                            .filter(|code| obdium::dtc_reference::DtcKey::parse(code).is_some()),
-                    );
+                    for code in row
+                        .lookup_codes
+                        .iter()
+                        .filter(|code| obdium::dtc_reference::DtcKey::parse(code).is_some())
+                    {
+                        let (first, shared) = codes
+                            .entry(code)
+                            .or_insert((SharedString::default(), false));
+                        if first.is_empty() {
+                            *first = row.source.clone();
+                        } else if !row.source.is_empty() && *first != row.source {
+                            *shared = true;
+                        }
+                    }
                 }
                 DtcResultKind::ZeroCodes => counts.zero += 1,
                 DtcResultKind::NoReply => counts.missing += 1,
                 DtcResultKind::NoValidatedReplies => counts.unverified += 1,
             }
         }
-        counts.lookup_codes = ModelRc::new(VecModel::from(codes.into_iter().collect::<Vec<_>>()));
+        let shared = codes
+            .iter()
+            .filter(|(_, (_, multiple))| *multiple)
+            .map(|(code, _)| code.clone())
+            .collect::<Vec<_>>();
+        counts.shared_codes = ModelRc::new(VecModel::from(shared));
+        counts.lookup_codes = ModelRc::new(VecModel::from(codes.into_keys().collect::<Vec<_>>()));
         counts.attention = ModelRc::new(rows.filter(|r| r.kind != DtcResultKind::ZeroCodes));
         counts
     });
