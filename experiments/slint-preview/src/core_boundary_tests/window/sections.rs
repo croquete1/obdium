@@ -88,6 +88,47 @@ fn click(ui: &PreviewWindow, position: slint::LogicalPosition) {
 }
 
 #[test]
+fn section_keys_preview_without_activating_or_losing_the_existing_draft() {
+    let ui = open(2);
+    ui.on_read_custom_pid(|_, _, _, _, _, _, _| panic!("navigation submitted a PID"));
+    ui.on_read_readiness(|| panic!("navigation requested readiness"));
+    jump(&ui, 91);
+    press(&ui, "P".into());
+    jump(&ui, 466);
+    let y = section_underline(&ui);
+    let frame = ui.window().take_snapshot().unwrap();
+    let width = frame.width() as usize;
+    let buttons = &frame.as_bytes().as_chunks::<4>().0[(y - 14) * width..(y - 13) * width];
+    let active = &buttons[410..530];
+    assert!(
+        active
+            .iter()
+            .filter(|&&px| px == [0x25, 0x32, 0x3a, 255])
+            .count()
+            > 60
+    );
+    assert!(!buttons[35..150]
+        .windows(30)
+        .any(|run| run.iter().all(|&px| px == [0x25, 0x32, 0x3a, 255])));
+    for key in [Key::Home, Key::RightArrow, Key::LeftArrow, Key::End] {
+        press(&ui, key.into());
+        assert_section(&ui, 466, y);
+    }
+    press(&ui, Key::Return.into());
+    assert_section(&ui, 854, y);
+    press(&ui, "R".into());
+    assert_eq!(ui.get_custom_pid_name(), "R");
+    assert_eq!(ui.get_dtc_search_input(), "P");
+    jump(&ui, 466);
+    press(&ui, Key::Home.into());
+    press(&ui, Key::RightArrow.into());
+    press(&ui, Key::LeftArrow.into());
+    press(&ui, " ".into());
+    assert_section(&ui, 91, y);
+    ui.hide().unwrap();
+}
+
+#[test]
 fn diagnostic_links_move_typing_between_the_lookup_and_the_custom_pid() {
     let ui = open(2);
     ui.on_read_custom_pid(|_, _, _, _, _, _, _| panic!("navigation must not submit a PID"));

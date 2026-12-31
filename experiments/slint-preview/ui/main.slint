@@ -1348,10 +1348,26 @@ component SectionLinks inherits HorizontalLayout {
             && (index + 1 == root.offsets.length || root.position < root.offsets[index + 1] - WorkbenchTheme.space-2);
     }
 
+    // A one-shot focus request, independent of the selected scroll target.
+    private property <int> focus-request: 0;
     for title[index] in root.titles : VerticalLayout {
         spacing: WorkbenchTheme.space-1;
         SectionButton {
             text: title;
+            destination: index + 1;
+            last-destination: root.titles.length;
+            move-focus(target) => {
+                if target >= 1 && target <= self.last-destination && target != self.destination {
+                    root.focus-request = target;
+                }
+            }
+            private property <bool> requested: root.focus-request == self.destination;
+            changed requested => {
+                if self.requested {
+                    root.focus-request = 0;
+                    if root.active { self.focus(); }
+                }
+            }
             selected: root.current(index);
             enabled: root.active;
             accessible-label: @tr("Go to {}", title);

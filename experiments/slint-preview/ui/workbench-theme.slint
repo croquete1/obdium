@@ -335,6 +335,7 @@ export component WorkbenchNavigation inherits FocusScope {
     in property <image> icon;
     in property <string> text;
     in property <int> destination;
+    in property <int> last-destination: 7;
     callback move-focus(int);
     callback clicked();
     accessible-role: button;
@@ -344,12 +345,14 @@ export component WorkbenchNavigation inherits FocusScope {
         if !root.enabled || event.modifiers.alt || event.modifiers.control || event.modifiers.meta {
             return reject;
         }
-        if !event.modifiers.shift && (event.text == Key.UpArrow || event.text == Key.DownArrow) {
-            root.move-focus(root.destination + (event.text == Key.UpArrow ? -1 : 1));
+        if !event.modifiers.shift && (root.section
+            ? event.text == Key.LeftArrow || event.text == Key.RightArrow
+            : event.text == Key.UpArrow || event.text == Key.DownArrow) {
+            root.move-focus(root.destination + (event.text == Key.UpArrow || event.text == Key.LeftArrow ? -1 : 1));
             return accept;
         }
         if !event.modifiers.shift && (event.text == Key.Home || event.text == Key.End) {
-            root.move-focus(event.text == Key.Home ? 1 : 7);
+            root.move-focus(event.text == Key.Home ? 1 : root.last-destination);
             return accept;
         }
         if event.text == " " || event.text == Key.Return {
@@ -358,10 +361,10 @@ export component WorkbenchNavigation inherits FocusScope {
         }
         return reject;
     }
-    private property <brush> ink: root.selected && !root.section
+    private property <brush> ink: root.selected
         ? WorkbenchTheme.plot : WorkbenchTheme.foreground;
     Rectangle {
-        background: root.selected ? (root.section ? WorkbenchTheme.section-fill : WorkbenchTheme.accent)
+        background: root.selected ? (root.section ? WorkbenchTheme.foreground : WorkbenchTheme.accent)
             : hit.has-hover ? WorkbenchTheme.plot : WorkbenchTheme.panel;
         border-width: root.has-focus ? 2px : WorkbenchTheme.border-width;
         border-color: root.has-focus ? WorkbenchTheme.foreground

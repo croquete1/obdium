@@ -17,6 +17,7 @@ TEXT_PAIRS = (
     ("inactive-ink", "inactive-fill"),
     ("foreground", "section-fill"),
     ("plot", "accent"),
+    ("plot", "foreground"),
     ("header-text", "header"),
     ("header-secondary", "header"),
     ("foreground", "surface"),
