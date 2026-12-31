@@ -84,6 +84,18 @@ to filter multiple warnings by type. When several replies all need review, the
 category selector appears directly. Selecting another ECU resets the
 category and preserves unattributed evidence.
 
+In **Changes in read order**, hold a card to inspect its largest absolute
+change. The newest pair wins ties. Drag across the bars or use Left and
+Right to see each pair, the signed difference and elapsed time. Home and
+End reach the first and last positions. Shift+Up and Shift+Down jump to
+the largest rise and fall. Escape returns to the largest change. Both
+positions next to a missing reading remain unpaired. Moving the cursor
+leaves acquisition and playback untouched.
+
+Under vehicle identification, select **Show alerts and general results
+only** to group ECU alerts by category. The category counts exclude
+general results, which remain visible even when no ECU alert matches.
+
 In the monitor sidebar, tall marks locate gaps in read order for each
 series. One mark can represent several missed requests. A valid zero
 remains a reading. The strip uses positions in each series, so marks on
