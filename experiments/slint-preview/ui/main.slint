@@ -327,7 +327,8 @@ component DtcResponses inherits VerticalLayout {
     private property <int> code-index;
     private property <string> code: root.code-index >= 0 && root.code-index < root.counts.lookup-codes.length
         ? root.counts.lookup-codes[root.code-index] : "";
-    changed code => { root.requested = ""; }
+    in property <[DtcResultRow]> focused-rows;
+    changed code => { root.requested = ""; focus-code.checked = false; }
     in property <[DtcResultRow]> rows;
     in property <DtcBreakdown> counts;
     in property <FrameChoices> sources;
@@ -336,8 +337,8 @@ component DtcResponses inherits VerticalLayout {
     out property <[DtcResultRow]> selected: root.filter(root.rows, root.selection, root.sources);
     pure callback describe(DtcResultRow) -> string;
     spacing: WorkbenchTheme.space-1;
-    changed rows => { hide.checked = false; root.selection = 0; root.code-index = 0; root.requested = ""; }
-    changed selection => { hide.checked = false; root.code-index = 0; root.requested = ""; }
+    changed rows => { focus-code.checked = false; hide.checked = false; root.selection = 0; root.code-index = 0; root.requested = ""; }
+    changed selection => { focus-code.checked = false; hide.checked = false; root.code-index = 0; root.requested = ""; }
     if root.sources.keys.length > 2 : ComboBox {
         preferred-height: WorkbenchTheme.control-height;
         accessible-label: @tr("Filter trouble codes by responding ECU");
@@ -400,13 +401,28 @@ component DtcResponses inherits VerticalLayout {
         accessible-label: self.text;
         accessible-live-region: polite;
     }
+    focus-code := WorkbenchCheckBox {
+        visible: root.code != "" && root.focused-rows.length < root.selected.length;
+        enabled: self.visible;
+        text: @tr("Focus on ECUs reporting {}", root.code);
+        accessible-label: self.text;
+        changed checked => { if self.checked { hide.checked = false; } }
+    }
+    if focus-code.visible && focus-code.checked : Text {
+        text: @tr("Totals cover the full selection. Missing and unverified replies remain visible.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
     hide := WorkbenchCheckBox {
-        visible: root.counts.zero > 0 && root.counts.attention.length > 0;
+        visible: !focus-code.checked && root.counts.zero > 0 && root.counts.attention.length > 0;
         enabled: self.visible;
         text: @tr("Hide replies reporting zero codes");
         accessible-label: self.text;
     }
-    for row in hide.visible && hide.checked ? root.counts.attention : root.selected : ResponseRow {
+    for row in focus-code.visible && focus-code.checked ? root.focused-rows : hide.visible && hide.checked ? root.counts.attention : root.selected : ResponseRow {
         text: root.describe(row);
         caution: row.kind != DtcResultKind.zero-codes;
         invalid: row.kind == DtcResultKind.no-validated-replies;
@@ -643,6 +659,7 @@ export struct OemRow {
     label: string,
     value: string,
 }
+export struct ScanReview { rows: [OemRow], alerts: int, conflicts: int }
 export struct OemSearch { rows: [OemRow], matches: int, total: int }
 
 export enum MonitorKind { missing, no-data, raw }
@@ -1819,9 +1836,19 @@ export component PreviewWindow inherits Window {
     pure callback scan-sources([OemRow], string, string) -> FrameChoices;
     pure callback select-scan-rows([OemRow], int, FrameChoices) -> [OemRow];
     in-out property <int> scan-source-index;
-    changed vehicle-scan-rows => { root.scan-source-index = 0; }
+    in-out property <bool> scan-attention;
+    changed vehicle-scan-rows => { root.scan-source-index = 0; root.scan-attention = false; }
+    changed scan-source-index => { root.scan-attention = false; }
+    pure callback review-scan([OemRow]) -> ScanReview;
+    public pure function scan-alert(row: OemRow) -> bool {
+        return root.oem-caution(row.kind) || row.kind == OemRowKind.readiness-unsupported
+            || (row.kind == OemRowKind.trouble-codes && row.value != "")
+            || (row.kind == OemRowKind.warning-lamp-off && row.value != "" && row.value != "0");
+    }
     out property <FrameChoices> scan-choices: root.scan-sources(root.vehicle-scan-rows, @tr("All scanned ECUs"), @tr("Legacy"));
-    out property <[OemRow]> visible-scan-rows: root.select-scan-rows(root.vehicle-scan-rows, root.scan-source-index, root.scan-choices);
+    out property <[OemRow]> selected-scan: root.select-scan-rows(root.vehicle-scan-rows, root.scan-source-index, root.scan-choices);
+    out property <ScanReview> scan-review: root.review-scan(root.selected-scan);
+    out property <[OemRow]> visible-scan-rows: root.scan-attention ? root.scan-review.rows : root.selected-scan;
     in-out property <bool> remember-capabilities: false;
     in-out property <bool> identify-after-connect: false;
     out property <string> vehicle-access-note: (root.identify-after-connect
@@ -2326,6 +2353,7 @@ export component PreviewWindow inherits Window {
 
     pure callback dtc-sources([DtcResultRow], string, string) -> FrameChoices;
     pure callback select-dtc([DtcResultRow], int, FrameChoices) -> [DtcResultRow];
+    pure callback focus-dtc([DtcResultRow], string) -> [DtcResultRow];
     pure callback dtc-reporters([DtcResultRow], string, string) -> string;
     pure callback dtc-breakdown([DtcResultRow]) -> DtcBreakdown;
 
@@ -4384,6 +4412,7 @@ export component PreviewWindow inherits Window {
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
                                 counts: root.dtc-breakdown(self.selected);
+                                focused-rows: root.focus-dtc(self.selected, self.selected-code);
                                 reporters: root.dtc-reporters(self.selected, self.selected-code, @tr("Legacy"));
                                 describe(row) => { return root.dtc-row-text(row); }
                             }
@@ -4822,10 +4851,20 @@ export component PreviewWindow inherits Window {
                             accessible-role: text;
                             accessible-label: self.text;
                         }
+                        if root.scan-review.alerts > 0 : ResponseRow {
+                            text: @tr("Rows needing review: {} · Invalid or conflicting: {}", root.scan-review.alerts, root.scan-review.conflicts);
+                            invalid: root.scan-review.conflicts > 0;
+                            caution: true;
+                        }
+                        if root.scan-review.alerts > 0 && root.scan-review.rows.length < root.selected-scan.length : WorkbenchCheckBox {
+                            text: @tr("Show alerts and general results only");
+                            checked <=> root.scan-attention;
+                            accessible-label: self.text;
+                        }
                         for row in root.visible-scan-rows : ResponseRow {
                             text: root.oem-row-text(row);
                             invalid: root.oem-invalid(row.kind);
-                            caution: root.oem-caution(row.kind);
+                            caution: root.scan-alert(row);
                         }
                         if root.vehicle-scan-age-present : Text {
                             text: root.scan-age-description;
@@ -5249,6 +5288,7 @@ export component PreviewWindow inherits Window {
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
                                 counts: root.dtc-breakdown(self.selected);
+                                focused-rows: root.focus-dtc(self.selected, self.selected-code);
                                 reporters: root.dtc-reporters(self.selected, self.selected-code, @tr("Legacy"));
                                 describe(row) => { return root.dtc-row-text(row); }
                             }
@@ -5667,6 +5707,7 @@ export component PreviewWindow inherits Window {
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
                                 counts: root.dtc-breakdown(self.selected);
+                                focused-rows: root.focus-dtc(self.selected, self.selected-code);
                                 reporters: root.dtc-reporters(self.selected, self.selected-code, @tr("Legacy"));
                                 describe(row) => { return root.dtc-row-text(row); }
                             }
@@ -6294,6 +6335,7 @@ export component PreviewWindow inherits Window {
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 filter(rows, selection, choices) => { return root.select-dtc(rows, selection, choices); }
                                 counts: root.dtc-breakdown(self.selected);
+                                focused-rows: root.focus-dtc(self.selected, self.selected-code);
                                 reporters: root.dtc-reporters(self.selected, self.selected-code, @tr("Legacy"));
                                 describe(row) => { return root.dtc-row-text(row); }
                             }

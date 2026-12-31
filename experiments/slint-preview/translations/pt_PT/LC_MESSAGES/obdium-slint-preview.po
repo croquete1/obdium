@@ -1171,6 +1171,18 @@ msgstr "Todas as origens OEM"
 msgid "Filter offline profiles by ECU"
 msgstr "Filtrar perfis offline por ECU"
 
+msgid "Focus on ECUs reporting {}"
+msgstr "Ver ECU que comunicaram {}"
+
+msgid "Totals cover the full selection. Missing and unverified replies remain visible."
+msgstr "Os totais abrangem toda a seleção. As respostas em falta ou não verificadas continuam visíveis."
+
+msgid "Rows needing review: {} · Invalid or conflicting: {}"
+msgstr "Linhas a rever: {} · Inválidas ou contraditórias: {}"
+
+msgid "Show alerts and general results only"
+msgstr "Mostrar apenas alertas e resultados gerais"
+
 msgid "Find OEM measurement, DID or unit"
 msgstr "Pesquisar medição OEM, DID ou unidade"
 

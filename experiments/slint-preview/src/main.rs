@@ -321,6 +321,16 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
     }
 }
 
+fn reporting_sources(
+    rows: &ModelRc<DtcResultRow>,
+    code: &str,
+) -> std::collections::BTreeSet<SharedString> {
+    rows.iter()
+        .filter(|row| !row.source.is_empty() && reports_code(row, code))
+        .map(|row| row.source)
+        .collect()
+}
+
 fn reports_code(row: &DtcResultRow, code: &str) -> bool {
     row.kind == DtcResultKind::Codes && row.lookup_codes.iter().any(|entry| entry == code)
 }
@@ -617,6 +627,35 @@ fn configure_measurements(ui: &PreviewWindow) {
             legacy,
         )
     });
+    let scan_ui = ui.as_weak();
+    ui.on_review_scan(move |rows| {
+        let Some(window) = scan_ui.upgrade() else {
+            return ScanReview::default();
+        };
+        let mut review = ScanReview::default();
+        let mut visible = Vec::new();
+        let mut heading = None;
+        let mut general = true;
+        for row in rows.iter() {
+            if row.kind == OemRowKind::EcuHeading {
+                general = false;
+                heading = Some(row);
+                continue;
+            }
+            if window.invoke_scan_alert(row.clone()) {
+                review.alerts += 1;
+                review.conflicts += i32::from(window.invoke_oem_invalid(row.kind));
+                if let Some(source) = heading.take() {
+                    visible.push(source);
+                }
+            } else if !general {
+                continue;
+            }
+            visible.push(row);
+        }
+        review.rows = ModelRc::new(VecModel::from(visible));
+        review
+    });
     ui.on_select_scan_rows(|rows, index, sources| {
         let Some(source) = usize::try_from(index)
             .ok()
@@ -759,18 +798,36 @@ fn configure_measurements(ui: &PreviewWindow) {
                 )
         }))
     });
+    ui.on_focus_dtc(|rows, code| {
+        if obdium::dtc_reference::DtcKey::parse(&code).is_none() {
+            return rows;
+        }
+        let sources = reporting_sources(&rows, &code);
+        if sources.is_empty() {
+            return rows;
+        }
+        // Keep every continuation from a matching ECU, even if the code only
+        // occurs in its last chunk. Unattributed evidence stays in view.
+        ModelRc::new(VecModel::from(
+            rows.iter()
+                .filter(|row| {
+                    row.source.is_empty()
+                        || sources.contains(&row.source)
+                        || matches!(
+                            row.kind,
+                            DtcResultKind::NoReply | DtcResultKind::NoValidatedReplies
+                        )
+                })
+                .collect::<Vec<_>>(),
+        ))
+    });
     ui.on_dtc_reporters(|rows, code, legacy| {
         if obdium::dtc_reference::DtcKey::parse(&code).is_none() {
             return SharedString::default();
         }
         // Continuations repeat the source. Never attribute a missing reply
         // or a code omitted from the displayed evidence to an ECU.
-        let sources = rows
-            .iter()
-            .filter(|row| !row.source.is_empty() && reports_code(row, &code))
-            .map(|row| row.source)
-            .collect::<std::collections::BTreeSet<_>>();
-        sources
+        reporting_sources(&rows, &code)
             .into_iter()
             .map(|source| display_source(source, legacy.clone()).to_string())
             .collect::<Vec<_>>()

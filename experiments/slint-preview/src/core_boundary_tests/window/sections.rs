@@ -651,7 +651,29 @@ fn scan_selection_preserves_general_evidence_and_resets_on_replacement() {
     ])));
     slint::platform::update_timers_and_animations();
     assert_eq!(ui.get_scan_choices().keys.row_count(), 3);
+    assert_eq!(ui.get_scan_review().alerts, 2);
+    assert_eq!(ui.get_scan_review().conflicts, 1);
+    let mut codes = row(Kind::TroubleCodes, "7E8");
+    assert!(!ui.invoke_scan_alert(codes.clone()));
+    codes.value = "P0100".into();
+    assert!(ui.invoke_scan_alert(codes));
+    assert!(ui.invoke_scan_alert(row(Kind::ReadinessUnsupported, "7E8")));
+    let mut lamp = row(Kind::WarningLampOff, "7E9");
+    lamp.value = "0".into();
+    assert!(!ui.invoke_scan_alert(lamp.clone()));
+    lamp.value = "1".into();
+    assert!(ui.invoke_scan_alert(lamp));
+    ui.set_scan_attention(true);
+    assert_eq!(
+        ui.get_visible_scan_rows()
+            .iter()
+            .map(|r| r.label.to_string())
+            .collect::<Vec<_>>(),
+        ["general", "7E9", "B"]
+    );
     ui.set_scan_source_index(2);
+    slint::platform::update_timers_and_animations();
+    assert!(!ui.get_scan_attention());
     assert_eq!(
         ui.get_visible_scan_rows()
             .iter()
@@ -989,6 +1011,25 @@ fn dtc_source_filter_counts_replies_once_and_keeps_missing_sources() {
     assert_eq!(
         sources(ModelRc::new(VecModel::from(extra)), "P0310"),
         "7E8 · 7EB"
+    );
+    // P0300 appears only in the continuation. Keep the entire reply.
+    let focused = ui.invoke_focus_dtc(rows.clone(), "P0300".into());
+    assert_eq!(
+        focused
+            .iter()
+            .map(|r| r.source.to_string())
+            .collect::<Vec<_>>(),
+        ["7E8", "7E8", "7EA"]
+    );
+    assert_eq!(
+        ui.invoke_focus_dtc(rows.clone(), "invalid".into())
+            .row_count(),
+        4
+    );
+    assert_eq!(
+        ui.invoke_focus_dtc(rows.clone(), "P0301".into())
+            .row_count(),
+        4
     );
     let codes = ui.invoke_select_dtc(rows.clone(), 1, choices.clone());
     assert_eq!(codes.row_count(), 3);
