@@ -18,6 +18,14 @@ only complete pairs, so its mean can differ from subtracting the two ECU
 means. Select a minimum or maximum to inspect the most recent matching
 request on the chart.
 
+In **Statistics**, select an ECU or **Δ** under **Histograms**. The five
+rows divide the chart scale into equal intervals from lowest to highest.
+The last includes the upper endpoint. A constant scale uses one row.
+Labels show the lowest and highest values actually observed within each
+interval. Bar length represents the share of valid readings or complete
+pairs. Select the count to inspect the latest matching request. Empty
+intervals have no jump target. **Statistics** returns to the table.
+
 In searchable lists, **Ctrl+Home** and **Ctrl+End** preview the first and
 last matching choices. **Clear** restores the list, **Enter** applies the
 preview and **Esc** leaves the original selection unchanged.
