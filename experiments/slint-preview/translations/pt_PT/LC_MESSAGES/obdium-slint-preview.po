@@ -1234,6 +1234,18 @@ msgstr "Alterações por guardar · {} de 6"
 msgid "All six units match the saved settings"
 msgstr "As seis unidades correspondem às definições guardadas"
 
+msgid "Freeze frame warning category"
+msgstr "Categoria de aviso dos dados congelados"
+
+msgid "Missing or NO DATA ({})"
+msgstr "Sem resposta ou NO DATA ({})"
+
+msgid "Other warnings ({})"
+msgstr "Outros avisos ({})"
+
+msgid "No matching warnings. Choose another category."
+msgstr "Sem avisos nesta categoria. Escolha outra categoria."
+
 msgid "Replies to review · {} of {}"
 msgstr "Respostas a rever · {} de {}"
 

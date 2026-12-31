@@ -1045,7 +1045,11 @@ export enum UiStatus {
 }
 
 export enum FrameResponse { positive, negative, pending }
+export struct FrameCategories { negative: int, pending: int, absent: int, other: int }
 component FrameReview inherits VerticalLayout {
+    in property <FrameCategories> counts;
+    in-out property <int> category;
+    in property <int> shown;
     in property <int> total;
     in property <int> attention;
     in-out property <bool> focused;
@@ -1063,6 +1067,26 @@ component FrameReview inherits VerticalLayout {
         text: @tr("Show only replies to review");
         checked <=> root.focused;
         accessible-label: self.text;
+    }
+    if root.attention > 1 && (root.focused || root.attention == root.total) : ComboBox {
+        preferred-height: WorkbenchTheme.control-height;
+        accessible-label: @tr("Freeze frame warning category");
+        current-index <=> root.category;
+        model: [
+            @tr("All warnings ({})", root.attention),
+            @tr("Negative replies ({})", root.counts.negative),
+            @tr("Pending replies ({})", root.counts.pending),
+            @tr("Missing or NO DATA ({})", root.counts.absent),
+            @tr("Other warnings ({})", root.counts.other)
+        ];
+    }
+    if root.category > 0 && root.shown == 0 : Text {
+        text: @tr("No matching warnings. Choose another category.");
+        wrap: word-wrap;
+        color: WorkbenchTheme.foreground;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
     }
 }
 
@@ -1871,12 +1895,18 @@ export component PreviewWindow inherits Window {
     pure callback select-recorded-frames([RecordedFrame], int, FrameChoices) -> [RecordedFrame];
     in-out property <int> recorded-source-index;
     in-out property <bool> review-recorded;
-    changed recorded-frames => { root.recorded-source-index = 0; root.review-recorded = false; }
-    changed recorded-source-index => { root.review-recorded = false; }
+    changed recorded-frames => { root.recorded-source-index = 0; root.review-recorded = false; root.recorded-category = 0; }
+    changed recorded-source-index => { root.review-recorded = false; root.recorded-category = 0; }
+    in-out property <int> recorded-category;
+    changed review-recorded => { root.recorded-category = 0; }
+    pure callback recorded-categories([RecordedFrame]) -> FrameCategories;
+    pure callback recorded-category-rows([RecordedFrame], int) -> [RecordedFrame];
     pure callback recorded-attention([RecordedFrame]) -> [RecordedFrame];
     out property <[RecordedFrame]> flagged-recorded: root.recorded-attention(root.selected-recorded);
-    out property <[RecordedFrame]> visible-recorded-frames: root.review-recorded && root.flagged-recorded.length > 0
-        ? root.flagged-recorded : root.selected-recorded;
+    out property <[RecordedFrame]> visible-recorded-frames: root.flagged-recorded.length > 0
+        && (root.review-recorded || root.flagged-recorded.length == root.selected-recorded.length)
+        ? (root.recorded-category > 0 ? root.recorded-category-rows(root.flagged-recorded, root.recorded-category) : root.flagged-recorded)
+        : root.selected-recorded;
     out property <FrameChoices> recorded-frame-sources: root.recorded-sources(root.recorded-frames, @tr("All frame sources"), @tr("Legacy"));
     out property <[RecordedFrame]> selected-recorded: root.select-recorded-frames(root.recorded-frames, root.recorded-source-index, root.recorded-frame-sources);
     in property <bool> recorded-frames-limited: false;
@@ -2351,12 +2381,18 @@ export component PreviewWindow inherits Window {
     pure callback select-native-frames([NativeFrameRow], int, FrameChoices) -> [NativeFrameRow];
     in-out property <int> native-source-index;
     in-out property <bool> review-native;
-    changed native-frame-rows => { root.native-source-index = 0; root.review-native = false; }
-    changed native-source-index => { root.review-native = false; }
+    changed native-frame-rows => { root.native-source-index = 0; root.review-native = false; root.native-category = 0; }
+    changed native-source-index => { root.review-native = false; root.native-category = 0; }
+    in-out property <int> native-category;
+    changed review-native => { root.native-category = 0; }
+    pure callback native-categories([NativeFrameRow]) -> FrameCategories;
+    pure callback native-category-rows([NativeFrameRow], int) -> [NativeFrameRow];
     pure callback native-attention([NativeFrameRow]) -> [NativeFrameRow];
     out property <[NativeFrameRow]> flagged-native: root.native-attention(root.selected-native);
-    out property <[NativeFrameRow]> visible-native-frames: root.review-native && root.flagged-native.length > 0
-        ? root.flagged-native : root.selected-native;
+    out property <[NativeFrameRow]> visible-native-frames: root.flagged-native.length > 0
+        && (root.review-native || root.flagged-native.length == root.selected-native.length)
+        ? (root.native-category > 0 ? root.native-category-rows(root.flagged-native, root.native-category) : root.flagged-native)
+        : root.selected-native;
     out property <FrameChoices> native-frame-sources: root.native-sources(root.native-frame-rows, @tr("All frame sources"), @tr("Legacy"));
     out property <[NativeFrameRow]> selected-native: root.select-native-frames(root.native-frame-rows, root.native-source-index, root.native-frame-sources);
     in property <string> native-frame-age-value;
@@ -4949,6 +4985,9 @@ export component PreviewWindow inherits Window {
                                         horizontal-stretch: 1;
                                         total: root.selected-native.length;
                                         attention: root.flagged-native.length;
+                                        counts: root.native-categories(root.flagged-native);
+                                        category <=> root.native-category;
+                                        shown: root.visible-native-frames.length;
                                         focused <=> root.review-native;
                                     }
                                 }
@@ -6393,6 +6432,9 @@ export component PreviewWindow inherits Window {
                                     horizontal-stretch: 1;
                                     total: root.selected-recorded.length;
                                     attention: root.flagged-recorded.length;
+                                    counts: root.recorded-categories(root.flagged-recorded);
+                                    category <=> root.recorded-category;
+                                    shown: root.visible-recorded-frames.length;
                                     focused <=> root.review-recorded;
                                 }
                             }

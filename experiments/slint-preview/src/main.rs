@@ -428,6 +428,62 @@ fn recorded_warning(row: &RecordedFrame) -> bool {
         || row.response != FrameResponse::Positive
 }
 
+#[derive(Clone, Copy)]
+enum FrameIssue {
+    Negative,
+    Pending,
+    Absent,
+    Other,
+}
+
+fn recorded_issue(row: &RecordedFrame) -> FrameIssue {
+    match row.response {
+        FrameResponse::Pending => FrameIssue::Pending,
+        FrameResponse::Negative => FrameIssue::Negative,
+        FrameResponse::Positive if row.no_data || row.empty_response => FrameIssue::Absent,
+        FrameResponse::Positive => FrameIssue::Other,
+    }
+}
+
+fn native_issue(row: &NativeFrameRow) -> FrameIssue {
+    match row.kind {
+        NativeFrameKind::Missing | NativeFrameKind::NoData => FrameIssue::Absent,
+        NativeFrameKind::Negative if row.sample.response == FrameResponse::Pending => {
+            FrameIssue::Pending
+        }
+        NativeFrameKind::Negative => FrameIssue::Negative,
+        _ => FrameIssue::Other,
+    }
+}
+
+// Input has already passed the source and attention filters. Keep the
+// original rows intact and in evidence order for the selected category.
+fn frame_categories<T: Clone + 'static>(
+    rows: ModelRc<T>,
+    issue: fn(&T) -> FrameIssue,
+) -> FrameCategories {
+    let mut counts = FrameCategories::default();
+    for row in rows.iter() {
+        match issue(&row) {
+            FrameIssue::Negative => counts.negative += 1,
+            FrameIssue::Pending => counts.pending += 1,
+            FrameIssue::Absent => counts.absent += 1,
+            FrameIssue::Other => counts.other += 1,
+        }
+    }
+    counts
+}
+
+fn frame_matches(issue: FrameIssue, category: i32) -> bool {
+    match category {
+        1 => matches!(issue, FrameIssue::Negative),
+        2 => matches!(issue, FrameIssue::Pending),
+        3 => matches!(issue, FrameIssue::Absent),
+        4 => matches!(issue, FrameIssue::Other),
+        _ => true,
+    }
+}
+
 fn select_frames<T: Clone + 'static>(
     rows: ModelRc<T>,
     index: i32,
@@ -1018,6 +1074,16 @@ fn configure_measurements(ui: &PreviewWindow) {
     });
     ui.on_native_warning(|row| native_warning(&row));
     ui.on_recorded_warning(|row| recorded_warning(&row));
+    ui.on_native_categories(|rows| frame_categories(rows, native_issue));
+    ui.on_recorded_categories(|rows| frame_categories(rows, recorded_issue));
+    ui.on_native_category_rows(|rows, category| {
+        use slint::ModelExt;
+        ModelRc::new(rows.filter(move |row| frame_matches(native_issue(row), category)))
+    });
+    ui.on_recorded_category_rows(|rows, category| {
+        use slint::ModelExt;
+        ModelRc::new(rows.filter(move |row| frame_matches(recorded_issue(row), category)))
+    });
     ui.on_native_attention(|rows| {
         use slint::ModelExt;
         ModelRc::new(rows.filter(native_warning))

@@ -254,9 +254,34 @@ fn each_frame_keeps_its_request_and_query_time_across_settings_and_navigation() 
     );
     assert!(flagged.row_data(1).unwrap().no_data);
     assert_eq!(ui.get_flagged_native().row_count(), 0);
+    slint::platform::update_timers_and_animations();
+    let counts = ui.invoke_recorded_categories(ui.get_flagged_recorded());
+    assert_eq!(
+        (counts.pending, counts.absent, counts.negative, counts.other),
+        (1, 1, 0, 0)
+    );
+    ui.set_recorded_category(2);
+    assert_eq!(ui.get_visible_recorded_frames().row_count(), 1);
+    assert_eq!(
+        ui.get_visible_recorded_frames()
+            .row_data(0)
+            .unwrap()
+            .response,
+        FrameResponse::Pending
+    );
+    ui.set_recorded_category(1);
+    assert_eq!(ui.get_visible_recorded_frames().row_count(), 0);
+    ui.set_recorded_category(3);
+    assert!(
+        ui.get_visible_recorded_frames()
+            .row_data(0)
+            .unwrap()
+            .no_data
+    );
     ui.set_recorded_source_index(1);
     slint::platform::update_timers_and_animations();
     assert!(!ui.get_review_recorded());
+    assert_eq!(ui.get_recorded_category(), 0);
     let recorded = ui.get_visible_recorded_frames();
     assert_eq!(recorded.row_count(), 2);
     assert_eq!(
@@ -269,6 +294,46 @@ fn each_frame_keeps_its_request_and_query_time_across_settings_and_navigation() 
     assert_eq!(ui.get_visible_recorded_frames().row_count(), 3);
     ui.set_recorded_frames(ModelRc::default());
     ui.set_native_source_index(0);
+    assert_eq!(ui.get_visible_native_frames().row_count(), 6);
+
+    let mut negative = rows.row_data(1).unwrap();
+    negative.kind = crate::NativeFrameKind::Negative;
+    negative.sample.response = FrameResponse::Negative;
+    let mut pending = negative.clone();
+    pending.sample.response = FrameResponse::Pending;
+    let mut unsupported = negative.clone();
+    unsupported.kind = crate::NativeFrameKind::Unsupported;
+    unsupported.sample.response = FrameResponse::Positive;
+    ui.set_native_frame_rows(ModelRc::new(VecModel::from(vec![
+        negative,
+        pending,
+        unsupported,
+    ])));
+    slint::platform::update_timers_and_animations();
+    let counts = ui.invoke_native_categories(ui.get_flagged_native());
+    assert_eq!(
+        (counts.negative, counts.pending, counts.absent, counts.other),
+        (1, 1, 0, 1)
+    );
+    ui.set_native_category(2);
+    assert_eq!(ui.get_visible_native_frames().row_count(), 1);
+    assert_eq!(
+        ui.get_visible_native_frames()
+            .row_data(0)
+            .unwrap()
+            .sample
+            .response,
+        FrameResponse::Pending
+    );
+    ui.set_native_category(4);
+    assert_eq!(
+        ui.get_visible_native_frames().row_data(0).unwrap().kind,
+        crate::NativeFrameKind::Unsupported
+    );
+    ui.set_native_frame_rows(rows.clone());
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_native_category(), 0);
+    assert_eq!(ui.get_native_source_index(), 0);
     assert_eq!(ui.get_visible_native_frames().row_count(), 6);
 
     assert_eq!(
