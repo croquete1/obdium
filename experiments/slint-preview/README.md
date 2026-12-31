@@ -73,6 +73,18 @@ The read-only console identifies the last response independently of
 the draft. **Fill in** copies a known response code to the editor.
 It does not send anything. **Run one read** remains a separate action.
 
+The PNG export keeps the plotted time axis and adds a table below the
+legend. Each row identifies the trace, PID, ECU and display unit. Minimum,
+mean and maximum refer to the displayed sample window. The optional
+pinned interval has its own table. Short marks show measurements in read
+order, tall marks show gaps. The strip does not represent elapsed time.
+PNG width stays at 1560 pixels. Height grows with the number of traces.
+
+The VIN, DTC, readiness, support and reading summaries place a separate
+bar under each count. Each bar uses the total of that group. An empty
+track represents a count of zero. Unknown and unsupported results retain
+their separate labels.
+
 In searchable lists, **Ctrl+Home** and **Ctrl+End** preview the first and
 last matching choices. **Clear** restores the list, **Enter** applies the
 preview and **Esc** leaves the original selection unchanged.
