@@ -112,6 +112,21 @@ fn histogram_includes_both_extremes_and_omits_gaps_without_rewriting_history() {
     let ui = crate::test_window::headless_window();
     ui.global::<crate::WatchPanel>().on_number(|value| value);
     let panel = ui.global::<crate::WatchPanel>();
+    crate::apply_ui_language(&ui, crate::UiLanguage::PortuguesePortugal).unwrap();
+    assert_eq!(
+        panel.invoke_distribution(row.clone(), 3),
+        "Abaixo: 3 · No intervalo: 1 · Acima: 3"
+    );
+    crate::apply_ui_language(&ui, crate::UiLanguage::English).unwrap();
+    for (index, expected) in [
+        (0, "Below: 0 · In bin: 1 · Above: 6"),
+        (3, "Below: 3 · In bin: 1 · Above: 3"),
+        (5, "Below: 5 · In bin: 2 · Above: 0"),
+        (-1, ""),
+        (6, ""),
+    ] {
+        assert_eq!(panel.invoke_distribution(row.clone(), index), expected);
+    }
     assert_eq!(panel.invoke_threshold(row.clone(), 0, false), "< 5 km/h");
     assert_eq!(panel.invoke_threshold(row.clone(), 5, false), "≤ 30 km/h");
     assert_eq!(panel.invoke_threshold(row.clone(), 5, true), "≥ 25 km/h");

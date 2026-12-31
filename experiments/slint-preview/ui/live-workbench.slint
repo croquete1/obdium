@@ -257,6 +257,11 @@ export global WatchPanel {
         if !upper { return trace.cumulative[index]; }
         return trace.count - (index == 0 ? 0 : trace.cumulative[index - 1]);
     }
+    public pure function distribution(trace: WatchTrace, index: int) -> string {
+        if index < 0 || index >= trace.bins.length || index >= trace.cumulative.length { return ""; }
+        let through = trace.cumulative[index];
+        return @tr("Below: {} · In bin: {} · Above: {}", through - trace.bins[index], trace.bins[index], trace.count - through);
+    }
     public pure function threshold(trace: WatchTrace, index: int, upper: bool) -> string {
         if index < 0 || index >= trace.bins.length || index + 1 >= trace.edges.length { return ""; }
         let sign = upper ? "≥ " : index + 1 == trace.bins.length ? "≤ " : "< ";
@@ -1196,8 +1201,37 @@ component MetricsPlot inherits Rectangle {
             border-radius: 4px;
             // Reserve a stable height regardless of which bin is active.
             // The interval table still counts the single bin under the cursor.
-            private property <length> summary-space: root.cumulative && self.plot-height >= 156px ? 34px : 0px;
-            if self.summary-space > 0px : Rectangle {
+            private property <length> summary-space: root.enlarged && !root.print-mode && root.trace.bins.length > 1 && self.plot-height >= 156px ? 34px : 0px;
+            if self.summary-space > 0px && !root.cumulative : Rectangle {
+                x: limits.inset;
+                width: limits.width;
+                y: 1px;
+                height: 30px;
+                background: WorkbenchTheme.panel;
+                border-radius: WorkbenchTheme.radius-sm;
+                private property <int> index: root.trace.cursor-bin - 1;
+                private property <string> summary: WatchPanel.distribution(root.trace, self.index);
+                MetricLabel {
+                    height: parent.height - 4px;
+                    text: parent.summary == "" ? @tr("Select a bar to compare intervals") : parent.summary;
+                    accessible-live-region: polite;
+                    wrap: no-wrap;
+                    overflow: elide;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                if self.summary != "" : Rectangle {
+                    y: parent.height - self.height;
+                    height: 5px;
+                    private property <length> scale: self.width / max(1, root.trace.count);
+                    private property <length> end: self.scale * WatchPanel.accumulated(root.trace, parent.index, false);
+                    private property <length> start: self.scale * WatchPanel.accumulated(root.trace, parent.index - 1, false);
+                    Rectangle { x: 0px; width: max(0px, parent.start - 1px); background: WorkbenchTheme.accent; }
+                    Rectangle { x: parent.start; width: parent.end - parent.start; background: WorkbenchTheme.warning; }
+                    Rectangle { x: parent.end + 1px; width: max(0px, parent.width - self.x); background: WorkbenchTheme.chart-violet; }
+                }
+            }
+            if self.summary-space > 0px && root.cumulative : Rectangle {
                 x: limits.inset;
                 width: limits.width;
                 y: 1px;

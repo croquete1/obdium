@@ -316,3 +316,9 @@ Expanded histograms can accumulate from the maximum. Each step includes the indi
 The summary separates bin and cumulative counts. The strip marks included bins and the axis highlights the threshold. Upper tails include the lower edge. Lower tails include the upper edge only for the last bin.
 
 215821b0030d1fd05bc7652d4e34c3c7decfb4df · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Interval comparison · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Expanded histograms compare observations below, inside and above the selected interval. Text remains independent of the proportional strip. The minimum contrast across both explicit palettes is 5.34:1 for the marks and 11.21:1 for the text. Short plots keep the original layout.
+
+2e40032fda138569ba570eb86b3d0381e2b42dd3 · cargo test --locked --offline --features test-support · Windows 412 · Linux 417 · Python Linux 461 · F22.09 IN_PROGRESS.

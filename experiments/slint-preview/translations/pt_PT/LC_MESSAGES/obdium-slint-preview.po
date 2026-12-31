@@ -4828,3 +4828,9 @@ msgstr "Neste intervalo: {} · Acumulado: {} de {}"
 
 msgid "Select a bar to inspect its threshold"
 msgstr "Selecione uma barra para consultar o limite"
+
+msgid "Below: {} · In bin: {} · Above: {}"
+msgstr "Abaixo: {} · No intervalo: {} · Acima: {}"
+
+msgid "Select a bar to compare intervals"
+msgstr "Selecione uma barra para comparar intervalos"
