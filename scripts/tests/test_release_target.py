@@ -57,7 +57,7 @@ class ReleaseTargetTests(unittest.TestCase):
         self.fail_resource = None
         self.calls = []
 
-    def commit_release_source(self, cargo="1.2.3", tauri="1.2.3", tauri_text=None):
+    def commit_release_source(self, cargo="1.2.3", tauri_text=None):
         backend = self.root / "backend"
         backend.mkdir(exist_ok=True)
         (backend / "Cargo.toml").write_text(
@@ -66,7 +66,7 @@ class ReleaseTargetTests(unittest.TestCase):
             encoding="utf-8",
         )
         if tauri_text is None:
-            tauri_text = json.dumps({"productName": "OBDium", "version": tauri})
+            tauri_text = json.dumps({"productName": "OBDium"})
         (backend / "tauri.conf.json").write_text(tauri_text, encoding="utf-8")
         self.git("add", "backend")
         self.git("commit", "-qm", "release source")
@@ -136,6 +136,11 @@ class ReleaseTargetTests(unittest.TestCase):
             self.validate()
         self.assertEqual(len(self.calls), 5)
 
+    def test_missing_tauri_version_uses_cargo_package_version(self):
+        with mock.patch.object(release_target.urllib.request, "urlopen", side_effect=self.mock_api):
+            self.validate()
+        self.assertEqual(len(self.calls), 5)
+
     def test_protected_lightweight_tag_and_no_release_pass(self):
         self.git("tag", "--delete", "v1.2.3")
         self.git("tag", "v1.2.3")
@@ -148,9 +153,11 @@ class ReleaseTargetTests(unittest.TestCase):
         self.commit_release_source(cargo="1.2.4")
         self.assert_rejected_before_network(r"does not match backend/Cargo\.toml \(1\.2\.4\)")
 
-    def test_tauri_version_must_match_release_tag(self):
-        self.commit_release_source(tauri="1.2.2")
-        self.assert_rejected_before_network(r"backend/tauri\.conf\.json \(1\.2\.2\)")
+    def test_tauri_version_override_fails_closed_before_network(self):
+        self.commit_release_source(
+            tauri_text=json.dumps({"productName": "OBDium", "version": "1.2.3"})
+        )
+        self.assert_rejected_before_network(r"tauri\.conf\.json must omit version")
 
     def test_dependency_version_is_not_mistaken_for_package_version(self):
         self.commit_release_source(cargo="1.2.4")
@@ -160,11 +167,15 @@ class ReleaseTargetTests(unittest.TestCase):
         self.git("commit", "-qam", "drop package table")
         self.git("tag", "-f", "-a", "v1.2.3", "-m", "release v1.2.3")
         self.sha = self.git("rev-parse", "HEAD").strip()
-        self.assert_rejected_before_network("must each declare a literal version")
+        self.assert_rejected_before_network(r"Cargo\.toml must declare a literal package version")
 
     def test_non_string_tauri_version_fails_closed(self):
         self.commit_release_source(tauri_text=json.dumps({"version": 7}))
-        self.assert_rejected_before_network("must each declare a literal version")
+        self.assert_rejected_before_network(r"tauri\.conf\.json must omit version")
+
+    def test_non_object_tauri_config_fails_closed(self):
+        self.commit_release_source(tauri_text=json.dumps(["OBDium"]))
+        self.assert_rejected_before_network(r"tauri\.conf\.json must be a JSON object")
 
     def test_malformed_tauri_config_fails_closed(self):
         self.commit_release_source(tauri_text="{not json")

@@ -158,8 +158,8 @@ def tagged_file(workspace, commit, path):
         raise ValueError(f"{path} is not valid UTF-8") from None
 
 
-def release_manifest_versions(workspace, commit):
-    """Read the versions the binary and installer embed (BUG-013)."""
+def release_package_version(workspace, commit):
+    """Read Cargo's package version and reject a Tauri override (BUG-013)."""
     try:
         cargo = tomllib.loads(tagged_file(workspace, commit, CARGO_MANIFEST))
     except tomllib.TOMLDecodeError:
@@ -170,10 +170,15 @@ def release_manifest_versions(workspace, commit):
         raise ValueError(f"{TAURI_CONFIG} is not valid JSON") from None
     package = cargo.get("package")
     cargo_version = package.get("version") if isinstance(package, dict) else None
-    tauri_version = tauri.get("version") if isinstance(tauri, dict) else None
-    if not isinstance(cargo_version, str) or not isinstance(tauri_version, str):
-        raise ValueError("Release manifests must each declare a literal version")
-    return cargo_version, tauri_version
+    if not isinstance(cargo_version, str):
+        raise ValueError(f"{CARGO_MANIFEST} must declare a literal package version")
+    if not isinstance(tauri, dict):
+        raise ValueError(f"{TAURI_CONFIG} must be a JSON object")
+    if "version" in tauri:
+        raise ValueError(
+            f"{TAURI_CONFIG} must omit version; {CARGO_MANIFEST} is the single source"
+        )
+    return cargo_version
 
 
 def remote_tag_commit(repository, tag, token):
@@ -217,11 +222,10 @@ def validate_release_target(
         raise ValueError("Release tag is not protected by a repository ruleset")
     if local_tag_commit(workspace, tag) != sha:
         raise ValueError("Checked-out tag does not match the workflow source SHA")
-    cargo_version, tauri_version = release_manifest_versions(workspace, sha)
-    if cargo_version != tag[1:] or tauri_version != tag[1:]:
+    cargo_version = release_package_version(workspace, sha)
+    if cargo_version != tag[1:]:
         raise ValueError(
-            f"Release tag {tag} does not match {CARGO_MANIFEST} ({cargo_version}) "
-            f"and {TAURI_CONFIG} ({tauri_version})"
+            f"Release tag {tag} does not match {CARGO_MANIFEST} ({cargo_version})"
         )
     if not has_protective_release_ruleset(repository):
         raise ValueError(
