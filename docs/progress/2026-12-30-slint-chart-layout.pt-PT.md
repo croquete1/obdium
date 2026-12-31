@@ -262,3 +262,9 @@ Setas e R ou Shift+R percorrem inversões entre diferenças consecutivas de sina
 Selecionar uma barra ou premir 1 a 5 no histograma realça na curva as leituras da faixa. As lacunas mantêm a posição e os limites usam os valores antes do arredondamento. A comparação inicial de toda a janela oscilou em Windows. A regressão compara os píxeis da área do gráfico, o cursor e a referência, com cinco repetições adicionais em Windows. A reprodução compacta reserva espaço para os botões mesmo quando as médias ocupam duas linhas.
 
 565cb9d8ee21cbf4dfa6d43fb8dbbdad6727055f · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 459. Python Windows (#531) 178 failures / 61 errors / 5 skipped. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). Windows UI Automation, AT-SPI, X11 e Wayland passaram localmente. Matriz automática de 817 capturas em Linux. F22.09 continua pendente.
+
+### Percorrer sequências da faixa · #514 · #531 · F08/F22 · IN_PROGRESS
+
+As setas para cima e para baixo percorrem sequências consecutivas na faixa escolhida. O indicador mantém as lacunas e o quadrado identifica a sequência ativa. A regressão mede a curva separadamente da barra de médias e verifica as entradas 11 e 17. A regressão compara os píxeis da área do gráfico, o cursor e a referência, com cinco repetições adicionais em Windows.
+
+ced752fc1973d7f8a393f7eaacd977d2be2fbbef · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.

@@ -13,8 +13,8 @@ export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
 
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
-export { TrendRange, TrendChanges, GapContext } from "trend-inspection.slint";
-import { IntervalHistogram, TrendControls, TrendRange, TrendChanges, GapContext } from "trend-inspection.slint";
+export { BandRun, TrendRange, TrendChanges, GapContext } from "trend-inspection.slint";
+import { BandRun, IntervalHistogram, TrendControls, TrendRange, TrendChanges, GapContext } from "trend-inspection.slint";
 import { ChartAreaButton } from "chart-area.slint";
 export { ChartReading, SamplePoint } from "workbench-theme.slint";
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
@@ -1300,6 +1300,7 @@ export component PreviewWindow inherits Window {
         root.recorded-inspection = max(0, position);
     }
     pure callback trend-changes(ChartMarks) -> TrendChanges;
+    pure callback band-runs([int], int, int) -> [BandRun];
     pure callback trend-interval(ChartMarks, int, int) -> TrendRange;
     pure callback gap-context(ChartMarks, int) -> GapContext;
     pure callback adjacent-gap(ChartMarks, int, bool) -> int;
@@ -1333,6 +1334,16 @@ export component PreviewWindow inherits Window {
         let delta = root.trend-difference(marks, anchor, position);
         return "Δ " + (delta == "" ? @tr("No sample")
             : root.measurement-text(delta, root.language-index) + " " + root.unit-text(unit));
+    }
+    public pure function run-reference(marks: ChartMarks, span: BandRun, recorded: bool) -> string {
+        if span.first < 1 || span.last > marks.readings.length { return ""; }
+        let first = marks.readings[span.first - 1].reference;
+        let last = marks.readings[span.last - 1].reference;
+        let suffix = span.first == span.last ? "" : "–";
+        if first == "" || last == "" { return "#" + span.first + (suffix == "" ? "" : suffix + span.last); }
+        if recorded { return @tr("Entry {}", first) + (suffix == "" ? "" : suffix + last); }
+        return @tr("+{} s", root.measurement-text(first, root.language-index)
+            + (suffix == "" ? "" : suffix + root.measurement-text(last, root.language-index)));
     }
     public pure function trend-reading(position: int, marks: ChartMarks, unit: string, recorded: bool) -> string {
         if position < 1 || position > marks.readings.length {
@@ -3646,6 +3657,8 @@ export component PreviewWindow inherits Window {
                                     anchor-position: manual-controls.anchor;
                                     highlighted: manual-controls.highlighted;
                                     membership: manual-controls.interval.membership;
+                                    run-start: manual-controls.run.first;
+                                    run-end: manual-controls.run.last;
                                     gap-first: manual-controls.gaps.first;
                                     gap-last: manual-controls.gaps.last;
                                     segment-start: manual-controls.segment-start;
@@ -3676,6 +3689,7 @@ export component PreviewWindow inherits Window {
                                     }
                                 }
                                 manual-controls := TrendControls {
+                                    runs: root.band-runs(self.interval.membership, self.highlighted, min(self.anchor, self.selection));
                                     highlighted-range: root.band-label(self.interval, self.highlighted);
                                     anchor: self.selection > 0 ? root.live-anchor : 0;
                                     reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, false) : "";
@@ -3695,6 +3709,7 @@ export component PreviewWindow inherits Window {
                                     source: root.source-text(trend.source);
                                     selection: root.live-inspection-source == trend.source ? root.live-inspection : 0;
                                     caption: root.trend-reading(self.selection, trend.marks, trend.unit, false);
+                                    run-reference: root.run-reference(trend.marks, self.run, false);
                                     select(position) => { root.inspect-live(trend.source, position); }
                                 }
                                 Text {
@@ -4764,6 +4779,8 @@ export component PreviewWindow inherits Window {
                                     anchor-position: file-controls.anchor;
                                     highlighted: file-controls.highlighted;
                                     membership: file-controls.interval.membership;
+                                    run-start: file-controls.run.first;
+                                    run-end: file-controls.run.last;
                                     gap-first: file-controls.gaps.first;
                                     gap-last: file-controls.gaps.last;
                                     segment-start: file-controls.segment-start;
@@ -4786,6 +4803,7 @@ export component PreviewWindow inherits Window {
                                     tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
                                 }
                                 file-controls := TrendControls {
+                                    runs: root.band-runs(self.interval.membership, self.highlighted, min(self.anchor, self.selection));
                                     highlighted-range: root.band-label(self.interval, self.highlighted);
                                     anchor: self.selection > 0 ? root.recorded-anchor : 0;
                                     reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, true) : "";
@@ -4805,6 +4823,7 @@ export component PreviewWindow inherits Window {
                                     source: root.source-text(trend.source);
                                     selection: root.recorded-inspection;
                                     caption: root.trend-reading(self.selection, trend.marks, trend.unit, true);
+                                    run-reference: root.run-reference(trend.marks, self.run, true);
                                     select(position) => { root.inspect-recorded(position); }
                                 }
                                 HorizontalLayout {

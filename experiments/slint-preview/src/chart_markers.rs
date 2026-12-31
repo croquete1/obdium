@@ -172,6 +172,38 @@ fn quartile(points: &mut [(f32, f32)], quarter: usize) -> (slint::SharedString, 
     )
 }
 
+pub(crate) fn band_runs(
+    membership: slint::ModelRc<i32>,
+    band: i32,
+    start: i32,
+) -> slint::ModelRc<crate::BandRun> {
+    use slint::Model;
+    if !(1..=5).contains(&band) || start < 1 {
+        return Default::default();
+    }
+    let mut runs: Vec<crate::BandRun> = Vec::new();
+    for (offset, value) in membership.iter().enumerate() {
+        if value != band {
+            continue;
+        }
+        let Some(at) = i32::try_from(offset)
+            .ok()
+            .and_then(|i| start.checked_add(i))
+        else {
+            return Default::default();
+        };
+        if let Some(run) = runs.last_mut().filter(|r| r.last == at - 1) {
+            run.last = at;
+        } else {
+            runs.push(crate::BandRun {
+                first: at,
+                last: at,
+            });
+        }
+    }
+    slint::ModelRc::new(slint::VecModel::from(runs))
+}
+
 pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::TrendRange {
     let mut result = crate::TrendRange::default();
     let start = anchor.min(current);

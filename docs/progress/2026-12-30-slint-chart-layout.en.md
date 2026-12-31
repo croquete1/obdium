@@ -262,3 +262,9 @@ Arrows and R or Shift+R navigate sign reversals between consecutive paired diffe
 Selecting a bar or pressing 1 to 5 in the histogram highlights corresponding readings on the trend. Gaps retain their slots and binning precedes rounding. A whole-window comparison varied on Windows. The regression checks plot pixels, cursor and anchor with five extra passes on Windows. Compact playback reserves room for the jump controls even when the mean labels wrap.
 
 565cb9d8ee21cbf4dfa6d43fb8dbbdad6727055f · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 459. Python Windows (#531) 178 failures / 61 errors / 5 skipped. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). Windows UI Automation, AT-SPI, X11 and Wayland passed locally. Linux automated matrix of 817 captures. F22.09 remains pending.
+
+### Review runs within a band · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Up and Down navigate consecutive runs in the selected band. The overview keeps gaps and a square identifies active points. The regression counts plot pixels separately from the mean strip and verifies file entries 11 and 17. The regression checks plot pixels, cursor and anchor with five extra passes on Windows.
+
+ced752fc1973d7f8a393f7eaacd977d2be2fbbef · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

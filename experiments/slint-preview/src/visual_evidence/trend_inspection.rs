@@ -327,6 +327,26 @@ fn interval_follows_the_cursor_in_both_directions_and_keeps_real_zero() {
             .collect::<Vec<_>>(),
         ["0", "10", "20", "30", "40", "50"]
     );
+    for range in [&data, &forward] {
+        let runs = ui.invoke_band_runs(range.membership.clone(), 5, 1);
+        assert_eq!(
+            runs.iter().map(|r| (r.first, r.last)).collect::<Vec<_>>(),
+            [(2, 2), (5, 5)]
+        );
+        assert_eq!(
+            ui.invoke_band_runs(range.membership.clone(), 0, 1)
+                .row_count(),
+            0
+        );
+    }
+    let slots = slint::ModelRc::new(slint::VecModel::from(vec![5, 5, 0, 5, 2, 5, 5]));
+    assert_eq!(
+        ui.invoke_band_runs(slots, 5, 7)
+            .iter()
+            .map(|r| (r.first, r.last))
+            .collect::<Vec<_>>(),
+        [(7, 8), (10, 10), (12, 13)]
+    );
     assert_eq!(data.bands.iter().collect::<Vec<_>>(), [1, 0, 0, 1, 2]);
     assert_eq!(forward.bands.iter().collect::<Vec<_>>(), [1, 0, 0, 1, 2]);
     assert_eq!(
@@ -450,7 +470,7 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
         (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
         (1, 8)
     );
-    let full = ui.invoke_trend_interval(row.marks, 1, 8);
+    let full = ui.invoke_trend_interval(row.marks.clone(), 1, 8);
     assert_eq!((full.samples, full.gaps), (6, 2));
     assert!(full.elapsed.is_empty());
     let line = ui.window().take_snapshot().unwrap();
@@ -497,8 +517,11 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
     );
     click_at(&ui, (left + 20) as f32, (top + 10) as f32);
     let highlighted = ui.window().take_snapshot().unwrap();
+    // The lower strip changes from mean proportions to run positions.
+    // Count only the plot above the controls in this 960 x 540 fixture.
+    let plot_end = stride * line.height() as usize * 3 / 4;
     let violet = |bytes: &[u8]| {
-        bytes
+        bytes[..plot_end]
             .as_chunks::<4>()
             .0
             .iter()
@@ -511,6 +534,26 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
     press_key(&ui, "5".into());
     let via_key = ui.window().take_snapshot().unwrap();
     assert_eq!(violet(via_key.as_bytes()), violet(highlighted.as_bytes()));
+    let runs = ui.invoke_band_runs(full.membership, 5, 1);
+    assert_eq!(runs.row_count(), 2);
+    assert_eq!(
+        ui.invoke_run_reference(row.marks.clone(), runs.row_data(0).unwrap(), true),
+        "Entry 11"
+    );
+    assert_eq!(
+        ui.invoke_run_reference(row.marks, runs.row_data(1).unwrap(), true),
+        "Entry 17"
+    );
+    press_key(&ui, Key::DownArrow.into());
+    let next = ui.window().take_snapshot().unwrap();
+    assert!(next.as_bytes()[..plot_end] != via_key.as_bytes()[..plot_end]);
+    assert!(violet(next.as_bytes()) > violet(line.as_bytes()) + 50);
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (1, 8)
+    );
+    press_key(&ui, Key::UpArrow.into());
+    verify_viewport(&ui).unwrap();
     press_key(&ui, "h".into());
     verify_viewport(&ui).unwrap();
     press_key(&ui, "h".into());

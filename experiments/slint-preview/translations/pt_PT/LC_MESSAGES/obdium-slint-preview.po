@@ -4726,3 +4726,12 @@ msgstr "Voltar à primeira leitura em falta ou múltipla"
 
 msgid "Next missing or multiple reading"
 msgstr "Próxima leitura em falta ou múltipla"
+
+msgid "Previous run"
+msgstr "Série anterior"
+
+msgid "Next run"
+msgstr "Série seguinte"
+
+msgid "Run {} of {}"
+msgstr "Sequência {} de {}"
