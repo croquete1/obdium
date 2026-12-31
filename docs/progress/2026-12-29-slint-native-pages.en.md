@@ -381,3 +381,9 @@ f04d01dfdf33f89f470611956378c90d5d79d465 · cargo test --locked --offline --feat
 Mode 06 bars show fractions and filter by pointer or keyboard. A second activation clears the category. Clearing filters preserves the selected ECUs. The test activates the rendered bar and verifies the resulting list.
 
 4b11f55908af000daf2e201a05830a342c5db3c2 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Byte positions in recordings · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Search can match only the start of a response. Each badge gives the first one-based match position and counts overlapping occurrences. Original replies and warnings stay visible.
+
+215821b0030d1fd05bc7652d4e34c3c7decfb4df · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

@@ -1186,6 +1186,18 @@ msgstr "Selecionado. Ative novamente para mostrar todas as categorias."
 msgid "Clear test filters for this ECU selection"
 msgstr "Limpar filtros dos testes sem alterar as ECU selecionadas"
 
+msgid "{} matches"
+msgstr "{} ocorrências"
+
+msgid "Bytes {}–{}"
+msgstr "Bytes {}–{}"
+
+msgid "Byte {}"
+msgstr "Byte {}"
+
+msgid "Only match at the start of the response"
+msgstr "Pesquisar apenas no início da resposta"
+
 msgid "Differences by ECU"
 msgstr "Diferenças por ECU"
 

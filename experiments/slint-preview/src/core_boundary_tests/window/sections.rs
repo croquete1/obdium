@@ -936,6 +936,21 @@ fn recorded_pages_keep_warning_bytes_and_reset_after_filtering() {
             "7F 01 10"
         );
     }
+    ui.set_replay_prefix(true);
+    assert_eq!(ui.get_visible_replay().row_count(), 0);
+    ui.set_replay_query("7F01".into());
+    assert_eq!(ui.get_filtered_replay().row_count(), 10);
+    let hit = ui.invoke_replay_match("01 AA AA AA".into(), "0xaaaa".into(), false);
+    assert_eq!((hit.first, hit.last, hit.count), (2, 3, 2));
+    assert_eq!(hit.pattern, "AA AA");
+    assert_eq!(
+        ui.invoke_replay_match("01 AA AA AA".into(), "AAAA".into(), true)
+            .count,
+        0
+    );
+    ui.set_replay_query("".into());
+    slint::platform::update_timers_and_animations();
+    assert!(!ui.get_replay_prefix());
     for query in ["F 01", "ZZ", "7F 01 10 00 01", &" ".repeat(33)] {
         assert!(!ui.invoke_valid_replay_query(query.into()));
         ui.set_replay_query(query.into());

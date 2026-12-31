@@ -184,6 +184,8 @@ export struct DtcResultRow {
     kind: DtcResultKind,
 }
 
+export struct ReplayMatch { first: int, last: int, count: int, pattern: string }
+
 export struct DtcBreakdown {
     shared-codes: [string],
     lookup-codes: [string],
@@ -1888,11 +1890,17 @@ export component PreviewWindow inherits Window {
         : root.replay-slice(root.filtered-replay, root.current-replay-page, root.replay-page-size);
     changed replay-category => { root.replay-page = 0; }
     in-out property <string> replay-query;
-    changed replay-query => { root.replay-page = 0; }
+    in-out property <bool> replay-prefix;
+    changed replay-prefix => { root.replay-page = 0; }
+    changed replay-query => {
+        root.replay-page = 0;
+        if root.replay-query == "" { root.replay-prefix = false; }
+    }
+    pure callback replay-match(string, string, bool) -> ReplayMatch;
     pure callback valid-replay-query(string) -> bool;
-    pure callback search-replay([ReplayRow], string) -> [ReplayRow];
+    pure callback search-replay([ReplayRow], string, bool) -> [ReplayRow];
     out property <[ReplayRow]> filtered-replay: root.replay-query == "" ? root.categorized-replay
-        : root.search-replay(root.categorized-replay, root.replay-query);
+        : root.search-replay(root.categorized-replay, root.replay-query, root.replay-prefix);
     private property <[ReplayRow]> categorized-replay: !root.reviewing ? root.sourced-replay
         : root.replay-category == 1 ? root.issues.negative
         : root.replay-category == 2 ? root.issues.pending
@@ -5627,6 +5635,11 @@ export component PreviewWindow inherits Window {
                                             clicked => { root.replay-query = ""; byte-query.focus(); }
                                         }
                                     }
+                                    if root.replay-query != "" && root.valid-replay-query(root.replay-query) : WorkbenchCheckBox {
+                                        text: @tr("Only match at the start of the response");
+                                        accessible-label: self.text;
+                                        checked <=> root.replay-prefix;
+                                    }
                                     if root.replay-query != "" : Text {
                                         text: !root.valid-replay-query(root.replay-query)
                                             ? @tr("Enter one to four complete hexadecimal bytes.")
@@ -5689,6 +5702,12 @@ export component PreviewWindow inherits Window {
                                     }
                                 }
                                 for row in root.visible-replay : ResponseRow {
+                                    private property <ReplayMatch> hit: root.replay-match(row.payload, root.replay-query, root.replay-prefix);
+                                    annotation: self.hit.count == 0 ? "" : self.hit.pattern + " · "
+                                        + (self.hit.first == self.hit.last
+                                            ? @tr("Byte {}", self.hit.first)
+                                            : @tr("Bytes {}–{}", self.hit.first, self.hit.last))
+                                        + (self.hit.count > 1 ? " · " + @tr("{} matches", self.hit.count) : "");
                                     text: root.displayed-replay(row, replay-compact.visible && replay-compact.checked);
                                     caution: row.kind != ReplayKind.measurement || row.sample.source == "";
                                     invalid: row.kind == ReplayKind.negative;

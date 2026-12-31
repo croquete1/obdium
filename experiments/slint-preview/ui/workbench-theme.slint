@@ -108,6 +108,7 @@ component SeverityMark inherits Rectangle {
 // Keep each ECU response together, including wrapped identifiers and units.
 export component ResponseRow inherits Rectangle {
     in property <string> text;
+    in property <string> annotation;
     in property <bool> caution;
     in property <bool> invalid;
     private property <brush> ink: root.invalid ? WorkbenchTheme.error : WorkbenchTheme.warning;
@@ -129,14 +130,33 @@ export component ResponseRow inherits Rectangle {
         padding: WorkbenchTheme.space-2;
         spacing: WorkbenchTheme.space-2;
         if root.caution : SeverityMark { error: root.invalid; }
-        Text {
+        VerticalLayout {
             horizontal-stretch: 1;
-            text: root.text;
-            color: root.caution ? root.ink : WorkbenchTheme.foreground;
-            font-size: WorkbenchTheme.body-font-size;
-            wrap: word-wrap;
-            accessible-role: AccessibleRole.text;
-            accessible-label: self.text;
+            spacing: WorkbenchTheme.space-1;
+            if root.annotation != "" : Rectangle {
+                height: badge.preferred-height + 2 * WorkbenchTheme.space-1;
+                background: WorkbenchTheme.section-fill;
+                border-radius: WorkbenchTheme.radius-sm;
+                badge := Text {
+                    x: WorkbenchTheme.space-2;
+                    width: parent.width - 2 * self.x;
+                    text: root.annotation;
+                    color: WorkbenchTheme.foreground;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: self.text;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.text;
+                color: root.caution ? root.ink : WorkbenchTheme.foreground;
+                font-size: WorkbenchTheme.body-font-size;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-label: self.text;
+            }
         }
     }
 }

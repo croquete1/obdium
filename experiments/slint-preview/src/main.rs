@@ -524,6 +524,23 @@ fn review_readings<T: Clone + 'static>(
 }
 
 // Recorded Mode 01 replies expose three or four complete octets.
+// Payloads are displayed as space-separated hexadecimal octets. Scan
+// byte boundaries so overlapping matches such as AA AA AA remain visible.
+fn replay_hits<'a>(
+    payload: &'a str,
+    pattern: &'a str,
+    prefix: bool,
+) -> impl Iterator<Item = usize> + 'a {
+    payload
+        .as_bytes()
+        .windows(pattern.len().max(1))
+        .step_by(3)
+        .enumerate()
+        .take(if prefix { 1 } else { usize::MAX })
+        .filter(move |(_, bytes)| *bytes == pattern.as_bytes())
+        .map(|(offset, _)| offset + 1)
+}
+
 fn replay_pattern(query: &str) -> Option<String> {
     if query.len() > 32 {
         return None;
@@ -809,12 +826,29 @@ fn configure_measurements(ui: &PreviewWindow) {
         select_frames(rows, index, sources, |r| &r.sample.source)
     });
     ui.on_valid_replay_query(|query| replay_pattern(&query).is_some());
-    ui.on_search_replay(|rows, query| {
+    ui.on_replay_match(|payload, query, prefix| {
+        let Some(pattern) = replay_pattern(&query).filter(|s| !s.is_empty()) else {
+            return ReplayMatch::default();
+        };
+        let mut hits = replay_hits(&payload, &pattern, prefix);
+        let Some(first) = hits.next() else {
+            return ReplayMatch::default();
+        };
+        ReplayMatch {
+            first: first as i32,
+            last: (first + pattern.len() / 3) as i32,
+            count: (1 + hits.count()) as i32,
+            pattern: pattern.into(),
+        }
+    });
+    ui.on_search_replay(|rows, query, prefix| {
         use slint::ModelExt;
         match replay_pattern(&query) {
             Some(pattern) if pattern.is_empty() => rows,
             Some(pattern) => {
-                ModelRc::new(rows.filter(move |row| row.payload.contains(pattern.as_str())))
+                ModelRc::new(rows.filter(move |row| {
+                    replay_hits(&row.payload, &pattern, prefix).next().is_some()
+                }))
             }
             None => ModelRc::default(),
         }
