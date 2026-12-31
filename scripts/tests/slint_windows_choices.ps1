@@ -432,6 +432,39 @@ function Assert-DisabledButton([string]$Label) {
     Assert-ControlOwner $child $handle $buttons[0]
 }
 
+function Assert-RecordingMap {
+    $textRole = [Windows.Automation.ControlType]::Text
+    $buttonRole = [Windows.Automation.ControlType]::Button
+    $slider = [Windows.Automation.ControlType]::Slider
+    Invoke-MonitorButton 'File map'
+    $null = Get-TestControl 'Paused · 00:00.000' $textRole
+    $name = 'Inspect the entire recording · Instant 1 of 29 · 0 s'
+    $marker = Get-TestControl $name $slider
+    $range = $marker.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly -or $range.Current.Minimum -ne 1 -or $range.Current.Maximum -ne 29) {
+        throw 'Expected an interactive marker over all 29 recorded instants'
+    }
+    $range.SetValue(7)
+    Invoke-MonitorButton 'Expand Vehicle speed from CAN 7E9 · 010D · No reply'
+    $null = Get-TestControl 'Inspect the entire recording · Instant 7 of 29 · 12 s · CAN 7E9 · 010D' $slider
+    Invoke-MonitorButton 'Go to maximum · 46 s'
+    $null = Get-TestControl 'Cursor · 46 s' $textRole
+    Assert-DisabledButton 'Go to maximum · 46 s'
+    $null = Get-TestControl 'Paused · 00:00.000' $textRole
+    Invoke-MonitorButton 'Go to minimum · 34 s'
+    $null = Get-TestControl 'Cursor · 34 s' $textRole
+    Invoke-MonitorButton 'Back to plot'
+    $null = Get-TestControl 'Instant 1 of 29' $textRole
+    Invoke-MonitorButton 'File map'
+    Invoke-MonitorButton 'Before next gap'
+    $null = Get-TestControl 'Go to instant · 10 s' $buttonRole
+    Invoke-MonitorButton 'Go to instant · 10 s'
+    $null = Get-TestControl 'Instant 6 of 29' $textRole
+    $null = Get-TestControl 'Play' $buttonRole
+    Invoke-MonitorButton 'Start'
+    $null = Get-TestControl 'Instant 1 of 29' $textRole
+}
+
 function Assert-OfflineTimeline {
     $buttonRole = [Windows.Automation.ControlType]::Button
     $textRole = [Windows.Automation.ControlType]::Text
@@ -442,6 +475,7 @@ function Assert-OfflineTimeline {
     $null = Get-TestControl 'SIMULATED · Offline example' $textRole
     $null = Get-TestControl 'Instant 1 of 29' $textRole
     Assert-DisabledButton 'Previous instant'
+    Assert-RecordingMap
     Invoke-MonitorButton 'Next instant'
     $null = Get-TestControl 'Instant 2 of 29' $textRole
     Invoke-MonitorButton 'Previous instant'

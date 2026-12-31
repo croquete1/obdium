@@ -154,12 +154,13 @@ export component IntervalRow inherits Rectangle {
     }
     Cell {
         x: root.heading ? 6px : root.key-width + 4px;
-        width: max(1px, root.label-end - self.x - (root.heading ? 0px : unit.width) - 5px);
+        width: max(1px, root.label-end - self.x - (root.heading && !root.tight ? 0px : unit.width) - 5px);
         // The two speed traces have identical names. Keep the ECU and PID
         // ahead of the optional title even when the sidebar is collapsed.
         y: !root.heading && root.stacked-title ? root.height / 2 - root.line : 0px;
         height: !root.heading && root.stacked-title ? root.line : root.height;
-        text: root.heading ? (root.interactive ? @tr("Open · ECU · PID · Unit")
+        text: root.heading ? (root.tight ? (root.interactive ? @tr("Open · ECU · PID") : @tr("ECU · PID"))
+            : root.interactive ? @tr("Open · ECU · PID · Unit")
             : root.with-title ? @tr("ECU · PID · Sensor · Unit") : @tr("ECU · PID · Unit"))
             : root.tight ? root.address + " " + root.code
             : root.with-title && !root.stacked-title ? root.identity + " · " + root.title : root.identity;
@@ -181,7 +182,7 @@ export component IntervalRow inherits Rectangle {
         y: !root.heading && root.stacked-title ? root.height / 2 - root.line : 0px;
         height: !root.heading && root.stacked-title ? root.line : root.height;
         x: root.label-end - self.width;
-        text: root.heading ? "" : root.measured-unit;
+        text: root.heading ? (root.tight ? @tr("Unit") : "") : root.measured-unit;
         font-weight: root.heading ? 700 : 500;
         font-size: root.identity-font;
     }

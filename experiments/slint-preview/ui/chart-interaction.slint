@@ -154,6 +154,8 @@ export component TimeInspector inherits FocusScope {
     in property <bool> can-pin;
     in property <bool> has-pin;
     in property <bool> table;
+    in property <bool> select-series;
+    private property <bool> row-navigation: root.table || root.select-series;
     in property <int> table-count;
     in property <int> table-row;
     callback inspect-row(int);
@@ -200,16 +202,16 @@ export component TimeInspector inherits FocusScope {
         if !root.enabled || event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
             return reject;
         }
-        if root.table && !event.modifiers.shift && event.text == Key.Return {
+        if root.row-navigation && !event.modifiers.shift && event.text == Key.Return {
             if !event.repeat { root.inspect-row(root.table-row > 0 ? 0 : 1); }
         }
-        else if root.table && root.table-row > 0 && event.text == Key.Escape {
+        else if root.row-navigation && root.table-row > 0 && event.text == Key.Escape {
             root.inspect-row(0);
         }
-        else if root.table && !event.modifiers.shift && event.text == Key.DownArrow {
+        else if root.row-navigation && !event.modifiers.shift && event.text == Key.DownArrow {
             if root.table-row < root.table-count { root.inspect-row(root.table-row + 1); }
         }
-        else if root.table && !event.modifiers.shift && event.text == Key.UpArrow {
+        else if root.row-navigation && !event.modifiers.shift && event.text == Key.UpArrow {
             if root.table-row > 0 { root.inspect-row(root.table-row - 1); }
         }
         else if event.text == Key.LeftArrow { root.choose(root.current - 1); }

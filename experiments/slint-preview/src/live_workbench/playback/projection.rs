@@ -144,10 +144,11 @@ impl Player {
         latest: Option<Instant>,
         cutoff: u64,
         units: UnitPreferences,
+        limit: usize,
     ) -> Option<Vec<Option<LiveHistorySample>>> {
         let target = diagnostic_view::preferred_live_unit(track.pid, units);
         let count = track.samples.partition_point(|s| s.age_ns >= cutoff);
-        let window = &track.samples[count.saturating_sub(self.view.limit())..count];
+        let window = &track.samples[count.saturating_sub(limit)..count];
         let mut points = Vec::with_capacity(window.len() * 2);
         for (i, sample) in window.iter().enumerate() {
             let source = Scalar {
@@ -171,12 +172,54 @@ impl Player {
             if sample.gap_after
                 && (i + 1 < window.len()
                     || reported_missing
-                    || self.clock.position() == self.file.end())
+                    || cutoff == self.file.oldest - self.file.end())
             {
                 points.push(None);
             }
         }
         Some(points)
+    }
+
+    pub(super) fn overview_row(
+        &self,
+        ui: &PreviewWindow,
+        track: &Track,
+        units: UnitPreferences,
+    ) -> super::overview::LaneView {
+        let span = Duration::from_nanos(self.file.end());
+        let cutoff = self.file.oldest - self.file.end();
+        let latest = self
+            .file
+            .latest(track, cutoff)
+            .and_then(|at| self.instant(at));
+        let points = self.window(
+            track,
+            latest,
+            cutoff,
+            units,
+            obdium::live_history::MAX_LIVE_HISTORY_SAMPLES_PER_SERIES,
+        );
+        let (mut row, extrema) = plot::whole_trace(points.as_deref(), self.epoch, span, latest);
+        let ordinal = |at: Instant| {
+            let time = at.checked_duration_since(self.epoch)?;
+            let index = self
+                .file
+                .instants
+                .binary_search(&u64::try_from(time.as_nanos()).ok()?)
+                .ok()?;
+            Some((index + 1) as i32)
+        };
+        let [minimum, maximum] = extrema
+            .map(|pair| pair.map(|at| ordinal(at).unwrap_or_default()))
+            .unwrap_or_default();
+        row.title = localized_live_pid_name(ui, track.pid);
+        row.source = label(ui, track.source);
+        row.code = format!("01{:02X}", track.pid.number()).into();
+        super::overview::LaneView {
+            row,
+            minimum,
+            maximum,
+        }
     }
 
     fn chart(&mut self, ui: &PreviewWindow, units: UnitPreferences) -> ChartData {
@@ -195,7 +238,7 @@ impl Player {
                     .tracks
                     .iter()
                     .find(|t| t.pid == lane.pid && t.source == lane.source)?;
-                self.window(track, lane.at, cutoff, units)
+                self.window(track, lane.at, cutoff, units, self.view.limit())
             })
             .collect::<Vec<_>>();
         let Some(now) = self.instant(cutoff) else {

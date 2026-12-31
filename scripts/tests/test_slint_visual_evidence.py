@@ -335,6 +335,90 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for *fields, name in CAPTURE.interval_cases()
         })
 
+    def test_whole_file_zero_and_gap_cover_both_panel_positions_and_appearances(self):
+        cases = list(CAPTURE.file_map_cases())
+        self.assertEqual(len(cases), 32)
+        self.assertEqual(set(cases), {
+            (*fields, view)
+            for *fields, name in CAPTURE.interval_cases() if name == "playback-session-interval"
+            for view in ("playback-map", "playback-session-map")
+        })
+
+    def test_file_map_demands_the_whole_graph_unbroken_rulers_and_unfilled_gaps(self):
+        width, height = 960, 540
+        top, size = 180, 48
+        surface, *inks = CAPTURE.lane_colors(1)
+        dark = bytes.fromhex("25323a")
+
+        def validate(*, short=False, hidden=None, bridge=False, missing=False, solid=False, clipped=False):
+            pixels = bytearray(b"\xeb" * (width * height * 3))
+
+            def stroke(x, y, length, color):
+                i = (width * y + x) * 3
+                pixels[i:i + length * 3] = color * length
+
+            length = 35 if short else size
+            for index, ink in enumerate(inks):
+                y0 = top + length * index
+                for y in range(y0 + 1, y0 + length):
+                    stroke(201, y, 754, surface)
+                    stroke(451, y, 2, dark)
+                    if solid or y % 9 < 5:
+                        stroke(646, y, 2, inks[4])
+                if index != hidden:
+                    stroke(373, y0 + 12, 360, ink)
+                if index == 2:
+                    if not missing:
+                        stroke(222, y0 + 12, 2, inks[1])
+                    for center in (451, 659):
+                        if not bridge:
+                            stroke(center - 12, y0 + 12, 25, surface)
+                        stroke(center - 4, y0 + 30, 8, inks[1])
+            bottom = top + length * 6
+            for y in range(bottom + 5, bottom + (8 if clipped else 14)):
+                stroke(729, y, 6, dark)
+            CAPTURE.validate_file_map(bytes(pixels), width, height, 1, "playback-session-map")
+
+        validate()
+        for options in ({"short": True}, {"hidden": 3}, {"bridge": True}, {"missing": True},
+                        {"solid": True}, {"clipped": True}):
+            with self.subTest(**options), self.assertRaises(ValueError):
+                validate(**options)
+
+    def test_file_map_is_available_with_both_sidebars_at_the_minimum_size(self):
+        cases = list(CAPTURE.connected_file_map_cases())
+        self.assertEqual(len(cases), 8)
+        self.assertEqual(set(cases), {
+            (5, appearance, language, 960, 540, "open", 1.0, fixture)
+            for appearance in (1, 2) for language in ("pt_PT", "en")
+            for fixture in ("playback-connected-map", "playback-connected-map-detail")
+        })
+
+    def test_isolated_file_mean_is_complete_and_aligned_with_the_actual_crossing(self):
+        self.assertEqual(len(list(CAPTURE.focused_file_map_cases())), 16)
+        width, height, line = 960, 540, 325
+        green = CAPTURE.lane_colors(1)[3]
+
+        def validate(*, missing=False, clipped=False, offset=0, interrupted=False):
+            pixels = bytearray(b"\xff" * width * height * 3)
+            if not missing:
+                for x in range(510, 760, 10):
+                    index = (line * width + x) * 3
+                    pixels[index:index + 15] = bytes.fromhex("25323a") * 5
+            for y in range(line - 24, line + 25):
+                if not interrupted or abs(y - line) > 3:
+                    index = (y * width + 620 + y - line) * 3
+                    pixels[index:index + 3] = green
+            for dy in ([-9] if clipped else [-9, 9]):
+                index = ((line + offset + dy) * width + 890) * 3
+                pixels[index:index + 12] = green * 4
+            CAPTURE.validate_focused_file_map(bytes(pixels), width, height, 1)
+
+        validate()
+        for options in ({"missing": True}, {"clipped": True}, {"offset": -8}, {"interrupted": True}):
+            with self.subTest(**options), self.assertRaises(ValueError):
+                validate(**options)
+
     def test_selected_sensor_needs_its_time_axis_values_gap_and_extrema(self):
         width, height = 960, 540
         left, right, top, size = 370, 820, 251, 144
@@ -383,7 +467,7 @@ class SlintVisualEvidenceTests(unittest.TestCase):
     def test_interval_table_needs_six_means_and_the_gap_on_the_right_ecu(self):
         width, height = 960, 540
 
-        def validate(omit=0, gap=3, cut=0, overlap=False, ellipsis=0):
+        def validate(omit=0, gap=3, cut=0, overlap=False, ellipsis=0, heading_rows=8):
             pixels = bytearray(b"\xff" * (width * height * 3))
             colors = ("166675", "87551d", "24613d", "a43838", "5145ac", "92237f")
             for number, ink in enumerate(colors, 1):
@@ -401,11 +485,16 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                     if number != cut:
                         x = (y * width + 927) * 3
                         pixels[x:x + 12] = bytes.fromhex("87551d" if number == gap else "25323a") * 4
+            for y in range(306, 306 + heading_rows):
+                x = (y * width + 652) * 3
+                pixels[x:x + 21] = bytes.fromhex("25323a") * 7
             CAPTURE.validate_interval_table(pixels, width, height, 1, "open")
 
         validate()
         with self.assertRaisesRegex(ValueError, "missing interval PID 2"):
             validate(ellipsis=2)
+        with self.assertRaisesRegex(ValueError, "clipped interval unit heading"):
+            validate(heading_rows=2)
         with self.assertRaisesRegex(ValueError, "missing interval mean 3"):
             validate(omit=3)
         with self.assertRaisesRegex(ValueError, "wrong interval gap marker"):

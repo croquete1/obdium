@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 const PERIODS: [Period; 4] = [Period::Two, Period::Five, Period::Ten, Period::Thirty];
 const WINDOWS: [usize; 3] = [15, 30, 60];
+const COMPARISON_ROWS: usize = 6;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Choice {
@@ -133,7 +134,7 @@ impl View {
 
     fn per_page(&self) -> usize {
         if self.mode == 1 {
-            6
+            COMPARISON_ROWS
         } else {
             4
         }

@@ -13,6 +13,7 @@ pub(super) struct Detail {
     to: Instant,
     origin: Instant,
     measured: Option<Scale>,
+    pub(super) extrema: Option<[Instant; 2]>,
     labels: Scale,
     marks: Vec<IntervalMark>,
 }
@@ -85,13 +86,20 @@ impl Detail {
     }
 }
 
+pub(super) enum Scope {
+    Selection {
+        labels: Scale,
+        vertical: Scale,
+        inspect: bool,
+    },
+    File,
+}
+
 pub(super) fn project(
     result: &mut WatchTrace,
     points: &[Sample],
     bounds: Bounds,
-    labels: Scale,
-    vertical: Scale,
-    inspect: bool,
+    scope: Scope,
 ) -> Option<Detail> {
     let (from, to) = bounds.selection()?;
     let origin = bounds.file_origin.unwrap_or(bounds.start);
@@ -100,20 +108,35 @@ pub(super) fn project(
         .flatten()
         .filter(|p| (from..=to).contains(&p.observed_at));
     let stats = summarize(values);
-    let detail = inspect.then(|| {
-        result.interval_plot.reversed = bounds.pinned.is_some_and(|at| at > from);
-        result.interval_plot.ticks = axis::ticks(
-            from.saturating_duration_since(origin),
-            to.duration_since(from),
-        );
-        Detail {
-            from,
-            to,
-            origin,
+    let (labels, vertical, inspect) = match scope {
+        Scope::Selection {
             labels,
-            measured: stats.as_ref().map(|s| s.measured),
-            marks: Vec::new(),
+            vertical,
+            inspect,
+        } => {
+            if inspect {
+                result.interval_plot.reversed = bounds.pinned.is_some_and(|at| at > from);
+                result.interval_plot.ticks = axis::ticks(
+                    from.saturating_duration_since(origin),
+                    to.duration_since(from),
+                );
+            }
+            (labels, vertical, inspect)
         }
+        Scope::File => {
+            // All rows share a single time axis but have independent value scales.
+            let scale = stats.as_ref()?.measured;
+            (scale, scale, true)
+        }
+    };
+    let detail = inspect.then(|| Detail {
+        from,
+        to,
+        origin,
+        labels,
+        measured: stats.as_ref().map(|s| s.measured),
+        extrema: stats.as_ref().map(|s| [s.minimum_at, s.maximum_at]),
+        marks: Vec::new(),
     });
     if let Some(stats) = stats {
         let position = |value: f64| {

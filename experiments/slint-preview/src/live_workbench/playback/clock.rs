@@ -102,8 +102,14 @@ impl Transport {
 
     pub fn visit_interval(&mut self, (start, end): (u64, u64)) {
         if start < end && end <= self.end {
+            self.visit(if self.position == start { end } else { start });
+        }
+    }
+
+    pub fn visit(&mut self, at: u64) {
+        if at <= self.end {
             self.anchor = None;
-            self.position = if self.position == start { end } else { start };
+            self.position = at;
         }
     }
 
@@ -112,8 +118,7 @@ impl Transport {
             return;
         };
         if tick <= TICKS {
-            self.anchor = None;
-            self.position = (u128::from(self.end) * u128::from(tick) / u128::from(TICKS)) as u64;
+            self.visit((u128::from(self.end) * u128::from(tick) / u128::from(TICKS)) as u64);
         }
     }
 

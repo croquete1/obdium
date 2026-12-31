@@ -2,6 +2,7 @@
 mod archive;
 mod clock;
 mod files;
+mod overview;
 mod projection;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
@@ -14,6 +15,7 @@ use crate::{
 use archive::{Archive, Origin};
 use files::{Clock, Pending, Picker, Reply, Task};
 use obdium::diagnostic_session::live_monitor::MonitorState;
+use overview::Overview;
 use projection::Player;
 use slint::ComponentHandle;
 use std::cell::RefCell;
@@ -41,6 +43,7 @@ fn example(now: Instant) -> Option<Archive> {
 #[derive(Default)]
 struct State {
     player: Option<Player>,
+    overview: Option<Overview>,
     pending: Option<Pending>,
     preparing: bool,
 }
@@ -70,6 +73,50 @@ impl State {
                 ui.global::<PlaybackPanel>().set_preparing(self.preparing);
             }
         }
+    }
+
+    fn leave_map(&mut self, ui: &PreviewWindow) {
+        if self.overview.take().is_some() {
+            Overview::reset(ui);
+        }
+    }
+
+    fn map_request(
+        &mut self,
+        ui: &PreviewWindow,
+        units: obdium::scalar::UnitPreferences,
+        action: PlaybackAction,
+        value: i32,
+    ) {
+        let Some(player) = &mut self.player else {
+            return;
+        };
+        let Some(map) = &mut self.overview else {
+            return;
+        };
+        match action {
+            PlaybackAction::Mark if map.select(&player.file, value) => (),
+            PlaybackAction::MapRow if map.focus(value) => (),
+            PlaybackAction::MapPage if map.change_page(&player.file, value) => (),
+            PlaybackAction::ReturnToPlot => {
+                self.leave_map(ui);
+                return;
+            }
+            PlaybackAction::Visit => {
+                let Some(at) = map.time(&player.file) else {
+                    return;
+                };
+                if at != player.clock.position() {
+                    player.clock.visit(at);
+                    player.view.clear_cursor();
+                    player.present(ui, units, true);
+                }
+                self.leave_map(ui);
+                return;
+            }
+            _ => return,
+        }
+        map.present(player, ui, units);
     }
 
     fn unload(&mut self, ui: &PreviewWindow) {
@@ -141,6 +188,15 @@ impl Controller {
         });
         let callback = Rc::clone(&controller);
         let window = ui.as_weak();
+        let location = Rc::clone(&controller);
+        panel.on_nearest_file_instant(move |x| {
+            let state = location.state.borrow();
+            state
+                .player
+                .as_ref()
+                .filter(|_| state.overview.is_some())
+                .map_or(0, |p| Overview::nearest(&p.file, x))
+        });
         panel.on_navigate(move |action, value| {
             if let Some(ui) = window.upgrade() {
                 callback.navigate(&ui, action, value);
@@ -179,6 +235,9 @@ impl Controller {
         let mut data = self.state.borrow_mut();
         let now = (self.now)();
         if action == Pause {
+            if !ui.get_timeline_visible() {
+                data.leave_map(ui);
+            }
             if let Some(player) = &mut data.player {
                 player.clock.pause(now);
                 player.present(ui, self.units.get(), true);
@@ -192,10 +251,25 @@ impl Controller {
         if data.preparing != matches!(action, Share | Cancel) {
             return;
         }
+        if data.overview.is_some() {
+            data.map_request(ui, self.units.get(), action, value);
+            return;
+        }
         let panel = ui.global::<PlaybackPanel>();
         panel.set_feedback(FileFeedback::Idle);
         ui.set_playback_share_status(ReportStatus::Idle);
         match action {
+            Map => {
+                let Some(player) = &mut data.player else {
+                    return;
+                };
+                player.clock.freeze_frame();
+                player.present(ui, self.units.get(), false);
+                let mut map = Overview::new(player);
+                map.present(player, ui, self.units.get());
+                data.overview = Some(map);
+                return;
+            }
             Open => {
                 if let Some(player) = &mut data.player {
                     player.clock.pause(now);
@@ -253,7 +327,11 @@ impl Controller {
 
     fn navigate(&self, ui: &PreviewWindow, action: WatchAction, value: i32) {
         let mut data = self.state.borrow_mut();
-        if !ui.get_timeline_visible() || data.pending.is_some() || data.preparing {
+        if !ui.get_timeline_visible()
+            || data.pending.is_some()
+            || data.preparing
+            || data.overview.is_some()
+        {
             return;
         }
         if let Some(player) = &mut data.player {
@@ -276,7 +354,16 @@ impl Controller {
         if let Some(reply) = data.pending.as_ref().and_then(Pending::poll) {
             data.complete(ui, reply, now);
         }
-        if let Some(player) = &mut data.player {
+        if !ui.get_timeline_visible() {
+            data.leave_map(ui);
+        }
+        let State {
+            player, overview, ..
+        } = &mut *data;
+        if let Some(player) = player {
+            if let Some(map) = overview {
+                map.present(player, ui, self.units.get());
+            }
             // A picker may finish on another page. Commit the new origin
             // and its first readings before any control can use that file.
             if ui.get_timeline_visible() || player.needs_first_frame() {
@@ -325,6 +412,42 @@ pub(crate) fn visual_fixture(
     }
     panel.invoke_request(PlaybackAction::Seek, 7500);
     match fixture {
+        "playback-map"
+        | "playback-session-map"
+        | "playback-session-map-detail"
+        | "playback-connected-map"
+        | "playback-connected-map-detail" => {
+            use crate::FileHitKind;
+            let gap = fixture != "playback-map";
+            panel.invoke_request(PlaybackAction::Map, 0);
+            panel.invoke_request(PlaybackAction::Mark, if gap { 7 } else { 18 });
+            if fixture.ends_with("-map-detail") {
+                panel.invoke_request(PlaybackAction::MapRow, 3);
+                let focused = panel.get_file_marker();
+                if (focused.focused, focused.minimum, focused.maximum) != (3, 18, 24) {
+                    return Err(Error::other("Incomplete recorded speed range"));
+                }
+            }
+            let marker = panel.get_file_marker();
+            let page = panel.get_file_page();
+            if !panel.get_mapping()
+                || page.rows.row_count() != 6
+                || page
+                    .rows
+                    .row_data(2)
+                    .is_none_or(|r| r.breaks.row_count() != 2 || r.count != 27)
+                || marker.time != if gap { "12" } else { "34" }
+                || marker.hits.row_data(2).is_none_or(|h| {
+                    if gap {
+                        h.kind != FileHitKind::Missing || !h.reading.is_empty()
+                    } else {
+                        h.kind != FileHitKind::Sample || h.reading != "0"
+                    }
+                })
+            {
+                return Err(Error::other("Incomplete recorded timeline map"));
+            }
+        }
         "playback-compare" | "playback-session-compare" => {
             panel.invoke_navigate(WatchAction::Mode, 1)
         }
@@ -408,7 +531,7 @@ pub(crate) fn visual_fixture(
         _ => {}
     }
     let pending = fixture == "playback-session-pending";
-    let expanded = fixture == "playback-connected";
+    let expanded = fixture.starts_with("playback-connected");
     let session = expanded || fixture.starts_with("playback-session");
     if session {
         ui.set_native_active(true);

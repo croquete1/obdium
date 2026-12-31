@@ -5,7 +5,7 @@ Use the isolated command in scripts/benchmarks/README.md. Add x11-utils,
 xdg-desktop-portal and xdg-desktop-portal-gtk to the image. Pass
 XDG_CURRENT_DESKTOP=GNOME GDK_BACKEND=x11 to env before xvfb-run, replace
 the probe with /probe/tests/slint_import_dialogs.py and supply only the
-Slint SHA-256 argument. Require exit status zero and five verified dialogs.
+Slint SHA-256 argument. Require a zero exit status and every dialog verification.
 """
 
 from __future__ import annotations
@@ -80,6 +80,56 @@ class ImportDialogs:
             if message in names and (not present or present in names) and absent not in names:
                 return
             self.smoke.scroll_view(self.window, until, down=True, steps=1)
+
+    def review_monitor(self, fixture: Path) -> None:
+        # The portal shows exactly one file. Restore the original request
+        # fixture before exercising the separate per-PID reader.
+        request = fixture.read_bytes()
+        monitor = json.dumps({
+            "schema": "obdium.monitor.v1", "origin": "simulated", "scope": "retained",
+            "completed_reads_in_run": 3, "selected_utc": "2026-01-03T12:23:54Z",
+            "series": [{
+                "pid": "010D", "ecu": "CAN 7E8", "unit": "km/h", "target_period_s": 2,
+                "last_read_age_ns": 0, "last_read_latency_ns": 10_000_000, "latest_status": "missing",
+                "samples": [
+                    {"age_ns": 4_000_000_000, "value": 0, "gap_after": False},
+                    {"age_ns": 2_000_000_000, "value": 42, "gap_after": True},
+                ],
+            }],
+        }).encode()
+        picker = "Open monitor JSON…", "Open a monitor JSON file"
+        invalid = "Invalid monitor file. Choose a JSON export from the live monitor."
+
+        def press(name: str) -> None:
+            self.smoke.activate_workspace_button(self.window, self.reader, time.monotonic() + 8, name)
+
+        self.choose(*picker, fixture=fixture)
+        self.require(invalid, present="Request recordings")
+        if fixture.read_bytes() != request:
+            raise RuntimeError("the monitor reader modified the request fixture")
+        press("Request recordings")
+        self.require("No recording imported", present=picker[0])
+        fixture.write_bytes(monitor)
+        self.choose(*picker, fixture=fixture)
+        self.require("Instant 1 of 3", present="File map")
+        press("Next instant")
+        self.require("Instant 2 of 3")
+        if fixture.read_bytes() != monitor:
+            raise RuntimeError("the monitor reader modified its file")
+        fixture.write_bytes(request)
+        self.choose(*picker, fixture=fixture)
+        self.require(invalid + " The previous timeline is still open.", present="Instant 2 of 3")
+        press("File map")
+        self.require("Go to instant · 2 s", present="Paused · 00:02.000")
+        press("Back to plot")
+        self.require("Instant 2 of 3")
+        press("Close file")
+        self.require("Review a monitor recording")
+        press("Recordings")
+        self.require("No recording imported", present=RECORDING[0])
+        if fixture.read_bytes() != request:
+            raise RuntimeError("replacement changed the source fixture")
+        print("Verified separate readers, direct monitor import, retained position and file map", flush=True)
 
     def find_chooser(self, title: str):
         for _ in self.wait():
@@ -172,6 +222,7 @@ class ImportDialogs:
     def exercise(self, fixture: Path) -> None:
         loaded = "Recording loaded for offline replay"
         self.navigate(5)
+        self.review_monitor(fixture)
         self.choose(*RECORDING)
         self.require("No recording imported", present=NO_FILE)
         self.choose(*RECORDING, fixture=fixture)

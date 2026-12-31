@@ -1798,9 +1798,6 @@ msgstr "Posições #{}–#{} de {} · Escala local ({}) · Z ou Esc para repor"
 msgid "Monitor exports · JSON"
 msgstr "Exportações do monitor · JSON"
 
-msgid "Compare parameters and ECUs on a shared timeline. Open a monitor export or try a simulation."
-msgstr "Compare parâmetros e ECU na mesma cronologia. Abra uma exportação do monitor ou explore uma simulação."
-
 msgid "Adapter · Capabilities observed"
 msgstr "Adaptador · Capacidades observadas"
 
@@ -2160,6 +2157,60 @@ msgstr "Intervalo entre A aos {} s e o cursor aos {} s, incluindo os dois extrem
 
 msgid "Interval"
 msgstr "Intervalo"
+
+msgid "Open · ECU · PID"
+msgstr "Abrir · ECU · PID"
+
+msgid "ECU · PID"
+msgstr "ECU · PID"
+
+msgid "Unit"
+msgstr "Un."
+
+msgid "Back to plot"
+msgstr "Voltar ao gráfico"
+
+msgid "Before a gap"
+msgstr "Antes de uma lacuna"
+
+msgid "Before next gap"
+msgstr "Antes da próxima lacuna"
+
+msgid "Before previous gap"
+msgstr "Antes da lacuna anterior"
+
+msgid "Entire file · One scale per series · The marker does not move playback."
+msgstr "Ficheiro completo · Uma escala por série · O marcador não altera a reprodução."
+
+msgid "File map"
+msgstr "Mapa do ficheiro"
+
+msgid "Go to instant"
+msgstr "Ir para o instante"
+
+msgid "Inspect the entire recording"
+msgstr "Explorar toda a gravação"
+
+msgid "Next page"
+msgstr "Página seguinte"
+
+msgid "Previous page"
+msgstr "Página anterior"
+
+msgid "Map"
+msgstr "Mapa"
+
+msgid "Monitor exports (JSON, up to 8 MiB) compare parameters over time. For request recordings, use the PID reader below."
+msgstr "Compare parâmetros ao longo do tempo com ficheiros do monitor (JSON até 8 MiB). Para gravações de pedidos, use o leitor por PID abaixo."
+
+msgid "Request recordings"
+msgstr "Gravações de pedidos"
+
+msgid "The previous timeline is still open."
+msgstr "A cronologia anterior continua aberta."
+
+msgid "Close"
+msgstr "Fechar"
 
 msgid "Open · ECU · PID · Unit"
 msgstr "Abrir · ECU · PID · Unid."

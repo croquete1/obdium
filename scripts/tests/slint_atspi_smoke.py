@@ -985,6 +985,39 @@ def exercise_timeline(window_id: str, reader: TransitionSnapshots, deadline: flo
     require_single_button(read_names(reader.application, deadline, reader), "Previous instant", enabled=True)
 
 
+def exercise_file_map(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
+    """Check both forms of the marker while the transport remains at two seconds."""
+    activate_workspace_button(window_id, reader, deadline, "File map", backwards=True)
+
+    def verify(*names: str) -> None:
+        required = {"Paused · 00:02.000", *names}
+        while time.monotonic() < deadline:
+            nodes = read_names(reader.application, deadline, reader, controls=())
+            if required.issubset({name for name, _ in nodes}):
+                return
+            time.sleep(0.05)
+        raise TimeoutError(f"AT-SPI did not present {names!r} with the paused clock")
+
+    prefix = "Inspect the entire recording · Instant "
+    first = prefix + "2 of 29 · 2 s"
+    verify(first)
+    focus_window(window_id)
+    send_key("Page_Down")
+    verify("Cursor · 10 s", "Go to instant · 10 s")
+    send_key("Right")
+    speed = "Expand Vehicle speed from CAN 7E9 · 010D · No reply"
+    verify(speed, "Cursor · 12 s")
+    activate_workspace_button(window_id, reader, deadline, speed, backwards=True)
+    verify(prefix + "7 of 29 · 12 s · CAN 7E9 · 010D", "Go to maximum · 46 s", "Go to minimum · 34 s")
+    send_key("Escape")
+    verify(speed, "Cursor · 12 s")
+    send_key("Escape")
+    wait_for_accessible_name(reader.application, "Instant 2 of 29", deadline, reader=reader)
+    named = read_names(reader.application, deadline, reader, controls={"File map"})
+    if not require_single_button(named, "File map", enabled=True).get_state_set().contains(Atspi.StateType.FOCUSED):
+        raise AssertionError("Keyboard focus did not return to the file map button")
+
+
 def exercise_time_pin(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
     """Compare two observed times without seeking the synthetic replay."""
     def verify(*names: str) -> None:
@@ -1264,6 +1297,8 @@ def run(executable: Path) -> int:
         exercise_timeline(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
         stage = "compare two replay times and clear the reference with the keyboard"
         exercise_time_pin(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
+        stage = "inspect a missing reply on the file map and return to the paused timeline"
+        exercise_file_map(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
         application = reader.application
 
         stage = "verify read-only console access with Ctrl+7"

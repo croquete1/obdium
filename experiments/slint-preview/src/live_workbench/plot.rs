@@ -1,6 +1,6 @@
 //! Projection of accepted, bounded histories. Only the displayed window
 //! changes with the view controls. Raw observations stay in canonical units.
-mod axis;
+pub(super) mod axis;
 mod interval;
 mod paired;
 
@@ -747,9 +747,11 @@ fn row<S>(
             &mut result,
             points,
             scale,
-            measured,
-            vertical,
-            inspect_interval,
+            interval::Scope::Selection {
+                labels: measured,
+                vertical,
+                inspect: inspect_interval,
+            },
         )
     });
     if let Some(point) = cursor {
@@ -862,6 +864,47 @@ fn row<S>(
         ));
     }
     result
+}
+
+// The file map has independent scales and a fixed extent. Keep it
+// separate from the clock's prefix, using the same break and point projection.
+pub(super) fn whole_trace(
+    values: Option<&[Sample]>,
+    start: Instant,
+    duration: Duration,
+    latest: Option<Instant>,
+) -> (WatchTrace, Option<[Instant; 2]>) {
+    let mut trace = WatchTrace::default();
+    let Some(points) = values else {
+        trace.status = ReadingState::Invalid;
+        return (trace, None);
+    };
+    let Some(first) = points.iter().flatten().next() else {
+        trace.status = if latest.is_some() {
+            ReadingState::Missing
+        } else {
+            ReadingState::Waiting
+        };
+        return (trace, None);
+    };
+    let bounds = Bounds {
+        start,
+        duration,
+        selected: start.checked_add(duration),
+        pinned: Some(start),
+        file_origin: Some(start),
+    };
+    let Some(detail) = interval::project(&mut trace, points, bounds, interval::Scope::File) else {
+        trace.status = ReadingState::Invalid;
+        return (trace, None);
+    };
+    trace.status = ReadingState::Historical;
+    trace.count = trace.selection.count;
+    trace.unit = first.unit.as_str().into();
+    trace.gaps = points.iter().filter(|p| p.is_none()).count() as i32;
+    let extrema = detail.extrema;
+    observation_marks(points, bounds, &mut trace, Some(detail));
+    (trace, extrema)
 }
 
 #[derive(Clone, Copy)]

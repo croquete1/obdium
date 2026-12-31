@@ -4,12 +4,12 @@ use super::{seconds, Bounds, Sample, TimeAxis, View};
 use slint::{ModelRc, SharedString, VecModel};
 use std::time::{Duration, Instant};
 
-pub(super) fn label(elapsed: Duration) -> SharedString {
+pub(in crate::live_workbench) fn label(elapsed: Duration) -> SharedString {
     let text = format!("{}.{:09}", elapsed.as_secs(), elapsed.subsec_nanos());
     text.trim_end_matches('0').trim_end_matches('.').into()
 }
 
-pub(super) fn ticks(offset: Duration, span: Duration) -> ModelRc<SharedString> {
+pub(in crate::live_workbench) fn ticks(offset: Duration, span: Duration) -> ModelRc<SharedString> {
     let parts = match span.as_nanos() {
         0 => 0,
         1..=3 => 1,
@@ -27,10 +27,14 @@ pub(super) fn ticks(offset: Duration, span: Duration) -> ModelRc<SharedString> {
 }
 
 pub(super) fn horizontal(at: Instant, start: Instant, span: Duration) -> f64 {
+    position(at.saturating_duration_since(start), span)
+}
+
+pub(in crate::live_workbench) fn position(elapsed: Duration, span: Duration) -> f64 {
     let fraction = if span.is_zero() {
         0.5
     } else {
-        at.saturating_duration_since(start).as_secs_f64() / span.as_secs_f64()
+        elapsed.as_secs_f64() / span.as_secs_f64()
     };
     2.0 + 96.0 * fraction
 }

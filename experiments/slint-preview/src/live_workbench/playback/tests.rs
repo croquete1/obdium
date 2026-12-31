@@ -1,3 +1,4 @@
+mod file_map;
 mod inspection;
 
 use super::super::presentation;
@@ -436,6 +437,9 @@ fn actual_import_keeps_missing_waiting_and_zero_distinct_across_units_and_failed
     fs::write(&bad, b"{}").unwrap();
     f.file(PlaybackAction::Open, Some(bad.clone()));
     assert_eq!(panel.get_feedback(), FileFeedback::Invalid);
+    assert!(panel
+        .get_message()
+        .contains("The previous timeline is still open."));
     assert_eq!(panel.get_instant(), 2);
     assert_eq!(row(0).value, "100");
     fs::File::create(&bad)
@@ -444,6 +448,9 @@ fn actual_import_keeps_missing_waiting_and_zero_distinct_across_units_and_failed
         .unwrap();
     f.file(PlaybackAction::Open, Some(bad));
     assert_eq!(panel.get_feedback(), FileFeedback::TooLarge);
+    assert!(panel
+        .get_message()
+        .contains("The previous timeline is still open."));
     f.file(PlaybackAction::Open, Some(dir.0.join("absent.json")));
     assert_eq!(panel.get_feedback(), FileFeedback::Io);
     f.file(PlaybackAction::Open, None);

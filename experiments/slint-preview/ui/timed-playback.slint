@@ -1,10 +1,11 @@
+import { FilePage, FileMarker, RecordingMap } from "recording-map.slint";
 import { Slider } from "std-widgets.slint";
 import { Button } from "workbench-button.slint";
 import { ComboBox } from "choice.slint";
 import { TracePage, ChartViewport, ChartData, WatchAction, MonitorSummary } from "live-workbench.slint";
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert } from "workbench-theme.slint";
 
-export enum PlaybackAction { open, example, unload, toggle, pause, previous, next, seek, rate, prepare, cancel, share, interval }
+export enum PlaybackAction { open, example, unload, toggle, pause, previous, next, seek, rate, prepare, cancel, share, interval, map, mark, map-page, map-row, return-to-plot, visit }
 export enum RecordingKind { none, example, simulated, recorded, shared-simulated, shared-recorded }
 export enum FileFeedback { idle, loading, cancelled, invalid, too-large, io, expired }
 
@@ -32,6 +33,10 @@ export global PlaybackPanel {
     in-out property <int> filter;
     in-out property <int> isolated;
     in-out property <int> window-index: 2;
+    in-out property <FilePage> file-page;
+    in-out property <FileMarker> file-marker;
+    out property <bool> mapping: PlaybackPanel.file-page.rows.length > 0;
+    callback nearest-file-instant(float) -> int;
     callback request(PlaybackAction, int);
     callback navigate(WatchAction, int);
 
@@ -49,7 +54,9 @@ export global PlaybackPanel {
         : PlaybackPanel.kind == RecordingKind.shared-simulated ? @tr("Shared copy · Simulation · Unverified")
         : PlaybackPanel.kind == RecordingKind.shared-recorded ? @tr("Shared copy · Diagnostic session · Unverified")
         : @tr("Offline · Read-only");
-    out property <string> message:
+    out property <string> message: PlaybackPanel.loaded && !PlaybackPanel.loading && PlaybackPanel.feedback != FileFeedback.idle
+        ? PlaybackPanel.reason + " " + @tr("The previous timeline is still open.") : PlaybackPanel.reason;
+    private property <string> reason:
         PlaybackPanel.feedback == FileFeedback.loading ? @tr("Choose a local JSON file within five minutes.")
         : PlaybackPanel.feedback == FileFeedback.cancelled ? @tr("No file selected.")
         : PlaybackPanel.feedback == FileFeedback.too-large ? @tr("The file exceeds the 8 MiB limit.")
@@ -75,6 +82,7 @@ component PlaybackButton inherits Button {
 }
 
 export component PlaybackEntry inherits WorkbenchResultCard {
+    in property <length> available-width;
     in property <bool> available;
     in property <bool> exporting;
     callback open(bool);
@@ -84,10 +92,30 @@ export component PlaybackEntry inherits WorkbenchResultCard {
             ? PlaybackPanel.origin + " · " + PlaybackPanel.state-label
                 + " · " + @tr("Instant {} of {}", PlaybackPanel.instant, PlaybackPanel.total)
                 + " · " + PlaybackPanel.elapsed + " / " + PlaybackPanel.duration
-            : @tr("Compare parameters and ECUs on a shared timeline. Open a monitor export or try a simulation.");
+            : @tr("Monitor exports (JSON, up to 8 MiB) compare parameters over time. For request recordings, use the PID reader below.");
     }
     HorizontalLayout {
         spacing: WorkbenchTheme.space-2;
+        if !PlaybackPanel.loaded : PlaybackButton {
+            horizontal-stretch: 1;
+            text: root.available-width < 585px ? @tr("Open JSON…") : @tr("Open monitor JSON…");
+            accessible-label: @tr("Open monitor JSON…");
+            primary: true;
+            enabled: root.available && !root.exporting;
+            clicked => {
+                root.open(false);
+                PlaybackPanel.request(PlaybackAction.open, 0);
+            }
+        }
+        if PlaybackPanel.loaded : PlaybackButton {
+            horizontal-stretch: 1;
+            text: @tr("File map");
+            enabled: root.available && !root.exporting && !PlaybackPanel.loading && !PlaybackPanel.preparing;
+            clicked => {
+                root.open(false);
+                PlaybackPanel.request(PlaybackAction.map, 0);
+            }
+        }
         timeline := PlaybackButton {
             horizontal-stretch: 1;
             text: PlaybackPanel.loaded ? @tr("Return to timeline") : @tr("Monitor timeline…");
@@ -311,7 +339,14 @@ component PlaybackColumns inherits Rectangle {
     }
 }
 
-export component TimedPlayback inherits VerticalLayout {
+component RecordingOrigin inherits WorkbenchAlert {
+    text: PlaybackPanel.origin;
+    wrap: word-wrap;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+component PlaybackPlot inherits VerticalLayout {
     in property <bool> wide-chart;
     callback measured(length);
     in property <bool> exporting;
@@ -349,6 +384,7 @@ export component TimedPlayback inherits VerticalLayout {
         ? WorkbenchTheme.compact-connection-width + WorkbenchTheme.space-2 : 0px;
     private property <length> transport-width: root.width - 2 * root.inset - root.transport-x;
     padding: root.inset;
+    public function focus-map() { map-button.focus(); }
     HorizontalLayout {
         spacing: root.compact ? 4px : 8px;
         WorkbenchHeading {
@@ -357,8 +393,15 @@ export component TimedPlayback inherits VerticalLayout {
             horizontal-stretch: 1;
             vertical-alignment: center;
         }
+        map-button := PlaybackButton {
+            visible: PlaybackPanel.loaded && !PlaybackPanel.preparing;
+            text: @tr("Map");
+            accessible-label: @tr("File map");
+            enabled: !root.busy;
+            clicked => { PlaybackPanel.request(PlaybackAction.map, 0); }
+        }
         if PlaybackPanel.loaded && !PlaybackPanel.preparing && !root.compact : PlaybackButton {
-            text: root.width < 760px ? @tr("Open JSON…") : @tr("Open monitor JSON…");
+            text: root.width < 845px ? @tr("Open JSON…") : @tr("Open monitor JSON…");
             accessible-label: @tr("Open monitor JSON…");
             enabled: !root.busy;
             clicked => { PlaybackPanel.request(PlaybackAction.open, 0); }
@@ -369,7 +412,9 @@ export component TimedPlayback inherits VerticalLayout {
             clicked => { PlaybackPanel.request(PlaybackAction.prepare, 0); }
         }
         if PlaybackPanel.loaded && !PlaybackPanel.preparing : PlaybackButton {
-            text: PlaybackPanel.kind == RecordingKind.example ? @tr("Close example") : @tr("Close file");
+            private property <string> close-title: PlaybackPanel.kind == RecordingKind.example ? @tr("Close example") : @tr("Close file");
+            text: root.compact ? @tr("Close") : self.close-title;
+            accessible-label: self.close-title;
             enabled: !root.busy;
             clicked => {
                 PlaybackPanel.request(PlaybackAction.unload, 0);
@@ -377,18 +422,15 @@ export component TimedPlayback inherits VerticalLayout {
             }
         }
         back-button := PlaybackButton {
-            text: root.compact ? @tr("Back") : @tr("Recordings");
-            accessible-label: root.compact ? @tr("Back to recordings") : @tr("Recordings");
+            private property <bool> other-reader: !PlaybackPanel.loaded && PlaybackPanel.feedback == FileFeedback.invalid;
+            text: self.other-reader ? @tr("Request recordings")
+                : root.compact ? @tr("Back") : @tr("Recordings");
+            accessible-label: root.compact && !self.other-reader ? @tr("Back to recordings") : self.text;
             enabled: !root.busy;
             clicked => { root.back(); }
         }
     }
-    if !root.header-origin : WorkbenchAlert {
-        text: PlaybackPanel.origin;
-        wrap: word-wrap;
-        accessible-role: text;
-        accessible-label: self.text;
-    }
+    if !root.header-origin : RecordingOrigin {}
     if PlaybackPanel.message != "" || root.saved-message != "" : Caption {
         text: PlaybackPanel.message != "" ? PlaybackPanel.message : root.saved-message;
         accessible-live-region: polite;
@@ -505,6 +547,60 @@ export component TimedPlayback inherits VerticalLayout {
                     }
                 }
             }
+        }
+    }
+}
+
+// The transport stays mounted to retain the user's viewport, but must
+// never consume part of the map's height or participate in its tab order.
+export component TimedPlayback inherits Rectangle {
+    in property <bool> wide-chart;
+    in property <bool> exporting;
+    in property <string> saved-message;
+    in property <bool> header-origin;
+    callback measured(length);
+    callback back();
+    forward-focus: chart;
+    private property <length> chart-overflow;
+    private property <length> map-overflow;
+    private property <length> overflow: PlaybackPanel.mapping ? root.map-overflow : root.chart-overflow;
+    changed overflow => { root.measured(root.overflow); }
+    init => { root.measured(root.overflow); }
+    chart := PlaybackPlot {
+        visible: !PlaybackPanel.mapping;
+        width: root.width;
+        height: root.height;
+        wide-chart: root.wide-chart;
+        exporting: root.exporting;
+        saved-message: root.saved-message;
+        header-origin: root.header-origin;
+        measured(value) => { root.chart-overflow = value; }
+        back => { root.back(); }
+    }
+    if PlaybackPanel.mapping : VerticalLayout {
+        width: root.width;
+        height: root.height;
+        padding: root.height < 450px ? WorkbenchTheme.space-1 : WorkbenchTheme.space-3;
+        spacing: WorkbenchTheme.space-1;
+        if !root.header-origin : RecordingOrigin {}
+        RecordingMap {
+            width: parent.width - 2 * parent.padding;
+            data: PlaybackPanel.file-page;
+            marker: PlaybackPanel.file-marker;
+            clock: PlaybackPanel.elapsed;
+            locate(x) => { return PlaybackPanel.nearest-file-instant(x); }
+            select(value) => { PlaybackPanel.request(PlaybackAction.mark, value); }
+            change-page(value) => { PlaybackPanel.request(PlaybackAction.map-page, value); }
+            choose-row(value) => { PlaybackPanel.request(PlaybackAction.map-row, value); }
+            close => {
+                PlaybackPanel.request(PlaybackAction.return-to-plot, 0);
+                chart.focus-map();
+            }
+            visit => {
+                PlaybackPanel.request(PlaybackAction.visit, 0);
+                chart.focus-map();
+            }
+            measured(value) => { root.map-overflow = value; }
         }
     }
 }

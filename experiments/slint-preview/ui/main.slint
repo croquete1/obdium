@@ -9,6 +9,7 @@ import { LiveWorkbench, MonitorTabs, MonitorSummary, MonitorSheet, WatchFormat, 
 export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, TimePin, IntervalStats, IntervalMark, ChartLayouts, ChartPair, PairStatus, PairPoint, Percentile, ObservationGap, TraceSymbol }
 
 import { TimedPlayback, PlaybackEntry, PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback } from "timed-playback.slint";
+export { FilePage, FileMarker, FileHit, FileHitKind } from "recording-map.slint";
 export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
 
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
@@ -4616,6 +4617,7 @@ export component PreviewWindow inherits Window {
                             font-size: 18px;
                         }
                         timeline-link := PlaybackEntry {
+                            available-width: recordings-page.width;
                             available: recordings-scroll.visible && !root.recording-replay-pending;
                             exporting: root.exporting;
                             open(example) => {

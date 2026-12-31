@@ -174,6 +174,26 @@ def inspected_interval_cases():
         yield (*fields, fixture.replace("-pin", "-inspect"))
 
 
+def file_map_cases():
+    # Keep both the observed zero offline and a dated absence beside a connected session.
+    for page, *fields, fixture in pinned_lane_cases():
+        if page == 5:
+            yield (page, *fields, "playback-map")
+            yield (page, *fields, "playback-session-map")
+
+
+def focused_file_map_cases():
+    for *fields, fixture in file_map_cases():
+        if fixture == "playback-session-map":
+            yield (*fields, fixture + "-detail")
+
+
+def connected_file_map_cases():
+    # Keep both the navigation and the connection form on screen.
+    for appearance, language, suffix in itertools.product((1, 2), ("en", "pt_PT"), ("", "-detail")):
+        yield 5, appearance, language, 960, 540, "open", 1.0, "playback-connected-map" + suffix
+
+
 def scaled_lane_cases():
     # The compact window fits the CI display even at double density.
     for page, appearance, language, width, height, panels, _, fixture in lane_cases():
@@ -489,6 +509,101 @@ def lane_colors(appearance):
     }[appearance]))
 
 
+def validate_file_map(pixels, width, height, appearance, fixture):
+    """Confirm six full traces, two breaks, a movable cursor and a distinct paused clock."""
+    if len(pixels) != width * height * 3 or fixture not in ("playback-map", "playback-session-map"):
+        raise ValueError("invalid file map image")
+    plot, *colors = lane_colors(appearance)
+    cursor = bytes.fromhex("25323a" if appearance == 1 else "e5edf0")
+
+    def strip(y, left=0, right=width):
+        return pixels[(width * y + left) * 3:(width * y + right) * 3]
+
+    # Exclude controls and the axis. The side menu is optional.
+    rows = [y for y in range(height) if strip(y).count(plot) > width * 0.52]
+    if not rows or rows[-1] < height - 108 or len(rows) < height * 0.41:
+        raise ValueError("file map did not fill the available workspace")
+    pitch = (rows[-1] - rows[0] + 1) / 6
+
+    def ruler(color):
+        columns = [0] * width
+        for y in rows:
+            row = strip(y)
+            pos = row.find(color)
+            while pos >= 0:
+                if pos % 3 == 0:
+                    columns[pos // 3] += 1
+                pos = row.find(color, pos + 3)
+        peak = max(columns)
+        return columns.index(peak), peak / len(rows)
+
+    # Locate time in the actual chart, independent of OS font metrics.
+    mark, solid = ruler(cursor)
+    paused, dashed = ruler(colors[4])
+    if solid < 0.60 or not 0.32 <= dashed <= 0.72:
+        raise ValueError("expected separate solid and dashed file rulers")
+    selected = 12 if fixture == "playback-session-map" else 34
+    step = (paused - mark) / (42 - selected)
+    start = mark - step * selected
+    end = start + step * 56
+    if start < 124 or end >= width or end - start < width * 0.30:
+        raise ValueError("invalid time span on file map")
+
+    def band(index):
+        top = rows[0] + round(index * pitch)
+        return range(top, min(height, top + round(pitch)))
+
+    for index, ink in enumerate(colors):
+        fragments = [strip(y, round(start), round(end)) for y in band(index)]
+        if sum(row.count(ink) for row in fragments) < (end - start) / 4:
+            raise ValueError(f"missing file trace {index + 1}")
+
+    # Neither the value at zero nor the second ECU's absence can be
+    # inferred from the shape of the first speed trace.
+    warning, green = colors[1:3]
+    label = warning if selected == 12 else green
+    if not any(label in strip(y, max(0, round(start) - 240), round(start) - 12) for y in band(2)):
+        raise ValueError("missing ECU status on file map")
+    for centre in (12, 44):
+        x = round(start + step * centre)
+        span = [strip(y, x - 5, x + 6) for y in band(2)]
+        if not any(warning in row for row in span) or any(green in row for row in span):
+            raise ValueError(f"missing or bridged file gap at {centre} s")
+    if comparison_ink_rows(strip, appearance, round(end) - 45, min(width, round(end) + 32),
+                           rows[-1] + 4, min(height, rows[-1] + 26)) < 6:
+        raise ValueError("clipped file time scale")
+
+
+def validate_focused_file_map(pixels, width, height, appearance):
+    """The measured mean of 27 real readings must line up with its dashed guide."""
+    if len(pixels) != width * height * 3:
+        raise ValueError("invalid focused file map image")
+    green = lane_colors(appearance)[3]
+    ink = bytes.fromhex("25323a" if appearance == 1 else "e5edf0")
+    stride = width * 3
+
+    def fragment(y, left, right=width):
+        return pixels[y * stride + left * 3:y * stride + right * 3]
+
+    # The guide is the only long series of 5 px dashes in the chart.
+    left = width * 52 // 100
+    right = width * 80 // 100
+    lines = [y for y in range(height // 3, height - 90)
+             if fragment(y, left, right).count(ink * 4) > width // 80]
+    if len(lines) != 1:
+        raise ValueError("missing or repeated file mean guide")
+    axis = width * 87 // 100
+    line = lines[0]
+    rows = [y for y in range(line - 28, line + 29) if green in fragment(y, axis)]
+    if not rows or rows[-1] - rows[0] < 16 or abs(rows[0] + rows[-1] - 2 * line) > 8:
+        raise ValueError("misaligned or clipped file mean")
+    # On a tall chart a steep crossing can have just one solid pixel
+    # per scanline. Require the actual intersection and both slopes.
+    for offset, stop, minimum in ((-24, -3, 12), (-3, 4, 4), (4, 25, 12)):
+        if sum(fragment(line + y, left, right).count(green) for y in range(offset, stop)) < minimum:
+            raise ValueError("missing isolated speed trace")
+
+
 def validate_inspected_interval(pixels, width, height, appearance):
     """Check a clipped gap and the actual second-ECU trace, not just its key."""
     if len(pixels) != width * height * 3:
@@ -623,6 +738,11 @@ def validate_interval_table(pixels, width, height, appearance, panels):
             ]
             if not xs or comparison_ink_rows(strip, appearance, xs[-1] + 71, xs[-1] + 98, start, end) < 6:
                 raise ValueError(f"missing interval PID {index + 1}")
+        # At minimum width the three values and two counters have fixed
+        # widths. The unit heading ends directly over the RPM column.
+        heading = 2 * positions[-1] - positions[-2]
+        if comparison_ink_rows(strip, appearance, width - 310, width - 293, heading - 7, heading + 8) < 6:
+            raise ValueError("clipped interval unit heading")
 
 
 def validate_lane_viewport(pixels, width, height, appearance, fixture, scale=1.0):
@@ -938,7 +1058,7 @@ def validate_trend_overview(pixels, width, height, appearance, recorded):
 
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
-                lanes=None, overview=None, time_pin=None, interval=None, inspected=None):
+                lanes=None, overview=None, time_pin=None, interval=None, inspected=None, file_map=None, focused_map=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -964,6 +1084,10 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         validate_time_pin(pixels, width, height, *time_pin)
     if interval is not None:
         validate_interval_table(pixels, width, height, *interval)
+    if focused_map is not None:
+        validate_focused_file_map(pixels, width, height, focused_map)
+    if file_map is not None:
+        validate_file_map(pixels, width, height, *file_map)
     if inspected is not None:
         validate_inspected_interval(pixels, width, height, inspected)
     if comparison is not None:
@@ -1017,7 +1141,8 @@ def capture_matrix(binary, directory):
         timeline_session_cases(), compact_timeline_cases(), monitor_key_cases(), local_workspace_cases(),
         expanded_sidebar_cases(), trend_inspection_cases(), wide_chart_cases(), recorded_pair_cases(),
         collapsed_pending_cases(), desktop_grid_cases(), lane_cases(), scaled_lane_cases(), pinned_lane_cases(),
-        interval_cases(), inspected_interval_cases(),
+        interval_cases(), inspected_interval_cases(), file_map_cases(), focused_file_map_cases(),
+        connected_file_map_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -1052,6 +1177,8 @@ def capture_matrix(binary, directory):
             lanes=(appearance, fixture, actual_scale) if fixture.endswith(("-lanes", "-lanes-wide", "-pin")) else None,
             time_pin=(appearance, fixture, panels) if fixture.endswith("-pin") else None,
             interval=(appearance, panels) if fixture.endswith("-interval") else None,
+            file_map=(appearance, fixture) if fixture in ("playback-map", "playback-session-map") else None,
+            focused_map=appearance if fixture == "playback-session-map-detail" else None,
             inspected=appearance if fixture.endswith("-inspect") else None,
             file_peak=fixture == "playback-ecu" and panels == "open" and (width, height, scale) == (960, 540, 1.0),
             pair_theme=appearance if fixture == "playback-ecu" or (
