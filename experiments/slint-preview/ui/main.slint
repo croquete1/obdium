@@ -1260,10 +1260,18 @@ component SectionLinks inherits HorizontalLayout {
     in property <[string]> titles;
     in property <[length]> offsets;
     in property <bool> active;
-    in property <length> position;
+    in-out property <length> scroll-y;
+    out property <length> position: -root.scroll-y;
     in property <length> limit;
-    callback jump(int, length);
-    private property <int> last-request: -1;
+    callback jump(int);
+    // Give sections after an optional tab a stable identity. Connecting
+    // can prepend Recording while Units is being edited. Drawing the first
+    // recorded chart similarly inserts Charts ahead of DTCs.
+    in property <int> omitted-section: -1;
+    private property <int> requested-section: -1;
+    private property <int> last-request: root.requested-section == root.omitted-section ? -1
+        : root.omitted-section >= 0 && root.requested-section > root.omitted-section
+            ? root.requested-section - 1 : root.requested-section;
     spacing: WorkbenchTheme.space-1;
     padding-left: WorkbenchTheme.space-4;
     padding-right: WorkbenchTheme.space-4;
@@ -1273,14 +1281,32 @@ component SectionLinks inherits HorizontalLayout {
         return clamp(root.offsets[index] - WorkbenchTheme.space-2, 0px, max(0px, root.limit));
     }
 
+    public function activate(index: int) {
+        if root.active && index >= 0 && index < root.offsets.length {
+            root.requested-section = root.omitted-section >= 0 && index >= root.omitted-section
+                ? index + 1 : index;
+            root.scroll-y = -root.destination(index);
+            root.jump(index);
+        }
+    }
+
     // Two sections near the end can have the same maximum scroll offset.
     // Keep the requested one selected until the user moves away from it.
-    private property <bool> at-request: root.last-request >= 0 && root.last-request < root.offsets.length
-        && abs(root.position - root.destination(root.last-request)) <= 1px;
-    changed position => {
-        if !root.at-request { root.last-request = -1; }
+    private property <length> requested-offset: root.last-request >= 0 && root.last-request < root.offsets.length
+        ? root.destination(root.last-request) : -1px;
+    private property <bool> at-request: root.requested-offset >= 0px
+        && abs(root.position - root.requested-offset) <= 1px;
+    // A taller toolbar, a resize or newly inserted rows can move the target.
+    // Keep that target in view without refocusing or submitting its editor.
+    changed requested-offset => {
+        if root.active && root.requested-offset >= 0px {
+            root.scroll-y = -root.requested-offset;
+        }
     }
-    pure function current(index: int) -> bool {
+    changed position => {
+        if !root.at-request { root.requested-section = -1; }
+    }
+    public pure function current(index: int) -> bool {
         if root.at-request { return index == root.last-request; }
         // A short final section cannot scroll all the way up to the toolbar.
         if root.limit > 1px && root.position >= root.limit - 1px {
@@ -1303,8 +1329,7 @@ component SectionLinks inherits HorizontalLayout {
                 // Jumping to a section can leave the old editor
                 // focused. Keep focus here until the section offers a safe field.
                 self.focus();
-                root.last-request = index;
-                root.jump(index, root.destination(index));
+                root.activate(index);
             }
         }
         Rectangle {
@@ -1730,13 +1755,16 @@ export component PreviewWindow inherits Window {
             cancel-review.focus();
         }
     }
+    private property <int> migration-index: root.capture-visible ? 3 : 2;
+    private property <length> migration-offset: settings-links.destination(root.migration-index);
+    out property <bool> migration-current: settings-links.current(root.migration-index);
+    out property <length> migration-misalignment: settings-links.position - root.migration-offset;
     out property <length> migration-top: import-button.absolute-position.y - settings-scroll.absolute-position.y;
     out property <length> migration-overflow: saved-profile.absolute-position.y + saved-profile.height
         - settings-scroll.absolute-position.y - settings-scroll.visible-height;
     public function focus-migration() {
         if root.workbench-page == 6 && !root.review-active {
-            settings-scroll.content-y = -min(migration.y, max(0px, settings-scroll.content-height - settings-scroll.visible-height));
-            if import-button.enabled { import-button.focus(); }
+            settings-links.activate(root.migration-index);
         }
     }
     pure function preference-answer(value: bool) -> string {
@@ -3960,7 +3988,7 @@ export component PreviewWindow inherits Window {
     public function show-imported-settings-evidence() {
         if (root.visual-evidence-import) {
             connection-scroll.content-y = min(0px, connection-scroll.visible-height - connection-scroll.content-height);
-            settings-scroll.content-y = min(0px, settings-scroll.visible-height - settings-scroll.content-height);
+            root.focus-migration();
         }
     }
 
@@ -4578,12 +4606,11 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: self.preferred-height;
-                    position: -diagnostics-scroll.content-y;
+                    scroll-y <=> diagnostics-scroll.content-y;
                     limit: diagnostics-scroll.content-height - diagnostics-scroll.visible-height;
                     titles: [@tr("Lookup"), @tr("DTCs"), @tr("Readiness"), @tr("Frame 00"), @tr("Custom PID")];
                     offsets: [0px, fault-reads.y, readiness.y, history.y, custom-reads.y];
-                    jump(index, offset) => {
-                        diagnostics-scroll.content-y = -offset;
+                    jump(index) => {
                         if index == 0 { lookup-input.focus(); }
                         else if index == 1 && dtc-choice.enabled && dtc-choice.model.length > 0 { dtc-choice.focus(); }
                         else if index == 3 && frame-choice.enabled && frame-choice.model.length > 0 { frame-choice.focus(); }
@@ -5088,7 +5115,7 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: self.preferred-height;
-                    position: -vehicle-scroll.content-y;
+                    scroll-y <=> vehicle-scroll.content-y;
                     limit: vehicle-scroll.content-height - vehicle-scroll.visible-height;
                     private property <length> support: root.pid-inventory-rows.length > 0 ? inventory-check.y : capabilities.y;
                     titles: root.catalogue-rows.length > 0
@@ -5097,8 +5124,7 @@ export component PreviewWindow inherits Window {
                     offsets: root.catalogue-rows.length > 0
                         ? [0px, self.support, identify-vin.y, manual-section.y, root.catalogue-top]
                         : [0px, self.support, identify-vin.y, manual-section.y];
-                    jump(index, offset) => {
-                        vehicle-scroll.content-y = -offset;
+                    jump(index) => {
                         if index == 3 { manual-vin.focus(); }
                         if index == 4 { catalogue.focus-search(); }
                     }
@@ -5478,7 +5504,8 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: self.visible ? self.preferred-height : 0px;
-                    position: -recordings-scroll.content-y;
+                    scroll-y <=> recordings-scroll.content-y;
+                    omitted-section: recorded-charts.visible ? -1 : 2;
                     limit: recordings-scroll.content-height - recordings-scroll.visible-height;
                     titles: oem-results.visible
                         ? (recorded-charts.visible ? [@tr("File"), "PID", @tr("Charts"), "DTC", @tr("Tests"), "OEM"]
@@ -5492,7 +5519,6 @@ export component PreviewWindow inherits Window {
                         : recorded-charts.visible
                         ? [0px, replay-title.y, recorded-charts.y, code-title.y, tests-title.y]
                         : [0px, replay-title.y, code-title.y, tests-title.y];
-                    jump(index, offset) => { recordings-scroll.content-y = -offset; }
                 }
                 demo-links := SectionLinks {
                     visible: root.workbench-page == 4 && root.demo-active;
@@ -5501,11 +5527,10 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: self.visible ? self.preferred-height : 0px;
-                    position: -demo-scroll.content-y;
+                    scroll-y <=> demo-scroll.content-y;
                     limit: demo-scroll.content-height - demo-scroll.visible-height;
                     titles: [@tr("Overview"), @tr("Sensors and codes"), @tr("ECU support")];
                     offsets: [0px, demo-choices.y, demo-support.y];
-                    jump(index, offset) => { demo-scroll.content-y = -offset; }
                 }
                 demo-scroll := ScrollView {
                     visible: root.workbench-page == 4;
@@ -6350,15 +6375,15 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: self.preferred-height;
-                    position: -settings-scroll.content-y;
+                    scroll-y <=> settings-scroll.content-y;
+                    omitted-section: root.capture-visible ? -1 : 0;
                     limit: settings-scroll.content-height - settings-scroll.visible-height;
                     titles: root.capture-visible
                         ? [@tr("Recording"), @tr("Overview"), @tr("Units"), @tr("Migration")]
                         : [@tr("Overview"), @tr("Display units"), @tr("Migration")];
                     offsets: root.capture-visible ? [0px, general-settings.y, unit-settings.y, migration.y]
                         : [0px, unit-settings.y, migration.y];
-                    jump(index, offset) => {
-                        settings-scroll.content-y = -offset;
+                    jump(index) => {
                         let overview = root.capture-visible ? 1 : 0;
                         if index == overview { appearance-choice.focus(); }
                         else if index == overview + 1 && root.unit-controls-enabled { speed-unit.focus(); }
@@ -6773,12 +6798,11 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: self.preferred-height;
-                    position: -console-scroll.content-y;
+                    scroll-y <=> console-scroll.content-y;
                     limit: console-scroll.content-height - console-scroll.visible-height;
                     titles: [@tr("Enter code"), @tr("Response"), @tr("Available codes")];
                     offsets: [0px, console-response.y, console-codes.y];
-                    jump(index, offset) => {
-                        console-scroll.content-y = -offset;
+                    jump(index) => {
                         if index == 0 && console-field.active { console-field.focus(); }
                         if index == 2 { code-search.focus(); }
                     }

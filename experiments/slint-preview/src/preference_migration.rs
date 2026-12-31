@@ -436,6 +436,45 @@ mod tests {
         assert_eq!(view.saved().backup_available(), Ok(false));
     }
 
+    fn verify_profile_position(ui: &PreviewWindow, step: &str) {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+        assert!(
+            ui.get_migration_current()
+                && ui.get_migration_top() >= -1.
+                && ui.get_migration_overflow() <= 1.,
+            "{step}, selected {}, offset {}, import at {}, six units overflow {}",
+            ui.get_migration_current(),
+            ui.get_migration_misalignment(),
+            ui.get_migration_top(),
+            ui.get_migration_overflow()
+        );
+    }
+
+    #[test]
+    fn migration_review_reveals_both_rows_on_the_first_import_and_after_restore() {
+        let view = Settings::open();
+        let ui = &view.ui;
+        ui.invoke_prepare_visual_evidence(6, 1, false, true, false);
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+        ui.invoke_apply_preferences();
+        assert!(ui.get_preference_summary().loaded);
+        verify_profile_position(ui, "first import");
+
+        crate::apply_ui_language(ui, crate::UiLanguage::PortuguesePortugal).unwrap();
+        view.select(&crate::preferences::tests::exported_settings());
+        ui.invoke_apply_preferences();
+        verify_profile_position(ui, "second import");
+        ui.invoke_review_backup();
+        ui.set_restore_preferences_confirmed(true);
+        ui.invoke_restore_preferences();
+        verify_profile_position(ui, "restored");
+        ui.invoke_prepare_visual_evidence(6, 2, true, true, false);
+        ui.invoke_focus_migration();
+        verify_profile_position(ui, "both panels");
+    }
+
     #[test]
     fn migration_review_shows_the_error_and_saved_profile_without_scrolling_after_bad_input() {
         let view = Settings::open();
@@ -467,12 +506,7 @@ mod tests {
                     UiStatus::PreferencesMalformed
                 );
                 assert_eq!(ui.get_preference_summary(), profile);
-                assert!(
-                    ui.get_migration_top() >= -1. && ui.get_migration_overflow() <= 1.,
-                    "{language:?} at {width}, top {}, saved profile overflow {}",
-                    ui.get_migration_top(),
-                    ui.get_migration_overflow()
-                );
+                verify_profile_position(ui, &format!("{language:?} at {width}, open={open}"));
             }
         }
     }

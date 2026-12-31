@@ -126,6 +126,36 @@ fn vehicle_links_never_type_in_the_manual_vin_after_leaving_it() {
 }
 
 #[test]
+fn a_new_profile_keeps_the_migration_tab_until_the_user_moves_to_another_section() {
+    let ui = open(6);
+    ui.set_preferences_import_available(true);
+    ui.set_unit_editable(true);
+    ui.on_import_preferences(|| panic!("changing sections must not open the picker"));
+    ui.on_save_units(|| panic!("changing sections must not commit the draft"));
+    ui.invoke_focus_migration();
+    ui.set_preference_summary(
+        crate::imported_connection::synthetic_preferences()
+            .unwrap()
+            .summary(),
+    );
+    ui.set_preference_operation(crate::UiStatus::PreferencesImported);
+    let y = section_underline(&ui);
+    assert_section(&ui, 878, y);
+    assert!(ui.get_migration_current());
+    assert!(ui.get_migration_overflow() <= 1.);
+    jump(&ui, 477);
+    press(&ui, Key::End.into());
+    assert_eq!(ui.get_speed_choice(), 2);
+    assert!(!ui.get_migration_current());
+    ui.window().set_size(slint::LogicalSize::new(1024., 768.));
+    let y = section_underline(&ui);
+    assert_section(&ui, 477, y);
+    assert!(!ui.get_migration_current());
+    assert!(ui.get_units_dirty());
+    ui.hide().unwrap();
+}
+
+#[test]
 fn settings_links_preserve_drafts_and_move_arrows_away_from_inactive_fields() {
     let ui = open(6);
     ui.set_unit_editable(true);
@@ -399,6 +429,31 @@ fn compact_unit_actions_follow_a_draft_across_sections_without_implicit_saves() 
 }
 
 #[test]
+fn unit_edits_keep_the_same_section_when_a_recording_destination_appears_and_disappears() {
+    let ui = open(6);
+    ui.on_control_capture(|_| panic!("revealing a section must not change capture"));
+    ui.on_save_units(|| panic!("changing sections must not commit a draft"));
+    ui.set_unit_editable(true);
+    jump(&ui, 477);
+    press(&ui, Key::End.into());
+    assert_eq!(ui.get_speed_choice(), 2);
+
+    for (connected, x) in [(true, 589), (false, 477)] {
+        ui.set_native_active(connected);
+        slint::platform::update_timers_and_animations();
+        let y = section_underline(&ui);
+        assert_section(&ui, x, y);
+        press(&ui, Key::Home.into());
+        assert_eq!(ui.get_speed_choice(), 0);
+        press(&ui, Key::End.into());
+        assert_eq!(ui.get_speed_choice(), 2);
+        assert!(!ui.get_capture_consent() && !ui.get_capture_confirm_discard());
+        assert!(ui.get_units_dirty());
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
 fn recording_adds_a_destination_without_capturing_unit_edits_or_consent() {
     let ui = open(6);
     ui.on_control_capture(|_| panic!("navigation must not record, save or discard"));
@@ -463,6 +518,55 @@ fn demo_sections_preserve_choices_without_requesting_another_sample() {
     jump(&ui, 125);
     assert_eq!(ui.get_sensor_index(), 2);
     assert_eq!(ui.get_dtc_service_index(), 1);
+    ui.hide().unwrap();
+}
+
+#[test]
+fn recorded_dtc_section_survives_the_insertion_and_removal_of_the_chart() {
+    let ui = open(5);
+    ui.set_recording_replay_available(true);
+    ui.set_recording_replay_index(1);
+    ui.set_recorded_dtc_selection(2);
+    ui.on_read_next_recorded_response(|_| panic!("revealing a graph must not advance a PID"));
+    ui.on_read_recorded_dtcs(|_| panic!("navigation must not advance DTCs"));
+    jump(&ui, 585);
+    use obdium::isotp::CanId;
+    use obdium::live_data::LivePid;
+    use obdium::replay::{
+        RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue,
+    };
+    use obdium::scalar::{Scalar, Unit};
+
+    let pid = LivePid::VehicleSpeed;
+    let mut history = crate::recorded_trends::History::default();
+    history
+        .receive(
+            pid,
+            Ok(RecordedLiveRead {
+                entry: 1,
+                pid,
+                outcome: RecordedLiveOutcome::Replies(vec![RecordedLiveReply {
+                    source: Some(CanId::Standard(0x7E8)),
+                    payload: vec![0x41, 0x0D, 42],
+                    value: RecordedLiveValue::Measurement(Scalar {
+                        value: 42.,
+                        unit: Unit::KilometersPerHour,
+                    }),
+                }]),
+            }),
+        )
+        .unwrap();
+    let recorded = history.display(pid, Default::default());
+    assert_eq!(slint::Model::row_count(&recorded.charts), 1);
+    ui.set_recorded_history(recorded);
+    let y = section_underline(&ui);
+    assert_section(&ui, 670, y);
+    let response = ui.get_recording_response_index();
+    ui.set_recorded_history(Default::default());
+    let y = section_underline(&ui);
+    assert_section(&ui, 585, y);
+    assert_eq!(ui.get_recording_response_index(), response);
+    assert_eq!(ui.get_recorded_dtc_selection(), 2);
     ui.hide().unwrap();
 }
 

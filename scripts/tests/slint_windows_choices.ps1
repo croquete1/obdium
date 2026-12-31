@@ -89,7 +89,8 @@ function Assert-DisabledPort {
 function Set-Expansion {
     param(
         [string]$Label, [string]$Next, [Windows.Automation.ControlType]$Role,
-        [string]$ChildLabel, [Windows.Automation.ControlType]$ChildRole, [bool]$Expanded
+        [string]$ChildLabel, [Windows.Automation.ControlType]$ChildRole, [bool]$Expanded,
+        [switch]$HideChildOnExpansion
     )
     $before = Get-TestControl $Label $Role
     $pattern = [Windows.Automation.ExpandCollapsePattern]::Pattern
@@ -100,30 +101,42 @@ function Set-Expansion {
         [Windows.Automation.ExpandCollapseState]::Collapsed
     }
     if ($action.Current.ExpandCollapseState -eq $state) { throw "Unexpected initial state: $Label" }
+    $expectChild = if ($HideChildOnExpansion) { !$Expanded } else { $Expanded }
     if ($Expanded) { $action.Expand() } else { $action.Collapse() }
 
+    # Only the postcondition is repeatable. Never resend the actual transition.
     $deadline = $clock.Elapsed.TotalSeconds + 5
+    $redundancyChecked = $false
     do {
         $window = Get-TestWindow
-        $after = Find-StartupControl $window $Next $Role
-        $content = Find-StartupControl $window $ChildLabel $ChildRole
-        if ($after -and [bool]$content -eq $Expanded) {
-            Assert-ControlOwner $child $handle $after
-            if ($content) { Assert-ControlOwner $child $handle $content }
-            $updated = $after.GetCurrentPattern($pattern)
-            if ($updated.Current.ExpandCollapseState -eq $state) {
-                # This provider rejects a redundant request. It must never invert the state.
-                try {
-                    if ($Expanded) { $updated.Expand() } else { $updated.Collapse() }
-                } catch [InvalidOperationException] {
-                    if ($updated.Current.ExpandCollapseState -ne $state) { throw }
+        try {
+            $after = Find-StartupControl $window $Next $Role
+            $content = Find-StartupControl $window $ChildLabel $ChildRole
+            if ($after -and [bool]$content -eq $expectChild) {
+                Assert-ControlOwner $child $handle $after
+                if ($content) { Assert-ControlOwner $child $handle $content }
+                $updated = $null
+                if ($after.TryGetCurrentPattern($pattern, [ref]$updated) -and
+                    $updated.Current.ExpandCollapseState -eq $state) {
+                    if ($redundancyChecked) { return }
+                    # The provider rejects an already satisfied request. Check
+                    # both state and visible content again on a fresh snapshot.
+                    try {
+                        if ($Expanded) { $updated.Expand() } else { $updated.Collapse() }
+                    } catch [InvalidOperationException] {
+                        if ($updated.Current.ExpandCollapseState -ne $state) { throw }
+                    }
+                    $redundancyChecked = $true
                 }
-                return
             }
+        } catch [Windows.Automation.ElementNotAvailableException] {
+            # A live refresh can withdraw the selected node between lookups.
+            # A stale node cannot establish the state or complete the probe.
+            Write-Verbose "Discarding stale expansion snapshot for $Label"
         }
         Start-Sleep -Milliseconds 25
     } while ($clock.Elapsed.TotalSeconds -lt $deadline)
-    throw "Expansion state or visible content did not change: $Label"
+    throw "Expansion state, child visibility or redundant request not verified: $Label"
 }
 
 function Assert-ExpansionEffects {

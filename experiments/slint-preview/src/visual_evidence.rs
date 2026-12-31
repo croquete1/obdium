@@ -557,6 +557,17 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Frame results outside the expected viewport",
         ));
     }
+    if ui.get_visual_evidence_import()
+        && (!ui.get_migration_current()
+            || ui.get_migration_top() < -1.
+            || ui.get_migration_overflow() > 1.)
+    {
+        return Err(io::Error::other(format!(
+            "Migration selection or saved units outside the viewport (offset {}, overflow {})",
+            ui.get_migration_misalignment(),
+            ui.get_migration_overflow(),
+        )));
+    }
     if ui.get_review_active() {
         ui.invoke_focus_review();
         if !ui.get_preference_review_fits() {
