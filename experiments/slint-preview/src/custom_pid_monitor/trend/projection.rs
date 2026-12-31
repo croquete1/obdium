@@ -1,0 +1,295 @@
+use super::super::history::{Frame, Reading};
+use super::{CustomPidMonitor, Entry, Selection};
+use crate::diagnostic_view::{custom_equivalent, source_text};
+use crate::trace_geometry::{label, line, ordinate, position};
+use crate::{
+    CustomCursor, CustomCurve, CustomLine, CustomPoint, CustomReadingKind, ObservationGap,
+};
+use obdium::custom_pid::CustomPidMode;
+use obdium::pid_support::EcuSource;
+use obdium::scalar::UnitPreferences;
+use slint::{ModelRc, SharedString, VecModel};
+use std::time::{Duration, Instant};
+
+// A cursor move or the age clock must not rebuild paths and combo boxes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::custom_pid_monitor) struct Key {
+    id: u64,
+    source: Option<EcuSource>,
+    second: Option<EcuSource>,
+    at: Instant,
+    units: UnitPreferences,
+    definitions: u32,
+    next_id: u64,
+    count: usize,
+}
+
+impl Key {
+    pub(super) fn new(monitor: &CustomPidMonitor, selected: Selection, at: Instant) -> Self {
+        let definitions = monitor.entries.iter().fold(0u32, |mask, entry| {
+            (mask << 1) | u32::from(entry.has_history())
+        });
+        Self {
+            id: selected.id,
+            source: selected.source,
+            second: selected.second,
+            at,
+            units: monitor.preferences,
+            definitions,
+            next_id: monitor.next_id,
+            count: monitor.entries.len(),
+        }
+    }
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items))
+}
+
+fn number(value: f64) -> SharedString {
+    if value == 0.0 {
+        return "0".into();
+    }
+    if !(0.001..1e9).contains(&value.abs()) {
+        return format!("{value:e}").into();
+    }
+    value.to_string().into()
+}
+
+#[derive(Clone, Copy)]
+struct Scale {
+    low: f64,
+    high: f64,
+}
+
+impl Scale {
+    fn shared(entry: &Entry, selected: Selection) -> Option<Self> {
+        entry
+            .history
+            .frames
+            .iter()
+            .flat_map(|frame| {
+                [selected.source, selected.second]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|source| {
+                        frame
+                            .reading(Some(source))
+                            .value()
+                            .map(|sample| sample.value)
+                    })
+            })
+            .map(|value| Self {
+                low: value,
+                high: value,
+            })
+            .reduce(|a, b| Self {
+                low: a.low.min(b.low),
+                high: a.high.max(b.high),
+            })
+    }
+
+    fn ordinate(self, value: f64) -> f64 {
+        ordinate(value, self.low, self.high)
+    }
+}
+
+struct Axis {
+    origin: Instant,
+    start: Instant,
+    span: Duration,
+    scale: Option<Scale>,
+}
+
+impl Axis {
+    fn x(&self, frame: &Frame) -> f64 {
+        position(frame.at.saturating_duration_since(self.start), self.span)
+    }
+
+    fn time(&self, at: Instant) -> SharedString {
+        label(at.saturating_duration_since(self.origin))
+    }
+}
+
+fn point(reading: Reading, preferences: UnitPreferences, scale: Option<Scale>) -> CustomPoint {
+    let mut point = CustomPoint::default();
+    point.kind = match reading {
+        Reading::Value(measurement) => {
+            point.value = number(measurement.value);
+            let (equivalent, unit) = custom_equivalent(measurement, preferences);
+            point.equivalent = equivalent.into();
+            point.equivalent_unit = unit.into();
+            if let Some(scale) = scale {
+                point.y = scale.ordinate(measurement.value) as f32;
+            }
+            CustomReadingKind::Value
+        }
+        Reading::Negative(code) => {
+            point.code = format!("{code:02X}").into();
+            CustomReadingKind::Negative
+        }
+        Reading::Missing => CustomReadingKind::Missing,
+        Reading::NoEcuReply => CustomReadingKind::NoEcuReply,
+        Reading::AdapterNoData => CustomReadingKind::AdapterNoData,
+        Reading::Invalid => CustomReadingKind::Invalid,
+        Reading::Outside => CustomReadingKind::Outside,
+        Reading::Failed => CustomReadingKind::Failed,
+    };
+    point
+}
+
+fn trace(
+    entry: &Entry,
+    source: Option<EcuSource>,
+    axis: &Axis,
+    units: UnitPreferences,
+) -> CustomLine {
+    let frames = &entry.history.frames;
+    let mut points = Vec::with_capacity(frames.len());
+    let mut path = Vec::with_capacity(frames.len());
+    let mut minimum = None;
+    let mut maximum = None;
+    let mut trace = CustomLine::default();
+    if let Some(source) = source {
+        trace.source = source_text(source).into();
+    }
+    for (index, frame) in frames.iter().enumerate() {
+        let back = (frames.len() - index) as i32;
+        let reading = frame.reading(source);
+        let x = axis.x(frame);
+        let mut sample = point(reading, units, axis.scale);
+        sample.x = x as f32;
+        sample.time = axis.time(frame.at);
+        if let (Some(value), Some(scale)) = (reading.value(), axis.scale) {
+            trace.valid += 1;
+            path.push(Some((x, scale.ordinate(value.value))));
+            if minimum.is_none_or(|old| value.value <= old) {
+                minimum = Some(value.value);
+                trace.minimum = sample.value.clone();
+                trace.minimum_back = back;
+            }
+            if maximum.is_none_or(|old| value.value >= old) {
+                maximum = Some(value.value);
+                trace.maximum = sample.value.clone();
+                trace.maximum_back = back;
+            }
+        } else {
+            // A marked column describes one attempt, not an interpolated duration.
+            let midpoint = |other: &Frame| ((axis.x(other) + x) * 0.5) as f32;
+            sample.band = ObservationGap {
+                left: index
+                    .checked_sub(1)
+                    .and_then(|i| frames.get(i))
+                    .map_or(0.0, midpoint),
+                right: frames.get(index + 1).map_or(100.0, midpoint),
+                ..Default::default()
+            };
+            path.push(None);
+        }
+        points.push(sample);
+    }
+    trace.commands = line(&path, |point| *point).into();
+    trace.points = model(points);
+    trace
+}
+
+pub(super) fn curve(monitor: &CustomPidMonitor, entry: &Entry, selected: Selection) -> CustomCurve {
+    let frames = &entry.history.frames;
+    let (Some(first), Some(last)) = (frames.front(), frames.back()) else {
+        return CustomCurve::default();
+    };
+    let axis = Axis {
+        origin: entry.history.origin.unwrap_or(first.at),
+        start: first.at,
+        span: last.at.saturating_duration_since(first.at),
+        scale: Scale::shared(entry, selected),
+    };
+    let definitions: Vec<_> = monitor.entries.iter().filter(|e| e.has_history()).collect();
+    let sources = selected.sources(entry);
+    let alternative: Vec<_> = sources
+        .iter()
+        .copied()
+        .filter(|source| Some(*source) != selected.source)
+        .collect();
+    let lookup = |items: &[EcuSource], key| {
+        items
+            .iter()
+            .position(|source| Some(*source) == key)
+            .map_or(-1, |i| i as i32)
+    };
+    let labels = |items: &[EcuSource]| {
+        model(
+            items
+                .iter()
+                .map(|source| source_text(*source).into())
+                .collect::<Vec<SharedString>>(),
+        )
+    };
+    let identity = match entry.definition.mode() {
+        CustomPidMode::Mode01 => format!("01 {:02X}", entry.definition.identifier()),
+        CustomPidMode::Mode22 => format!("22 {:04X}", entry.definition.identifier()),
+    };
+    CustomCurve {
+        definitions: model(
+            definitions
+                .iter()
+                .map(|e| e.definition.name().into())
+                .collect(),
+        ),
+        definition_index: definitions
+            .iter()
+            .position(|e| e.id == selected.id)
+            .map_or(-1, |i| i as i32),
+        sources: labels(&sources),
+        alternatives: labels(&alternative),
+        source_index: lookup(&sources, selected.source),
+        second_index: lookup(&alternative, selected.second),
+        identifier: identity.into(),
+        unit: entry.definition.unit_label().into(),
+        primary: trace(entry, selected.source, &axis, monitor.preferences),
+        peer: selected
+            .second
+            .map(|source| trace(entry, Some(source), &axis, monitor.preferences))
+            .unwrap_or_default(),
+        positions: model(frames.iter().map(|frame| axis.x(frame) as f32).collect()),
+        start: axis.time(first.at),
+        end: axis.time(last.at),
+        low: axis
+            .scale
+            .map(|scale| number(scale.low))
+            .unwrap_or_default(),
+        high: axis
+            .scale
+            .map(|scale| number(scale.high))
+            .unwrap_or_default(),
+    }
+}
+
+pub(super) fn cursor(entry: &Entry, selected: Selection) -> CustomCursor {
+    let frames = &entry.history.frames;
+    let index = selected.pinned.map_or_else(
+        || frames.len().checked_sub(1),
+        |at| frames.iter().position(|frame| frame.at == at),
+    );
+    let expired = selected.pinned.is_some() && index.is_none();
+    let index = index.unwrap_or_default();
+    let mut cursor = CustomCursor {
+        following: selected.pinned.is_none(),
+        expired,
+        back: (frames.len() - index) as i32,
+        ..Default::default()
+    };
+    for (i, frame) in frames.iter().enumerate() {
+        if frame.reading(selected.source).value().is_none()
+            || selected.second.is_some() && frame.reading(selected.second).value().is_none()
+        {
+            if i < index {
+                cursor.previous_gap = (frames.len() - i) as i32;
+            } else if i > index {
+                cursor.next_gap = (frames.len() - i) as i32;
+                break;
+            }
+        }
+    }
+    cursor
+}

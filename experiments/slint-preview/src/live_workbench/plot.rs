@@ -389,37 +389,13 @@ fn coordinates(p: &LiveHistorySample, scale: Scale, start: Instant, span: Durati
 }
 
 fn vertical_position(value: f64, scale: Scale) -> f64 {
-    if scale.high == scale.low {
-        50.0
-    } else {
-        95.0 - 90.0 * ((value - scale.low) / (scale.high - scale.low))
-    }
+    crate::trace_geometry::ordinate(value, scale.low, scale.high)
 }
 
 // One time axis across sources. There is deliberately no shared numerical
 // y axis for unrelated units. Isolated observations remain visible.
 fn overlay(samples: &[Sample], scale: Scale, start: Instant, span: Duration) -> String {
-    let mut path = String::new();
-    let mut connected = false;
-    for (index, point) in samples.iter().enumerate() {
-        let Some(p) = point else {
-            connected = false;
-            continue;
-        };
-        let (x, y) = coordinates(p, scale, start, span);
-        if !path.is_empty() {
-            path.push(' ');
-        }
-        if connected {
-            let _ = write!(path, "L {x:.3} {y:.3}");
-        } else if samples.get(index + 1).is_some_and(Option::is_some) {
-            let _ = write!(path, "M {x:.3} {y:.3}");
-        } else {
-            let _ = write!(path, "M {x:.3} {:.3} L {x:.3} {:.3}", y - 1.5, y + 1.5);
-        }
-        connected = true;
-    }
-    path
+    crate::trace_geometry::line(samples, |p| coordinates(p, scale, start, span))
 }
 
 // Alternate time slots so coincident traces retain both identities.

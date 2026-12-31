@@ -1,0 +1,377 @@
+import { Button } from "workbench-button.slint";
+import { ComboBox } from "choice.slint";
+import { WorkbenchTheme, ChartGapBand } from "workbench-theme.slint";
+import { Cell, ObservationGap, ComparisonLine } from "interval-summary.slint";
+import { TimeInspector } from "chart-interaction.slint";
+import { WatchPanel } from "live-workbench.slint";
+
+export enum CustomTrendAction { open, definition, ecu, compare, second, inspect, follow, back, example }
+export enum CustomReadingKind { outside, value, negative, missing, adapter-no-data, no-ecu-reply, invalid, failed }
+export struct CustomPoint {
+    kind: CustomReadingKind, time: string, value: string, code: string,
+    equivalent: string, equivalent-unit: string, x: float, y: float, band: ObservationGap,
+}
+export struct CustomLine {
+    source: string, valid: int, commands: string, points: [CustomPoint],
+    minimum: string, maximum: string, minimum-back: int, maximum-back: int,
+}
+export struct CustomCurve {
+    definitions: [string], definition-index: int,
+    sources: [string], source-index: int, alternatives: [string], second-index: int,
+    identifier: string, unit: string, primary: CustomLine, peer: CustomLine,
+    positions: [float], start: string, end: string, low: string, high: string,
+}
+export struct CustomCursor {
+    back: int, following: bool, expired: bool, previous-gap: int, next-gap: int,
+}
+
+export global CustomTrendPanel {
+    in-out property <bool> active;
+    in-out property <bool> example;
+    in-out property <bool> reading;
+    in-out property <string> age;
+    in-out property <CustomCurve> curve;
+    in-out property <CustomCursor> cursor;
+    out property <int> count: self.curve.positions.length;
+    out property <int> index: self.count - self.cursor.back;
+    out property <bool> paired: self.curve.second-index >= 0 && self.curve.peer.source != "";
+    out property <string> position: @tr("Attempt {} of {}", self.index + 1, self.count);
+    callback control(CustomTrendAction, int, string);
+
+    public pure function describe(point: CustomPoint, unit: string) -> string {
+        if point.kind == CustomReadingKind.value {
+            return WatchPanel.number(point.value) + " " + unit;
+        }
+        if point.kind == CustomReadingKind.negative { return @tr("Negative response {}","0x" + point.code); }
+        if point.kind == CustomReadingKind.adapter-no-data { return @tr("Adapter · NO DATA"); }
+        if point.kind == CustomReadingKind.no-ecu-reply { return @tr("No ECU replied"); }
+        if point.kind == CustomReadingKind.missing { return @tr("No reply"); }
+        if point.kind == CustomReadingKind.invalid { return @tr("Invalid measurement"); }
+        if point.kind == CustomReadingKind.failed { return @tr("Read failed"); }
+        return @tr("Not requested");
+    }
+}
+
+component TrendButton inherits Button {
+    preferred-height: WorkbenchTheme.control-height;
+}
+
+component SourceValue inherits HorizontalLayout {
+    in property <CustomLine> series;
+    in property <bool> peer;
+    in property <string> unit;
+    in property <bool> compact;
+    private property <brush> ink: root.peer ? WorkbenchTheme.chart-violet : WorkbenchTheme.accent;
+    private property <CustomPoint> point: root.series.points[CustomTrendPanel.index];
+    private property <string> reading: CustomTrendPanel.describe(root.point, root.unit);
+    private property <string> equivalent: root.point.equivalent-unit == "" ? ""
+        : root.point.equivalent == "" ? @tr("Conversion unavailable")
+        : "≈ " + WatchPanel.number(root.point.equivalent) + " " + root.point.equivalent-unit;
+    spacing: WorkbenchTheme.space-2;
+    height: WorkbenchTheme.control-height;
+    Rectangle {
+        width: 14px;
+        Rectangle {
+            width: 12px;
+            height: 12px;
+            border-radius: root.peer ? 1px : 6px;
+            background: root.ink;
+        }
+    }
+    ComboBox {
+        width: root.compact ? 142px : 166px;
+        enabled: self.model.length > 1;
+        model: root.peer ? CustomTrendPanel.curve.alternatives : CustomTrendPanel.curve.sources;
+        placeholder: @tr("No ECU");
+        current-index: root.peer ? CustomTrendPanel.curve.second-index : CustomTrendPanel.curve.source-index;
+        accessible-label: root.peer ? @tr("Comparison ECU") : @tr("Primary ECU");
+        selected(value) => {
+            CustomTrendPanel.control(root.peer ? CustomTrendAction.second : CustomTrendAction.ecu, 0, value);
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        accessible-role: text;
+        accessible-label: root.series.source + " · " + root.reading + " " + root.equivalent;
+        VerticalLayout {
+            spacing: 0px;
+            Cell {
+                text: root.reading;
+                font-size: root.point.kind != CustomReadingKind.value || root.compact ? 14px
+                    : root.equivalent != "" ? 17px : 20px;
+                font-weight: 700;
+                horizontal-alignment: left;
+                color: root.point.kind == CustomReadingKind.value ? root.ink : WorkbenchTheme.warning;
+            }
+            if root.equivalent != "" : Cell {
+                text: root.equivalent;
+                horizontal-alignment: left;
+            }
+        }
+    }
+    if !root.compact : Cell {
+        width: 160px;
+        text: @tr("{} readings · {} gaps", root.series.valid, CustomTrendPanel.count - root.series.valid);
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+}
+
+component TrendTrace inherits Rectangle {
+    in property <CustomLine> series;
+    in property <bool> peer;
+    private property <brush> ink: root.peer ? WorkbenchTheme.chart-violet : WorkbenchTheme.accent;
+    if root.series.commands != "" : ComparisonLine {
+        width: root.width;
+        height: root.height;
+        stroke: root.ink;
+        commands: root.series.commands;
+    }
+    for point[i] in root.series.points : Rectangle {
+        private property <bool> selected: CustomTrendPanel.index == i;
+        visible: point.kind == CustomReadingKind.value;
+        width: self.selected ? 12px : 6px;
+        height: self.width;
+        x: root.width * point.x / 100 - self.width / 2;
+        y: root.height * point.y / 100 - self.height / 2;
+        background: self.selected ? WorkbenchTheme.plot : root.ink;
+        border-width: self.selected ? 3px : 0px;
+        border-color: root.ink;
+        border-radius: root.peer ? 1px : self.width / 2;
+    }
+}
+
+component TrendChart inherits Rectangle {
+    in property <string> unit;
+    in property <bool> compact;
+    private property <CustomCurve> curve: CustomTrendPanel.curve;
+    private property <CustomCursor> cursor: CustomTrendPanel.cursor;
+    private property <CustomPoint> active: root.curve.primary.points[CustomTrendPanel.index];
+    private property <length> inset: root.compact ? 52px : 80px;
+    private property <length> span: max(1px, root.width - root.inset - 12px);
+    callback close();
+    forward-focus: slider;
+    border-radius: WorkbenchTheme.radius-md;
+    background: WorkbenchTheme.plot;
+    border-color: WorkbenchTheme.border;
+    border-width: 1px;
+    Rectangle {
+        x: root.inset;
+        y: 12px;
+        width: root.span;
+        height: max(1px, root.height - 44px);
+        for i in 5 : Rectangle {
+            height: 1px;
+            y: parent.height * (0.05 + i * 0.225);
+            background: WorkbenchTheme.chart-grid.transparentize(0.65);
+        }
+        for i in 5 : Rectangle {
+            width: 1px;
+            x: parent.width * (0.02 + i * 0.24);
+            background: WorkbenchTheme.chart-grid.transparentize(0.78);
+        }
+        for point[i] in root.curve.primary.points : Rectangle {
+            if point.kind != CustomReadingKind.value
+                || (CustomTrendPanel.paired && root.curve.peer.points[i].kind != CustomReadingKind.value) : ChartGapBand {
+                x: root.span * (point.kind != CustomReadingKind.value ? point.band.left : root.curve.peer.points[i].band.left) / 100;
+                width: root.span * (point.kind != CustomReadingKind.value ? point.band.right : root.curve.peer.points[i].band.right) / 100 - self.x;
+                height: parent.height;
+            }
+        }
+        Rectangle {
+            width: 2px;
+            x: parent.width * root.active.x / 100 - 1px;
+            background: WorkbenchTheme.foreground;
+        }
+        TrendTrace { series: root.curve.primary; }
+        if CustomTrendPanel.paired : TrendTrace { series: root.curve.peer; peer: true; }
+        if root.curve.low == "" : Cell {
+            text: @tr("No numeric readings");
+            horizontal-alignment: center;
+            color: WorkbenchTheme.warning;
+        }
+    }
+    for i in 2 : Cell {
+        x: 4px;
+        width: root.inset - 8px;
+        height: 18px;
+        visible: i == 0 || root.curve.low != root.curve.high;
+        y: 3px + (root.height - 44px) * (root.curve.low == root.curve.high ? 0.5 : i == 0 ? 0.05 : 0.95);
+        text: WatchPanel.number(i == 0 ? root.curve.high : root.curve.low);
+    }
+    for i in 2 : Cell {
+        visible: i == 0 || CustomTrendPanel.count > 1;
+        width: root.span / 2;
+        x: root.inset + i * self.width;
+        y: root.height - 28px;
+        height: 20px;
+        text: WatchPanel.number(i == 0 ? root.curve.start : root.curve.end) + " s";
+        horizontal-alignment: i == 0 ? left : right;
+    }
+    slider := TimeInspector {
+        count: CustomTrendPanel.count;
+        back: root.cursor.back;
+        accept-current: true;
+        inset: root.inset;
+        span: root.span;
+        jump-back: root.cursor.previous-gap;
+        jump-forward: root.cursor.next-gap;
+        positive-peak: root.curve.primary.maximum-back;
+        negative-peak: root.curve.primary.minimum-back;
+        label: @tr("Inspect custom PID history") + " · " + CustomTrendPanel.position + " · "
+            + WatchPanel.number(root.active.time) + " s · " + root.curve.primary.source + " · "
+            + CustomTrendPanel.describe(root.active, root.unit)
+            + (!CustomTrendPanel.paired ? "" : " · " + root.curve.peer.source + " · "
+                + CustomTrendPanel.describe(root.curve.peer.points[CustomTrendPanel.index], root.unit));
+        locate(x) => { return WatchPanel.nearest-position(root.curve.positions, x); }
+        select(value) => { CustomTrendPanel.control(CustomTrendAction.inspect, value, ""); }
+        close => { root.close(); }
+    }
+}
+
+export component CustomHistory inherits Rectangle {
+    in property <bool> running;
+    in property <bool> pending;
+    in property <string> unit;
+    callback close();
+    callback stop();
+    private property <bool> compact: root.width < 750px;
+    private property <CustomCurve> data: CustomTrendPanel.curve;
+    private property <CustomCursor> cursor: CustomTrendPanel.cursor;
+    private property <CustomPoint> point: root.data.primary.points[CustomTrendPanel.index];
+    private property <string> timing: WatchPanel.number(root.point.time) + " s";
+    private property <string> source: CustomTrendPanel.example ? @tr("Example data") : root.running
+        ? (CustomTrendPanel.reading ? @tr("Reading") : @tr("Monitoring"))
+        : root.pending ? @tr("Finishing request") : @tr("Stopped");
+    private property <string> description: root.source + " · " + root.data.identifier
+        + " · " + @tr("Unverified formula");
+    private property <string> age: @tr("Last attempt {} s ago", CustomTrendPanel.age);
+    private property <string> motion: root.cursor.expired ? @tr("Selection expired · Oldest retained")
+        : root.cursor.following && root.running ? @tr("Following") : @tr("History");
+    forward-focus: chart;
+    background: WorkbenchTheme.surface;
+    init => { chart.focus(); }
+    VerticalLayout {
+        padding: root.compact ? 8px : 16px;
+        spacing: root.compact ? 6px : 10px;
+        HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 8px;
+            TrendButton {
+                text: @tr("Back");
+                accessible-label: @tr("Back to custom PID definitions");
+                clicked => { root.close(); }
+            }
+            ComboBox {
+                model: root.data.definitions;
+                current-index: root.data.definition-index;
+                horizontal-stretch: 1;
+                enabled: self.model.length > 1;
+                accessible-label: @tr("Tracked parameter");
+                selected(name) => { CustomTrendPanel.control(CustomTrendAction.definition, 0, name); }
+            }
+            if root.running && !CustomTrendPanel.example : TrendButton {
+                text: @tr("Stop");
+                accessible-label: root.pending ? @tr("Stop after current request") : @tr("Stop temporary monitoring");
+                clicked => { root.stop(); }
+            }
+        }
+        HorizontalLayout {
+            height: 22px;
+            spacing: 6px;
+            Cell {
+                text: root.description;
+                horizontal-stretch: 1;
+                horizontal-alignment: left;
+                font-weight: 600;
+                color: WorkbenchTheme.warning;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            if !CustomTrendPanel.example : Cell {
+                text: root.age;
+                accessible-role: text;
+                accessible-label: self.text;
+                width: min(self.preferred-width + 2px, root.width * 0.46);
+            }
+        }
+        HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 6px;
+            SourceValue {
+                series: root.data.primary;
+                unit: root.unit;
+                compact: root.compact;
+            }
+            if root.data.sources.length > 1 : TrendButton {
+                text: CustomTrendPanel.paired ? @tr("One ECU") : @tr("Compare");
+                accessible-label: CustomTrendPanel.paired ? @tr("Show only the primary ECU") : @tr("Compare two ECUs");
+                clicked => { CustomTrendPanel.control(CustomTrendAction.compare, 0, ""); }
+            }
+        }
+        if CustomTrendPanel.paired : SourceValue {
+            peer: true;
+            series: root.data.peer;
+            unit: root.unit;
+            compact: root.compact;
+        }
+        chart := TrendChart {
+            unit: root.unit;
+            compact: root.compact;
+            vertical-stretch: 1;
+            close => { root.close(); }
+        }
+        HorizontalLayout {
+            height: 24px;
+            spacing: 8px;
+            Cell {
+                text: root.motion;
+                horizontal-alignment: left;
+                font-weight: 600;
+                color: root.cursor.expired ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                accessible-role: text;
+                accessible-label: self.text;
+                horizontal-stretch: 1;
+            }
+            Cell {
+                text: CustomTrendPanel.position + " · " + root.timing;
+                accessible-role: text;
+                accessible-label: self.text;
+                width: min(self.preferred-width + 2px, root.width * 0.58);
+            }
+        }
+        HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 6px;
+            for side[i] in [root.data.primary.minimum-back, root.data.primary.maximum-back] : TrendButton {
+                text: (i == 0 ? @tr("Min") : @tr("Max")) + (side == 0 ? "" : " "
+                    + WatchPanel.number(i == 0 ? root.data.primary.minimum : root.data.primary.maximum));
+                accessible-label: (i == 0 ? @tr("Go to minimum") : @tr("Go to maximum")) + " · "
+                    + root.data.primary.source + " · " + self.text + " " + root.unit;
+                enabled: side > 0;
+                horizontal-stretch: 1;
+                clicked => {
+                    CustomTrendPanel.control(CustomTrendAction.inspect, side, "");
+                    chart.focus();
+                }
+            }
+            TrendButton {
+                text: @tr("Latest");
+                accessible-label: @tr("Follow the latest attempt");
+                primary: root.cursor.following;
+                clicked => {
+                    CustomTrendPanel.control(CustomTrendAction.follow, 0, "");
+                    chart.focus();
+                }
+            }
+        }
+        if root.height > 450px : Cell {
+            height: 22px;
+            horizontal-alignment: left;
+            text: root.compact ? @tr("← → Attempts · Page Up / Page Down: gaps")
+                : @tr("← → Inspect · Home / End: limits · Page Up / Page Down: gaps · Esc: back");
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+    }
+}

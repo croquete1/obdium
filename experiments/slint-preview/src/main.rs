@@ -30,6 +30,7 @@ mod session_recording;
 mod staged_file;
 #[cfg(test)]
 mod test_window;
+mod trace_geometry;
 mod upgrade_profile;
 mod vehicle_frame;
 mod vin_view;
@@ -38,9 +39,7 @@ mod visual_evidence;
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::capability_cache::{CacheComparison, CapabilityCache};
-use obdium::custom_pid::{
-    CustomPidDefinition, CustomPidDefinitionError, CustomPidMode, CustomPidReadStatus,
-};
+use obdium::custom_pid::{CustomPidDefinition, CustomPidDefinitionError, CustomPidMode};
 use obdium::diagnostic_session::vehicle_scan::{ScanReport, ScanState, VehicleScan};
 use obdium::diagnostic_session::{
     AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure,
@@ -5160,6 +5159,15 @@ fn render_custom_pid_monitor(
     now: Instant,
 ) {
     ui.set_custom_pid_monitor_running(monitor.is_running());
+    ui.set_first_custom_history(
+        monitor
+            .entries()
+            .iter()
+            .find(|entry| entry.has_history())
+            .map(|entry| entry.id.to_string())
+            .unwrap_or_default()
+            .into(),
+    );
     ui.set_custom_pid_monitor_pending(monitor.pending_id().is_some());
     ui.set_custom_pid_monitor_add_available(!monitor.is_full());
     ui.set_custom_pid_monitor_start_available(
@@ -5190,6 +5198,8 @@ fn render_custom_pid_monitor(
                 age_value: age_seconds.unwrap_or_default().to_string().into(),
                 age_singular: age_seconds == Some(1),
                 can_remove: monitor.pending_id() != Some(entry.id),
+                key: entry.id.to_string().into(),
+                has_history: entry.has_history(),
                 result_rows: ModelRc::new(VecModel::from(
                     entry
                         .rows
@@ -5200,7 +5210,16 @@ fn render_custom_pid_monitor(
             }
         })
         .collect::<Vec<_>>();
-    ui.set_custom_pid_monitor_entries(ModelRc::new(VecModel::from(rows)));
+    // Keep focus on the same definition across age updates and round-robin reads.
+    let model = ui.get_custom_pid_monitor_entries();
+    if model.row_count() == rows.len() && model.as_any().is::<VecModel<CustomPidMonitorEntry>>() {
+        for (index, row) in rows.into_iter().enumerate() {
+            model.set_row_data(index, row);
+        }
+    } else {
+        ui.set_custom_pid_monitor_entries(ModelRc::new(VecModel::from(rows)));
+    }
+    monitor.present_trend(ui, now);
 }
 
 fn custom_pid_monitor_ready(
@@ -5222,61 +5241,43 @@ fn observe_custom_pid_monitor(
     unit_preferences: UnitPreferences,
     now: Instant,
 ) -> bool {
+    if ending_session(session) {
+        return monitor.disconnect();
+    }
     let Some(id) = monitor.pending_id() else {
-        if session.phase() == DiagnosticSessionPhase::Disconnected
-            && (monitor.is_running()
-                || monitor.entries().iter().any(|entry| {
-                    (entry.status != custom_pid_monitor::EntryStatus::Disconnected
-                        && entry.status != custom_pid_monitor::EntryStatus::Waiting)
-                        || entry.observed_at.is_some()
-                        || !entry.rows.is_empty()
-                }))
-        {
-            monitor.disconnect();
-            return true;
-        }
         return false;
     };
-
     match (session.phase(), session.notice()) {
         (DiagnosticSessionPhase::Connected, DiagnosticSessionNotice::ReadComplete) => {
-            let Some(read) = session.custom_pid_read() else {
-                return monitor.fail(id);
-            };
-            let definition_matches = monitor
-                .entries()
-                .iter()
-                .find(|entry| entry.id == id)
-                .is_some_and(|entry| entry.definition == read.definition);
-            if !definition_matches {
-                return monitor.fail(id);
+            match (session.custom_pid_read(), session.custom_pid_observed_at()) {
+                (Some(read), Some(at)) => monitor.complete(id, read, unit_preferences, at, now),
+                _ => monitor.fail(id, now),
             }
-            let status = match read.status {
-                CustomPidReadStatus::Observed => custom_pid_monitor::EntryStatus::Observed,
-                CustomPidReadStatus::AdapterNoData => {
-                    custom_pid_monitor::EntryStatus::AdapterNoData
-                }
-                CustomPidReadStatus::NoEcuReply => custom_pid_monitor::EntryStatus::NoEcuReply,
-            };
-            let rows = diagnostic_view::custom_pid_display_rows(read, unit_preferences);
-            monitor.complete(
-                id,
-                status,
-                rows,
-                session.custom_pid_observed_at().unwrap_or(now),
-            )
         }
         (DiagnosticSessionPhase::Connected, DiagnosticSessionNotice::OperationFailed) => {
-            monitor.fail(id)
-        }
-        (DiagnosticSessionPhase::Disconnecting | DiagnosticSessionPhase::Stopping, _) => {
-            monitor.fail(id)
-        }
-        (DiagnosticSessionPhase::Disconnected, _) => {
-            monitor.disconnect();
-            true
+            monitor.fail(id, now)
         }
         _ => false,
+    }
+}
+
+fn ending_session(session: &DiagnosticSession) -> bool {
+    matches!(
+        session.phase(),
+        DiagnosticSessionPhase::Disconnecting
+            | DiagnosticSessionPhase::Stopping
+            | DiagnosticSessionPhase::Disconnected
+            | DiagnosticSessionPhase::Connecting
+    )
+}
+
+fn end_custom_monitor(
+    ui: &PreviewWindow,
+    session: &DiagnosticSession,
+    custom: &RefCell<custom_pid_monitor::CustomPidMonitor>,
+) {
+    if ending_session(session) && custom.borrow_mut().disconnect() {
+        render_custom_pid_monitor(ui, &custom.borrow(), false, Instant::now());
     }
 }
 
@@ -6066,6 +6067,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime_paths.clone(),
     )));
     let custom_pid_monitor = Rc::new(RefCell::new(custom_pid_monitor::CustomPidMonitor::default()));
+    custom_pid_monitor::attach(&ui, &custom_pid_monitor);
     render_custom_pid_monitor(
         &ui,
         &custom_pid_monitor.borrow(),
@@ -7212,6 +7214,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
     let ending_monitor = Rc::clone(&standard_monitor);
+    let ending_custom = Rc::clone(&custom_pid_monitor);
     ui.on_disconnect_adapter(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -7219,6 +7222,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut session = callback_session.borrow_mut();
         let error = session.disconnect().err().map(session_error_status);
         ending_monitor.session_ending(&ui, &session, Instant::now());
+        end_custom_monitor(&ui, &session, &ending_custom);
         render_native_session(
             &ui,
             &session,
@@ -7243,6 +7247,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
     let ending_monitor = Rc::clone(&standard_monitor);
+    let ending_custom = Rc::clone(&custom_pid_monitor);
     ui.on_cancel_operation(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -7250,6 +7255,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut session = callback_session.borrow_mut();
         let error = session.cancel().err().map(session_error_status);
         ending_monitor.session_ending(&ui, &session, Instant::now());
+        end_custom_monitor(&ui, &session, &ending_custom);
         render_native_session(
             &ui,
             &session,
@@ -7456,7 +7462,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &mut timer_custom_pid_monitor.borrow_mut(),
                 &session,
                 timer_unit_preferences.get(),
-                now,
+                Instant::now(),
             )
         };
         if let Some(outcome) = report_export.borrow_mut().poll() {
@@ -7498,6 +7504,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             let mut session = timer_native.borrow_mut();
             let mut monitor = timer_custom_pid_monitor.borrow_mut();
+            if units_changed {
+                monitor.apply_preferences(timer_unit_preferences.get());
+                custom_pid_monitor_changed = true;
+            }
             let monitor_ready = !standard_monitor.active()
                 && custom_pid_monitor_ready(
                     &monitor,
@@ -7508,7 +7518,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some((id, definition)) = monitor.begin_due_request(dispatch_at, monitor_ready) {
                 custom_pid_monitor_changed = true;
                 if session.read_custom_pid_monitor(definition).is_err() {
-                    monitor.fail(id);
+                    if ending_session(&session) {
+                        monitor.disconnect();
+                    } else {
+                        monitor.fail(id, Instant::now());
+                    }
                 }
             }
         }

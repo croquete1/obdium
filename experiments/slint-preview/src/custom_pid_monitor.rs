@@ -1,8 +1,15 @@
 //! Bounded, explicit Mode 01 and Mode 22 monitoring for the native Slint preview.
 
-use super::diagnostic_view::CustomPidDisplayRow;
-use obdium::custom_pid::CustomPidDefinition;
+mod history;
+mod trend;
+
+use super::diagnostic_view::{custom_pid_display_rows, CustomPidDisplayRow};
+use history::History;
+use obdium::custom_pid::{CustomPidDefinition, CustomPidRead, CustomPidReadStatus};
+use obdium::scalar::UnitPreferences;
 use std::time::{Duration, Instant};
+pub(crate) use trend::attach;
+use trend::Selection;
 
 pub(crate) const MAX_TRACKED: usize = 32;
 pub(crate) const MIN_REQUEST_INTERVAL: Duration = Duration::from_secs(1);
@@ -36,15 +43,26 @@ pub(crate) struct Entry {
     pub(crate) status: EntryStatus,
     pub(crate) observed_at: Option<Instant>,
     pub(crate) rows: Vec<CustomPidDisplayRow>,
+    history: History,
+}
+
+impl Entry {
+    pub(crate) fn has_history(&self) -> bool {
+        !self.history.frames.is_empty()
+    }
 }
 
 #[derive(Clone, Copy)]
 struct PendingRead {
+    started: Instant,
     id: u64,
 }
 
 pub(crate) struct CustomPidMonitor {
     entries: Vec<Entry>,
+    selection: Option<Selection>,
+    projected: std::cell::Cell<Option<trend::Key>>,
+    preferences: UnitPreferences,
     next_id: u64,
     next_index: usize,
     next_due: Option<Instant>,
@@ -56,6 +74,9 @@ impl Default for CustomPidMonitor {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            selection: None,
+            projected: Default::default(),
+            preferences: UnitPreferences::default(),
             next_id: 1,
             next_index: 0,
             next_due: None,
@@ -105,6 +126,7 @@ impl CustomPidMonitor {
             status: EntryStatus::Waiting,
             observed_at: None,
             rows: Vec::new(),
+            history: History::default(),
         });
         Ok(id)
     }
@@ -117,6 +139,9 @@ impl CustomPidMonitor {
             return Err(RemoveError::Missing);
         };
         self.entries.remove(index);
+        if self.selection.is_some_and(|s| s.id == id) {
+            self.selection = None;
+        }
         if self.entries.is_empty() {
             self.next_index = 0;
             self.running = false;
@@ -166,7 +191,7 @@ impl CustomPidMonitor {
         entry.status = EntryStatus::Reading;
         let id = entry.id;
         let definition = entry.definition.clone();
-        self.pending = Some(PendingRead { id });
+        self.pending = Some(PendingRead { id, started: now });
         self.next_index = (index + 1) % self.entries.len();
         self.next_due = Some(now + MIN_REQUEST_INTERVAL);
         Some((id, definition))
@@ -175,45 +200,92 @@ impl CustomPidMonitor {
     pub(crate) fn complete(
         &mut self,
         id: u64,
-        status: EntryStatus,
-        rows: Vec<CustomPidDisplayRow>,
+        read: &CustomPidRead,
+        preferences: UnitPreferences,
         observed_at: Instant,
+        now: Instant,
     ) -> bool {
-        if self.pending_id() != Some(id) {
+        let Some(pending) = self.pending.filter(|pending| pending.id == id) else {
             return false;
+        };
+        if self.preferences != preferences {
+            self.apply_preferences(preferences);
         }
         let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else {
             self.pending = None;
             return false;
         };
-        entry.status = status;
+        if read.definition != entry.definition
+            || observed_at < pending.started
+            || observed_at > now
+            || !entry.history.record(observed_at, read)
+        {
+            return self.fail(id, now);
+        }
+        entry.status = match read.status {
+            CustomPidReadStatus::Observed => EntryStatus::Observed,
+            CustomPidReadStatus::AdapterNoData => EntryStatus::AdapterNoData,
+            CustomPidReadStatus::NoEcuReply => EntryStatus::NoEcuReply,
+        };
         entry.observed_at = Some(observed_at);
-        entry.rows = rows;
+        entry.rows = custom_pid_display_rows(read, preferences);
         self.pending = None;
+        self.refresh_selection();
         true
     }
 
-    pub(crate) fn fail(&mut self, id: u64) -> bool {
-        if self.pending_id() != Some(id) {
+    pub(crate) fn fail(&mut self, id: u64, now: Instant) -> bool {
+        let Some(pending) = self.pending.filter(|pending| pending.id == id) else {
             return false;
-        }
+        };
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             entry.status = EntryStatus::Failed;
+            entry.rows.clear();
+            entry.observed_at = None;
+            if now >= pending.started {
+                entry.history.failed(now);
+            }
         }
         self.pending = None;
+        self.refresh_selection();
         true
     }
 
-    pub(crate) fn disconnect(&mut self) {
+    pub(crate) fn apply_preferences(&mut self, preferences: UnitPreferences) {
+        self.preferences = preferences;
+        for entry in &mut self.entries {
+            for row in &mut entry.rows {
+                row.set_preferences(preferences);
+            }
+        }
+    }
+
+    pub(crate) fn disconnect(&mut self) -> bool {
+        if self.pending.is_none()
+            && !self.running
+            && self.selection.is_none()
+            && self.entries.iter().all(|entry| {
+                matches!(
+                    entry.status,
+                    EntryStatus::Waiting | EntryStatus::Disconnected
+                )
+            })
+        {
+            return false;
+        }
         self.running = false;
         self.pending = None;
+        self.selection = None;
         self.next_due = None;
+        self.projected.set(None);
         self.next_index = 0;
         for entry in &mut self.entries {
             entry.status = EntryStatus::Disconnected;
             entry.observed_at = None;
             entry.rows.clear();
+            entry.history = History::default();
         }
+        true
     }
 }
 
@@ -225,6 +297,15 @@ mod tests {
     fn definition(name: &str, did: &str) -> CustomPidDefinition {
         CustomPidDefinition::new(name, did, 1, "A", "RPM", "synthetic test definition")
             .expect("valid synthetic custom PID definition")
+    }
+
+    fn result(definition: &CustomPidDefinition) -> CustomPidRead {
+        obdium::custom_pid::decode_custom_pid_response(
+            "7E8 04 62 F1 00 2A",
+            definition,
+            &[obdium::pid_support::EcuSource::Can11(0x7e8)],
+        )
+        .unwrap()
     }
 
     #[test]
@@ -288,8 +369,9 @@ mod tests {
             .is_none());
         assert!(monitor.complete(
             first,
-            EntryStatus::Observed,
-            Vec::new(),
+            &result(&monitor.entries()[0].definition),
+            UnitPreferences::default(),
+            start + Duration::from_millis(100),
             start + Duration::from_millis(100)
         ));
         assert!(monitor
@@ -319,8 +401,9 @@ mod tests {
             .is_none());
         assert!(monitor.complete(
             id,
-            EntryStatus::Observed,
-            Vec::new(),
+            &result(&monitor.entries()[0].definition),
+            UnitPreferences::default(),
+            start + Duration::from_millis(200),
             start + Duration::from_millis(200)
         ));
         assert!(!monitor.is_running());
@@ -372,7 +455,7 @@ mod tests {
             Some(id)
         );
         assert_eq!(monitor.remove(id), Err(RemoveError::Pending));
-        assert!(monitor.fail(id));
+        assert!(monitor.fail(id, start));
         assert_eq!(monitor.remove(id), Ok(()));
         assert!(monitor.is_empty());
     }

@@ -6,6 +6,7 @@ mod export;
 pub(super) mod playback;
 mod plot;
 mod presentation;
+pub(crate) use presentation::configure_numbers;
 mod record;
 
 use crate::{

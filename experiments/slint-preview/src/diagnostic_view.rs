@@ -2,7 +2,7 @@
 //! The preview only renders explicitly labelled synthetic fixtures.
 
 use obdium::adapter_connection::DtcRead;
-use obdium::custom_pid::{CustomPidEcuStatus, CustomPidRead};
+use obdium::custom_pid::{CustomPidEcuStatus, CustomPidMeasurement, CustomPidRead};
 use obdium::diagnostic_worker::CapabilitySnapshot;
 use obdium::dtc_transaction::{decode_elm_dtc_transaction, DtcService};
 use obdium::isotp::CanId;
@@ -88,6 +88,7 @@ pub(crate) enum CustomPidDisplayKind {
 }
 
 pub(crate) struct CustomPidDisplayRow {
+    measurement: Option<CustomPidMeasurement>,
     pub source: String,
     pub equivalent_value: String,
     pub equivalent_unit: String,
@@ -119,6 +120,39 @@ fn equivalent_text(value: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
+pub(crate) fn valid_custom_measurement(
+    read: &CustomPidRead,
+    measurement: &CustomPidMeasurement,
+) -> bool {
+    measurement.value.is_finite() && measurement.unit == read.definition.unit()
+}
+
+pub(crate) fn custom_equivalent(
+    measurement: CustomPidMeasurement,
+    preferences: UnitPreferences,
+) -> (String, String) {
+    let target = preferences.preferred_unit(measurement.unit);
+    if target == measurement.unit {
+        return (String::new(), String::new());
+    }
+    let text = measurement
+        .unit
+        .convert_value(measurement.value, target)
+        .filter(|value| value.is_finite())
+        .map(equivalent_text)
+        .unwrap_or_default();
+    (text, target.as_str().to_owned())
+}
+
+impl CustomPidDisplayRow {
+    pub(crate) fn set_preferences(&mut self, preferences: UnitPreferences) {
+        if let Some(measurement) = self.measurement {
+            (self.equivalent_value, self.equivalent_unit) =
+                custom_equivalent(measurement, preferences);
+        }
+    }
+}
+
 pub(crate) fn custom_pid_display_rows(
     read: &CustomPidRead,
     preferences: UnitPreferences,
@@ -127,6 +161,7 @@ pub(crate) fn custom_pid_display_rows(
     for reply in &read.replies {
         let payload = payload_text(&reply.payload);
         let mut row = CustomPidDisplayRow {
+            measurement: None,
             source: source_text(reply.source),
             value: String::new(),
             unit: String::new(),
@@ -137,21 +172,14 @@ pub(crate) fn custom_pid_display_rows(
             kind: CustomPidDisplayKind::Value,
         };
         match &reply.status {
-            CustomPidEcuStatus::Value(value)
-                if !value.value.is_finite() || value.unit != read.definition.unit() =>
-            {
+            CustomPidEcuStatus::Value(value) if !valid_custom_measurement(read, value) => {
                 row.kind = CustomPidDisplayKind::InvalidMeasurement;
             }
             CustomPidEcuStatus::Value(value) => {
                 row.value = value.value.to_string();
                 row.unit = read.definition.unit_label().to_owned();
-                let target = preferences.preferred_unit(value.unit);
-                if target != value.unit {
-                    row.equivalent_unit = target.as_str().to_owned();
-                    if let Some(converted) = value.unit.convert_value(value.value, target) {
-                        row.equivalent_value = equivalent_text(converted);
-                    }
-                }
+                row.measurement = Some(*value);
+                row.set_preferences(preferences);
             }
             CustomPidEcuStatus::NegativeResponse { code } => {
                 row.kind = CustomPidDisplayKind::NegativeResponse;
@@ -165,6 +193,7 @@ pub(crate) fn custom_pid_display_rows(
             .iter()
             .copied()
             .map(|source| CustomPidDisplayRow {
+                measurement: None,
                 source: source_text(source),
                 value: String::new(),
                 unit: String::new(),

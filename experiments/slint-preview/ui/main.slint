@@ -12,6 +12,9 @@ import { TimedPlayback, PlaybackEntry, PlaybackPanel, PlaybackAction, RecordingK
 export { FilePage, FileMarker, FileHit, FileHitKind } from "recording-map.slint";
 import { DashboardCard, CardPanel, CardPage, CardAction, CardIndex } from "dashboard.slint";
 export { DashboardCard, CardPanel, CardPage, CardAction }
+import { CustomHistory, CustomTrendPanel, CustomTrendAction } from "custom-history.slint";
+export { CustomTrendPanel, CustomTrendAction }
+export { CustomPoint, CustomReadingKind, CustomLine, CustomCurve, CustomCursor } from "custom-history.slint";
 export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
 
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
@@ -163,6 +166,8 @@ export enum CustomPidMonitorStatus {
 }
 
 struct CustomPidMonitorEntry {
+    key: string,
+    has-history: bool,
     name: string,
     mode: int,
     identifier: string,
@@ -1578,6 +1583,20 @@ export component PreviewWindow inherits Window {
     in property <bool> custom-pid-monitor-running: false;
     in property <bool> custom-pid-monitor-pending: false;
     in property <[CustomPidMonitorEntry]> custom-pid-monitor-entries;
+    in property <string> first-custom-history;
+    out property <bool> custom-chart-visible: root.workbench-page == 2 && CustomTrendPanel.active;
+    out property <length> custom-chart-overflow: root.custom-chart-visible
+        ? max(0px, custom-area.preferred-width - custom-area.width) : 0px;
+    changed workbench-page => {
+        if root.workbench-page != 2 && CustomTrendPanel.active {
+            CustomTrendPanel.control(CustomTrendAction.back, 0, "");
+        }
+    }
+    function show-custom-setup() {
+        diagnostics-scroll.content-y = min(0px, max(diagnostics-scroll.visible-height - diagnostics-scroll.content-height,
+            -custom-setup.y + 8px));
+        custom-setup.focus();
+    }
     out property <int> custom-pid-monitor-count: root.custom-pid-monitor-entries.length;
     in property <CustomPidDisplayStatus> custom-pid-display-status-key: CustomPidDisplayStatus.none;
     out property <string> custom-pid-display-status: custom-pid-display-status-text(root.custom-pid-display-status-key);
@@ -3798,7 +3817,7 @@ export component PreviewWindow inherits Window {
                     }
                 }
                 diagnostics-scroll := ScrollView {
-                    visible: root.workbench-page == 2;
+                    visible: root.workbench-page == 2 && !root.custom-chart-visible;
                     x: 0px;
                     y: 0px;
                     width: parent.width;
@@ -3807,6 +3826,23 @@ export component PreviewWindow inherits Window {
                         padding: 16px;
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Diagnostics"); }
+                        pid-shortcut := Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: root.first-custom-history != "" ? @tr("Custom PID charts")
+                                : root.native-active ? @tr("Custom PID definitions") : @tr("Explore custom PID charts · Example");
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            enabled: diagnostics-scroll.visible;
+                            clicked => {
+                                if root.first-custom-history != "" {
+                                    CustomTrendPanel.control(CustomTrendAction.open, 0, root.first-custom-history);
+                                } else if root.native-active {
+                                    root.show-custom-setup();
+                                } else {
+                                    CustomTrendPanel.control(CustomTrendAction.example, 0, "");
+                                }
+                            }
+                        }
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         if !root.native-active : Text {
                             text: @tr("Vehicle reads require a connected diagnostic session.");
@@ -4029,6 +4065,21 @@ export component PreviewWindow inherits Window {
                         WorkbenchAlert {
                             text: @tr("A single read is sent only after you press the button. The app does not verify that the source and formula describe this vehicle's data.");
                         }
+                        custom-setup := Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: root.first-custom-history == "" ? @tr("Back to diagnostics") : @tr("Custom PID charts");
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            enabled: diagnostics-scroll.visible;
+                            clicked => {
+                                if root.first-custom-history == "" {
+                                    diagnostics-scroll.content-y = 0px;
+                                    pid-shortcut.focus();
+                                } else {
+                                    CustomTrendPanel.control(CustomTrendAction.open, 0, root.first-custom-history);
+                                }
+                            }
+                        }
                         Text {
                             text: @tr("Definitions and results stay in memory for this session; nothing is saved.");
                             color: WorkbenchTheme.foreground;
@@ -4199,6 +4250,14 @@ export component PreviewWindow inherits Window {
                             if entry.age-present : Text {
                                 text: root.response-age-text(entry.age-present, entry.age-value, entry.age-singular);
                                 wrap: word-wrap;
+                            }
+                            if entry.has-history : Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Inspect history by ECU");
+                                enabled: diagnostics-scroll.visible;
+                                accessible-role: button;
+                                accessible-label: @tr("Inspect {} by ECU", entry.name);
+                                clicked => { CustomTrendPanel.control(CustomTrendAction.open, 0, entry.key); }
                             }
                             Button {
                                 preferred-height: WorkbenchTheme.control-height;
@@ -4592,6 +4651,29 @@ export component PreviewWindow inherits Window {
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.request-sample(); }
+                        }
+                    }
+                }
+                custom-area := Rectangle {
+                    visible: root.workbench-page == 2;
+                    width: parent.width;
+                    height: parent.height;
+                    if root.custom-chart-visible : CustomHistory {
+                        width: parent.width;
+                        height: parent.height;
+                        running: root.custom-pid-monitor-running;
+                        pending: root.custom-pid-monitor-pending;
+                        unit: root.unit-text(root.flow-unit-text(CustomTrendPanel.curve.unit));
+                        stop => { root.stop-custom-pid-monitor(); }
+                        close => {
+                            let example = CustomTrendPanel.example;
+                            CustomTrendPanel.control(CustomTrendAction.back, 0, "");
+                            if example {
+                                diagnostics-scroll.content-y = 0px;
+                                pid-shortcut.focus();
+                            } else {
+                                root.show-custom-setup();
+                            }
                         }
                     }
                 }

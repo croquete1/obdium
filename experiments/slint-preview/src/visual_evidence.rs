@@ -557,6 +557,9 @@ fn verify_viewport(ui: &PreviewWindow) -> io::Result<()> {
             ui.get_chart_overflow()
         )));
     }
+    if ui.get_custom_chart_overflow() > 0.5 {
+        return Err(io::Error::other("Custom PID chart exceeds its viewport"));
+    }
     if ui.get_recording_picker_overflow() > 0.5 {
         return Err(io::Error::other(format!(
             "Recording selection requires horizontal scrolling by {} px",
@@ -914,6 +917,7 @@ pub(super) fn run(
                 | "monitor-session-pending"
                 | "monitor-session-export"
                 | "recorded-chart"
+                | "custom-history"
                 | "recording-picker"
                 | "playback-open"
                 | "playback-panels"
@@ -953,6 +957,7 @@ pub(super) fn run(
         || (fixture.starts_with("capture-") && (page != 6 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || ((fixture == "chart" || fixture.starts_with("monitor-")) && page != 1)
+        || (fixture == "custom-history" && page != 2)
         || (fixture == "frame" && (page != 2 || panels != "closed"))
         || ((fixture == "recording-picker" || fixture.starts_with("playback-")) && page != 5)
         || (fixture == "recorded-chart" && (page != 5 || panels != "closed"))
@@ -998,6 +1003,16 @@ pub(super) fn run(
     if matches!(fixture.as_str(), "catalogue" | "catalogue-install") {
         ui.set_visual_evidence_catalogue(true);
         super::vin_view::catalogue::synthetic::populate(&ui, fixture == "catalogue-install");
+    }
+    if fixture == "custom-history" {
+        super::live_workbench::configure_numbers(&ui);
+        super::custom_pid_monitor::attach(&ui, &Rc::default());
+        let panel = ui.global::<crate::CustomTrendPanel>();
+        panel.invoke_control(crate::CustomTrendAction::Example, 0, "".into());
+        panel.invoke_control(crate::CustomTrendAction::Inspect, 22, "".into());
+        if !panel.get_example() || !panel.get_paired() || panel.get_cursor().back != 22 {
+            return Err(io::Error::other("Missing custom PID comparison").into());
+        }
     }
     if fixture == "recording-picker" {
         ui.set_native_active(true);

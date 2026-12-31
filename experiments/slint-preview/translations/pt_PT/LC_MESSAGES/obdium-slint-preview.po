@@ -2041,6 +2041,102 @@ msgstr "Fixar mantém uma leitura no ecrã. Enquanto o monitor estiver ativo, a 
 msgid "Visible readings"
 msgstr "Leituras visíveis"
 
+msgid "Attempt {} of {}"
+msgstr "Tentativa {} de {}"
+
+msgid "Negative response {}"
+msgstr "Resposta negativa {}"
+
+msgid "Adapter · NO DATA"
+msgstr "Adaptador · NO DATA"
+
+msgid "Read failed"
+msgstr "Falha na leitura"
+
+msgid "Conversion unavailable"
+msgstr "Conversão indisponível"
+
+msgid "No ECU"
+msgstr "Sem ECU"
+
+msgid "Comparison ECU"
+msgstr "ECU de comparação"
+
+msgid "Primary ECU"
+msgstr "ECU principal"
+
+msgid "{} readings · {} gaps"
+msgstr "{} leituras · {} lacunas"
+
+msgid "No numeric readings"
+msgstr "Sem leituras numéricas"
+
+msgid "Inspect custom PID history"
+msgstr "Inspecionar histórico do PID personalizado"
+
+msgid "Example data"
+msgstr "Dados de exemplo"
+
+msgid "Reading"
+msgstr "A ler"
+
+msgid "Finishing request"
+msgstr "A concluir pedido"
+
+msgid "Unverified formula"
+msgstr "Fórmula não verificada"
+
+msgid "Last attempt {} s ago"
+msgstr "Última tentativa há {} s"
+
+msgid "Selection expired · Oldest retained"
+msgstr "Seleção expirada · Mais antiga"
+
+msgid "Following"
+msgstr "A acompanhar"
+
+msgid "Back to custom PID definitions"
+msgstr "Voltar às definições de PID personalizados"
+
+msgid "Tracked parameter"
+msgstr "Parâmetro monitorizado"
+
+msgid "One ECU"
+msgstr "Uma ECU"
+
+msgid "Show only the primary ECU"
+msgstr "Mostrar apenas a ECU principal"
+
+msgid "Compare two ECUs"
+msgstr "Comparar duas ECU"
+
+msgid "Follow the latest attempt"
+msgstr "Acompanhar a tentativa mais recente"
+
+msgid "← → Attempts · Page Up / Page Down: gaps"
+msgstr "← → Tentativas · Page Up / Page Down para lacunas"
+
+msgid "← → Inspect · Home / End: limits · Page Up / Page Down: gaps · Esc: back"
+msgstr "← → Inspecionar · Home / End para limites · Page Up / Page Down para lacunas · Esc para voltar"
+
+msgid "Custom PID charts"
+msgstr "Gráficos de PID personalizados"
+
+msgid "Custom PID definitions"
+msgstr "Definições de PID personalizados"
+
+msgid "Explore custom PID charts · Example"
+msgstr "Explorar gráficos de PID personalizados · Exemplo"
+
+msgid "Back to diagnostics"
+msgstr "Voltar ao diagnóstico"
+
+msgid "Inspect history by ECU"
+msgstr "Inspecionar histórico por ECU"
+
+msgid "Inspect {} by ECU"
+msgstr "Inspecionar {} por ECU"
+
 msgid "Panels"
 msgstr "Painéis"
 

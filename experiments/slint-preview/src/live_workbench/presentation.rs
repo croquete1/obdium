@@ -100,7 +100,7 @@ fn compact_address(source: SharedString) -> SharedString {
     }
 }
 
-pub(super) fn configure_numbers(ui: &PreviewWindow) {
+pub(crate) fn configure_numbers(ui: &PreviewWindow) {
     ui.global::<WatchPanel>()
         .on_compact_address(compact_address);
     ui.global::<WatchPanel>()

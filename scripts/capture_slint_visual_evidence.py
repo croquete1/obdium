@@ -174,6 +174,11 @@ def inspected_interval_cases():
         yield (*fields, fixture.replace("-pin", "-inspect"))
 
 
+def custom_history_cases():
+    for appearance, language, size, panels in itertools.product((1, 2), ("en", "pt_PT"), SIZES, ("open", "closed")):
+        yield 2, appearance, language, *size, panels, 1.0, "custom-history"
+
+
 def recording_picker_cases():
     # Keep both side panels at their real connected widths.
     for appearance, language, size in itertools.product((1, 2), ("en", "pt_PT"), SIZES):
@@ -1249,7 +1254,7 @@ def capture_matrix(binary, directory):
         expanded_sidebar_cases(), trend_inspection_cases(), wide_chart_cases(), recorded_pair_cases(),
         collapsed_pending_cases(), desktop_grid_cases(), lane_cases(), scaled_lane_cases(), pinned_lane_cases(),
         interval_cases(), inspected_interval_cases(), file_map_cases(), focused_file_map_cases(),
-        connected_file_map_cases(), card_cases(), recording_picker_cases(),
+        connected_file_map_cases(), card_cases(), recording_picker_cases(), custom_history_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"

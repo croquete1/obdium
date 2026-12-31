@@ -1,0 +1,162 @@
+//! Read-only custom measurements must disappear as soon as the session ends.
+use super::super::ages::complete_at;
+use super::*;
+use crate::custom_pid_monitor::{CustomPidMonitor, EntryStatus};
+use obdium::adapter_connection::NativeReadError;
+use obdium::custom_pid::decode_custom_pid_response;
+use obdium::pid_support::EcuSource;
+
+const EXPECTED: [EcuSource; 2] = [EcuSource::Can11(0x7e8), EcuSource::Can11(0x7e9)];
+
+fn connected() -> (Inputs, Rc<RefCell<FailureSessionWorkerState>>, Instant) {
+    let (inputs, worker) = probe("7E8 06 41 00 00 08 00 00\r7E9 06 41 00 00 08 00 00");
+    let start = Instant::now() - Duration::from_secs(8);
+    let mut session = inputs.session.borrow_mut();
+    let mut monitor = inputs.custom.borrow_mut();
+    let definition =
+        CustomPidDefinition::new("Fixture", "F100", 1, "A", "RPM", "Synthetic monitor").unwrap();
+    monitor.add(definition).unwrap();
+    assert!(monitor.start(start));
+    let (_, request) = monitor.begin_due_request(start, true).unwrap();
+    let reply = decode_custom_pid_response(
+        "7E8 04 62 F1 00 00\r7E9 04 62 F1 00 2A",
+        &request,
+        &EXPECTED,
+    )
+    .unwrap();
+    session.read_custom_pid_monitor(request).unwrap();
+    complete_at(
+        &mut session,
+        &worker,
+        start,
+        DiagnosticResult::CustomPid(Ok(reply)),
+    );
+    assert!(observe_custom_pid_monitor(
+        &mut monitor,
+        &session,
+        UnitPreferences::default(),
+        start
+    ));
+    assert_eq!(monitor.entries()[0].status, EntryStatus::Observed);
+    assert_eq!(monitor.entries()[0].rows[0].value, "0");
+    assert_eq!(monitor.entries()[0].rows[1].value, "42");
+    drop(monitor);
+    drop(session);
+    (inputs, worker, start)
+}
+
+fn assert_revoked(monitor: &CustomPidMonitor) {
+    let entry = &monitor.entries()[0];
+    assert!(
+        entry.rows.is_empty(),
+        "session ended with custom ECU results still displayed"
+    );
+    assert!(entry.observed_at.is_none());
+    assert_eq!(entry.status, EntryStatus::Disconnected);
+    assert!(!monitor.is_running());
+    assert!(monitor.pending_id().is_none());
+}
+
+#[test]
+fn custom_disconnect_revokes_even_a_stopped_monitor_before_the_worker_returns() {
+    let (inputs, _, at) = connected();
+    let mut monitor = inputs.custom.borrow_mut();
+    monitor.stop();
+    let mut session = inputs.session.borrow_mut();
+    session.disconnect().unwrap();
+    assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+    let changed =
+        observe_custom_pid_monitor(&mut monitor, &session, UnitPreferences::default(), at);
+    assert_revoked(&monitor);
+    assert!(changed);
+    assert!(!observe_custom_pid_monitor(
+        &mut monitor,
+        &session,
+        UnitPreferences::default(),
+        at
+    ));
+}
+
+#[test]
+fn custom_cleanup_revokes_both_sources_after_a_transport_failure() {
+    let (inputs, worker, start) = connected();
+    let at = start + Duration::from_secs(1);
+    let mut monitor = inputs.custom.borrow_mut();
+    let mut session = inputs.session.borrow_mut();
+    let (_, request) = monitor.begin_due_request(at, true).unwrap();
+    session.read_custom_pid_monitor(request).unwrap();
+    complete_at(
+        &mut session,
+        &worker,
+        at,
+        DiagnosticResult::CustomPid(Err(NativeReadError::Disconnected)),
+    );
+    assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+    assert!(observe_custom_pid_monitor(
+        &mut monitor,
+        &session,
+        UnitPreferences::default(),
+        at
+    ));
+    assert_revoked(&monitor);
+}
+
+#[test]
+fn custom_history_compares_the_same_instant_without_submitting_another_request() {
+    let (inputs, worker, at) = connected();
+    let ui = headless_window();
+    configure_measurements(&ui);
+    ui.invoke_prepare_visual_evidence(2, 1, true, true, false);
+    custom_pid_monitor::attach(&ui, &inputs.custom);
+    render_custom_pid_monitor(&ui, &inputs.custom.borrow(), true, at);
+    let before = worker.borrow().submitted_requests;
+    let panel = ui.global::<CustomTrendPanel>();
+    panel.invoke_control(CustomTrendAction::Open, 0, ui.get_first_custom_history());
+    assert!(panel.get_active());
+    panel.invoke_control(CustomTrendAction::Compare, 0, "".into());
+    let curve = panel.get_curve();
+    assert_eq!(curve.primary.points.row_data(0).unwrap().value, "0");
+    assert_eq!(curve.peer.points.row_data(0).unwrap().value, "42");
+    assert_eq!(curve.low, "0");
+    assert_eq!(curve.high, "42");
+    panel.invoke_control(CustomTrendAction::Inspect, 1, "".into());
+    assert!(!panel.get_cursor().following);
+    assert_eq!(worker.borrow().submitted_requests, before);
+    inputs.session.borrow_mut().disconnect().unwrap();
+    end_custom_monitor(&ui, &inputs.session.borrow(), &inputs.custom);
+    assert!(!panel.get_active());
+    assert_eq!(panel.get_curve().positions.row_count(), 0);
+}
+
+#[test]
+fn custom_example_exposes_real_zero_negative_response_and_adapter_gap_without_tracking() {
+    let ui = headless_window();
+    configure_measurements(&ui);
+    ui.invoke_prepare_visual_evidence(2, 1, true, true, false);
+    let monitor = Rc::new(RefCell::new(CustomPidMonitor::default()));
+    custom_pid_monitor::attach(&ui, &monitor);
+    let panel = ui.global::<CustomTrendPanel>();
+    panel.invoke_control(CustomTrendAction::Example, 0, "".into());
+    assert!(panel.get_example());
+    let curve = panel.get_curve();
+    assert_eq!(curve.positions.row_count(), 27);
+    assert_eq!(curve.primary.points.row_data(0).unwrap().value, "0");
+    let negative = curve.peer.points.row_data(5).unwrap();
+    assert_eq!(negative.kind, CustomReadingKind::Negative);
+    assert_eq!(negative.code, "31");
+    assert_eq!(
+        curve.primary.points.row_data(12).unwrap().kind,
+        CustomReadingKind::AdapterNoData
+    );
+    assert_eq!(
+        curve.primary.points.row_data(8).unwrap().kind,
+        CustomReadingKind::Missing
+    );
+    assert_eq!(
+        curve.primary.points.row_data(21).unwrap().kind,
+        CustomReadingKind::NoEcuReply
+    );
+    panel.invoke_control(CustomTrendAction::Back, 0, "".into());
+    assert!(monitor.borrow().is_empty());
+    assert!(!monitor.borrow().is_running());
+}
