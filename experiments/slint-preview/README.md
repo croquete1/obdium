@@ -42,6 +42,16 @@ earlier reading. Missing endpoints yield no comparison for that ECU.
 When A leaves the retained history, use **Clear A** before pinning another
 request. The chart never moves A to a different request automatically.
 
+After pinning A, move to a different request and choose **Zoom**.
+Both endpoints are included, even if A is the later request. The plot,
+statistics, histogram and gap navigation use this interval. **Full chart**
+keeps the cursor on the same request. **Latest** resumes live tracking.
+If either endpoint leaves history the chart restores the retained range.
+
+During recording, separate meters show exchange count and space including
+conversion. A text warning identifies each budget at 90% or more. The
+recording state is authoritative for whether acquisition has stopped.
+
 In searchable lists, **Ctrl+Home** and **Ctrl+End** preview the first and
 last matching choices. **Clear** restores the list, **Enter** applies the
 preview and **Esc** leaves the original selection unchanged.
