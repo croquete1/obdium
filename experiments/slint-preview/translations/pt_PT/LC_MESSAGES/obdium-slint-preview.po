@@ -2155,6 +2155,12 @@ msgstr "Leitura completa anterior"
 msgid "Next complete reading"
 msgstr "Leitura completa seguinte"
 
+msgid "Change from A"
+msgstr "Variação desde A"
+
+msgid "Reference expired"
+msgstr "Referência expirada"
+
 msgid "Statistics"
 msgstr "Estatísticas"
 

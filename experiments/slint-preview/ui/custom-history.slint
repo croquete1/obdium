@@ -5,7 +5,7 @@ import { Cell, ObservationGap, ComparisonLine } from "interval-summary.slint";
 import { TimeInspector } from "chart-interaction.slint";
 import { WatchPanel } from "live-workbench.slint";
 
-export enum CustomTrendAction { open, definition, ecu, compare, second, inspect, follow, back, example }
+export enum CustomTrendAction { open, definition, ecu, compare, second, inspect, follow, back, example, reference }
 export enum CustomReadingKind { outside, value, negative, missing, adapter-no-data, no-ecu-reply, invalid, failed }
 export struct CustomPoint {
     kind: CustomReadingKind, time: string, value: string, code: string,
@@ -26,6 +26,7 @@ export struct CustomCurve {
 }
 export struct CustomCursor {
     back: int, following: bool, expired: bool, previous-gap: int, next-gap: int,
+    reference-back: int, reference-expired: bool, elapsed: string, primary-change: string, peer-change: string,
     previous-reading: int, next-reading: int, gaps: int, gap-number: int, last-gap: int,
 }
 
@@ -223,6 +224,18 @@ component TrendChart inherits Rectangle {
             x: parent.width * (0.02 + i * 0.24);
             background: WorkbenchTheme.chart-grid.transparentize(0.78);
         }
+        if root.cursor.reference-back > 0 && !root.cursor.expired : Rectangle {
+            private property <length> anchor: root.span * root.curve.positions[CustomTrendPanel.count - root.cursor.reference-back] / 100;
+            private property <length> current: root.span * root.active.x / 100;
+            x: min(self.anchor, self.current);
+            width: abs(self.current - self.anchor);
+            background: WorkbenchTheme.accent.transparentize(0.88);
+            Rectangle {
+                x: parent.anchor - parent.x - 1px;
+                width: 2px;
+                background: WorkbenchTheme.accent;
+            }
+        }
         if root.difference : DifferencePlot { series: root.curve.difference; }
         if !root.difference : Rectangle {
         for point[i] in root.curve.primary.points : Rectangle {
@@ -290,6 +303,53 @@ component TrendChart inherits Rectangle {
         locate(x) => { return WatchPanel.nearest-position(root.curve.positions, x); }
         select(value) => { CustomTrendPanel.control(CustomTrendAction.inspect, value, ""); }
         close => { root.close(); }
+    }
+}
+
+component ReferenceReadout inherits Rectangle {
+    in property <CustomCursor> cursor;
+    in property <CustomCurve> data;
+    in property <string> unit;
+    private property <int> index: CustomTrendPanel.count - root.cursor.reference-back;
+    height: 48px;
+    background: WorkbenchTheme.panel;
+    border-radius: WorkbenchTheme.radius-sm;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 6px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Cell {
+                text: "A · " + WatchPanel.number(root.data.primary.points[root.index].time) + " s";
+                horizontal-alignment: left;
+                font-weight: 700;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            Cell {
+                text: "Δt " + WatchPanel.number(root.cursor.elapsed) + " s";
+                horizontal-alignment: left;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+        }
+        for series[i] in [root.data.primary, root.data.peer] : VerticalLayout {
+            visible: i == 0 || CustomTrendPanel.paired;
+            horizontal-stretch: 2;
+            Cell {
+                text: series.source + " · " + CustomTrendPanel.describe(series.points[root.index], root.unit);
+                font-weight: 600;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            Cell {
+                private property <string> change: i == 0 ? root.cursor.primary-change : root.cursor.peer-change;
+                text: self.change == "" ? @tr("No pair") : "Δ " + WatchPanel.number(self.change) + " " + root.unit;
+                color: self.change == "" ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                accessible-role: text;
+                accessible-label: series.source + " · " + @tr("Change from A") + " · " + self.text;
+            }
+        }
     }
 }
 
@@ -660,6 +720,12 @@ export component CustomHistory inherits Rectangle {
             peer: true;
             inspect(back) => { CustomTrendPanel.control(CustomTrendAction.inspect, back, ""); chart.focus(); }
         }
+        if !CustomTrendPanel.statistics && !CustomTrendPanel.reviewing
+                && root.cursor.reference-back > 0 && !root.cursor.expired : ReferenceReadout {
+            cursor: root.cursor;
+            data: root.data;
+            unit: root.unit;
+        }
         chart := TrendChart {
             visible: root.show-plot;
             max-height: root.show-plot ? root.height : 0px;
@@ -674,7 +740,8 @@ export component CustomHistory inherits Rectangle {
             height: 24px;
             spacing: 8px;
             Cell {
-                text: CustomTrendPanel.reviewing && !root.cursor.expired && root.cursor.gap-number > 0
+                text: root.cursor.reference-expired && !CustomTrendPanel.statistics && !CustomTrendPanel.reviewing
+                    ? @tr("Reference expired") : CustomTrendPanel.reviewing && !root.cursor.expired && root.cursor.gap-number > 0
                     ? @tr("Gap") + " " + root.cursor.gap-number + "/" + root.cursor.gaps
                     : root.distribution > 0 && root.show-plot ? (root.difference ? root.delta : root.motion)
                     : CustomTrendPanel.statistics ? WatchPanel.number(root.data.start) + " – "
@@ -682,7 +749,7 @@ export component CustomHistory inherits Rectangle {
                     : root.cursor.expired ? root.motion : root.difference ? root.delta : root.motion;
                 horizontal-alignment: left;
                 font-weight: 600;
-                color: root.cursor.expired ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                color: root.cursor.expired || root.cursor.reference-expired ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
                 accessible-role: text;
                 accessible-label: self.text;
                 horizontal-stretch: 1;
@@ -731,6 +798,13 @@ export component CustomHistory inherits Rectangle {
                     CustomTrendPanel.control(CustomTrendAction.inspect, side, "");
                     chart.focus();
                 }
+            }
+            TrendButton {
+                private property <bool> pinned: root.cursor.reference-back > 0 || root.cursor.reference-expired;
+                text: self.pinned ? @tr("Clear A") : @tr("Pin A");
+                accessible-label: self.pinned ? @tr("Clear reference") : @tr("Pin A");
+                enabled: self.pinned || !root.cursor.expired;
+                clicked => { CustomTrendPanel.control(CustomTrendAction.reference, 0, ""); chart.focus(); }
             }
             TrendButton {
                 text: @tr("Latest");

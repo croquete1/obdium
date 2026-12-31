@@ -17,6 +17,7 @@ pub(super) struct Selection {
     source: Option<EcuSource>,
     second: Option<EcuSource>,
     pinned: Option<Instant>,
+    reference: Option<Instant>,
 }
 
 impl Selection {
@@ -26,6 +27,7 @@ impl Selection {
             source: entry.history.sources().first().copied(),
             second: None,
             pinned: None,
+            reference: None,
         }
     }
 
@@ -73,7 +75,7 @@ impl CustomPidMonitor {
                 let Some(entry) = found else { return false };
                 self.selection = Some(Selection::new(entry));
             }
-            Ecu | Compare | Second | Inspect | Follow => {
+            Ecu | Compare | Second | Inspect | Follow | Reference => {
                 let Some((entry, mut selection)) = self.selected() else {
                     return false;
                 };
@@ -105,6 +107,22 @@ impl CustomPidMonitor {
                                 .into_iter()
                                 .find(|source| Some(*source) != selection.source)
                         };
+                    }
+                    Reference => {
+                        if selection.reference.is_some() {
+                            selection.reference = None;
+                        } else {
+                            let frames = &entry.history.frames;
+                            let Some(at) = selection.pinned.or_else(|| frames.back().map(|f| f.at))
+                            else {
+                                return false;
+                            };
+                            // Never silently rebase a reference onto a newer request.
+                            if !frames.iter().any(|frame| frame.at == at) {
+                                return false;
+                            }
+                            selection.reference = Some(at);
+                        }
                     }
                     Inspect => {
                         let frames = &entry.history.frames;
@@ -226,4 +244,37 @@ pub(crate) fn attach(ui: &PreviewWindow, monitor: &Rc<RefCell<CustomPidMonitor>>
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn reference_tracks_the_same_request_and_expires_without_rebasing() {
+        let now = Instant::now();
+        let mut monitor = example::build(now).unwrap();
+        assert!(monitor.select_trend(CustomTrendAction::Inspect, 27, ""));
+        assert!(monitor.select_trend(CustomTrendAction::Reference, 0, ""));
+        assert!(monitor.select_trend(CustomTrendAction::Follow, 0, ""));
+        monitor.entries[0]
+            .history
+            .failed(now + Duration::from_secs(1));
+        let (entry, selection) = monitor.selected().unwrap();
+        let cursor = projection::cursor(entry, selection);
+        assert_eq!(cursor.reference_back, 28);
+        assert!(cursor.primary_change.is_empty());
+        for tick in 2..=61 {
+            monitor.entries[0]
+                .history
+                .failed(now + Duration::from_secs(tick));
+        }
+        let (entry, selection) = monitor.selected().unwrap();
+        let cursor = projection::cursor(entry, selection);
+        assert_eq!(cursor.reference_back, 0);
+        assert!(cursor.reference_expired && cursor.elapsed.is_empty());
+        assert!(monitor.select_trend(CustomTrendAction::Reference, 0, ""));
+        assert!(monitor.selection.unwrap().reference.is_none());
+    }
 }

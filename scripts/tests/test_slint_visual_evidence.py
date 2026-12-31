@@ -14,6 +14,20 @@ SPEC.loader.exec_module(CAPTURE)
 
 
 class SlintVisualEvidenceTests(unittest.TestCase):
+    def test_custom_anchor_requires_two_distinct_time_markers(self):
+        for theme, accent, cursor in [(1, "166675", "25323a"), (2, "79cad2", "e5edf0")]:
+            def chart(position):
+                row = bytearray(600)
+                for x in (4, 51, 152):
+                    row[3 * x:3 * x + 6] = bytes.fromhex(accent) * 2
+                row[3 * position:3 * position + 6] = bytes.fromhex(cursor) * 2
+                return bytes(row) * 400
+
+            CAPTURE.validate_custom_anchor(chart(63), 200, 400, theme)
+            for x in (51, 98):
+                with self.assertRaisesRegex(ValueError, "custom reference"):
+                    CAPTURE.validate_custom_anchor(chart(x), 200, 400, theme)
+
     def test_gap_inspection_rejects_a_clipped_or_missing_ecu_strip(self):
         for theme, color in [(1, "87551d"), (2, "f2bf75")]:
             def strip(count):

@@ -921,6 +921,7 @@ pub(super) fn run(
                 | "custom-difference"
                 | "custom-statistics"
                 | "custom-gaps"
+                | "custom-anchor"
                 | "custom-histogram"
                 | "recording-picker"
                 | "playback-open"
@@ -1020,6 +1021,10 @@ pub(super) fn run(
         ));
         if fixture == "custom-histogram" {
             panel.invoke_open_histogram(2);
+        }
+        if fixture == "custom-anchor" {
+            panel.invoke_control(crate::CustomTrendAction::Inspect, 25, "".into());
+            panel.invoke_control(crate::CustomTrendAction::Reference, 0, "".into());
         }
         panel.invoke_control(crate::CustomTrendAction::Inspect, 22, "".into());
         if fixture == "custom-gaps" {

@@ -180,6 +180,7 @@ def custom_history_cases():
         yield 2, appearance, language, *size, panels, 1.0, "custom-difference"
         yield 2, appearance, language, *size, panels, 1.0, "custom-statistics"
         yield 2, appearance, language, *size, panels, 1.0, "custom-gaps"
+        yield 2, appearance, language, *size, panels, 1.0, "custom-anchor"
         yield 2, appearance, language, *size, panels, 1.0, "custom-histogram"
 
 
@@ -306,6 +307,30 @@ def validate_custom_histogram(pixels, width, height, appearance):
                                    for size, count in zip(sizes, (2, 10, 8, 2))):
             return
     raise ValueError(f"misaligned or incorrect custom PID histogram at {width}x{height}")
+
+
+def validate_custom_anchor(pixels, width, height, appearance):
+    """Check that the 4 s reference and 12 s cursor occupy the same 64 s time axis."""
+    def verticals(color):
+        ink = re.compile(re.escape(bytes.fromhex(color) * 2))
+        hits = {}
+        for y in range(220, height - 100):
+            for mark in ink.finditer(pixels[y * width * 3:(y + 1) * width * 3]):
+                if mark.start() % 3 == 0:
+                    x = mark.start() // 3
+                    hits[x] = hits.get(x, 0) + 1
+        return sorted(x for x, count in hits.items() if count >= 48)
+
+    accents = verticals("166675" if appearance == 1 else "79cad2")
+    cursors = verticals("25323a" if appearance == 1 else "e5edf0")
+    # The chart has a two-pixel focus ring. Its right edge is 9 px
+    # beyond the plotting area. Time spans 2% through 98% of that area.
+    if len(accents) >= 3:
+        for anchor in accents[1:-1]:
+            expected = anchor + (accents[-1] - 9 - anchor) * 0.12 / 0.92
+            if any(cursor > anchor and abs(cursor - expected) <= 2 for cursor in cursors):
+                return
+    raise ValueError(f"missing or misplaced custom reference at {width}x{height}")
 
 
 def validate_gap_inspection(pixels, width, height, appearance):
@@ -1235,7 +1260,8 @@ def validate_trend_overview(pixels, width, height, appearance, recorded):
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
                 lanes=None, overview=None, time_pin=None, interval=None, inspected=None, file_map=None, focused_map=None,
-                cards=None, custom_statistics=None, custom_histogram=None, gap_inspection=None):
+                cards=None, custom_statistics=None, custom_histogram=None, gap_inspection=None,
+                custom_anchor=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -1250,6 +1276,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         pixels = stream.read(stride * height + 1)
     if len(pixels) != stride * height:
         raise ValueError("invalid snapshot byte count")
+    if custom_anchor is not None:
+        validate_custom_anchor(pixels, width, height, custom_anchor)
     if gap_inspection is not None:
         validate_gap_inspection(pixels, width, height, gap_inspection)
     if custom_histogram is not None:
@@ -1358,6 +1386,7 @@ def capture_matrix(binary, directory):
                 "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference", "recorded-chart-distribution",
             ) else None,
             overview=(appearance, page == 5) if fixture in ("chart-zoom", "recorded-chart-zoom") else None,
+            custom_anchor=appearance if fixture == "custom-anchor" else None,
             gap_inspection=appearance if fixture == "custom-gaps" else None,
             custom_histogram=appearance if fixture == "custom-histogram" else None,
             custom_statistics=appearance if fixture == "custom-statistics" else None,

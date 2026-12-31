@@ -419,6 +419,18 @@ pub(super) fn curve(monitor: &CustomPidMonitor, entry: &Entry, selected: Selecti
     }
 }
 
+fn change(start: &Frame, end: &Frame, source: Option<EcuSource>) -> SharedString {
+    let (Some(a), Some(b)) = (start.reading(source).value(), end.reading(source).value()) else {
+        return SharedString::default();
+    };
+    let delta = b.value - a.value;
+    if delta.is_finite() {
+        number(delta)
+    } else {
+        SharedString::default()
+    }
+}
+
 pub(super) fn cursor(entry: &Entry, selected: Selection) -> CustomCursor {
     let frames = &entry.history.frames;
     let index = selected.pinned.map_or_else(
@@ -433,6 +445,24 @@ pub(super) fn cursor(entry: &Entry, selected: Selection) -> CustomCursor {
         back: (frames.len() - index) as i32,
         ..Default::default()
     };
+    if let Some(at) = selected.reference {
+        if let Some((i, start)) = frames.iter().enumerate().find(|(_, f)| f.at == at) {
+            cursor.reference_back = (frames.len() - i) as i32;
+            if let Some(end) = frames.get(index).filter(|_| !expired) {
+                cursor.elapsed = if end.at < at {
+                    format!("-{}", label(at.duration_since(end.at))).into()
+                } else {
+                    label(end.at.duration_since(at))
+                };
+                cursor.primary_change = change(start, end, selected.source);
+                if selected.second.is_some() {
+                    cursor.peer_change = change(start, end, selected.second);
+                }
+            }
+        } else {
+            cursor.reference_expired = true;
+        }
+    }
     for (i, frame) in frames.iter().enumerate() {
         let back = (frames.len() - i) as i32;
         let complete = frame.reading(selected.source).value().is_some()
