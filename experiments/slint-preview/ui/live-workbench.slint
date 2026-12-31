@@ -1,3 +1,5 @@
+import { IntervalStats, IntervalRow } from "interval-summary.slint";
+export { IntervalStats }
 import { CursorStep } from "chart-area.slint";
 import { ScrollView, Palette } from "std-widgets.slint";
 import { Button } from "workbench-button.slint";
@@ -9,7 +11,7 @@ export { PairStatus, PairPoint, ChartPair }
 import { ChartGapBand, AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
-export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at, history-at, stack, pin-time }
+export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at, history-at, stack, pin-time, interval-table }
 export enum WatchFormat { csv, json, txt, png }
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 
@@ -29,6 +31,7 @@ export struct ObservationGap { left: float, right: float, elapsed: string }
 export struct TraceSymbol { x: float, y: float }
 
 export struct WatchTrace {
+    selection: IntervalStats,
     symbols: [TraceSymbol],
     breaks: [ObservationGap],
     percentiles: [Percentile],
@@ -123,7 +126,7 @@ export struct ChartLayouts {
     pids: [int],
 }
 
-export struct TimePin { time: string, x: float, span: string }
+export struct TimePin { time: string, x: float, span: string, show-table: bool }
 
 export struct ChartData {
     stacked: bool,
@@ -2186,7 +2189,7 @@ component ComparisonLane inherits Rectangle {
         x: root.inset;
         width: root.span;
         height: 1px;
-        background: WorkbenchTheme.chart-grid;
+        background: root.pinned ? WorkbenchTheme.control-border : WorkbenchTheme.chart-grid;
     }
     for gap in root.trace.breaks : ChartGapBand {
         x: root.inset + root.span * gap.left / 100;
@@ -2239,6 +2242,35 @@ component ComparisonLane inherits Rectangle {
     }
 }
 
+component IntervalSheet inherits Rectangle {
+    in property <ChartData> data;
+    in property <int> first-line;
+    private property <length> line-height: self.height / (root.data.traces.length + 1);
+    accessible-role: groupbox;
+    accessible-label: @tr("Interval from A at {} s to cursor at {} s, including both endpoints",
+        WatchPanel.number(root.data.time-pin.time), WatchPanel.number(root.data.cursor-time));
+    background: WorkbenchTheme.plot;
+    IntervalRow {
+        heading: true;
+        height: root.line-height;
+        y: 0px;
+        number(value) => { return WatchPanel.number(value); }
+    }
+    for trace[i] in root.data.traces : IntervalRow {
+        y: (i + 1) * root.line-height;
+        height: root.line-height;
+        stats: trace.selection;
+        ordinal: root.first-line + i;
+        title: trace.title;
+        code: trace.code;
+        source: trace.source;
+        unit: trace.unit;
+        invalid: trace.status == ReadingState.invalid;
+        ink: WatchPanel.trace-ink(root.first-line + i);
+        number(value) => { return WatchPanel.number(value); }
+    }
+}
+
 component Overlay inherits VerticalLayout {
     in property <length> viewport-width;
     in property <bool> timed;
@@ -2259,6 +2291,12 @@ component Overlay inherits VerticalLayout {
     private property <bool> pinned: root.stacked && root.inspecting && root.data.time-pin.time != "";
     private property <string> pin-label: "A " + WatchPanel.number(root.data.time-pin.time) + " s";
     private property <string> pin-summary: root.pin-label + " · Δt " + WatchPanel.number(root.data.time-pin.span) + " s";
+    private property <bool> interval-open: root.pinned && root.data.time-pin.show-table && !root.print-mode;
+    function toggle-interval() {
+        if root.pinned && !root.print-mode {
+            root.control(WatchAction.interval-table, root.interval-open ? 0 : 1);
+        }
+    }
     function toggle-pin() {
         if root.stacked && root.inspecting && !root.show-differences {
             root.control(WatchAction.pin-time, root.pinned ? 0 : 1);
@@ -2342,7 +2380,7 @@ component Overlay inherits VerticalLayout {
     }
     HorizontalLayout {
         visible: !root.print-mode;
-        spacing: 8px;
+        spacing: root.viewport-width < 580px && root.stacked ? 4px : 8px;
         if !root.narrow && !root.grid : MetricLabel { text: @tr("Displayed series"); }
         ComboBox {
             preferred-height: WorkbenchTheme.control-height;
@@ -2373,9 +2411,11 @@ component Overlay inherits VerticalLayout {
             clicked => { root.toggle-pin(); }
         }
         inspect-button := Button {
-            text: root.inspecting ? @tr("Close cursor") : root.moving ? @tr("Pause and inspect") : @tr("Inspect readings");
+            text: root.inspecting ? (root.stacked && root.viewport-width < 456px
+                ? @tr("Cursor") + " ×" : @tr("Close cursor"))
+                : root.moving ? @tr("Pause and inspect") : @tr("Inspect readings");
             preferred-height: WorkbenchTheme.control-height;
-            accessible-label: self.text;
+            accessible-label: root.inspecting ? @tr("Close cursor") : self.text;
             enabled: root.data.max-cursor > 0;
             clicked => { root.control(WatchAction.cursor, root.inspecting ? 0 : 1); }
         }
@@ -2475,6 +2515,13 @@ component Overlay inherits VerticalLayout {
             border-width: 1px;
             border-radius: 6px;
             clip: true;
+            if root.pinned && !root.interval-open : Rectangle {
+                x: min(canvas.pin-left, canvas.cursor-left);
+                y: 1px;
+                width: abs(canvas.cursor-left - canvas.pin-left);
+                height: parent.height - 2px;
+                background: WorkbenchTheme.panel;
+            }
             for value[i] in canvas.levels : Text {
                 visible: (i == 1 || canvas.levels[0] != canvas.levels[2])
                     && (!value-pin.visible || abs(self.y + self.height / 2 - value-pin.y - value-pin.height / 2)
@@ -2632,7 +2679,7 @@ component Overlay inherits VerticalLayout {
                 height: parent.height - 16px;
                 background: WorkbenchTheme.foreground;
             }
-            for trace[i] in root.stacked && root.data.time-ticks.length > 0 ? root.data.traces : [] : ComparisonLane {
+            for trace[i] in root.stacked && !root.interval-open && root.data.time-ticks.length > 0 ? root.data.traces : [] : ComparisonLane {
                 x: 0px;
                 y: i * canvas.lane-height;
                 width: canvas.width;
@@ -2701,6 +2748,14 @@ component Overlay inherits VerticalLayout {
                 border-width: canvas.close-readings ? 2px : 3px;
                 border-color: root.ink(i);
             }
+            if root.interval-open : IntervalSheet {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                first-line: root.first-line;
+                data: root.data;
+            }
             if root.inspecting && !root.print-mode : TimeInspector {
                 positive-peak: root.data.pair.positive-peak;
                 negative-peak: root.data.pair.negative-peak;
@@ -2711,6 +2766,9 @@ component Overlay inherits VerticalLayout {
                 count: root.data.cursor-positions.length;
                 back: root.data.cursor;
                 can-pin: root.stacked;
+                has-pin: root.pinned;
+                table: root.interval-open;
+                toggle-interval => { root.toggle-interval(); }
                 toggle-pin => { root.toggle-pin(); }
                 label: @tr("Cursor · {} s", WatchPanel.number(root.data.cursor-time))
                     + (root.pinned ? " · " + root.pin-summary : root.stacked ? " · " + @tr("Pin cursor time as reference A") : "");
@@ -2762,14 +2820,54 @@ component Overlay inherits VerticalLayout {
             }
         }
         Rectangle {
-            height: 20px;
+            height: root.pinned && !root.print-mode ? 24px : 20px;
             pin-measure := Text {
                 visible: false;
                 text: root.pinned ? root.pin-summary : "";
                 font-size: 12px;
                 font-weight: 700;
             }
-            if root.compact-cursor || root.pinned : MetricLabel {
+            if root.pinned && !root.print-mode : Button {
+                x: 0px;
+                y: parent.height - self.height;
+                width: min(canvas.inset - 8px, 204px);
+                height: WorkbenchTheme.toolbar-height;
+                primary: root.interval-open;
+                text: root.interval-open ? @tr("Show lanes") : @tr("Interval") + " · " + WatchPanel.number(root.data.time-pin.span) + " s";
+                accessible-label: (root.interval-open ? @tr("Show lanes") : @tr("Show interval statistics"))
+                    + " · " + root.pin-summary;
+                accessible-checkable: true;
+                accessible-checked: root.interval-open;
+                clicked => { root.toggle-interval(); }
+            }
+            span-measure := Text {
+                visible: false;
+                text: !root.interval-open ? "" : root.pin-label + "  ·  " + @tr("Cursor · {} s", WatchPanel.number(root.data.cursor-time))
+                    + "  ·  Δt " + WatchPanel.number(root.data.time-pin.span) + " s";
+                font-size: 13px;
+                font-weight: 600;
+            }
+            note-measure := Text {
+                visible: false;
+                text: @tr("N = samples. Gaps count marked interruptions.");
+                font-size: 13px;
+                font-weight: 600;
+            }
+            if root.interval-open : MetricLabel {
+                x: min(canvas.inset, 212px);
+                width: max(1px, parent.width - self.x);
+                height: 24px;
+                font-size: 13px;
+                text: (self.width >= span-measure.preferred-width ? span-measure.text
+                    : root.pin-label + " · " + @tr("Cursor · {} s", WatchPanel.number(root.data.cursor-time)))
+                    + (self.width >= span-measure.preferred-width + note-measure.preferred-width + 24px
+                        ? "     " + note-measure.text : "");
+                font-weight: 600;
+                color: WorkbenchTheme.chart-violet;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+            if (root.compact-cursor && !root.pinned) || (root.pinned && root.print-mode) : MetricLabel {
                 x: 4px;
                 width: canvas.inset - 15px;
                 font-size: 12px;
@@ -2782,7 +2880,7 @@ component Overlay inherits VerticalLayout {
                 wrap: no-wrap;
             }
             time-pin := AxisSelection {
-                visible: root.inspecting;
+                visible: root.inspecting && !root.interval-open;
                 available: parent.width;
                 anchor: canvas.cursor-left;
                 label: WatchPanel.number(root.data.cursor-time) + " s"
@@ -2792,10 +2890,10 @@ component Overlay inherits VerticalLayout {
                 y: 0px;
             }
             pinned-time := AxisSelection {
-                visible: root.pinned && time-pin.clear-of(self.x, self.width);
+                visible: root.pinned && !root.interval-open && time-pin.clear-of(self.x, self.width);
                 anchor: canvas.pin-left;
                 available: parent.width;
-                label: "A";
+                label: root.pin-label;
                 background: WorkbenchTheme.chart-violet;
             }
             peak-pin := AxisSelection {
@@ -2813,7 +2911,7 @@ component Overlay inherits VerticalLayout {
                 y: 0px;
             }
             for tick[i] in root.data.time-ticks : MetricLabel {
-                visible: time-pin.clear-of(self.x, self.width) && peak-pin.clear-of(self.x, self.width)
+                visible: !root.interval-open && time-pin.clear-of(self.x, self.width) && peak-pin.clear-of(self.x, self.width)
                     && pinned-time.clear-of(self.x, self.width);
                 x: max(0px, min(parent.width - self.width, canvas.tick-position(i) - self.width / 2));
                 y: 0px;
@@ -3205,6 +3303,11 @@ export component MonitorSheet inherits Window {
             first-line: root.first-line;
             data: WatchPanel.plot;
             isolated <=> WatchPanel.isolated;
+        }
+        if WatchPanel.mode == 1 && WatchPanel.time-pin.show-table : IntervalSheet {
+            height: 32px * (WatchPanel.traces.length + 1);
+            first-line: root.first-line;
+            data: WatchPanel.plot;
         }
         if WatchPanel.mode != 1 : Rectangle {
             height: WatchPanel.traces.length == 2 ? 246px : 506px;

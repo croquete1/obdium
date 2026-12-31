@@ -975,15 +975,25 @@ def exercise_timeline(window_id: str, reader: TransitionSnapshots, deadline: flo
 
 def exercise_time_pin(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
     """Compare two observed times without seeking the synthetic replay."""
-    def verify(name: str) -> None:
-        wait_for_accessible_name(reader.application, name, deadline, reader=reader)
+    def verify(*names: str) -> None:
+        # A transition is complete only when ALL the requested readings
+        # and the replay position coexist in one fresh, owned snapshot.
+        required = set(names)
+        while time.monotonic() < deadline:
+            snapshot = read_names(reader.application, deadline, reader, controls=())
+            if required.issubset({name for name, _ in snapshot}):
+                return
+            time.sleep(0.05)
+        raise TimeoutError(f"AT-SPI did not present {names!r} together")
 
-    def toggle(name: str, *, pressed: bool = False, backwards: bool = False) -> None:
-        verify(name)
+    def toggle(name: str, *, pressed: bool = False, backwards: bool = False, retained: bool = False) -> None:
         role = Atspi.Role.TOGGLE_BUTTON
-        tab_until_focused(reader.application, name, deadline, reader=reader, backwards=backwards, role=role)
-        buttons = [node for label, node in read_names(reader.application, deadline, reader)
-                   if label == name and node.get_role() == role]
+        # The interval button changes label in place. Press Space there
+        # again, requiring focus to survive the table update.
+        if not retained:
+            tab_until_focused(reader.application, name, deadline, reader=reader, backwards=backwards, role=role)
+        named = read_names(reader.application, deadline, reader, controls={name})
+        buttons = [node for label, node in named if label == name and node.get_role() == role]
         if len(buttons) != 1:
             raise AssertionError(f"Expected a single {name!r} toggle")
         states = buttons[0].get_state_set()
@@ -1001,18 +1011,29 @@ def exercise_time_pin(window_id: str, reader: TransitionSnapshots, deadline: flo
         raise AssertionError("Focus left the chart selector before choosing Compare")
     focus_window(window_id)
     send_key("Down")
+    verify("Separate traces on the same time axis")
     toggle("Separate traces on the same time axis")
     activate_workspace_button(window_id, reader, deadline, "Inspect readings")
-    verify("Cursor · 2 s")
+    verify("Cursor · 2 s", "Pin cursor time as reference A")
     toggle("Pin cursor time as reference A", backwards=True)
     verify("Clear time reference · A 2 s · Δt 0 s")
     activate_workspace_button(window_id, reader, deadline, "Earlier comparison time")
-    verify("Cursor · 0 s")
-    verify("Instant 2 of 29")
-    toggle("Clear time reference · A 2 s · Δt 2 s", pressed=True, backwards=True)
-    verify("Pin cursor time as reference A")
-    verify("Cursor · 0 s")
-    verify("Instant 2 of 29")
+    position = ("Cursor · 0 s", "Instant 2 of 29")
+    show = "Show interval statistics · A 2 s · Δt 2 s"
+    hide = "Show lanes · A 2 s · Δt 2 s"
+    clear = "Clear time reference · A 2 s · Δt 2 s"
+    verify(show, clear, *position)
+    toggle(show)
+    verify(
+        hide, *position,
+        "Interval from A at 2 s to cursor at 0 s, including both endpoints",
+        "Vehicle speed · CAN 7E8 · 010D · Min 0 · Mean 0 · Max 0 km/h · Samples 2 · Marked gaps 0",
+        "Vehicle speed · CAN 7E9 · 010D · Min 0 · Mean 0 · Max 0 km/h · Samples 2 · Marked gaps 0",
+    )
+    toggle(hide, pressed=True, retained=True)
+    verify(show, clear, *position)
+    toggle(clear, pressed=True, backwards=True)
+    verify("Pin cursor time as reference A", *position)
 
 
 def enable_atspi_for_smoke() -> None:

@@ -1733,3 +1733,140 @@ fn coincident_pair_symbols_stagger_real_samples_without_annotating_gaps() {
     view.isolated = 1;
     assert!(rows(&view).iter().all(|row| row.symbols.row_count() == 0));
 }
+
+#[test]
+fn interval_statistics_respect_exact_times_zero_duplicate_observations_and_axis_groups() {
+    let start = Instant::now();
+    let at = |ns| start + Duration::from_nanos(ns);
+    let point = |ns, value| {
+        Some(LiveHistorySample {
+            observed_at: at(ns),
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    let samples = vec![
+        point(0, 200.),
+        None,
+        point(1, 0.),
+        point(2, 20.),
+        None,
+        None,
+        point(7, 40.),
+        point(7, 60.),
+        point(8, 10.),
+        None,
+        point(9, 240.),
+    ];
+    let other = vec![None, point(0, 0.), None, point(9, 300.), None];
+    let lanes = [
+        lane(at(9)),
+        Lane {
+            source: EcuSource::Can11(0x7e9),
+            ..lane(at(9))
+        },
+    ];
+    let project = |a, b| {
+        let view = View {
+            mode: 1,
+            page_len: 2,
+            separate_traces: true,
+            pinned_at: Some(at(a)),
+            cursor: b,
+            interval_table: true,
+            ..Default::default()
+        };
+        project_windows(
+            &lanes,
+            vec![Some(samples.clone()), Some(other.clone())],
+            &view,
+            at(9),
+            false,
+            Some(start),
+        )
+    };
+    // Six distinct instants. Positions count back from the end of the plot.
+    let (forward, axis) = project(1, 2);
+    assert!(axis.time_pin.show_table);
+    assert_eq!(axis.time_pin.time, "0.000000001");
+    assert_eq!(axis.cursor_time, "0.000000008");
+    let range = &forward[0].selection;
+    assert_eq!((range.count, range.gaps), (5, 1));
+    assert_eq!(range.minimum, "0");
+    assert_eq!(range.mean, "26");
+    assert_eq!(range.maximum, "60");
+    assert_eq!(range.low, 0.);
+    assert_eq!(range.average, 26. / 300.);
+    assert_eq!(range.high, 0.2);
+    // The full-history rail and the sample-only counts are different measures.
+    assert_eq!(forward[0].maximum, "240");
+    assert_eq!(forward[0].gaps, 4);
+    let missing = &forward[1].selection;
+    assert_eq!((missing.count, missing.gaps), (0, 1));
+    assert!(missing.minimum.is_empty() && missing.maximum.is_empty() && missing.mean.is_empty());
+    let (reverse, _) = project(8, 5);
+    assert_eq!(&reverse[0].selection, range);
+    assert_eq!(&reverse[1].selection, missing);
+    let (same, _) = project(7, 3);
+    let repeated = &same[0].selection;
+    assert_eq!((repeated.count, repeated.gaps), (2, 0));
+    assert_eq!(repeated.mean, "50");
+    assert!(same[0].pin_ambiguous && same[0].cursor_ambiguous && same[0].time_delta.is_empty());
+}
+
+#[test]
+fn interval_statistics_never_display_an_invalid_series_or_guess_at_dangling_gaps() {
+    let now = Instant::now();
+    let earlier = now - Duration::from_secs(1);
+    let sample = |observed_at, value| {
+        Some(LiveHistorySample {
+            observed_at,
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    let lanes = [
+        lane(now),
+        Lane {
+            source: EcuSource::Can11(0x7e9),
+            ..lane(now)
+        },
+    ];
+    let mut view = View {
+        mode: 1,
+        page_len: 2,
+        separate_traces: true,
+        pinned_at: Some(earlier),
+        cursor: 1,
+        interval_table: true,
+        ..Default::default()
+    };
+    let project = |view: &View| {
+        project_windows(
+            &lanes,
+            vec![
+                Some(vec![None, sample(earlier, 0.), sample(now, 0.), None]),
+                Some(vec![sample(earlier, 20.), sample(now, f32::NAN)]),
+            ],
+            view,
+            now,
+            false,
+            None,
+        )
+    };
+    let (rows, _) = project(&view);
+    let flat = &rows[0].selection;
+    assert_eq!((flat.count, flat.gaps), (2, 0));
+    assert_eq!(flat.mean, "0");
+    assert_eq!((flat.low, flat.average, flat.high), (0.5, 0.5, 0.5));
+    assert_eq!(rows[1].status, ReadingState::Invalid);
+    assert_eq!(rows[1].selection, crate::IntervalStats::default());
+    view.pinned_at = Some(earlier - Duration::from_nanos(1));
+    let (expired, axis) = project(&view);
+    assert!(!axis.time_pin.show_table);
+    assert!(expired
+        .iter()
+        .all(|r| r.selection == crate::IntervalStats::default()));
+    axis.sync(&mut view);
+    assert!(!view.interval_table && view.pinned_at.is_none());
+}

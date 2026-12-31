@@ -40,6 +40,7 @@ impl TimeAxis {
         view.update_limit(self.steps);
         view.inspected_at = self.bounds.and_then(|bounds| bounds.selected);
         view.pinned_at = self.bounds.and_then(|bounds| bounds.pinned);
+        view.interval_table = self.time_pin.show_table;
     }
 
     pub(super) fn new<S: PartialEq>(
@@ -117,6 +118,7 @@ impl TimeAxis {
         let time_pin = match (pinned, selected) {
             (Some(at), Some(cursor)) => crate::TimePin {
                 time: label(at.saturating_duration_since(origin)),
+                show_table: view.interval_table,
                 x: horizontal(at, start, duration) as f32,
                 span: label(cursor.max(at).duration_since(cursor.min(at))),
             },

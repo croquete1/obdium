@@ -223,6 +223,8 @@ function Assert-ChoiceEffects {
     if (Test-Path -LiteralPath (Join-Path $homeDir 'obdium/preferences.json')) {
         throw 'An unsaved unit edit was committed'
     }
+    Assert-OfflineMonitor
+    Assert-OfflineTimeline
 }
 
 function Invoke-MonitorButton([string]$Label) {
@@ -599,7 +601,27 @@ function Assert-OfflineTimeline {
     if ($clear.GetCurrentPattern($toggle).Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
         throw 'Stepping lost the playback reference'
     }
-    $clear.GetCurrentPattern($toggle).Toggle()
+    $interval = 'Show interval statistics · A 14 s · Δt 2 s'
+    $open = (Get-TestControl $interval $buttonRole).GetCurrentPattern($toggle)
+    if ($open.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+        throw 'A pinned comparison must start with the traces visible'
+    }
+    $open.Toggle()
+    $back = 'Show lanes · A 14 s · Δt 2 s'
+    $null = Get-TestControl $back $buttonRole
+    # The second source has no observation at 12 s. Both sources keep
+    # their own count, arithmetic mean and gap evidence, in reverse order.
+    $null = Get-TestControl 'Vehicle speed · CAN 7E8 · 010D · Min 54 · Mean 57 · Max 60 km/h · Samples 2 · Marked gaps 0' $textRole
+    $null = Get-TestControl 'Vehicle speed · CAN 7E9 · 010D · Min 58 · Mean 58 · Max 58 km/h · Samples 1 · Marked gaps 1' $textRole
+    $null = Get-TestControl 'Instant 8 of 29' $textRole
+    $close = (Get-TestControl $back $buttonRole).GetCurrentPattern($toggle)
+    if ($close.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
+        throw 'The interval table was not reported as active'
+    }
+    $close.Toggle()
+    $null = Get-TestControl $interval $buttonRole
+    $null = Get-TestControl 'Cursor · 12 s' $textRole
+    (Get-TestControl ($reference + '2 s') $buttonRole).GetCurrentPattern($toggle).Toggle()
     $null = Get-TestControl $pinLabel $buttonRole
     $null = Get-TestControl 'Instant 8 of 29' $textRole
     Set-ComparisonLanes $false
@@ -666,8 +688,6 @@ try {
     $child.Refresh()
     $handle = $child.MainWindowHandle
     Assert-ChoiceEffects
-    Assert-OfflineMonitor
-    Assert-OfflineTimeline
     if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
         throw 'Slint did not exit cleanly'
     }
@@ -684,4 +704,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, bar and table navigation in expanded histograms, wide chart and timeline controls, cursor retention across grid changes, live and recorded comparison lanes, live comparison stepping, same-PID differences and unpaired instants, recording observation times, timed playback, comparison at distinct observation times and copy confirmation.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, bar and table navigation in expanded histograms, wide chart and timeline controls, cursor retention across grid changes, live and recorded comparison lanes, live comparison stepping, same-PID differences and unpaired instants, recording observation times, timed playback, comparison at distinct observation times, interval statistics with a missing response and copy confirmation.'

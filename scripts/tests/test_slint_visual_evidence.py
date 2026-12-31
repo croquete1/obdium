@@ -53,7 +53,15 @@ class SlintVisualEvidenceTests(unittest.TestCase):
 
     def test_matrix_has_every_page_language_theme_and_size(self):
         cases = list(CAPTURE.cases())
-        self.assertEqual(len(cases), 197)
+        standard = {
+            "default", "chart", "recorded-chart", "frame", "imported",
+            "capture-consent", "capture-active", "capture-unsaved", "catalogue", "catalogue-install",
+        }
+        baseline = [case for case in cases if case[-1] in standard]
+        self.assertEqual(len(baseline), 197)
+        for fixture in standard:
+            expected = 89 if fixture == "default" else 12
+            self.assertEqual(sum(case[-1] == fixture for case in baseline), expected, fixture)
         self.assertIn((1024, 768), CAPTURE.SIZES)
         self.assertEqual(len(set(cases)), len(cases))
         for page in range(1, 8):
@@ -311,11 +319,59 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                         for language in ("en", "pt_PT"):
                             self.assertIn((page, appearance, language, width, height, mode, 1.0, fixture), cases)
 
+    def test_range_statistics_cover_the_same_live_and_playback_windows(self):
+        cases = list(CAPTURE.interval_cases())
+        self.assertEqual(len(cases), 32)
+        self.assertEqual(set(cases), {
+            (*fields, name.replace("-pin", "-interval"))
+            for *fields, name in CAPTURE.pinned_lane_cases()
+        })
+
+    def test_interval_table_needs_six_means_and_the_gap_on_the_right_ecu(self):
+        width, height = 960, 540
+
+        def validate(omit=0, gap=3, cut=0, overlap=False, ellipsis=0):
+            pixels = bytearray(b"\xff" * (width * height * 3))
+            colors = ("166675", "87551d", "24613d", "a43838", "5145ac", "92237f")
+            for number, ink in enumerate(colors, 1):
+                top = 306 + number * 28 - (12 if number == 6 and overlap else 0)
+                for y in range(top - 5, top + 14):
+                    border = (y * width + 521) * 3
+                    pixels[border:border + 3] = bytes.fromhex(ink)
+                for y in range(top, top + 8):
+                    if number != ellipsis or y >= top + 6:
+                        x = (y * width + 600) * 3
+                        pixels[x:x + 21] = bytes.fromhex("25323a") * 7
+                    offset = (y * width + 746) * 3
+                    if number != omit:
+                        pixels[offset:offset + 90] = bytes.fromhex(ink) * 30
+                    if number != cut:
+                        x = (y * width + 927) * 3
+                        pixels[x:x + 12] = bytes.fromhex("87551d" if number == gap else "25323a") * 4
+            CAPTURE.validate_interval_table(pixels, width, height, 1, "open")
+
+        validate()
+        with self.assertRaisesRegex(ValueError, "missing interval PID 2"):
+            validate(ellipsis=2)
+        with self.assertRaisesRegex(ValueError, "missing interval mean 3"):
+            validate(omit=3)
+        with self.assertRaisesRegex(ValueError, "wrong interval gap marker"):
+            validate(gap=2)
+        with self.assertRaisesRegex(ValueError, "clipped gap count 6"):
+            validate(cut=6)
+        with self.assertRaisesRegex(ValueError, "overlapping interval readings"):
+            validate(overlap=True)
+
     def test_pins_require_two_separate_rulers_and_every_compact_reading(self):
         width, height = 960, 540
 
-        def validate(first=450, second=780, readings=6):
+        def validate(first=450, second=780, readings=6, selected=True):
             pixels = bytearray(width * height * 3)
+            if selected and first and second:
+                for y in range(270, 510):
+                    start = (y * width + first) * 3
+                    stop = (y * width + second) * 3
+                    pixels[start:stop] = bytes.fromhex("e7eef0") * (second - first)
             for x, ink in ((first, "5145ac"), (second, "25323a")):
                 if x is None:
                     continue
@@ -335,6 +391,8 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             validate(second=None)
         with self.assertRaisesRegex(ValueError, "misplaced time reference"):
             validate(first=695, second=710)
+        with self.assertRaisesRegex(ValueError, "missing selected interval"):
+            validate(selected=False)
         with self.assertRaisesRegex(ValueError, "missing compact lane readings"):
             validate(readings=5)
 

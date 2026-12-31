@@ -164,6 +164,11 @@ def pinned_lane_cases():
                 yield page, appearance, language, width, height, mode, scale, fixture.replace("-lanes", "-pin")
 
 
+def interval_cases():
+    for *fields, fixture in pinned_lane_cases():
+        yield (*fields, fixture.replace("-pin", "-interval"))
+
+
 def scaled_lane_cases():
     # The compact window fits the CI display even at double density.
     for page, appearance, language, width, height, panels, _, fixture in lane_cases():
@@ -472,12 +477,71 @@ def comparison_ink_rows(strip, appearance, left, right, start, stop):
     return rows
 
 
-def validate_lane_viewport(pixels, width, height, appearance, fixture, scale=1.0):
-    """Require a separate visible trace for each key and the final time tick."""
-    plot, *colors = map(bytes.fromhex, {
+def lane_colors(appearance):
+    return tuple(map(bytes.fromhex, {
         1: ("ffffff", "166675", "87551d", "24613d", "a43838", "5145ac", "92237f"),
         2: ("161d21", "79cad2", "f2bf75", "8dd4ab", "f2a5a4", "b7adff", "f1a2e8"),
-    }[appearance])
+    }[appearance]))
+
+
+def validate_interval_table(pixels, width, height, appearance, panels):
+    """Read the six colored means, and the gap count of the second ECU."""
+    if len(pixels) != width * height * 3:
+        raise ValueError("invalid interval image size")
+
+    def strip(y, left, right):
+        return pixels[(width * y + left) * 3:(width * y + right) * 3]
+
+    # Work up from throttle (last row) to avoid mistaking the primary
+    # action above the table for the first value. The numbers are right-
+    # aligned. Neither the legend nor the series keys enter this region.
+    _, *colors = lane_colors(appearance)
+    bottom = height
+    positions = []
+    for index in reversed(range(len(colors))):
+        rows = []
+        for y in reversed(range(height * 44 // 100, bottom)):
+            if colors[index] in strip(y, width * 65 // 100, width * 9 // 10):
+                rows.append(y)
+            elif rows and rows[-1] - y > 3:
+                break
+        if len(rows) < 5:
+            raise ValueError(f"missing interval mean {index + 1}")
+        center = (rows[0] + rows[-1]) // 2
+        if positions and center > positions[-1] - 22:
+            raise ValueError("overlapping interval readings")
+        # The single amber digit may be antialiased along its entire
+        # stem. Both palettes have a red-blue difference over 100 in
+        # this ink and a non-positive difference in normal numerals.
+        warning = 0
+        for y in range(center - 7, center + 8):
+            line = strip(y, width - 58, width - 14)
+            if any(r - b > 50 for r, b in zip(line[::3], line[2::3])):
+                warning += 1
+        if (warning >= 6) != (index == 2):
+            raise ValueError(f"wrong interval gap marker {index + 1}")
+        if index != 2 and comparison_ink_rows(strip, appearance, width - 58, width - 14, center - 7, center + 8) < 6:
+            raise ValueError(f"clipped gap count {index + 1}")
+        bottom = rows[-1]
+        positions.append(center)
+
+    if panels == "open" and (width, height) == (960, 540):
+        # The icon sidebar takes another 24 px. Locate the right edge
+        # of each ordinal in the actual frame, then require full-height
+        # digits beyond "CAN 7E8". An ellipsis has ink on only two rows.
+        for index, center in enumerate(reversed(positions)):
+            start, end = center - 7, center + 8
+            xs = [
+                x for x in range(width * 46 // 100, width * 58 // 100)
+                if sum(strip(y, x, x + 1) == colors[index] for y in range(start, end)) >= 12
+            ]
+            if not xs or comparison_ink_rows(strip, appearance, xs[-1] + 71, xs[-1] + 98, start, end) < 6:
+                raise ValueError(f"missing interval PID {index + 1}")
+
+
+def validate_lane_viewport(pixels, width, height, appearance, fixture, scale=1.0):
+    """Require a separate visible trace for each key and the final time tick."""
+    plot, *colors = lane_colors(appearance)
     if scale not in (1.0, 1.25, 1.5, 2.0) or len(pixels) != width * height * 3:
         raise ValueError("invalid lane image size or scale")
 
@@ -487,8 +551,13 @@ def validate_lane_viewport(pixels, width, height, appearance, fixture, scale=1.0
     # Sample the chart interior, excluding the keys and the scrollbar.
     # A single colored cursor marker must not count as a visible trace.
     interior = [strip(y, width * 71 // 100, width * 95 // 100) for y in range(height)]
+    # A pinned selection intentionally tints part of the plot. Require
+    # the same amount of painted area, counting that tint only for pins.
+    fills = [plot]
+    if fixture.endswith("-pin"):
+        fills.append(bytes.fromhex("e7eef0" if appearance == 1 else "242e34"))
     bottom = next((y for y in reversed(range(height // 2, height))
-                   if interior[y].count(plot) > width * 0.15), None)
+                   if sum(interior[y].count(fill) for fill in fills) > width * 0.15), None)
     if bottom is None:
         raise ValueError(f"missing lane area: {fixture}")
     last = -1
@@ -550,6 +619,15 @@ def validate_time_pin(pixels, width, height, appearance, fixture, panels):
     second = column(cursor, width * 2 // 3, width, 90)
     if second - first < width // 8:
         raise ValueError(f"misplaced time reference: {fixture}")
+    tint = bytes.fromhex("e7eef0" if appearance == 1 else "242e34")
+    selected = 0
+    for y in range(height // 4, height):
+        start = (y * width + first + 2) * 3
+        stop = (y * width + second - 2) * 3
+        if pixels[start:stop].count(tint) >= (second - first) // 2:
+            selected += 1
+    if selected < 90:
+        raise ValueError(f"missing selected interval: {fixture}")
     if fixture == "monitor-session-pin" and panels == "closed" and (width, height) == (960, 540):
         # The six cursor readings must be alongside the plot above the
         # axis, even when both side panels are closed.
@@ -774,7 +852,7 @@ def validate_trend_overview(pixels, width, height, appearance, recorded):
 
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
-                lanes=None, overview=None, time_pin=None):
+                lanes=None, overview=None, time_pin=None, interval=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -798,6 +876,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         validate_lane_viewport(pixels, width, height, *lanes)
     if time_pin is not None:
         validate_time_pin(pixels, width, height, *time_pin)
+    if interval is not None:
+        validate_interval_table(pixels, width, height, *interval)
     if comparison is not None:
         validate_comparison_viewport(pixels, width, height, *comparison)
     if expanded is not None:
@@ -849,6 +929,7 @@ def capture_matrix(binary, directory):
         timeline_session_cases(), compact_timeline_cases(), monitor_key_cases(), local_workspace_cases(),
         expanded_sidebar_cases(), trend_inspection_cases(), wide_chart_cases(), recorded_pair_cases(),
         collapsed_pending_cases(), desktop_grid_cases(), lane_cases(), scaled_lane_cases(), pinned_lane_cases(),
+        interval_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -882,6 +963,7 @@ def capture_matrix(binary, directory):
             expanded=expanded_checks(fixture, panels, appearance),
             lanes=(appearance, fixture, actual_scale) if fixture.endswith(("-lanes", "-lanes-wide", "-pin")) else None,
             time_pin=(appearance, fixture, panels) if fixture.endswith("-pin") else None,
+            interval=(appearance, panels) if fixture.endswith("-interval") else None,
             file_peak=fixture == "playback-ecu" and panels == "open" and (width, height, scale) == (960, 540, 1.0),
             pair_theme=appearance if fixture == "playback-ecu" or (
                 fixture in ("monitor-ecu", "monitor-ecu-wide") and panels == "open"

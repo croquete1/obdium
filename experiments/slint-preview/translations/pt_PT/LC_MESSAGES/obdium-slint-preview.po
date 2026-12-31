@@ -2131,6 +2131,45 @@ msgstr "Comparar maior descida"
 msgid "A ↔ cursor · Samples {} · Gaps {}"
 msgstr "A ↔ cursor · Amostras {} · Lacunas {}"
 
+msgid "Min"
+msgstr "Mín."
+
+msgid "Max"
+msgstr "Máx."
+
+msgid "Marked gaps"
+msgstr "Lacunas assinaladas"
+
+msgid "Min {} · Mean {} · Max {} {}"
+msgstr "Mín. {} · Média {} · Máx. {} {}"
+
+msgid "Sensor · Unit · Minimum · Mean · Maximum · Samples · Marked gaps"
+msgstr "Sensor · Unidade · Mínimo · Média · Máximo · Amostras · Lacunas assinaladas"
+
+msgid "ECU · PID · Unit"
+msgstr "ECU · PID · Unidade"
+
+msgid "ECU · PID · Sensor · Unit"
+msgstr "ECU · PID · Sensor · Unidade"
+
+msgid "Range · Mean"
+msgstr "Intervalo · Média"
+
+msgid "Interval from A at {} s to cursor at {} s, including both endpoints"
+msgstr "Intervalo entre A aos {} s e o cursor aos {} s, incluindo os dois extremos"
+
+msgid "Interval"
+msgstr "Intervalo"
+
+msgid "Show lanes"
+msgstr "Ver faixas"
+
+msgid "Show interval statistics"
+msgstr "Ver estatísticas do intervalo"
+
+msgid "N = samples. Gaps count marked interruptions."
+msgstr "N = amostras. Lacunas = interrupções assinaladas."
+
 msgid "Pin A"
 msgstr "Fixar A"
 

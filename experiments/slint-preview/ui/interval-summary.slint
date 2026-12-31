@@ -1,0 +1,186 @@
+import { WorkbenchTheme } from "workbench-theme.slint";
+
+export struct IntervalStats {
+    count: int, gaps: int,
+    minimum: string, mean: string, maximum: string,
+    low: float, average: float, high: float,
+}
+
+component Cell inherits Text {
+    font-size: 13px;
+    color: WorkbenchTheme.foreground;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+    overflow: elide;
+    wrap: no-wrap;
+    accessible-role: none;
+}
+
+// A rail represents the whole visible PID scale. The heavy segment is
+// the selected range, with a diamond at the arithmetic sample mean.
+component RangeRail inherits Rectangle {
+    in property <IntervalStats> stats;
+    in property <brush> ink;
+    height: 16px;
+    Rectangle { height: 1px; background: WorkbenchTheme.chart-grid; }
+    Rectangle {
+        height: 4px;
+        x: root.width * root.stats.low;
+        width: max(1px, root.width * (root.stats.high - root.stats.low));
+        background: root.ink;
+    }
+    for end in [root.stats.low, root.stats.high] : Rectangle {
+        height: 12px;
+        width: 2px;
+        x: root.width * end - 1px;
+        background: root.ink;
+    }
+    Path {
+        x: root.width * root.stats.average - 6px;
+        y: 2px;
+        width: 12px;
+        height: 12px;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        commands: "M6 0 L12 6 L6 12 L0 6 Z";
+        fill: root.ink;
+        stroke: WorkbenchTheme.plot;
+        stroke-width: 1px;
+    }
+}
+
+export component IntervalRow inherits Rectangle {
+    in property <bool> heading;
+    in property <int> ordinal;
+    in property <string> title;
+    in property <string> source;
+    in property <string> code;
+    in property <string> unit;
+    in property <brush> ink;
+    in property <bool> invalid;
+    in property <IntervalStats> stats;
+    pure callback number(string) -> string;
+    private property <bool> wide: root.width >= 860px;
+    private property <bool> compact: root.width < 630px;
+    private property <length> quantity: clamp(root.width * 0.066, 33px, 88px);
+    private property <length> gap-width: max(root.compact ? 63px : 68px, root.quantity);
+    private property <length> metric: clamp(root.width * (root.wide ? 0.11 : 0.132), 53px, 114px);
+    private property <length> values-x: root.width - root.gap-width - root.quantity - 3 * root.metric - 6px;
+    private property <length> label-end: root.wide ? min(root.values-x - 152px, 474px) : root.values-x;
+    private property <length> key-width: root.compact ? 21px : 30px;
+    private property <bool> stacked-title: root.height >= 30px && root.label-end >= 275px;
+    private property <length> line: min(18px, root.height / 2);
+    private property <length> identity-font: root.compact || (root.stacked-title && root.height < 37px) ? 12px : 13px;
+    private property <bool> with-title: root.stacked-title || root.label-end >= 340px;
+    private property <string> identity: root.source + " · " + root.code;
+    private property <string> measured-unit: root.unit == "" ? "—" : root.unit;
+    private property <[string]> values: root.heading
+        ? [@tr("Min"), @tr("Mean"), @tr("Max")]
+        : [root.number(root.stats.minimum), root.number(root.stats.mean), root.number(root.stats.maximum)];
+    private property <string> gaps: @tr("Marked gaps");
+    private property <string> recorded: @tr("Samples");
+    private property <string> caption: root.invalid ? @tr("Invalid measurement")
+        : root.stats.count == 0 ? @tr("No sample")
+        : @tr("Min {} · Mean {} · Max {} {}", root.values[0], root.values[1], root.values[2], root.unit);
+    accessible-role: text;
+    accessible-label: root.heading ? @tr("Sensor · Unit · Minimum · Mean · Maximum · Samples · Marked gaps")
+        : root.title + " · " + root.identity + " · " + root.caption
+            + (root.invalid ? "" : " · " + root.recorded + " " + root.stats.count + " · " + root.gaps + " " + root.stats.gaps);
+    background: root.heading ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+    if !root.heading : Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        height: 1px;
+        background: WorkbenchTheme.border;
+    }
+    if !root.heading : Rectangle {
+        x: 3px;
+        width: root.key-width - 4px;
+        height: min(21px, root.height - 3px);
+        border-width: 1px;
+        border-color: root.ink;
+        border-radius: 3px;
+        Cell {
+            text: root.ordinal;
+            color: root.ink;
+            font-weight: 700;
+            font-size: 12px;
+            horizontal-alignment: center;
+        }
+    }
+    Cell {
+        x: root.heading ? 6px : root.key-width + 4px;
+        width: max(1px, root.label-end - self.x - (root.heading ? 0px : unit.width) - 5px);
+        // The two speed traces have identical names. Keep the ECU and PID
+        // ahead of the optional title even when the sidebar is collapsed.
+        y: !root.heading && root.stacked-title ? root.height / 2 - root.line : 0px;
+        height: !root.heading && root.stacked-title ? root.line : root.height;
+        text: root.heading ? (root.with-title ? @tr("ECU · PID · Sensor · Unit") : @tr("ECU · PID · Unit"))
+            : root.width < 456px ? root.source + " " + root.code
+            : root.with-title && !root.stacked-title ? root.identity + " · " + root.title : root.identity;
+        font-size: root.identity-font;
+        font-weight: root.heading ? 700 : 500;
+        horizontal-alignment: left;
+    }
+    if !root.heading && root.stacked-title : Cell {
+        x: root.key-width + 4px;
+        y: root.height / 2;
+        height: root.line;
+        font-size: root.identity-font;
+        width: root.label-end - self.x - 4px;
+        text: root.title;
+        horizontal-alignment: left;
+    }
+    unit := Cell {
+        width: root.compact ? 34px : 70px;
+        y: !root.heading && root.stacked-title ? root.height / 2 - root.line : 0px;
+        height: !root.heading && root.stacked-title ? root.line : root.height;
+        x: root.label-end - self.width;
+        text: root.heading ? "" : root.measured-unit;
+        font-weight: root.heading ? 700 : 500;
+        font-size: root.identity-font;
+    }
+    if root.wide && root.heading : Cell {
+        x: root.label-end;
+        width: root.values-x - root.label-end;
+        text: @tr("Range · Mean");
+        font-weight: 600;
+        horizontal-alignment: center;
+    }
+    if root.wide && !root.heading && root.stats.count > 0 : RangeRail {
+        x: root.label-end + 18px;
+        width: root.values-x - root.label-end - 28px;
+        stats: root.stats;
+        ink: root.ink;
+    }
+    if !root.heading && root.stats.count == 0 : Cell {
+        x: root.values-x;
+        width: 3 * root.metric - 3px;
+        text: root.caption;
+        color: root.invalid ? WorkbenchTheme.error : WorkbenchTheme.warning;
+        horizontal-alignment: center;
+        font-size: root.compact ? 12px : 13px;
+    }
+    for value[i] in root.heading || root.stats.count > 0 ? root.values : [] : Cell {
+        x: root.values-x + i * root.metric;
+        width: root.metric - 3px;
+        text: value;
+        font-size: root.compact ? 12px : 13px;
+        font-weight: root.heading || i == 1 ? 700 : 400;
+        color: !root.heading && root.stats.count > 0 && i == 1 ? root.ink : WorkbenchTheme.foreground;
+    }
+    Cell {
+        x: root.values-x + 3 * root.metric;
+        width: root.quantity - 3px;
+        text: root.heading ? (root.quantity > 81px ? root.recorded : "N") : root.invalid ? "—" : root.stats.count;
+        font-weight: root.heading ? 700 : 400;
+    }
+    Cell {
+        x: root.values-x + 3 * root.metric + root.quantity;
+        width: root.gap-width;
+        font-size: root.compact ? 12px : 13px;
+        text: root.heading ? @tr("Gaps") : root.invalid ? "—" : root.stats.gaps;
+        color: !root.heading && root.stats.gaps > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        font-weight: root.heading || root.stats.gaps > 0 ? 700 : 400;
+    }
+}

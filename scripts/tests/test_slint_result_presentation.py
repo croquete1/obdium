@@ -33,6 +33,15 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.ui = UI.read_text(encoding="utf-8")
         self.theme = THEME.read_text(encoding="utf-8")
 
+    def test_pinned_guides_contrast_against_both_chart_backgrounds(self):
+        for fill in ("plot", "panel"):
+            for guide in ("control-border", "border"):
+                for ink, bg in zip(theme_pair(self.theme, guide), theme_pair(self.theme, fill)):
+                    self.assertGreaterEqual(contrast(ink, bg), 3.0, (guide, fill))
+            for key in ("chart-violet", "foreground", "warning"):
+                for ink, bg in zip(theme_pair(self.theme, key), theme_pair(self.theme, fill)):
+                    self.assertGreaterEqual(contrast(ink, bg), 4.5, (key, fill))
+
     def test_graph_guides_have_three_to_one_contrast(self):
         for grid, background in zip(theme_pair(self.theme, "chart-grid"), theme_pair(self.theme, "plot")):
             self.assertGreaterEqual(contrast(grid, background), 3.0)

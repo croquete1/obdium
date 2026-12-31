@@ -1221,7 +1221,12 @@ fn lane_reference_subtracts_the_recorded_endpoints_without_seeking_or_filling_a_
     action(WatchAction::PinTime, 1);
     action(WatchAction::CursorAt, 1);
     action(WatchAction::PinTime, 1);
+    action(WatchAction::IntervalTable, -1);
+    action(WatchAction::IntervalTable, 2);
+    assert!(!panel.get_plot().time_pin.show_table);
+    action(WatchAction::IntervalTable, 1);
     let forward = panel.get_plot();
+    super::super::verify_reference(&forward, true).unwrap();
     assert_eq!(forward.time_pin.time, "12");
     assert_eq!(forward.cursor_time, "42");
     assert_eq!(forward.time_pin.span, "30");
@@ -1239,6 +1244,11 @@ fn lane_reference_subtracts_the_recorded_endpoints_without_seeking_or_filling_a_
     action(WatchAction::PinTime, 1);
     action(WatchAction::CursorAt, 16);
     let reverse = panel.get_plot();
+    assert!(!reverse.time_pin.show_table);
+    for (before, after) in forward.traces.iter().zip(reverse.traces.iter()) {
+        assert_eq!(before.selection, after.selection);
+    }
+    assert_eq!(panel.get_elapsed(), "00:42.000");
     assert_eq!(reverse.time_pin.time, "42");
     assert_eq!(reverse.cursor_time, "12");
     assert_eq!(reverse.time_pin.span, "30");
@@ -1252,7 +1262,10 @@ fn lane_reference_subtracts_the_recorded_endpoints_without_seeking_or_filling_a_
     action(WatchAction::Stack, 1);
     action(WatchAction::PinTime, 1);
     assert_eq!(panel.get_plot().time_pin.time, "12");
+    action(WatchAction::IntervalTable, 1);
+    assert!(panel.get_plot().time_pin.show_table);
     panel.invoke_request(PlaybackAction::Seek, 1000);
+    assert!(!panel.get_plot().time_pin.show_table);
     let rewound = panel.get_plot();
     assert!(rewound.cursor_time.is_empty() && rewound.time_pin.time.is_empty());
     assert!(rewound

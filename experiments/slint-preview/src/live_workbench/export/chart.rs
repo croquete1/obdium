@@ -85,6 +85,12 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
         // the vertical differences into one half-height row.
         714
     };
+    let table_height = if panel.get_time_pin().show_table {
+        14 + (count as u32 + 1) * 32
+    } else {
+        0
+    };
+    let height = height + table_height;
     sheet.window().set_size(PhysicalSize::new(WIDTH, height));
     sheet.show().ok()?;
     let pixels = sheet.window().take_snapshot();

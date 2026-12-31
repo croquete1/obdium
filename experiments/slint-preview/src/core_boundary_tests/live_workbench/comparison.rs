@@ -190,9 +190,19 @@ fn lane_reference_is_local_and_never_moves_to_a_different_time_base() {
     action(WatchAction::Stack, 1);
     action(WatchAction::Cursor, 1);
     action(WatchAction::CursorAt, 23);
+    action(WatchAction::IntervalTable, 1);
+    assert!(!panel.get_time_pin().show_table);
     action(WatchAction::PinTime, 1);
     action(WatchAction::CursorAt, 8);
+    action(WatchAction::IntervalTable, 1);
     let view = panel.get_plot();
+    assert!(view.time_pin.show_table);
+    let primary = view.traces.row_data(1).unwrap().selection;
+    let secondary = view.traces.row_data(2).unwrap().selection;
+    assert_eq!((primary.count, primary.gaps), (16, 0));
+    assert_eq!(primary.mean, "28.688");
+    assert_eq!((secondary.count, secondary.gaps), (15, 1));
+    assert_eq!(secondary.mean, "25.267");
     assert_eq!(view.time_pin.time, "12");
     assert_eq!(view.time_pin.span, "30");
     assert_eq!(view.cursor_time, "42");
@@ -213,6 +223,7 @@ fn lane_reference_is_local_and_never_moves_to_a_different_time_base() {
     assert_eq!(panel.invoke_reference_delta(load), "Δ +22 pp");
     action(WatchAction::Isolate, 3);
     action(WatchAction::Isolate, 0);
+    assert!(!panel.get_time_pin().show_table);
     assert!(panel.get_time_pin().time.is_empty());
     assert!(panel.get_cursor_time().is_empty());
     action(WatchAction::Cursor, 1);
@@ -294,9 +305,47 @@ fn lane_reference_shortcut_keeps_the_first_ruler_in_the_export() {
         height > 130,
         "missing reference at 54 seconds, {height} pixels"
     );
+    key("i".into());
+    assert!(panel.get_time_pin().show_table);
+    let interval = f.save(root.join("interval.png"), WatchFormat::Png, true);
+    let (interval_width, pixels) = decoded_plot(&interval);
+    let (pinned_width, original) = decoded_plot(&pinned);
+    assert_eq!(pinned_width, interval_width);
+    let extra_rows = pixels.len() / (interval_width * 4) - original.len() / (pinned_width * 4);
+    assert_eq!(extra_rows, 14 + 7 * 32);
+    assert!(ruler_height(&interval) > 130);
+    assert!(
+        pixels[original.len()..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| **px == [0x51, 0x45, 0xac, 255])
+            .count()
+            > 25
+    );
+    key(Key::RightArrow.into());
+    assert!(panel.get_time_pin().show_table);
+    assert_eq!(panel.get_cursor_time(), "14");
+    key(Key::LeftArrow.into());
+    key("I".into());
+    assert!(!panel.get_time_pin().show_table);
     key("a".into());
     let free = f.save(root.join("free.png"), WatchFormat::Png, true);
     assert!(ruler_height(&free) < 70);
+    let shading = |png: &[u8], x: usize| {
+        let (width, pixels) = decoded_plot(png);
+        pixels
+            .chunks_exact(width * 4)
+            .filter(|row| row.as_chunks::<4>().0[x] == [0xe7, 0xee, 0xf0, 0xff])
+            .count()
+    };
+    // Only the interval between the two rulers is shaded. The key
+    // and time outside the selection keep their original contrast.
+    assert!(
+        shading(&pinned, 900) > shading(&free, 900) + 200,
+        "missing 12 to 54 second interval in PNG"
+    );
+    assert_eq!(shading(&pinned, 366), shading(&free, 366));
     assert_eq!(panel.get_cursor_time(), "12");
     assert_eq!(panel.get_state(), WatchState::Paused);
     assert_eq!(f.worker.borrow().submitted_requests, 0);

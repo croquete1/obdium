@@ -51,14 +51,20 @@ fn bin_index(value: f64, low: f64, high: f64) -> usize {
 }
 
 fn statistics(points: &[Sample]) -> Option<Stats> {
-    let mut values = points.iter().flatten().map(|p| f64::from(p.value));
-    let first = values.clone().next()?;
-    let (low, high, sum, count) =
-        values.try_fold((first, first, 0.0, 0), |(low, high, sum, count), value| {
+    summarize(points.iter().flatten())
+}
+
+fn summarize<'a>(samples: impl Iterator<Item = &'a LiveHistorySample>) -> Option<Stats> {
+    let mut values = samples.map(|p| f64::from(p.value));
+    let first = values.next().filter(|v| v.is_finite())?;
+    let (low, high, sum, count) = values.try_fold(
+        (first, first, first, 1),
+        |(low, high, sum, count), value| {
             value
                 .is_finite()
                 .then_some((low.min(value), high.max(value), sum + value, count + 1))
-        })?;
+        },
+    )?;
     Some(Stats {
         measured: Scale { low, high },
         mean: sum / f64::from(count),
@@ -432,7 +438,10 @@ fn comparison_symbols(
 
 // A missing response has no timestamp. Only mark an interval if both
 // neighbouring readings exist on the displayed time axis.
-fn observation_gaps(points: &[Sample], start: Instant, span: Duration) -> ModelRc<ObservationGap> {
+fn observation_gaps(points: &[Sample], bounds: Bounds, trace: &mut WatchTrace) {
+    let start = bounds.start;
+    let span = bounds.duration;
+    let selected = bounds.selection();
     let mut bands = Vec::new();
     let mut previous: Option<Instant> = None;
     let mut interrupted = false;
@@ -443,6 +452,12 @@ fn observation_gaps(points: &[Sample], start: Instant, span: Duration) -> ModelR
         };
         let at = point.observed_at;
         if let Some(before) = previous.filter(|&before| interrupted && before < at) {
+            // Gap markers do not carry a timestamp. Count the distinct open
+            // bands intersecting the selection, never invent a failure time
+            // or count one missing sample for every other ECU's reading.
+            if selected.is_some_and(|(from, to)| before < to && at > from) {
+                trace.selection.gaps += 1;
+            }
             let left = axis::horizontal(before, start, span) as f32;
             let right = axis::horizontal(at, start, span) as f32;
             if left < right {
@@ -456,7 +471,7 @@ fn observation_gaps(points: &[Sample], start: Instant, span: Duration) -> ModelR
         interrupted = false;
         previous = Some(at);
     }
-    ModelRc::new(VecModel::from(bands))
+    trace.breaks = ModelRc::new(VecModel::from(bands));
 }
 
 // Shade the distance to the sample mean on the same axis as the trace.
@@ -577,6 +592,32 @@ fn project_pin(
     scale: Bounds,
 ) {
     let Some(at) = scale.pinned else { return };
+    if let Some((from, to)) = scale.selection() {
+        let in_range = points
+            .iter()
+            .flatten()
+            .filter(|p| (from..=to).contains(&p.observed_at));
+        if let Some(stats) = summarize(in_range) {
+            let position = |value: f64| {
+                if vertical.low == vertical.high {
+                    0.5
+                } else {
+                    ((value - vertical.low) / (vertical.high - vertical.low)) as f32
+                }
+            };
+            let range = stats.measured;
+            result.selection = crate::IntervalStats {
+                count: stats.count,
+                minimum: measured.label(range.low).into(),
+                mean: measured.label(stats.mean).into(),
+                maximum: measured.label(range.high).into(),
+                low: position(range.low),
+                average: position(stats.mean),
+                high: position(range.high),
+                ..Default::default()
+            };
+        }
+    }
     match paired::Observation::at(points, at) {
         paired::Observation::Unique(sample) => {
             result.pinned = measured.label(f64::from(sample.value)).into();
@@ -712,19 +753,21 @@ fn row<S>(
         }
     }
     if view.mode == 1 {
-        if let Some(Bounds {
-            start,
-            duration: span,
-            selected,
-            ..
-        }) = bounds
+        if let Some(
+            bounds @ Bounds {
+                start,
+                duration: span,
+                selected,
+                ..
+            },
+        ) = bounds
         {
             if selected.is_some() && measured.low < measured.high && !times.is_empty() {
                 result.min_offset = extreme_offset(points, times, measured.low);
                 result.max_offset = extreme_offset(points, times, measured.high);
             }
             if (single_trace || view.stacked()) && result.gaps > 0 && !span.is_zero() {
-                result.breaks = observation_gaps(points, start, span);
+                observation_gaps(points, bounds, &mut result);
             }
             if single_trace && measured.low < measured.high {
                 shade_deviations(&mut result, points, vertical, stats.mean, start, span);
@@ -811,6 +854,11 @@ struct Bounds {
 }
 
 impl Bounds {
+    fn selection(self) -> Option<(Instant, Instant)> {
+        let (a, b) = (self.pinned?, self.selected?);
+        Some((a.min(b), a.max(b)))
+    }
+
     // A file keeps its own origin on every page, even after zooming.
     // A live trace has no recording time.
     fn file_time(self, at: Instant) -> Option<slint::SharedString> {

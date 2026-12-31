@@ -145,7 +145,10 @@ export component TimeInspector inherits FocusScope {
     in property <int> positive-peak;
     in property <int> negative-peak;
     in property <bool> can-pin;
+    in property <bool> has-pin;
+    in property <bool> table;
     callback toggle-pin();
+    callback toggle-interval();
     in property <int> jump-back;
     in property <int> jump-forward;
     in property <string> label;
@@ -192,6 +195,9 @@ export component TimeInspector inherits FocusScope {
         else if root.can-pin && (event.text == "a" || event.text == "A") {
             if !event.repeat { root.toggle-pin(); }
         }
+        else if root.has-pin && (event.text == "i" || event.text == "I") {
+            if !event.repeat { root.toggle-interval(); }
+        }
         else if event.text == "r" || event.text == "R" {
             let target = event.modifiers.shift ? root.previous-reversal : root.next-reversal;
             if target == 0 { return reject; }
@@ -225,7 +231,7 @@ export component TimeInspector inherits FocusScope {
     hit := TouchArea {
         x: root.inset;
         width: root.span;
-        enabled: root.enabled;
+        enabled: root.enabled && !root.table;
         mouse-cursor: crosshair;
         pointer-event(event) => {
             if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
