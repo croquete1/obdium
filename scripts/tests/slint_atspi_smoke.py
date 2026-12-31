@@ -927,13 +927,16 @@ def tab_until_focused(
     reader: TransitionSnapshots,
     backwards: bool = False,
     role: Atspi.Role | None = None,
+    initial_focus: set[tuple[str, object]] | None = None,
 ) -> object:
     """Move focus to a named control without activating it."""
     if role is None:
         role = Atspi.Role.PUSH_BUTTON
     # The settled snapshot from the previous key is the next baseline.
     # Only keep the names, never a proxy to an old button.
-    before = focused_names(read_names(application, deadline, reader, focus_target=name))
+    before = initial_focus
+    if before is None:
+        before = focused_names(read_names(application, deadline, reader, focus_target=name))
     for _ in range(TAB_TRAVERSAL_LIMIT):
         if time.monotonic() >= deadline:
             break
@@ -1260,7 +1263,10 @@ def run(executable: Path) -> int:
         require_single_button(named, READ_SAMPLE_NAME, enabled=False)
         require_keyboard_focusable(start, START_DEMO_NAME)
         stage = "focus synthetic demo button with Tab"
-        tab_until_focused(application, START_DEMO_NAME, interaction_deadline, reader=reader)
+        tab_until_focused(
+            application, START_DEMO_NAME, interaction_deadline, reader=reader,
+            initial_focus=focused_names(named),
+        )
         stage = "activate synthetic demo"
         send_space_key()
         demo_reader = TransitionSnapshots(

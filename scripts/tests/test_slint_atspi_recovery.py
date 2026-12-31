@@ -706,6 +706,21 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, r"Diagnostics: application/.*application/.*same proxy"):
             self._navigate(workbench, 2, time.monotonic() + 1)
 
+    def test_tab_from_existing_observation_only_reads_the_two_new_focus_states(self):
+        target = "Start synthetic demo"
+        workbench = self._use(_FakeWorkbench(["Other", target]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        deadline = time.monotonic() + 2
+        observed = reader.read(deadline, focus_target=target)
+        with patch.object(reader, "read", wraps=reader.read) as reads:
+            control = smoke.tab_until_focused(
+                reader.application, target, deadline, reader=reader,
+                initial_focus=smoke.focused_names(observed),
+            )
+        self.assertEqual(workbench.keys, ["Tab", "Tab"])
+        self.assertEqual(reads.call_count, 2)
+        self.assertTrue(control.get_state_set().contains(smoke.Atspi.StateType.FOCUSED))
+
     def test_tab_moves_focus_to_the_button_without_activation(self):
         workbench = self._use(_FakeWorkbench(["List serial ports", "Start synthetic demo"]))
         reader = smoke.TransitionSnapshots(
