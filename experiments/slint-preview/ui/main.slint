@@ -1790,6 +1790,11 @@ export component PreviewWindow inherits Window {
     in-out property <bool> restore-preferences-confirmed: false;
     in property <bool> recording-import-available: false;
     in property <UiStatus> recording-status-key: UiStatus.recording-not-imported;
+    in property <UiStatus> recording-replacement-key: UiStatus.none;
+    out property <string> recording-replacement: root.recording-replacement-key == UiStatus.none ? ""
+        : root.recording-replacement-key == UiStatus.recording-loading
+            ? @tr("Checking the new recording. The previous recording is still open.")
+            : @tr("{}. The previous recording is still open.", root.recording-status-text(root.recording-replacement-key));
     out property <string> recording-status: recording-status-text(root.recording-status-key);
     in property <MonitorStatus> monitor-status;
     in property <string> monitor-identity;
@@ -5708,14 +5713,38 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                                 accessible-live-region: polite;
                             }
-                            Button {
-                                preferred-height: WorkbenchTheme.control-height;
-                                text: @tr("Import request recording…");
-                                primary: self.enabled && !root.recording-summary-present;
-                                enabled: (root.workbench-page == 5) && (root.recording-import-available);
-                                accessible-role: button;
+                            if root.recording-replacement-key == UiStatus.recording-loading : Text {
+                                text: root.recording-replacement;
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                                accessible-role: text;
                                 accessible-label: self.text;
-                                clicked => { root.import-recording(); }
+                                accessible-live-region: polite;
+                            }
+                            if root.recording-replacement-key != UiStatus.none
+                                && root.recording-replacement-key != UiStatus.recording-loading : WorkbenchAlert {
+                                error: true;
+                                text: root.recording-replacement;
+                                accessible-live-region: polite;
+                            }
+                            HorizontalLayout {
+                                spacing: WorkbenchTheme.space-2;
+                                Button {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    text: @tr("Import request recording…");
+                                    primary: self.enabled && !root.recording-summary-present;
+                                    enabled: root.workbench-page == 5 && root.recording-import-available;
+                                    accessible-role: button;
+                                    accessible-label: self.text;
+                                    clicked => { root.import-recording(); }
+                                }
+                                if root.recording-summary-present : Button {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    text: @tr("Close recording");
+                                    accessible-role: button;
+                                    accessible-label: self.text;
+                                    clicked => { root.close-recording(); }
+                                }
                             }
                             if root.empty-import == ImportPicker.recording : WorkbenchAlert {
                                 text: root.import-notice;
@@ -5725,22 +5754,44 @@ export component PreviewWindow inherits Window {
                                 text: root.recording-safety-note;
                                 wrap: word-wrap;
                             }
-                            if root.recording-summary-present : Button {
-                                preferred-height: WorkbenchTheme.control-height;
-                                text: @tr("Close recording");
-                                accessible-role: button;
-                                accessible-label: self.text;
-                                clicked => { root.close-recording(); }
-                            }
                             if root.recording-summary-present : Text {
                                 text: @tr("Complete recordings stay in memory until closed, replaced or the application exits. Closing does not delete the file.");
                                 wrap: word-wrap;
                             }
                         }
                         if root.recording-summary-present : WorkbenchResultCard {
-                            Text { text: root.recording-entry-summary; wrap: word-wrap; }
-                            Text { text: root.recording-non-empty-response-summary; wrap: word-wrap; }
-                            Text { text: root.recording-empty-response-summary; wrap: word-wrap; }
+                            if recordings-scroll.visible-width < root.summary-breakpoint : VerticalLayout {
+                                spacing: WorkbenchTheme.space-1;
+                                Text { text: root.recording-entry-summary; wrap: word-wrap; }
+                                Text { text: root.recording-non-empty-response-summary; wrap: word-wrap; }
+                                Text { text: root.recording-empty-response-summary; wrap: word-wrap; }
+                            }
+                            if recordings-scroll.visible-width >= root.summary-breakpoint : HorizontalLayout {
+                                spacing: WorkbenchTheme.space-3;
+                                for label[i] in [@tr("Entries"), @tr("Non-empty responses"), @tr("Empty responses")] : VerticalLayout {
+                                    min-width: 0px;
+                                    preferred-width: 0px;
+                                    horizontal-stretch: 1;
+                                    spacing: WorkbenchTheme.space-1;
+                                    accessible-role: text;
+                                    accessible-label: i == 0 ? root.recording-entry-summary
+                                        : i == 1 ? root.recording-non-empty-response-summary : root.recording-empty-response-summary;
+                                    Text {
+                                        text: label;
+                                        color: WorkbenchTheme.foreground;
+                                        wrap: word-wrap;
+                                        accessible-role: none;
+                                    }
+                                    Text {
+                                        text: i == 0 ? root.recording-entry-count
+                                            : i == 1 ? root.recording-non-empty-response-count : root.recording-empty-response-count;
+                                        font-size: WorkbenchTheme.section-title-size;
+                                        font-weight: 700;
+                                        color: WorkbenchTheme.foreground;
+                                        accessible-role: none;
+                                    }
+                                }
+                            }
                         }
                         if root.recording-replay-status != "" : Text {
                             text: root.recording-replay-status;

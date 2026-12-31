@@ -299,6 +299,18 @@ msgstr "A reprodução é local e apenas de leitura. Não abre um adaptador. Cad
 msgid "Import request recording…"
 msgstr "Importar gravação de pedidos…"
 
+msgid "{}. The previous recording is still open."
+msgstr "{}. A gravação anterior continua aberta."
+
+msgid "Checking the new recording. The previous recording is still open."
+msgstr "A validar a nova gravação. A anterior continua aberta."
+
+msgid "Non-empty responses"
+msgstr "Respostas com conteúdo"
+
+msgid "Empty responses"
+msgstr "Respostas vazias"
+
 msgid "No recording imported"
 msgstr "Nenhuma gravação importada"
 

@@ -22,6 +22,7 @@ mod recorded_readiness;
 mod recorded_trends;
 mod recorded_vin;
 mod recording;
+mod recording_import;
 mod replay_worker;
 mod report_export;
 mod session_recording;
@@ -6930,65 +6931,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     preference_migration::configure(&ui, &preferences_store, &unit_preferences);
 
     let recording_entries = Rc::new(RefCell::new(None::<recording::Entries>));
-    let clear_entries = Rc::clone(&recording_entries);
-    let weak = ui.as_weak();
-    let closing_replay = Rc::clone(&replay_worker);
-    ui.on_close_recording(move || {
-        closing_replay.borrow_mut().take();
-        clear_entries.borrow_mut().take();
-        if let Some(ui) = weak.upgrade() {
-            import_dialog::clear_recording_notice(&ui);
-            render_oem_report(&ui, OemStatus::None, None);
-            ui.set_recording_replay_available(false);
-            ui.set_recording_replay_pending(false);
-            clear_replay_selection(&ui);
-            ui.set_recording_replay_rows(ModelRc::default());
-            ui.set_recording_response_index(0);
-            ui.set_recording_replay_status_key(UiStatus::None);
-            ui.set_recording_import_available(!smoke);
-            render_recording_summary(&ui, None, UiStatus::RecordingNotImported);
-        }
-    });
-    let weak = ui.as_weak();
-    let imported_entries = Rc::clone(&recording_entries);
-    let callback_replay_worker = Rc::clone(&replay_worker);
-    ui.on_import_recording(move || {
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        if !ui.get_recording_import_available()
-            || callback_replay_worker
-                .borrow()
-                .as_ref()
-                .is_some_and(|worker| !worker.can_replace())
-        {
-            return;
-        }
-        let Some(path) = import_dialog::pick(&ui, ImportPicker::Recording) else {
-            return;
-        };
-
-        if callback_replay_worker
-            .borrow()
-            .as_ref()
-            .is_some_and(|worker| !worker.can_replace())
-        {
-            return;
-        }
-        ui.invoke_close_recording();
-        let mut replay_slot = callback_replay_worker.borrow_mut();
-        ui.set_recording_import_available(false);
-        clear_replay_selection(&ui);
-        render_recording_summary(&ui, None, UiStatus::RecordingLoading);
-        match ReplayWorker::spawn(path) {
-            Ok(worker) => *replay_slot = Some(worker),
-            Err(_) => {
-                render_recording_summary(&ui, None, UiStatus::RecordingReadFailed);
-                show_replay_unavailable(&ui);
-                ui.set_recording_import_available(true);
-            }
-        }
-    });
+    let imports = recording_import::Imports::attach(
+        &ui,
+        Rc::clone(&replay_worker),
+        Rc::clone(&recording_entries),
+        !smoke,
+    );
 
     let weak = ui.as_weak();
     let vin_worker = Rc::clone(&replay_worker);
@@ -7103,6 +7051,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     if smoke {
+        let imported_entries = Rc::clone(&recording_entries);
         verify_restore_confirmation(&ui)?;
         import_dialog::verify_window(&ui)?;
         let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
@@ -7286,6 +7235,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        if !ui.get_recording_import_available() {
+            return;
+        }
         let Some(entries) = recording_entries.borrow().clone() else {
             return;
         };
@@ -8000,6 +7952,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_report_export = Rc::clone(&report_export);
     let timer_unit_preferences = Rc::clone(&unit_preferences);
     let timer_replay = Rc::clone(&replay_worker);
+    let timer_imports = Rc::clone(&imports);
     let polling_catalogue = catalogue.clone();
     let mut last_age_refresh = Instant::now();
     let mut last_custom_pid_monitor_refresh = Instant::now();
@@ -8049,23 +8002,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        {
-            let mut replay_slot = timer_replay.borrow_mut();
-            if let Some(replay) = replay_slot.as_mut() {
-                if let Some(event) = replay.poll() {
-                    render_replay_event(
-                        &ui,
-                        event,
-                        &imported_entries,
-                        &mut replay.trends,
-                        timer_unit_preferences.get(),
-                    );
-                }
-                ui.set_recording_import_available(!smoke && replay.can_replace());
-            } else {
-                ui.set_recording_import_available(!smoke);
-            }
-        }
+        timer_imports.poll(&ui, timer_unit_preferences.get());
         let mut state = timer_state.borrow_mut();
         let mut changed = state.expire(Instant::now());
         let mut worker_slot = timer_worker.borrow_mut();
@@ -8229,7 +8166,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let close_session = Rc::clone(&native_session);
-    let close_replay = Rc::clone(&replay_worker);
+    let close_imports = Rc::clone(&imports);
     let closing_catalogue = catalogue.clone();
     let close_weak = ui.as_weak();
     ui.window().on_close_requested(move || {
@@ -8243,7 +8180,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         closing_catalogue.cancel();
-        close_replay.borrow_mut().take();
+        close_imports.stop();
         let mut session = close_session.borrow_mut();
         if let Some(status) = begin_native_shutdown(&mut session) {
             if let Some(ui) = close_weak.upgrade() {
@@ -8281,7 +8218,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     port_scan.borrow_mut().take();
     catalogue.shutdown();
     state.borrow_mut().stop();
-    replay_worker.borrow_mut().take();
+    imports.stop();
     drop(worker.borrow_mut().take());
     thread
         .join()

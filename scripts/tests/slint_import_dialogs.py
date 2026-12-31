@@ -179,6 +179,29 @@ class ImportDialogs:
         smoke.focus_window(self.window)
         print(f"Verified {title} with its Slint parent", flush=True)
 
+    def replace_recording(self, fixture: Path, loaded: str) -> None:
+        # Keep the original bytes out of the chooser. A rejected selection
+        # must leave the previous snapshot and its actions available.
+        saved = fixture.with_name(".saved-recording.json")
+        fixture.rename(saved)
+        invalid = b'{"version":"unsupported"}'
+        failure = "Error · The recording is invalid or uses an unsupported format. The previous recording is still open."
+        fixture.write_bytes(invalid)
+        self.choose(*RECORDING, fixture=fixture)
+        self.require(failure, present=loaded, absent=NO_FILE)
+        names = {label for label, _ in self.reader.read(time.monotonic() + 3) if label}
+        if "Close recording" not in names or fixture.read_bytes() != invalid:
+            raise RuntimeError("an invalid selection closed the active recording or changed the file")
+        replacement = b'[{"request":"010D","request_type":"PIDCommand","response":"7E8 03 41 0D 00"}]'
+        fixture.write_bytes(replacement)
+        self.choose(*RECORDING, fixture=fixture)
+        self.require("Entries: 1", absent=failure)
+        if fixture.read_bytes() != replacement:
+            raise RuntimeError("the reader changed the second recording")
+        fixture.rename(fixture.with_name(".second-recording.json"))
+        saved.rename(fixture)
+        print("Verified failed and successful replacements of an active request recording", flush=True)
+
     def exercise(self, fixture: Path) -> None:
         loaded = "Recording loaded for offline replay"
         self.navigate(5)
@@ -188,6 +211,7 @@ class ImportDialogs:
         self.require(loaded, absent=NO_FILE)
         self.choose(*RECORDING)
         self.require(loaded, present=NO_FILE)
+        self.replace_recording(fixture, loaded)
         self.choose("Apply OEM profiles…", "Choose an OEM profile folder")
         self.require(NO_FOLDER, absent=NO_FILE)
         self.navigate(6)
