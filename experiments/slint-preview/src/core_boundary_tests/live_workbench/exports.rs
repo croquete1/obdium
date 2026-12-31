@@ -186,7 +186,7 @@ fn expanded_panel_and_distribution_export_only_the_requested_ecu() {
             false,
         );
         let info = png::Decoder::new(Cursor::new(&png)).read_info().unwrap();
-        assert_eq!(info.info().height, 714 + 144);
+        assert_eq!(info.info().height, 714 + 192);
         panel.invoke_control(WatchAction::Detail, 0, 0);
         assert_eq!(panel.get_isolated(), 0);
         let grid = f.save(
@@ -269,7 +269,7 @@ fn portable_chart_is_a_real_png_rendered_by_the_plot_components() {
         assert_eq!(reader.info().width, 1560);
         assert_eq!(
             reader.info().height,
-            if mode == 1 { 738 + 344 } else { 714 + 264 }
+            if mode == 1 { 738 + 632 } else { 714 + 456 }
         );
         let metadata = &reader.info().uncompressed_latin1_text;
         assert!(metadata
@@ -303,7 +303,15 @@ fn portable_chart_is_a_real_png_rendered_by_the_plot_components() {
         }
         let mut saw_gap = false;
         for row in 0..rows {
-            let y = page_height + 48 + (1 + row) * 40;
+            let y = page_height + 88 + row * 88;
+            // Engine speed rises, then falls. Each bar starts on its
+            // own side of the zero line even in the overlay export.
+            if row == 0 {
+                let up = scan(y + 59).as_chunks::<4>().0;
+                let down = scan(y + 65).as_chunks::<4>().0;
+                assert!(up[255..1524].contains(&[0x16, 0x66, 0x75, 0xff]));
+                assert!(down[255..1524].contains(&[0x87, 0x55, 0x1d, 0xff]));
+            }
             let underline = scan(y + 33).as_chunks::<4>().0;
             let marks = scan(y + 20).as_chunks::<4>().0;
             // The strip ends at 1560 - 24 outer margin - 12 cell padding.

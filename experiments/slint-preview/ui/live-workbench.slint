@@ -32,6 +32,7 @@ export struct TraceSymbol { x: float, y: float }
 
 export struct WatchTrace {
     export-slots: [bool],
+    export-levels: [float],
     export-pair: int, export-delta: string, export-elapsed: string,
     missing-positions: [int],
     selection: IntervalStats,
@@ -3359,18 +3360,84 @@ export component MonitorSheet inherits Window {
     background: WorkbenchTheme.surface;
     // The comparison key and its caption can extend below the plot.
     // Leave room for both and keep a bottom margin in the PNG.
-    out property <int> summary-height: 64 + 40 * (1 + WatchPanel.traces.length);
+    out property <int> summary-height: 104 + 88 * WatchPanel.traces.length;
+    MetricLabel {
+        x: 36px;
+        y: root.height - root.summary-height * 1px + 20px;
+        height: 28px;
+        font-size: 15px;
+        color: WorkbenchTheme.foreground;
+        text: @tr("Consecutive readings · Above: rise · Below: fall · Dot: unchanged · Cross: missing pair");
+    }
     VerticalLayout {
         y: root.height - root.summary-height * 1px + 48px;
         height: root.summary-height * 1px - 64px;
         x: 24px;
         width: root.width - 48px;
         for index in WatchPanel.traces.length + 1 : Rectangle {
-            height: 40px;
+            height: self.heading ? 40px : 88px;
             private property <bool> heading: index == 0;
             background: self.heading ? WorkbenchTheme.header
                 : Math.mod(index, 2) == 1 ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+            if !self.heading : HorizontalLayout {
+                y: 40px;
+                height: 44px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                private property <WatchTrace> series: WatchPanel.traces[index - 1];
+                MetricLabel {
+                    width: 209px;
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: WorkbenchTheme.foreground;
+                    text: parent.series.export-pair > 0 ? @tr("Change · scale per row") : @tr("No consecutive readings");
+                }
+                if self.series.export-pair > 0 : Rectangle {
+                    horizontal-stretch: 1;
+                    private property <WatchTrace> series: parent.series;
+                    Rectangle {
+                        y: 21px;
+                        height: 2px;
+                        background: WorkbenchTheme.control-border;
+                    }
+                    for level[i] in self.series.export-levels : Rectangle {
+                        private property <length> step: parent.width / max(1, parent.series.export-levels.length);
+                        private property <bool> paired: parent.series.export-slots[i] && parent.series.export-slots[i + 1];
+                        x: i * self.step;
+                        width: self.step;
+                        if self.paired && level != 0 : Rectangle {
+                            width: min(36px, parent.width - 4px);
+                            x: (parent.width - self.width) / 2;
+                            height: max(2px, abs(level) * 20px);
+                            y: level > 0 ? 21px - self.height : 23px;
+                            background: level > 0 ? WorkbenchTheme.accent : WorkbenchTheme.warning;
+                        }
+                        if self.paired && level == 0 : Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            x: (parent.width - self.width) / 2;
+                            y: 18px;
+                            border-radius: 4px;
+                            background: WorkbenchTheme.foreground;
+                        }
+                        if !self.paired : Path {
+                            x: (parent.width - self.width) / 2;
+                            y: 16px;
+                            width: 12px;
+                            height: 12px;
+                            viewbox-width: 12;
+                            viewbox-height: 12;
+                            commands: "M1 1 L11 11 M1 11 L11 1";
+                            stroke: WorkbenchTheme.warning;
+                            stroke-width: 2px;
+                        }
+                    }
+                }
+            }
             HorizontalLayout {
+                y: 0px;
+                height: 40px;
                 private property <WatchTrace> trace: WatchPanel.traces[max(0, index - 1)];
                 padding-left: 12px;
                 padding-right: 12px;

@@ -58,7 +58,9 @@ fn export_peak_keeps_signed_latest_tie_and_never_crosses_missing_readings() {
         point(9, 96.),
     ];
     let mut row = WatchTrace::default();
-    export_peak(&mut row, peak_change(&points).unwrap());
+    let (peak, levels) = export_changes(&points).unwrap();
+    assert_eq!(levels, [1., 0., 0., -1.]);
+    export_peak(&mut row, peak);
     assert_eq!(row.export_pair, 4);
     assert_eq!(row.export_delta, "-4");
     assert_eq!(row.export_elapsed, "3");

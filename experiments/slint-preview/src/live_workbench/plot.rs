@@ -209,6 +209,20 @@ pub(super) fn peak_change(points: &[Sample]) -> Option<PeakChange> {
         .max_by(|a, b| a.delta.abs().total_cmp(&b.delta.abs()))
 }
 
+// Keep one column per original interval. The validity mask remains
+// separate so a missing response never paints a flat reading.
+pub(super) fn export_changes(points: &[Sample]) -> Option<(PeakChange, Vec<f32>)> {
+    let peak = peak_change(points)?;
+    let scale = peak.delta.abs();
+    let levels = adjacent_changes(points)
+        .map(|pair| match pair {
+            Some((delta, _)) if scale > 0. => (delta / scale) as f32,
+            _ => 0.,
+        })
+        .collect();
+    Some((peak, levels))
+}
+
 pub(super) fn export_peak(row: &mut WatchTrace, peak: PeakChange) {
     row.export_pair = (peak.index + 1) as i32;
     row.export_delta = number(peak.delta).into();

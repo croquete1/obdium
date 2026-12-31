@@ -2314,6 +2314,15 @@ msgstr "Ordem de leitura"
 msgid "Requires 4 valid readings"
 msgstr "Requer 4 leituras válidas"
 
+msgid "Change · scale per row"
+msgstr "Variação · escala por linha"
+
+msgid "No consecutive readings"
+msgstr "Sem leituras consecutivas"
+
+msgid "Consecutive readings · Above: rise · Below: fall · Dot: unchanged · Cross: missing pair"
+msgstr "Leituras consecutivas · Acima: subida · Abaixo: descida · Ponto: sem alteração · Cruz: par incompleto"
+
 msgid "Read order · Tall marks: gaps · Underline: largest Δ"
 msgstr "Ordem · Barras altas: lacunas · Sublinhado: maior Δ"
 

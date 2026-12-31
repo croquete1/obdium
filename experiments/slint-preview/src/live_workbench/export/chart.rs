@@ -46,7 +46,7 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
         .collect::<Vec<_>>();
     let peaks = windows
         .iter()
-        .map(|window| window.as_deref().and_then(plot::peak_change))
+        .map(|window| window.as_deref().and_then(plot::export_changes))
         .collect::<Vec<_>>();
     let (mut rows, span) =
         plot::project_windows(&input.lanes, windows, &view, input.now, false, None);
@@ -65,7 +65,11 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
         if slots.iter().filter(|valid| **valid).count() != row.count as usize {
             return None;
         }
-        if let Some(peak) = peak {
+        if let Some((peak, levels)) = peak {
+            if levels.len() + 1 != slots.len() {
+                return None;
+            }
+            row.export_levels = ModelRc::new(VecModel::from(levels));
             if slots.get(peak.index..=peak.index + 1)? != [true, true] {
                 return None;
             }
