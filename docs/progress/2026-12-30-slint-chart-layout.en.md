@@ -310,3 +310,9 @@ f04d01dfdf33f89f470611956378c90d5d79d465 · cargo test --locked --offline --feat
 Expanded histograms can accumulate from the maximum. Each step includes the indicated bin and all higher bins. The 50% guide and direction preserve the cursor. The fixture yields 7, 6, 5, 4, 3 and 2 observations.
 
 4b11f55908af000daf2e201a05830a342c5db3c2 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Cumulative thresholds and interval counts · #514 · #531 · F08/F22 · IN_PROGRESS
+
+The summary separates bin and cumulative counts. The strip marks included bins and the axis highlights the threshold. Upper tails include the lower edge. Lower tails include the upper edge only for the last bin.
+
+215821b0030d1fd05bc7652d4e34c3c7decfb4df · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

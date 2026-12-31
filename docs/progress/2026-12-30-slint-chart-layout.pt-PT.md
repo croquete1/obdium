@@ -310,3 +310,9 @@ f04d01dfdf33f89f470611956378c90d5d79d465 · cargo test --locked --offline --feat
 O histograma ampliado permite acumular desde o máximo. Cada degrau inclui o intervalo indicado e todos os superiores. A referência de 50% e a direção não alteram a posição do cursor. A amostra de teste produz 7, 6, 5, 4, 3 e 2 observações.
 
 4b11f55908af000daf2e201a05830a342c5db3c2 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
+
+### Limites e contagens no histograma acumulado · #514 · #531 · F08/F22 · IN_PROGRESS
+
+O resumo distingue a contagem do intervalo e o total acumulado. A faixa assinala os intervalos incluídos e o eixo destaca o limite. O sentido descendente inclui o limite inferior. No sentido ascendente só o intervalo final inclui o limite superior.
+
+215821b0030d1fd05bc7652d4e34c3c7decfb4df · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.

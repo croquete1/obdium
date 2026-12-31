@@ -110,7 +110,13 @@ fn histogram_includes_both_extremes_and_omits_gaps_without_rewriting_history() {
     );
     use slint::ComponentHandle;
     let ui = crate::test_window::headless_window();
+    ui.global::<crate::WatchPanel>().on_number(|value| value);
     let panel = ui.global::<crate::WatchPanel>();
+    assert_eq!(panel.invoke_threshold(row.clone(), 0, false), "< 5 km/h");
+    assert_eq!(panel.invoke_threshold(row.clone(), 5, false), "≤ 30 km/h");
+    assert_eq!(panel.invoke_threshold(row.clone(), 5, true), "≥ 25 km/h");
+    assert!(panel.invoke_threshold(row.clone(), -1, true).is_empty());
+    assert!(panel.invoke_threshold(row.clone(), 6, false).is_empty());
     for (i, expected) in [7, 6, 5, 4, 3, 2].into_iter().enumerate() {
         let upper = panel.invoke_accumulated(row.clone(), i as i32, true);
         let lower = panel.invoke_accumulated(row.clone(), i as i32, false);

@@ -4822,3 +4822,9 @@ msgstr "Acumular desde o máximo"
 
 msgid "At or above lower edge"
 msgstr "Igual ou superior ao limite inferior"
+
+msgid "In this bin: {} · Cumulative: {} of {}"
+msgstr "Neste intervalo: {} · Acumulado: {} de {}"
+
+msgid "Select a bar to inspect its threshold"
+msgstr "Selecione uma barra para consultar o limite"
