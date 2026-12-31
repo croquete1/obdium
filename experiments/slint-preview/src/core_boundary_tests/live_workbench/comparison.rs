@@ -270,7 +270,9 @@ fn compact_interval_table_keeps_extended_addresses_pid_and_rpm_digits_distinguis
             // the right of both sidebars. Ignore labels elsewhere.
             frame
                 .as_bytes()
-                .chunks_exact(960 * 4)
+                .as_chunks::<{ 960 * 4 }>()
+                .0
+                .iter()
                 .skip(298)
                 .take(184)
                 .flat_map(|row| row[495 * 4..944 * 4].iter().copied())
@@ -399,12 +401,10 @@ fn lane_reference_shortcut_keeps_the_first_ruler_in_the_export() {
     let focus = panel.get_traces().row_data(2).unwrap();
     assert!(focus.interval_plot.reversed && !focus.interval_plot.commands.is_empty());
     // The second ECU skips both 12 s and 44 s in this longer interval.
-    assert_eq!(focus.interval_plot.breaks.row_count(), 2);
-    assert_eq!(focus.interval_plot.breaks.row_data(0).unwrap().left, 2.);
-    assert_eq!(
-        focus.interval_plot.breaks.row_data(1).unwrap().left,
-        (2. + 96. * 30. / 42.) as f32
-    );
+    let gaps: Vec<_> = focus.interval_plot.marks.iter().filter(|m| m.gap).collect();
+    assert_eq!(gaps.len(), 2);
+    assert_eq!(gaps[0].band.left, 2.);
+    assert_eq!(gaps[1].band.left, (2. + 96. * 30. / 42.) as f32);
     assert_eq!(panel.get_time_pin().time, "54");
     assert_eq!(panel.get_cursor_time(), "12");
     // The exported document must retain every lane and the complete table.
@@ -417,8 +417,10 @@ fn lane_reference_shortcut_keeps_the_first_ruler_in_the_export() {
     // The two actual export requests can have different UTC timestamps.
     // Check every other pixel, including the graph and its six-row key.
     for (index, (a, b)) in pixels
-        .chunks_exact(4)
-        .zip(detail_pixels.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(detail_pixels.as_chunks::<4>().0.iter())
         .enumerate()
     {
         let (x, y) = (index % interval_width, index / interval_width);
@@ -434,6 +436,30 @@ fn lane_reference_shortcut_keeps_the_first_ruler_in_the_export() {
     // Press the middle of the third data row, inside the ruler bounds.
     slint::platform::update_timers_and_animations();
     click_at(ui, width as f32 * 0.74, hits[hits.len() / 2] as f32);
+    assert_eq!(panel.get_time_pin().detail, 3);
+    // Inspect the samples inside the selection. The two outer rulers
+    // and the offline clock must not move when changing the local point.
+    slint::platform::update_timers_and_animations();
+    click_at(ui, width as f32 * 0.74, hits[hits.len() / 2] as f32);
+    key(Key::Home.into());
+    let picture = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap()
+    };
+    let first = picture();
+    assert_eq!(panel.get_cursor_time(), "12");
+    key(Key::RightArrow.into());
+    let second = picture();
+    assert!(
+        first.as_bytes() != second.as_bytes(),
+        "the local probe must move to the next reading"
+    );
+    key(Key::LeftArrow.into());
+    assert!(picture().as_bytes() == first.as_bytes());
+    key(Key::End.into());
+    assert_eq!(panel.get_time_pin().time, "54");
+    assert_eq!(panel.get_cursor_time(), "12");
+    key(Key::Escape.into());
     assert_eq!(panel.get_time_pin().detail, 3);
     key(Key::RightArrow.into());
     assert_eq!(panel.get_time_pin().detail, 3);

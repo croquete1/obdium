@@ -14,10 +14,20 @@ export component ComparisonLine inherits Path {
 
 export struct ObservationGap { left: float, right: float, elapsed: string }
 
+export struct IntervalMark {
+    x: float,
+    y: float,
+    time: string,
+    reading: string,
+    gap: bool,
+    until: string,
+    band: ObservationGap,
+}
+
 export struct IntervalPlot {
     commands: string,
     ticks: [string],
-    breaks: [ObservationGap],
+    marks: [IntervalMark],
     minimum-x: float,
     maximum-x: float,
     mean-y: float,

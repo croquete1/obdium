@@ -335,6 +335,51 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for *fields, name in CAPTURE.interval_cases()
         })
 
+    def test_selected_sensor_needs_its_time_axis_values_gap_and_extrema(self):
+        width, height = 960, 540
+        left, right, top, size = 370, 820, 251, 144
+
+        def validate(*, missing=0, bridged=False, omitted_label=None, clipped=False, lost_gap=False):
+            pixels = bytearray(b"\xff" * width * height * 3)
+
+            def stripe(x, y, length, ink):
+                offset = (y * width + x) * 3
+                pixels[offset:offset + 3 * length] = bytes.fromhex(ink) * length
+
+            for y in range(top, top + size):
+                stripe(left, y, 2, "5145ac")
+                if not clipped:
+                    stripe(right, y, 2, "25323a")
+            if not lost_gap:
+                stripe(left + 10, top + size - 3, 8, "87551d")
+            if bridged:
+                stripe(left + 6, top + 8, 24, "24613d")
+            # Independently tabulated positions within the synthetic viewport.
+            for instant, x, y in ((14, 400, 258), (22, 520, 305), (28, 610, 357),
+                                  (34, 700, 388), (42, 820, 301)):
+                if instant != missing:
+                    stripe(x, y, 3, "24613d")
+            for value, center in ((58, 258), (25.267, 331), (0, 388)):
+                if value != omitted_label:
+                    start = center + 3 if value == 25.267 else center - 4
+                    for y in range(start, start + 9):
+                        stripe(right + 65, y, 4, "24613d" if value == 25.267 else "25323a")
+            CAPTURE.validate_inspected_interval(pixels, width, height, 1)
+
+        validate()
+        with self.assertRaisesRegex(ValueError, "missing interval cursor"):
+            validate(clipped=True)
+        for missing in (14, 22, 28, 34, 42):
+            with self.assertRaisesRegex(ValueError, f"missing inspected observation at {missing} s"):
+                validate(missing=missing)
+        for value in (58, 25.267, 0):
+            with self.assertRaisesRegex(ValueError, "missing inspected scale label"):
+                validate(omitted_label=value)
+        with self.assertRaisesRegex(ValueError, "interval gap"):
+            validate(bridged=True)
+        with self.assertRaisesRegex(ValueError, "interval gap"):
+            validate(lost_gap=True)
+
     def test_interval_table_needs_six_means_and_the_gap_on_the_right_ecu(self):
         width, height = 960, 540
 

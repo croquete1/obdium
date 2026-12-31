@@ -1246,7 +1246,14 @@ fn lane_reference_subtracts_the_recorded_endpoints_without_seeking_or_filling_a_
         line.ticks.iter().map(|t| t.to_string()).collect::<Vec<_>>(),
         ["12", "19.5", "27", "34.5", "42"]
     );
-    let stop = line.breaks.row_data(0).unwrap();
+    let stop = line.marks.row_data(0).unwrap().band;
+    let watch = f.ui.global::<WatchPanel>();
+    let snap = |x| watch.invoke_nearest_mark(line.marks.clone(), x);
+    assert_eq!(snap(f32::NAN), 0);
+    assert_eq!(snap(2.), 16);
+    assert_eq!(snap(8.399), 16);
+    assert_eq!(snap(8.4), 15);
+    assert_eq!(snap(98.), 1);
     assert_eq!(stop.left, 2.);
     assert_eq!(stop.right, 8.4);
     assert_eq!(line.maximum_x, stop.right);
@@ -1268,7 +1275,11 @@ fn lane_reference_subtracts_the_recorded_endpoints_without_seeking_or_filling_a_
     assert_eq!(line.commands, flipped.commands);
     assert_eq!(flipped.maximum_x, line.maximum_x);
     assert_eq!(flipped.minimum_x, line.minimum_x);
-    assert_eq!(flipped.breaks.row_data(0).unwrap(), stop);
+    assert_eq!(flipped.marks.row_data(0).unwrap().band, stop);
+    assert_eq!(
+        flipped.marks.iter().collect::<Vec<_>>(),
+        line.marks.iter().collect::<Vec<_>>()
+    );
     for (before, after) in forward.traces.iter().zip(reverse.traces.iter()) {
         assert_eq!(before.selection, after.selection);
     }

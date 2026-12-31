@@ -1798,12 +1798,17 @@ fn interval_statistics_respect_exact_times_zero_duplicate_observations_and_axis_
         focus.commands,
         "M 2.000 95.000 L 15.714 65.000 M 84.286 35.000 L 84.286 5.000 L 98.000 80.000"
     );
-    assert_eq!(focus.breaks.row_count(), 1);
-    let gap = focus.breaks.row_data(0).unwrap();
+    assert_eq!(focus.marks.iter().filter(|m| m.gap).count(), 1);
+    assert_eq!(focus.marks.row_count(), 6);
+    let stop = focus.marks.row_data(2).unwrap();
+    assert!(stop.gap && stop.reading.is_empty());
+    assert_eq!(stop.time, "0.000000002");
+    assert_eq!(stop.until, "0.000000007");
+    let gap = stop.band;
     assert_eq!(gap.left, (2. + 96. / 7.) as f32);
     assert_eq!(gap.right, focus.maximum_x);
     assert!(forward[1].interval_plot.commands.is_empty());
-    assert_eq!(forward[1].interval_plot.breaks.row_count(), 0);
+    assert_eq!(forward[1].interval_plot.marks.row_count(), 0);
     assert!(axis.time_pin.show_table);
     assert_eq!(axis.time_pin.time, "0.000000001");
     assert_eq!(axis.cursor_time, "0.000000008");
@@ -1829,7 +1834,10 @@ fn interval_statistics_respect_exact_times_zero_duplicate_observations_and_axis_
     let (empty, _) = project(1, 2, 2);
     let empty_trace = &empty[1].interval_plot;
     assert!(empty_trace.commands.is_empty() && empty[1].selection.minimum_at.is_empty());
-    let clipped = empty_trace.breaks.row_data(0).unwrap();
+    assert_eq!(empty_trace.marks.row_count(), 1);
+    let interruption = empty_trace.marks.row_data(0).unwrap();
+    assert!(interruption.gap);
+    let clipped = interruption.band;
     assert_eq!((clipped.left, clipped.right), (2., 98.));
     let (off_page, stale) = project(1, 2, 3);
     assert_eq!(stale.time_pin.detail, 0);
@@ -1842,6 +1850,13 @@ fn interval_statistics_respect_exact_times_zero_duplicate_observations_and_axis_
     let repeated = &same[0].selection;
     assert_eq!((repeated.count, repeated.gaps), (2, 0));
     assert_eq!(repeated.mean, "50");
+    let readings = same[0]
+        .interval_plot
+        .marks
+        .iter()
+        .map(|m| (m.x, m.reading.to_string()))
+        .collect::<Vec<_>>();
+    assert_eq!(readings, [(50., "40".to_owned()), (50., "60".to_owned())]);
     assert!(same[0].pin_ambiguous && same[0].cursor_ambiguous && same[0].time_delta.is_empty());
 }
 

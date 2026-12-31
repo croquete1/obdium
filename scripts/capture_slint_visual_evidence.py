@@ -489,6 +489,87 @@ def lane_colors(appearance):
     }[appearance]))
 
 
+def validate_inspected_interval(pixels, width, height, appearance):
+    """Check a clipped gap and the actual second-ECU trace, not just its key."""
+    if len(pixels) != width * height * 3:
+        raise ValueError("invalid inspected interval image size")
+    _, _, warning, green, _, reference, _ = lane_colors(appearance)
+    cursor = bytes.fromhex("25323a" if appearance == 1 else "e5edf0")
+
+    def strip(y, left, right):
+        return pixels[(width * y + left) * 3:(width * y + right) * 3]
+
+    # The vertical A ruler is the only uninterrupted violet stroke.
+    # This locates the plot independently of sidebar visibility, OS
+    # fonts, and the number of rows needed by the toolbar.
+    runs = {}
+    longest = (0, 0, 0)
+    for y in range(height // 3, height):
+        line = strip(y, 0, width)
+        x = line.find(reference)
+        while x >= 0:
+            if x % 3 == 0:
+                start, previous = runs.get(x, (y, y))
+                # The horizontal mean rule can cross two pixel rows.
+                if previous < y - 3:
+                    start = y
+                runs[x] = start, y
+                longest = max(longest, (y + 1 - start, x // 3, start))
+            x = line.find(reference, x + 1)
+
+    size, left, top = longest
+    if size < 34 or top + size + 38 >= height:
+        raise ValueError("missing interval reference or clipped chart")
+    # Locate the other endpoint with tolerance for the last sample
+    # marker drawn on that ruler.
+    right = -1
+    for x in range(width - 1, left + width // 4, -1):
+        if sum(strip(y, x, x + 1) == cursor for y in range(top, top + size)) >= size - 12:
+            right = x
+            break
+    if right <= left:
+        raise ValueError("missing interval cursor")
+    span = right - left
+    bottom = top + size
+
+    # A missing 12 s response between 10 and 14 s occupies only the
+    # visible 12-14 s part. The plot must not invent a sample there.
+    gap_end = left + round(span / 15)
+    # Leave the 11 px square extremum marker and its antialiasing outside the check.
+    blank = [strip(y, left + 4, gap_end - 8) for y in range(top, bottom)]
+    if not any(warning in row for row in blank[-5:]) or any(green in row for row in blank):
+        raise ValueError("missing or bridged interval gap")
+
+    # Known observations at 14, 22, 28, 34 and 42 s. Scaling must use
+    # the selected sensor's own 0..58 km/h range, with a 5% inset.
+    for time_s, value in ((14, 58), (22, 37), (28, 14), (34, 0), (42, 39)):
+        x = left + round(span * (time_s - 12) / 30)
+        y = top + round(size * (0.95 - 0.9 * value / 58))
+        if not any(green in strip(line, x - 5, x + 6) for line in range(y - 5, y + 6)):
+            raise ValueError(f"missing inspected observation at {time_s} s")
+
+    if size >= 92:
+        # Tall views also show a scale outside the cursor. Require both
+        # extreme labels, and the highlighted mean between them.
+        if right + 40 > width:
+            raise ValueError("missing inspected scale gutter")
+        for value in (58, 25.267, 0):
+            y = top + round(size * (0.95 - 0.9 * value / 58))
+            if value == 25.267:
+                # The mean uses series ink. Its red channel in dark
+                # mode is 141, below the neutral text threshold. Read
+                # the green digits below the caption in either palette.
+                rows = 0
+                for pos in range(y, y + 16):
+                    line = strip(pos, right + 5, width - 18)
+                    if any(g - r > 32 and g - b > 15 for r, g, b in zip(line[::3], line[1::3], line[2::3])):
+                        rows += 1
+            else:
+                rows = comparison_ink_rows(strip, appearance, right + 5, width - 18, y - 13, y + 14)
+            if rows < 6:
+                raise ValueError(f"missing inspected scale label {value}")
+
+
 def validate_interval_table(pixels, width, height, appearance, panels):
     """Read the six colored means, and the gap count of the second ECU."""
     if len(pixels) != width * height * 3:
@@ -857,7 +938,7 @@ def validate_trend_overview(pixels, width, height, appearance, recorded):
 
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
-                lanes=None, overview=None, time_pin=None, interval=None):
+                lanes=None, overview=None, time_pin=None, interval=None, inspected=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -883,6 +964,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         validate_time_pin(pixels, width, height, *time_pin)
     if interval is not None:
         validate_interval_table(pixels, width, height, *interval)
+    if inspected is not None:
+        validate_inspected_interval(pixels, width, height, inspected)
     if comparison is not None:
         validate_comparison_viewport(pixels, width, height, *comparison)
     if expanded is not None:
@@ -969,6 +1052,7 @@ def capture_matrix(binary, directory):
             lanes=(appearance, fixture, actual_scale) if fixture.endswith(("-lanes", "-lanes-wide", "-pin")) else None,
             time_pin=(appearance, fixture, panels) if fixture.endswith("-pin") else None,
             interval=(appearance, panels) if fixture.endswith("-interval") else None,
+            inspected=appearance if fixture.endswith("-inspect") else None,
             file_peak=fixture == "playback-ecu" and panels == "open" and (width, height, scale) == (960, 540, 1.0),
             pair_theme=appearance if fixture == "playback-ecu" or (
                 fixture in ("monitor-ecu", "monitor-ecu-wide") and panels == "open"

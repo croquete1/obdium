@@ -9,7 +9,6 @@ import subprocess
 import sys
 import time
 import traceback
-from collections import deque
 from pathlib import Path
 from typing import Collection, Iterator
 
@@ -190,18 +189,23 @@ def accessible_registration_status(
 class ControlSnapshot:
     """Read role and state before the traversal loses the descendant's exact path."""
 
-    def __init__(self, target: object, path: str) -> None:
+    def __init__(self, target: object, path: str, *, focus_only: bool = False) -> None:
         self.target = target
-        try:
-            self._role = target.get_role()
-        except GLib.Error as error:
-            raise atspi_failure("get_role", path, error) from error
+        self.tree_path = path
+        self._role = None
         try:
             self._states = target.get_state_set()
         except GLib.Error as error:
             raise atspi_failure("get_state_set", path, error) from error
+        if not focus_only or self._states.contains(Atspi.StateType.FOCUSED):
+            try:
+                self._role = target.get_role()
+            except GLib.Error as error:
+                raise atspi_failure("get_role", path, error) from error
 
     def get_role(self) -> Atspi.Role:
+        if self._role is None:
+            raise RuntimeError("The requested role was not part of this focus observation")
         return self._role
 
     def get_state_set(self) -> Atspi.StateSet:
@@ -212,34 +216,41 @@ def named_nodes(
     application: object,
     *,
     controls: Collection[str] | None = (),
+    focus_target: str | None = None,
 ) -> list[tuple[str, object]]:
     try:
         application.clear_cache()
     except GLib.Error as error:
         raise atspi_failure("clear_cache", "application", error) from error
 
-    # Read each name during traversal, rather than retaining a complete tree
-    # of proxies and querying them in a second pass after layout may change.
-    pending = deque([(application, 0, "application")])
-    named: list[tuple[str, object]] = []
-    while pending:
-        if len(named) + len(pending) > MAX_TREE_NODES:
+    # Resolve each subtree before fetching its siblings. A queued proxy can
+    # already be defunct by the time a changing page has been enumerated.
+    named: list[tuple[int, str, object]] = []
+
+    def visit(node: object, depth: int, path: str) -> None:
+        if len(named) >= MAX_TREE_NODES:
             raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-        node, depth, path = pending.popleft()
         try:
             name = node.get_name() or ""
         except GLib.Error as error:
             raise atspi_failure("get_name", path, error) from error
         # None captures every control (including unlabelled focus targets).
         # An empty collection requests only names and leaves live nodes untouched.
-        value = ControlSnapshot(node, path) if controls is None or name in controls else node
-        named.append((name, value))
+        if focus_target is not None:
+            # One traversal per key. Keep every state including unlabelled
+            # focus stops, and the role of the focused and target nodes.
+            value = ControlSnapshot(node, path, focus_only=name != focus_target)
+        else:
+            value = ControlSnapshot(node, path) if controls is None or name in controls else node
+        named.append((depth, name, value))
         if depth < MAX_TREE_DEPTH:
             for index, child in children_of(node, path):
-                if len(named) + len(pending) >= MAX_TREE_NODES:
-                    raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-                pending.append((child, depth + 1, f"{path}/{index}"))
-    return named
+                visit(child, depth + 1, f"{path}/{index}")
+
+    visit(application, 0, "application")
+    # Keep the original breadth-first order for consumers of the snapshot.
+    named.sort(key=lambda entry: entry[0])
+    return [(name, value) for _, name, value in named]
 
 
 class TransitionSnapshots:
@@ -259,14 +270,14 @@ class TransitionSnapshots:
         self.remaining = recoveries
 
     def read(
-        self, deadline: float, *, controls: Collection[str] | None = (),
+        self, deadline: float, *, controls: Collection[str] | None = (), focus_target: str | None = None,
     ) -> list[tuple[str, object]]:
         # Bounded: at most `recoveries` fresh traversals of the same live
         # process within the same deadline (#184). No actions, scroll or
         # deadline reset; any other failure propagates unchanged.
         while True:
             try:
-                observed = named_nodes(self.application, controls=controls)
+                observed = named_nodes(self.application, controls=controls, focus_target=focus_target)
                 if self.process.poll() is not None:
                     raise RuntimeError("Slint exited during the AT-SPI observation")
                 if time.monotonic() >= deadline:
@@ -300,10 +311,11 @@ def read_names(
     reader: TransitionSnapshots | None,
     *,
     controls: Collection[str] | None = None,
+    focus_target: str | None = None,
 ) -> list[tuple[str, object]]:
     if reader is None:
         return named_nodes(application)
-    return reader.read(deadline, controls=controls)
+    return reader.read(deadline, controls=controls, focus_target=focus_target)
 
 
 def require_combo_labels(
@@ -889,14 +901,14 @@ def tab_until_focused(
         role = Atspi.Role.PUSH_BUTTON
     # The settled snapshot from the previous key is the next baseline.
     # Only keep the names, never a proxy to an old button.
-    before = focused_names(read_names(application, deadline, reader))
+    before = focused_names(read_names(application, deadline, reader, focus_target=name))
     for _ in range(TAB_TRAVERSAL_LIMIT):
         if time.monotonic() >= deadline:
             break
         send_key("shift+Tab" if backwards else "Tab")
         settle = min(deadline, time.monotonic() + TAB_FOCUS_SETTLE_SECONDS)
         while True:
-            named = read_names(application, deadline, reader)
+            named = read_names(application, deadline, reader, focus_target=name)
             matches = [
                 node
                 for current, node in named
@@ -949,7 +961,7 @@ def activate_workspace_button(
         tab_until_focused(reader.application, name, deadline, reader=reader, backwards=backwards)
     # Re-read the current focus before issuing Space. A stale focus must
     # never activate a different target, in particular a native picker.
-    button = require_single_button(read_names(reader.application, deadline, reader), name, enabled=True)
+    button = require_single_button(read_names(reader.application, deadline, reader, controls={name}), name, enabled=True)
     if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
         raise AssertionError(f"Keyboard focus left {name!r} before activation")
     focus_window(window_id)
@@ -1043,6 +1055,16 @@ def exercise_time_pin(window_id: str, reader: TransitionSnapshots, deadline: flo
         "Min 0 · Last occurrence at 2 s", "Max 0 · Last occurrence at 2 s",
         "A · 0 km/h", "Cursor · 0 km/h", "Δ 0 km/h",
     )
+    probe = "Inspect interval samples · 3 · CAN 7E9 · 010D · km/h · "
+    latest = probe + "2/2 · 2 s · 0 km/h"
+    earliest = probe + "1/2 · 0 s · 0 km/h"
+    tab_until_focused(reader.application, latest, deadline, reader=reader, backwards=True, role=Atspi.Role.SLIDER)
+    send_key("Home")
+    verify(hide, clear, earliest, *position)
+    send_key("Right")
+    verify(hide, clear, latest, *position)
+    send_key("Escape")
+    verify(hide, clear, "Back to interval table", *position)
     send_key("Escape")
     verify(hide, clear, action, *position)
     toggle(hide, pressed=True)

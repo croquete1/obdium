@@ -620,6 +620,21 @@ function Assert-OfflineTimeline {
     $null = Get-TestControl 'Sample mean 58' $textRole
     $null = Get-TestControl 'Cursor · No sample' $textRole
     $null = Get-TestControl 'No pair' $textRole
+    $probeLabel = 'Inspect interval samples · 3 · CAN 7E9 · 010D · km/h · '
+    $sliderRole = [Windows.Automation.ControlType]::Slider
+    $first = $probeLabel + '1/2 · Gap between 10 s and 14 s'
+    $last = $probeLabel + '2/2 · 14 s · 58 km/h'
+    $probe = (Get-TestControl $last $sliderRole).GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+    if ($probe.Current.IsReadOnly -or $probe.Current.Minimum -ne 1 -or $probe.Current.Maximum -ne 2) {
+        throw 'Expected one bounded interruption and one observation'
+    }
+    $probe.SetValue(1)
+    $probe = (Get-TestControl $first $sliderRole).GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+    if ($probe.Current.Value -ne 1) { throw 'The marked gap was skipped' }
+    $probe.SetValue(2)
+    $null = Get-TestControl $last $sliderRole
+    $null = Get-TestControl 'Instant 8 of 29' $textRole
+    $null = Get-TestControl $back $buttonRole
     Invoke-MonitorButton 'Previous series'
     $null = Get-TestControl 'Min 54 · Last occurrence at 12 s' $textRole
     $null = Get-TestControl 'Max 60 · Last occurrence at 14 s' $textRole

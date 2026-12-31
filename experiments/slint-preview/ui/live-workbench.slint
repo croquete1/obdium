@@ -1,6 +1,6 @@
 import { IntervalDetail } from "interval-detail.slint";
-import { IntervalStats, IntervalRow, IntervalPlot, ObservationGap, ComparisonLine } from "interval-summary.slint";
-export { IntervalStats, ObservationGap }
+import { IntervalStats, IntervalMark, IntervalRow, IntervalPlot, ObservationGap, ComparisonLine } from "interval-summary.slint";
+export { IntervalStats, IntervalMark, ObservationGap }
 import { CursorStep } from "chart-area.slint";
 import { ScrollView, Palette } from "std-widgets.slint";
 import { Button } from "workbench-button.slint";
@@ -202,6 +202,7 @@ export global WatchPanel {
     in-out property <float> cursor-x;
     in-out property <[float]> cursor-positions;
     pure callback nearest-position([float], float) -> int;
+    pure callback nearest-mark([IntervalMark], float) -> int;
     in-out property <int> max-cursor;
     in-out property <int> mode;
     in-out property <int> isolated;
@@ -2238,6 +2239,7 @@ component IntervalSheet inherits Rectangle {
     in property <int> first-line;
     in property <bool> interactive;
     callback inspect(int);
+    callback leave-probe();
     // Keep every row in the exported sheet even when the interactive
     // inspector is open on a particular sensor.
     private property <int> chosen: root.interactive && root.data.time-pin.detail > 0
@@ -2282,6 +2284,9 @@ component IntervalSheet inherits Rectangle {
         title: self.trace.title;
         reference: WatchPanel.reference-value(self.trace);
         current: WatchPanel.inspected(self.trace);
+        unit: self.trace.unit;
+        locate(x) => { return WatchPanel.nearest-mark(self.trace.interval-plot.marks, x); }
+        leave-probe => { root.leave-probe(); }
         difference: WatchPanel.reference-delta(self.trace);
         invalid: self.trace.status == ReadingState.invalid;
         number(value) => { return WatchPanel.number(value); }
@@ -2768,6 +2773,7 @@ component Overlay inherits VerticalLayout {
             }
             if root.interval-open : IntervalSheet {
                 interactive: true;
+                leave-probe => { time-control.focus(); }
                 inspect(row) => {
                     time-control.focus();
                     root.control(WatchAction.interval-row, row);

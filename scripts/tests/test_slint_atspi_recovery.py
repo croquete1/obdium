@@ -117,6 +117,21 @@ def _healthy_tree() -> _Node:
 
 
 class ChildCountClassifierTests(unittest.TestCase):
+    def test_reads_each_child_before_a_sibling_can_invalidate_it(self):
+        first = _Node("panel", [_Node("reading")])
+
+        class ReplacingWindow(_Node):
+            def get_child_at_index(self, index):
+                if index == 1:
+                    first.count = -1
+                return super().get_child_at_index(index)
+
+        window = ReplacingWindow("window", [first, _Node("toolbar")])
+        observed = smoke.named_nodes(_Node("app", [window]))
+        self.assertEqual([name for name, _ in observed],
+                         ["app", "window", "panel", "toolbar", "reading"])
+
+
     def test_minus_one_under_the_window_is_a_defunct_descendant(self):
         with self.assertRaises(smoke.DefunctDescendantError):
             list(smoke.children_of(_Node(count=-1), "application/0/3"))
@@ -638,6 +653,39 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
         # One initial snapshot and one per settled key, even for large charts.
         self.assertEqual(reads.call_count, 3)
 
+    def test_tab_preserves_the_focus_role_without_querying_unrelated_labels(self):
+        target = "Inspect samples"
+        workbench = self._use(_FakeWorkbench(["Other", target]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        other = workbench.buttons["Other"]
+        quiet = workbench.heading
+        with (
+            patch.object(quiet, "get_state_set", wraps=quiet.get_state_set) as state,
+            patch.object(quiet, "get_role", wraps=quiet.get_role) as unrelated,
+            patch.object(other, "get_role", wraps=other.get_role) as focused,
+        ):
+            control = smoke.tab_until_focused(
+                workbench.application, target, time.monotonic() + 2, reader=reader,
+            )
+        self.assertEqual(workbench.keys, ["Tab", "Tab"])
+        self.assertEqual(state.call_count, 3)
+        self.assertEqual(control.get_role(), smoke.Atspi.Role.PUSH_BUTTON)
+        self.assertTrue(control.get_state_set().contains(smoke.Atspi.StateType.FOCUSED))
+        focused.assert_called_once_with()
+        unrelated.assert_not_called()
+
+    def test_tab_traversal_is_bounded(self):
+        workbench = self._use(_FakeWorkbench(["List serial ports", "Connect selected adapter"]))
+        reader = smoke.TransitionSnapshots(
+            workbench.application, _Desktop([]), _Process(), recoveries=0,
+        )
+        with self.assertRaises(TimeoutError):
+            smoke.tab_until_focused(
+                workbench.application, "Start synthetic demo", time.monotonic() + 5,
+                reader=reader,
+            )
+        self.assertEqual(workbench.keys, ["Tab"] * smoke.TAB_TRAVERSAL_LIMIT)
+
     def test_timeline_focus_requires_the_expected_accessible_role(self):
         for role in (smoke.Atspi.Role.COMBO_BOX, smoke.Atspi.Role.TOGGLE_BUTTON):
             with self.subTest(role=role):
@@ -675,18 +723,6 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
             activate.assert_not_called()
             focus.assert_not_called()
         self.assertEqual(workbench.keys, ["Tab", "Tab"])
-
-    def test_tab_traversal_is_bounded(self):
-        workbench = self._use(_FakeWorkbench(["List serial ports", "Connect selected adapter"]))
-        reader = smoke.TransitionSnapshots(
-            workbench.application, _Desktop([]), _Process(), recoveries=0,
-        )
-        with self.assertRaises(TimeoutError):
-            smoke.tab_until_focused(
-                workbench.application, "Start synthetic demo", time.monotonic() + 5,
-                reader=reader,
-            )
-        self.assertEqual(workbench.keys, ["Tab"] * smoke.TAB_TRAVERSAL_LIMIT)
 
 
 class WorkbenchSafetyAssertionTests(unittest.TestCase):

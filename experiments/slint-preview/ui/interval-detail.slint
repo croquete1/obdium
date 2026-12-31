@@ -1,5 +1,6 @@
+import { TimeInspector } from "chart-interaction.slint";
 import { Button } from "workbench-button.slint";
-import { Cell, ComparisonLine, IntervalStats, IntervalPlot } from "interval-summary.slint";
+import { Cell, ComparisonLine, IntervalMark, IntervalStats, IntervalPlot } from "interval-summary.slint";
 import { ChartGapBand, WorkbenchTheme } from "workbench-theme.slint";
 
 component IntervalValue inherits Rectangle {
@@ -38,6 +39,9 @@ export component IntervalDetail inherits Rectangle {
     in property <string> title;
     in property <string> reference;
     in property <string> current;
+    in property <string> unit;
+    callback leave-probe();
+    callback locate(float) -> int;
     in property <string> difference;
     in property <bool> invalid;
     in property <brush> ink;
@@ -53,6 +57,18 @@ export component IntervalDetail inherits Rectangle {
     private property <length> footer: root.tall ? 32px : 21px;
     private property <length> values-y: self.height - root.footer - root.value-height - root.margin;
     private property <bool> observed: !root.invalid && root.stats.count > 0;
+    // Positions count from the most recent mark, just like the outer
+    // inspector. This cursor never changes the playback or either ruler.
+    private property <int> mark-count: root.plot.marks.length;
+    private property <int> back-index: 1;
+    private property <int> rank: root.mark-count - clamp(root.back-index, 1, max(1, root.mark-count));
+    private property <IntervalMark> mark: root.plot.marks[root.rank];
+    private property <bool> probing: probe.has-focus && root.mark-count > 0;
+    private property <string> mark-label: root.mark-count == 0 ? @tr("No sample")
+        : (root.rank + 1) + "/" + root.mark-count + " · " + (root.mark.gap
+            ? @tr("Gap between {} s and {} s", root.number(root.mark.time), root.number(root.mark.until))
+            : root.number(root.mark.time) + " s · " + root.number(root.mark.reading) + " " + root.unit);
+    changed chosen => { root.back-index = 1; }
     private property <string> samples: root.invalid ? "" : @tr("Samples") + " " + root.stats.count;
     private property <string> gaps: root.invalid ? "" : @tr("Gaps") + " " + root.stats.gaps;
     private property <[string]> readings: ["A · " + root.reference, @tr("Cursor") + " · " + root.current, root.difference];
@@ -82,9 +98,9 @@ export component IntervalDetail inherits Rectangle {
     previous := Button {
         x: next.x - self.width - 4px;
         y: back.y;
-        width: 38px;
+        width: root.narrow ? 38px : 99px;
         height: back.height;
-        text: "‹";
+        text: root.narrow ? "←" : @tr("Previous");
         accessible-label: @tr("Previous series");
         enabled: root.chosen > 1;
         clicked => { root.inspect(root.chosen - 1); }
@@ -94,7 +110,7 @@ export component IntervalDetail inherits Rectangle {
         y: back.y;
         width: previous.width;
         height: back.height;
-        text: "›";
+        text: root.narrow ? "→" : @tr("Next");
         accessible-label: @tr("Next series");
         enabled: root.chosen < root.count;
         clicked => { root.inspect(root.chosen + 1); }
@@ -103,13 +119,16 @@ export component IntervalDetail inherits Rectangle {
         x: root.margin + 3px;
         y: back.y + back.height;
         height: root.tall ? 31px : 19px;
-        width: samples-cell.x - self.x - 3px;
-        horizontal-alignment: left;
-        text: root.title;
+        width: (root.probing ? parent.width - root.margin : samples-cell.x) - self.x - 3px;
+        horizontal-alignment: root.probing ? center : left;
+        text: root.probing ? root.mark-label : root.title;
+        color: !root.probing ? WorkbenchTheme.foreground
+            : root.mark.gap ? WorkbenchTheme.warning : root.ink;
         font-size: root.tall ? 15px : 13px;
         font-weight: 600;
     }
     samples-cell := Cell {
+        visible: !root.probing;
         x: gaps-cell.x - self.width - 10px;
         y: title-cell.y;
         height: title-cell.height;
@@ -117,6 +136,7 @@ export component IntervalDetail inherits Rectangle {
         text: root.samples;
     }
     gaps-cell := Cell {
+        visible: !root.probing;
         x: parent.width - self.width - root.margin - 3px;
         y: title-cell.y;
         height: title-cell.height;
@@ -129,11 +149,41 @@ export component IntervalDetail inherits Rectangle {
         private property <length> ticks-height: root.tall ? 22px : 17px;
         x: root.margin + 3px;
         y: title-cell.y + title-cell.height + 2px;
-        width: parent.width - 2 * self.x;
+        private property <length> gutter: root.tall && root.observed ? 86px : 0px;
+        width: parent.width - 2 * self.x - self.gutter;
         height: max(1px, root.values-y - self.y - self.ticks-height - 2px);
-        for gap in root.plot.breaks : ChartGapBand {
-            x: parent.width * gap.left / 100;
-            width: parent.width * (gap.right - gap.left) / 100;
+        for item in root.plot.marks : Rectangle {
+            if item.gap : ChartGapBand {
+                x: parent.width * item.band.left / 100;
+                width: parent.width * (item.band.right - item.band.left) / 100;
+            }
+        }
+        // Keep the mean on its measured ordinate. If it is very near
+        // either extreme, its exact label remains in the summary below.
+        for value[i] in graph.gutter > 0px ? [root.stats.maximum, root.stats.mean, root.stats.minimum] : [] : Rectangle {
+            private property <float> position: i == 0 ? 5 : i == 1 ? root.plot.mean-y : 95;
+            visible: root.plot.flat ? i == 1 : i != 1
+                || min(self.position - 5, 95 - self.position) * graph.height / 100 >= 34px;
+            x: graph.width + 2px;
+            height: i == 1 ? 36px : 18px;
+            y: graph.height * self.position / 100 - self.height / 2;
+            width: graph.gutter - 2px;
+            // Keep each line independent. A two-line elided Text can lose
+            // the entire numeric line with the Windows system font.
+            if i == 1 : Cell {
+                y: 0px;
+                height: 18px;
+                text: @tr("Mean");
+                color: root.ink;
+                font-weight: 700;
+            }
+            Cell {
+                y: parent.height - self.height;
+                height: 18px;
+                text: root.number(value);
+                font-weight: i == 1 ? 700 : 500;
+                color: i == 1 ? root.ink : WorkbenchTheme.foreground;
+            }
         }
         for tick[i] in root.plot.ticks : Rectangle {
             private property <int> last: root.plot.ticks.length - 1;
@@ -169,6 +219,18 @@ export component IntervalDetail inherits Rectangle {
             commands: root.plot.commands;
             stroke: root.ink;
         }
+        for item in root.plot.marks : Rectangle {
+            if !item.gap : Rectangle {
+                width: root.tall ? 6px : 4px;
+                height: self.width;
+                x: graph.width * item.x / 100 - self.width / 2;
+                y: graph.height * item.y / 100 - self.height / 2;
+                border-radius: self.width / 2;
+                border-width: root.tall ? 1.5px : 1px;
+                border-color: root.ink;
+                background: WorkbenchTheme.plot;
+            }
+        }
         for marker[i] in !root.observed ? [] : root.plot.flat
             ? [root.plot.maximum-x] : [root.plot.minimum-x, root.plot.maximum-x] : Rectangle {
             width: root.tall ? 11px : 8px;
@@ -179,6 +241,36 @@ export component IntervalDetail inherits Rectangle {
             border-color: WorkbenchTheme.plot;
             border-width: 1px;
             border-radius: i == 0 ? self.width / 2 : 1px;
+        }
+        if root.probing && root.mark.gap : Rectangle {
+            x: graph.width * root.mark.band.left / 100;
+            width: max(2px, graph.width * (root.mark.band.right - root.mark.band.left) / 100);
+            border-width: 2px;
+            border-color: WorkbenchTheme.warning;
+        }
+        if root.probing && !root.mark.gap : Rectangle {
+            x: graph.width * root.mark.x / 100 - 1px;
+            width: 2px;
+            background: WorkbenchTheme.foreground;
+            Rectangle {
+                width: 13px;
+                height: self.width;
+                border-radius: self.width / 2;
+                border-color: WorkbenchTheme.foreground;
+                border-width: 2px;
+                background: WorkbenchTheme.plot;
+                y: graph.height * root.mark.y / 100 - self.height / 2;
+                Rectangle { width: 5px; height: 5px; border-radius: 3px; background: root.ink; }
+            }
+        }
+        probe := TimeInspector {
+            count: root.mark-count;
+            back: clamp(root.back-index, 1, max(1, root.mark-count));
+            span: parent.width;
+            label: @tr("Inspect interval samples") + " · " + root.identity + " · " + root.mark-label;
+            locate(x) => { return root.locate(x); }
+            select(index) => { root.back-index = index; }
+            close => { root.leave-probe(); }
         }
     }
     Rectangle {

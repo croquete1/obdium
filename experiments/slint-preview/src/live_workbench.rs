@@ -833,7 +833,16 @@ fn verify_interval_focus(data: &crate::ChartData) -> std::io::Result<()> {
             plot.reversed
                 || plot.flat
                 || plot.commands.is_empty()
-                || plot.breaks.row_count() != 1
+                || plot.marks.row_count() != 16
+                || plot.marks.iter().filter(|mark| mark.gap).count() != 1
+                || plot
+                    .marks
+                    .row_data(0)
+                    .is_none_or(|m| !m.gap || m.time != "10" || m.until != "14")
+                || plot
+                    .marks
+                    .row_data(1)
+                    .is_none_or(|m| m.gap || m.time != "14" || m.reading != "58")
                 || plot.ticks.row_count() != 5
                 || r.selection.maximum_at != "14"
                 || r.selection.minimum_at != "34"

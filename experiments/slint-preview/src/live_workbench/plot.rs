@@ -1,6 +1,7 @@
 //! Projection of accepted, bounded histories. Only the displayed window
 //! changes with the view controls. Raw observations stay in canonical units.
 mod axis;
+mod interval;
 mod paired;
 
 use super::{Lane, View};
@@ -457,17 +458,16 @@ fn comparison_symbols(
 
 // A missing response has no timestamp. Only mark an interval if both
 // neighbouring readings exist on the displayed time axis.
-fn observation_gaps(
+fn observation_marks(
     points: &[Sample],
     bounds: Bounds,
     trace: &mut WatchTrace,
-    inspect_interval: bool,
+    mut detail: Option<interval::Detail>,
 ) {
     let start = bounds.start;
     let span = bounds.duration;
     let selected = bounds.selection();
     let mut bands = Vec::new();
-    let mut detail = Vec::new();
     let mut previous: Option<Instant> = None;
     let mut interrupted = false;
     for sample in points {
@@ -480,17 +480,10 @@ fn observation_gaps(
             // Gap markers do not carry a timestamp. Count the distinct open
             // bands intersecting the selection, never invent a failure time
             // or count one missing sample for every other ECU's reading.
-            if let Some((from, to)) = selected.filter(|&(from, to)| before < to && at > from) {
+            if selected.is_some_and(|(from, to)| before < to && at > from) {
                 trace.selection.gaps += 1;
-                if inspect_interval && from < to {
-                    // Show only the overlapping part. The duration between
-                    // the observed neighbours remains that of the full gap.
-                    let span = to.duration_since(from);
-                    detail.push(ObservationGap {
-                        left: axis::horizontal(before.max(from), from, span) as f32,
-                        right: axis::horizontal(at.min(to), from, span) as f32,
-                        elapsed: seconds(at.duration_since(before)).into(),
-                    });
+                if let Some(chart) = detail.as_mut() {
+                    chart.gap(before, at);
                 }
             }
             let left = axis::horizontal(before, start, span) as f32;
@@ -503,12 +496,15 @@ fn observation_gaps(
                 });
             }
         }
+        if let Some(chart) = detail.as_mut() {
+            chart.observe(point);
+        }
         interrupted = false;
         previous = Some(at);
     }
     trace.breaks = ModelRc::new(VecModel::from(bands));
-    if !detail.is_empty() {
-        trace.interval_plot.breaks = ModelRc::new(VecModel::from(detail));
+    if let Some(chart) = detail {
+        chart.finish(trace);
     }
 }
 
@@ -620,32 +616,6 @@ struct Projection<'a> {
     inspect_interval: bool,
 }
 
-// Keep the gaps between included readings. Interpolating across either
-// boundary would suggest an observation that was never made.
-fn interval_plot(
-    result: &mut WatchTrace,
-    points: &[Sample],
-    from: Instant,
-    to: Instant,
-    stats: &Stats,
-) {
-    let inside = |point: &Sample| point.is_some_and(|p| (from..=to).contains(&p.observed_at));
-    let (Some(first), Some(last)) = (
-        points.iter().position(inside),
-        points.iter().rposition(inside),
-    ) else {
-        return;
-    };
-    let span = to.duration_since(from);
-    let scale = stats.measured;
-    let plot = &mut result.interval_plot;
-    plot.commands = overlay(&points[first..=last], scale, from, span).into();
-    plot.minimum_x = axis::horizontal(stats.minimum_at, from, span) as f32;
-    plot.maximum_x = axis::horizontal(stats.maximum_at, from, span) as f32;
-    plot.flat = scale.low == scale.high;
-    plot.mean_y = vertical_position(stats.mean, scale) as f32;
-}
-
 // Inspect the exact same lane at both instants. A gap in one trace
 // cannot borrow a nearby observation from another trace or ECU.
 fn project_pin(
@@ -655,48 +625,8 @@ fn project_pin(
     measured: Scale,
     vertical: Scale,
     scale: Bounds,
-    inspect_interval: bool,
 ) {
     let Some(at) = scale.pinned else { return };
-    if let Some((from, to)) = scale.selection() {
-        let origin = scale.file_origin.unwrap_or(scale.start);
-        if inspect_interval {
-            result.interval_plot.reversed = at > from;
-            result.interval_plot.ticks = axis::ticks(
-                from.saturating_duration_since(origin),
-                to.duration_since(from),
-            );
-        }
-        let in_range = points
-            .iter()
-            .flatten()
-            .filter(|p| (from..=to).contains(&p.observed_at));
-        if let Some(stats) = summarize(in_range) {
-            let position = |value: f64| {
-                if vertical.low == vertical.high {
-                    0.5
-                } else {
-                    ((value - vertical.low) / (vertical.high - vertical.low)) as f32
-                }
-            };
-            let range = stats.measured;
-            if inspect_interval {
-                interval_plot(result, points, from, to, &stats);
-            }
-            result.selection = crate::IntervalStats {
-                minimum_at: axis::label(stats.minimum_at.duration_since(origin)),
-                maximum_at: axis::label(stats.maximum_at.duration_since(origin)),
-                count: stats.count,
-                minimum: measured.label(range.low).into(),
-                mean: measured.label(stats.mean).into(),
-                maximum: measured.label(range.high).into(),
-                low: position(range.low),
-                average: position(stats.mean),
-                high: position(range.high),
-                ..Default::default()
-            };
-        }
-    }
     match paired::Observation::at(points, at) {
         paired::Observation::Unique(sample) => {
             result.pinned = measured.label(f64::from(sample.value)).into();
@@ -811,17 +741,17 @@ fn row<S>(
     } else {
         points.iter().rev().nth(view.cursor).copied().flatten()
     };
-    if let Some(scale) = bounds {
-        project_pin(
+    let detail = bounds.and_then(|scale| {
+        project_pin(&mut result, points, cursor, measured, vertical, scale);
+        interval::project(
             &mut result,
             points,
-            cursor,
+            scale,
             measured,
             vertical,
-            scale,
             inspect_interval,
-        );
-    }
+        )
+    });
     if let Some(point) = cursor {
         result.cursor = measured.label(f64::from(point.value)).into();
         result.cursor_file_time = bounds
@@ -854,8 +784,10 @@ fn row<S>(
                 result.min_offset = extreme_offset(points, times, measured.low);
                 result.max_offset = extreme_offset(points, times, measured.high);
             }
-            if (single_trace || view.stacked()) && result.gaps > 0 && !span.is_zero() {
-                observation_gaps(points, bounds, &mut result, inspect_interval);
+            if detail.is_some()
+                || ((single_trace || view.stacked()) && result.gaps > 0 && !span.is_zero())
+            {
+                observation_marks(points, bounds, &mut result, detail);
             }
             if single_trace && measured.low < measured.high {
                 shade_deviations(&mut result, points, vertical, stats.mean, start, span);

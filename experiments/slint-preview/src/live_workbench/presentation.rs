@@ -1,4 +1,5 @@
 use super::{plot, Board, Choice, Run, PERIODS};
+use crate::IntervalMark;
 use crate::{
     diagnostic_view, localized_live_pid_name, PreviewWindow, WatchChoice, WatchPanel, WatchState,
 };
@@ -63,14 +64,31 @@ fn selection(ui: &PreviewWindow, choices: &[Choice]) {
 // Snap a pointer to one visible observation time. Keyboard steps can
 // distinguish instants even when their centres occupy the same pixel.
 fn nearest_position(positions: ModelRc<f32>, x: f32) -> i32 {
+    nearest(positions, x, |p| p)
+}
+
+fn nearest_mark(marks: ModelRc<IntervalMark>, x: f32) -> i32 {
+    nearest(marks, x, |mark| {
+        // A pointer inside a known break inspects the break. Do not snap
+        // to an adjacent observation and present it as a valid response.
+        if mark.gap && mark.band.left < x && x < mark.band.right {
+            x
+        } else {
+            mark.x
+        }
+    })
+}
+
+fn nearest<T: Clone + 'static>(items: ModelRc<T>, x: f32, position: impl Fn(T) -> f32) -> i32 {
     if !x.is_finite() {
         return 0;
     }
-    positions
+    items
         .iter()
+        .map(|item| (position(item) - x).abs())
         .enumerate()
-        .min_by(|(_, a), (_, b)| (a - x).abs().total_cmp(&(b - x).abs()))
-        .map_or(0, |(i, _)| (positions.row_count() - i) as i32)
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map_or(0, |(i, _)| (items.row_count() - i) as i32)
 }
 
 fn compact_address(source: SharedString) -> SharedString {
@@ -87,6 +105,7 @@ pub(super) fn configure_numbers(ui: &PreviewWindow) {
         .on_compact_address(compact_address);
     ui.global::<WatchPanel>()
         .on_nearest_position(nearest_position);
+    ui.global::<WatchPanel>().on_nearest_mark(nearest_mark);
     let weak = ui.as_weak();
     ui.global::<WatchPanel>().on_number(move |value| {
         if let Some(ui) = weak.upgrade() {
