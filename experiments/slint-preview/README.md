@@ -178,6 +178,18 @@ Review timestamps and driving patterns before sharing. See the
 [export guide](../../docs/progress/2026-12-28-slint-monitor-export.en.md)
 or the [guia em PT-PT](../../docs/progress/2026-12-28-slint-monitor-export.pt-PT.md).
 
+### Inspect a custom parameter
+
+Open Diagnostics with Ctrl+2. With no adapter connected, choose **Explore custom PID charts · Example**. The two example sensors stay separate from the tracked definitions. The example sends no diagnostic requests.
+
+For an existing temporary monitor, choose **Inspect history by ECU** under a definition. The last 60 attempts are kept in memory per definition. A circle and a square identify two sources on the same scale. The primary source determines the minimum and maximum buttons. Use Left and Right for individual attempts, Page Up and Page Down for gaps, and **Latest** to follow incoming readings. Changing the cursor does not pause acquisition. Disconnecting discards this history.
+
+### Review cards and recordings
+
+Choose **Cards** in the layout selector to filter by parameter or ECU. Holding a card freezes its display while polling continues. In playback, a backwards seek releases held values that would otherwise come from the future.
+
+In **File map**, inspect the entire file independently of playback. Use the arrow keys to inspect an instant, then select a series to find its minimum or maximum. Only an explicit jump changes the playback position.
+
 ### Play a monitor file offline
 
 Open **Offline recordings** (Ctrl+5) and choose **Monitor timeline…**.
