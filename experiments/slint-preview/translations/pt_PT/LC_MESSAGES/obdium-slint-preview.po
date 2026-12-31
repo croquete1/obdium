@@ -1786,6 +1786,18 @@ msgstr "Aviso · {}"
 msgid "Error · {}"
 msgstr "Erro · {}"
 
+msgid "In use · {}"
+msgstr "Em uso · {}"
+
+msgid "Enter to select · Esc to cancel"
+msgstr "Enter para selecionar · Esc para cancelar"
+
+msgid "Find an option"
+msgstr "Procurar opção"
+
+msgid "No matching options"
+msgstr "Sem opções correspondentes"
+
 msgid "Warning lamp on; trouble codes reported"
 msgstr "Luz de avaria ligada; códigos de avaria comunicados"
 
@@ -2380,6 +2392,9 @@ msgstr "{} · Equivalente ≈ {} {}"
 
 msgid "{} · Conversion to {} unavailable"
 msgstr "{} · Conversão para {} indisponível"
+
+msgid "VIN comparison (0902) requires a complete request recording."
+msgstr "A comparação de VIN (0902) requer uma gravação completa de pedidos."
 
 msgid "Compare next recorded VIN replies (0902)"
 msgstr "Comparar as próximas respostas VIN gravadas (0902)"

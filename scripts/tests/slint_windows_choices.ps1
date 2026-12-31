@@ -173,7 +173,7 @@ function Assert-WorkspaceEffects {
     $button = [Windows.Automation.ControlType]::Button
     Assert-ActionGroup 'Read codes' 'Fill in 0100 · Protocol and supported parameters' $button
     Invoke-WorkspaceButton 'Fill in 0100 · Protocol and supported parameters'
-    $null = Get-TestControl 'Connect an adapter before reading.' $text
+    $null = Get-TestControl 'Warning · Connect an adapter before reading.' $text
     $field = Get-TestControl 'Read code' $edit
     if ($field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '0100') {
         throw 'The preset did not fill the console input'
@@ -182,6 +182,7 @@ function Assert-WorkspaceEffects {
 
     Select-Section 'Offline recordings'
     Assert-ActionGroup 'JSON and JSON Lines recordings' 'Import request recording…' $button
+    $null = Get-TestControl 'VIN comparison (0902) requires a complete request recording.' $text
     Select-Section 'Live data'
     Assert-ActionGroup 'Work without an adapter' 'Explore demo' $button
     Invoke-WorkspaceButton 'Explore demo'

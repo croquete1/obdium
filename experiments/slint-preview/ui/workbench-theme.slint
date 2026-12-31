@@ -47,6 +47,23 @@ export global WorkbenchTheme {
     out property <brush> chart-grid: known-scheme ? (dark ? #61747D : #82939B) : Palette.foreground;
 }
 
+// Shared non-interactive mark. Never add a focus stop to a disabled field.
+export component UnavailableMark inherits Rectangle {
+    width: 12px;
+    height: 12px;
+    border-radius: 6px;
+    border-width: 1.5px;
+    border-color: WorkbenchTheme.inactive-ink;
+    accessible-role: none;
+    Rectangle {
+        x: 3px;
+        y: 5px;
+        width: 6px;
+        height: 2px;
+        background: WorkbenchTheme.inactive-ink;
+    }
+}
+
 export component WorkbenchHeading inherits Text {
     color: WorkbenchTheme.accent;
     font-size: 20px;
@@ -62,6 +79,7 @@ export component WorkbenchColumn inherits VerticalBox {
 
 // Result content keeps its original observation/source/age conditions.
 export component WorkbenchResultCard inherits Rectangle {
+    in property <bool> compact-rows;
     background: WorkbenchTheme.panel;
     border-color: WorkbenchTheme.control-border;
     border-width: WorkbenchTheme.border-width;
@@ -74,7 +92,9 @@ export component WorkbenchResultCard inherits Rectangle {
     content-layout := VerticalLayout {
         alignment: start;
         padding: WorkbenchTheme.space-3;
-        spacing: WorkbenchTheme.space-2;
+        padding-top: root.compact-rows ? WorkbenchTheme.space-2 : WorkbenchTheme.space-3;
+        padding-bottom: self.padding-top;
+        spacing: root.compact-rows ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
         @children
     }
 }
@@ -110,6 +130,7 @@ export component ResponseRow inherits Rectangle {
     in property <string> text;
     in property <string> annotation;
     in property <bool> caution;
+    in property <bool> compact;
     in property <bool> invalid;
     private property <brush> ink: root.invalid ? WorkbenchTheme.error : WorkbenchTheme.warning;
     background: WorkbenchTheme.plot;
@@ -128,6 +149,8 @@ export component ResponseRow inherits Rectangle {
     }
     body := HorizontalLayout {
         padding: WorkbenchTheme.space-2;
+        padding-top: root.compact ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
+        padding-bottom: self.padding-top;
         spacing: WorkbenchTheme.space-2;
         if root.caution : SeverityMark { error: root.invalid; }
         VerticalLayout {
@@ -216,23 +239,6 @@ export component WorkbenchEmptyState inherits Text {
 
 // Preserve native editing, validation, accessibility and focus transfer.
 // The translucent system edge alone blends into both workbench surfaces.
-// Shared non-interactive mark. Never add a focus stop to a disabled field.
-export component UnavailableMark inherits Rectangle {
-    width: 12px;
-    height: 12px;
-    border-radius: 6px;
-    border-width: 1.5px;
-    border-color: WorkbenchTheme.inactive-ink;
-    accessible-role: none;
-    Rectangle {
-        x: 3px;
-        y: 5px;
-        width: 6px;
-        height: 2px;
-        background: WorkbenchTheme.inactive-ink;
-    }
-}
-
 export component WorkbenchLineEdit inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;

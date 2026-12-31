@@ -235,7 +235,7 @@ fn verify_live_chart_capacity(ui: &PreviewWindow) -> io::Result<(serde_json::Val
             "Slint capacity snapshot differs from the benchmark window",
         ));
     }
-    if !ui.get_live_chart_visible() {
+    if !ui.get_live_chart_fits() {
         return Err(io::Error::other(
             "Slint capacity chart is outside the visible benchmark viewport",
         ));
@@ -505,6 +505,24 @@ pub(super) fn benchmark() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+// Resolve the target against the rendered, translated layout. Cursor controls
+// and filtered response rows can change the scroll range after show().
+fn position_evidence(ui: &PreviewWindow, fixture: &str) {
+    if fixture == "chart" {
+        ui.invoke_show_live_chart_evidence();
+    } else if fixture == "recorded-chart" {
+        ui.invoke_show_recorded_chart_evidence();
+    } else if fixture == "frame" {
+        ui.invoke_show_frame_evidence();
+    }
+    if ui.get_visual_evidence_catalogue() {
+        ui.invoke_show_catalogue_evidence();
+    }
+    if ui.get_visual_evidence_import() {
+        ui.invoke_show_imported_settings_evidence();
+    }
+}
+
 fn argument(args: &mut impl Iterator<Item = OsString>) -> io::Result<String> {
     args.next()
         .and_then(|value| value.into_string().ok())
@@ -539,8 +557,8 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Frame results outside the expected viewport",
         ));
     }
-    if ui.get_live_trend_count() > 0 && !ui.get_live_chart_visible() {
-        return Err(io::Error::other("Live chart outside the visible viewport"));
+    if ui.get_live_trend_count() > 0 && !ui.get_live_chart_fits() {
+        return Err(io::Error::other("Live chart outside the expected viewport"));
     }
     if !ui.get_recorded_history().positions.is_empty() && !ui.get_recorded_chart_fits() {
         return Err(io::Error::other(
@@ -871,19 +889,6 @@ pub(super) fn run(
     ui.window()
         .set_size(LogicalSize::new(width as f32, height as f32));
     ui.show()?;
-    if fixture == "chart" {
-        ui.invoke_show_live_chart_evidence();
-    } else if fixture == "recorded-chart" {
-        ui.invoke_show_recorded_chart_evidence();
-    } else if fixture == "frame" {
-        ui.invoke_show_frame_evidence();
-    }
-    if ui.get_visual_evidence_catalogue() {
-        ui.invoke_show_catalogue_evidence();
-    }
-    if ui.get_visual_evidence_import() {
-        ui.invoke_show_imported_settings_evidence();
-    }
     let result = Rc::new(RefCell::new(None));
     let completed = Rc::clone(&result);
     let weak = ui.as_weak();
@@ -892,19 +897,7 @@ pub(super) fn run(
             .upgrade()
             .ok_or_else(|| io::Error::other("visual evidence window was dropped"))
             .and_then(|ui| {
-                if fixture == "chart" {
-                    ui.invoke_show_live_chart_evidence();
-                } else if fixture == "recorded-chart" {
-                    ui.invoke_show_recorded_chart_evidence();
-                } else if fixture == "frame" {
-                    ui.invoke_show_frame_evidence();
-                }
-                if ui.get_visual_evidence_catalogue() {
-                    ui.invoke_show_catalogue_evidence();
-                }
-                if ui.get_visual_evidence_import() {
-                    ui.invoke_show_imported_settings_evidence();
-                }
+                position_evidence(&ui, &fixture);
                 capture(&ui, &path)
             });
         *completed.borrow_mut() = Some(capture_result);
@@ -993,6 +986,102 @@ fn compact_navigation_and_each_workspace_fit_with_both_panels_open() {
                 "connection, {lang:?}, page {page}"
             );
             ui.set_native_active(false);
+        }
+    }
+    ui.hide().unwrap();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn short_screen_reveals_the_connection_action_without_touching_an_adapter() {
+    use super::UiStatus;
+    let ui = super::core_boundary_tests::headless_window();
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    let check = |lang, step| {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+        assert!(ui.get_imported_panel_fits(), "{lang:?}, {step}");
+        let overflow = ui.get_connection_action_overflow();
+        assert!(
+            ui.get_connection_action_visible(),
+            "{lang:?}, {step}, {overflow} px overflow"
+        );
+    };
+    for lang in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+        ui.set_probe_available(false);
+        ui.set_native_active(false);
+        ui.set_connection_ready(false);
+        ui.set_selection_status_key(UiStatus::SelectionNone);
+        ui.set_selection_host("".into());
+        ui.set_port_status_key(UiStatus::PortNotScanned);
+        ui.set_port_index(-1);
+        check(lang, "startup");
+        ui.set_port_names(ModelRc::new(VecModel::from(vec!["COM4".into()])));
+        ui.set_port_count(1);
+        ui.set_port_status_key(UiStatus::PortScanComplete);
+        ui.set_selection_available(true);
+        ui.set_port_index(0);
+        ui.set_selection_status_key(UiStatus::SelectionChanged);
+        check(lang, "choose");
+        ui.set_selection_status_key(UiStatus::SelectionValidated);
+        ui.set_selection_protocol(0);
+        ui.set_selection_host("COM4 · 38400 Bd".into());
+        ui.set_connection_ready(true);
+        check(lang, "connect");
+        assert!(ui.get_selection_detail().contains("38400 Bd"));
+        ui.set_native_active(true);
+        ui.set_probe_available(true);
+        ui.set_connection_ready(false);
+        ui.set_selection_available(false);
+        check(lang, "probe");
+    }
+    ui.hide().unwrap();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn short_screen_keeps_the_whole_historical_result_and_the_complete_trace() {
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    for lang in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        for (page, fixture) in [(2, "frame"), (1, "chart"), (5, "recorded-chart")] {
+            ui.invoke_prepare_visual_evidence(page, 1, false, false, page != 2);
+            if page == 2 {
+                populate_frame(&ui).unwrap();
+                assert_eq!(ui.get_visible_native_frames().row_count(), 6);
+                assert_eq!(ui.get_flagged_native().row_count(), 1);
+            } else if page == 5 {
+                populate_recorded_chart(&ui).unwrap();
+                assert_eq!(ui.get_recorded_history().positions, "8");
+                assert_eq!(ui.get_recorded_history().charts.row_count(), 1);
+            } else {
+                populate_chart(&ui).unwrap();
+                assert_eq!(ui.get_live_trend_count(), 1);
+            }
+            slint::platform::update_timers_and_animations();
+            ui.window().take_snapshot().unwrap();
+            position_evidence(&ui, fixture);
+            ui.window().take_snapshot().unwrap();
+            assert!(ui.get_page_fits(), "{fixture}, {lang:?}");
+            if page == 2 {
+                assert!(ui.get_frame_results_fit(), "historical rows, {lang:?}");
+            } else if page == 5 {
+                assert!(
+                    ui.get_recorded_chart_fits(),
+                    "recorded trace, {lang:?}, {} px overflow",
+                    ui.get_recorded_chart_extra_height()
+                );
+            } else {
+                assert!(ui.get_live_chart_fits(), "live trace, {lang:?}");
+            }
         }
     }
     ui.hide().unwrap();

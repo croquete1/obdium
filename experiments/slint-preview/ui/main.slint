@@ -1287,29 +1287,32 @@ component ReadinessList inherits VerticalLayout {
     in property <[ReadinessResultRow]> rows;
     in property <[ReadinessResultRow]> attention;
     in property <FrameChoices> sources;
-    out property <int> selection: chooser.current-index;
+    out property <int> selection;
     in property <[ReadinessResultRow]> focused-rows;
     in property <[ReadinessResultRow]> differences;
-    changed rows => { chooser.current-index = 0; compare.checked = false; }
-    changed selection => { compare.checked = false; }
-    changed reduced => { compare.checked = false; }
+    private property <bool> comparing;
+    private property <bool> folded: root.reduced && root.reducible;
+    private property <bool> choose-source: root.sources.keys.length > 2 && !root.folded;
+    private property <bool> can-compare: root.differences.length > 0 && root.selection == 0 && !root.folded;
+    changed rows => { root.selection = 0; root.comparing = false; }
+    changed selection => { root.comparing = false; }
+    changed reduced => { root.comparing = false; }
     pure callback source-name(string) -> string;
     pure callback describe(ReadinessResultRow) -> string;
     pure callback caution(ReadinessResultRow) -> bool;
     private property <bool> reducible: root.attention.length > 0 && root.attention.length < root.rows.length;
     in-out property <bool> reduced;
     spacing: WorkbenchTheme.space-2;
-    filter := WorkbenchCheckBox {
+    // A hidden child still reserves its preferred height. Remove the
+    // controls while folded and retain the ECU selection on the list.
+    if root.reducible : WorkbenchCheckBox {
         checked <=> root.reduced;
-        visible: root.reducible;
-        enabled: self.visible;
         text: @tr("Hide complete and unsupported monitors");
         accessible-label: self.text;
     }
-    chooser := ComboBox {
+    if root.choose-source : ComboBox {
         preferred-height: WorkbenchTheme.control-height;
-        visible: root.sources.keys.length > 2 && !(filter.checked && root.reducible);
-        enabled: self.visible;
+        current-index <=> root.selection;
         model: root.sources.labels;
         accessible-label: @tr("Show monitor details for ECU");
     }
@@ -1319,13 +1322,12 @@ component ReadinessList inherits VerticalLayout {
                 && (row.availability == ReadinessMonitorAvailability.unknown
                     || row.completeness == ReadinessMonitorCompleteness.unknown));
     }
-    compare := WorkbenchCheckBox {
-        visible: root.differences.length > 0 && root.selection == 0 && !root.reduced;
-        enabled: self.visible;
+    if root.can-compare : WorkbenchCheckBox {
+        checked <=> root.comparing;
         text: @tr("Compare monitors with different ECU results");
         accessible-label: self.text;
     }
-    if compare.visible && compare.checked : VerticalLayout {
+    if root.can-compare && root.comparing : VerticalLayout {
         spacing: WorkbenchTheme.space-1;
         Text {
             text: @tr("Only reported states are compared. Different support can be normal. Full results follow.");
@@ -1340,7 +1342,7 @@ component ReadinessList inherits VerticalLayout {
             invalid: root.uncertain(item);
         }
     }
-    if chooser.visible && root.selection > 0 : Text {
+    if root.choose-source && root.selection > 0 : Text {
         text: @tr("All ECU summaries, incomplete monitors and unresolved replies remain visible.");
         color: WorkbenchTheme.foreground;
         wrap: word-wrap;
@@ -1348,9 +1350,21 @@ component ReadinessList inherits VerticalLayout {
         accessible-live-region: polite;
         accessible-label: self.text;
     }
-    for row in filter.checked && root.reducible ? root.attention : root.focused-rows : VerticalLayout {
+    pure function totals(row: ReadinessResultRow) -> string {
+        return @tr("Complete {} · Incomplete {} · Unsupported {} · Unknown {}",
+            row.complete-count, row.incomplete-count, row.unsupported-count, row.unknown-count);
+    }
+    for row in root.folded ? root.attention : root.focused-rows : VerticalLayout {
         spacing: WorkbenchTheme.space-1;
-        if row.kind == ReadinessDisplayKind.ecu-summary : VerticalLayout {
+        if root.folded && row.kind == ReadinessDisplayKind.ecu-summary : Text {
+            text: root.source-name(row.source) + " · " + root.totals(row);
+            font-weight: 600;
+            color: WorkbenchTheme.foreground;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        if !root.folded && row.kind == ReadinessDisplayKind.ecu-summary : VerticalLayout {
             spacing: WorkbenchTheme.space-1;
             Text {
                 text: root.source-name(row.source);
@@ -1365,8 +1379,7 @@ component ReadinessList inherits VerticalLayout {
                 labels: [@tr("Complete monitors"), @tr("Incomplete monitors"), @tr("Unsupported"), @tr("Unknown")];
                 counts: [row.complete-count, row.incomplete-count, row.unsupported-count, row.unknown-count];
                 inks: [WorkbenchTheme.accent, WorkbenchTheme.warning, WorkbenchTheme.foreground, WorkbenchTheme.error];
-                summary: @tr("Complete {} · Incomplete {} · Unsupported {} · Unknown {}",
-                    row.complete-count, row.incomplete-count, row.unsupported-count, row.unknown-count);
+                summary: root.totals(row);
             }
         }
         ResponseRow {
@@ -3732,18 +3745,20 @@ export component PreviewWindow inherits Window {
     private property <bool> workbench-connection-open: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
-    out property <bool> live-chart-visible: live-scroll.content-width <= live-scroll.visible-width
+    out property <bool> live-chart-fits: live-scroll.content-width <= live-scroll.visible-width
         && live-charts.y + live-scroll.content-y >= -1px
-        && live-charts.y + live-scroll.content-y < live-scroll.visible-height;
+        && live-charts.y + live-scroll.content-y + live-charts.height <= live-scroll.visible-height + 1px;
     public function show-live-chart-evidence() {
         if root.visual-evidence-chart && root.workbench-page == 1 {
             live-scroll.content-y = min(0px, max(live-scroll.visible-height - live-scroll.content-height, -live-charts.y));
         }
     }
 
+    out property <length> recorded-chart-extra-height: recorded-charts.y + recordings-scroll.content-y
+        + recorded-charts.height - recordings-scroll.visible-height;
     out property <bool> recorded-chart-fits: recordings-scroll.content-width <= recordings-scroll.visible-width
         && recorded-charts.y + recordings-scroll.content-y >= -1px
-        && recorded-charts.y + recordings-scroll.content-y + recorded-charts.height <= recordings-scroll.visible-height + 1px;
+        && root.recorded-chart-extra-height <= 1px;
     public function show-recorded-chart-evidence() {
         if root.visual-evidence-chart && root.workbench-page == 5 {
             recordings-scroll.content-y = min(0px, max(recordings-scroll.visible-height - recordings-scroll.content-height, -recorded-charts.y));
@@ -3790,6 +3805,31 @@ export component PreviewWindow inherits Window {
     }
 
     in property <bool> visual-evidence-import: false;
+    private property <bool> compact-connection: root.height < 640px;
+    // Conditional rows and wrapped labels settle after the state changes.
+    // Follow the action within its column, never the scroll offset or focus.
+    private property <length> connection-action-end: root.native-active ? probe-button.y + probe-button.height
+        : root.port-index >= 0 || root.connection-ready ? connect-button.y + connect-button.height : 0px;
+    changed connection-action-end => {
+        if root.workbench-connection-open && connection-scroll.visible {
+            if root.connection-action-end == 0px {
+                connection-scroll.content-y = 0px;
+            } else if root.connection-action-overflow > 0px {
+                connection-scroll.content-y = min(0px, max(connection-scroll.visible-height - connection-scroll.content-height,
+                    connection-scroll.content-y - root.connection-action-overflow - WorkbenchTheme.space-2));
+            }
+        }
+    }
+    out property <bool> connection-action-visible: root.workbench-connection-open && connection-scroll.visible
+        && (root.native-active ? probe-button.visible && probe-button.height >= WorkbenchTheme.toolbar-height
+            && probe-button.absolute-position.y >= connection-scroll.absolute-position.y - 1px
+            : connect-button.visible && connect-button.height >= WorkbenchTheme.toolbar-height
+            && connect-button.absolute-position.y >= connection-scroll.absolute-position.y - 1px)
+        && root.connection-action-overflow <= 1px;
+    out property <length> connection-action-overflow:
+        (root.native-active ? probe-button.absolute-position.y + probe-button.height
+            : connect-button.absolute-position.y + connect-button.height)
+        - connection-scroll.absolute-position.y - connection-scroll.visible-height;
     out property <bool> imported-panel-fits: connection-scroll.content-width <= connection-scroll.visible-width;
     public function show-imported-settings-evidence() {
         if (root.visual-evidence-import) {
@@ -4079,15 +4119,15 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     WorkbenchColumn {
-                        padding: WorkbenchTheme.space-3;
-                        spacing: WorkbenchTheme.space-2;
+                        padding: root.compact-connection ? WorkbenchTheme.space-2 : WorkbenchTheme.space-3;
+                        spacing: root.compact-connection ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Connection"); }
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         if root.demo-active || !root.native-active : Text {
                             text: root.demo-active ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
                             wrap: word-wrap;
                         }
-                        if root.core-status != "" : Text {
+                        if root.core-status != "" && (!root.compact-connection || root.core-status-key != UiStatus.core-disconnected) : Text {
                             text: root.core-status;
                             accessible-role: text;
                             accessible-label: self.text;
@@ -4102,7 +4142,7 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.scan-ports(); }
                         }
-                        Text {
+                        if !root.compact-connection || root.port-status-key != UiStatus.port-not-scanned : Text {
                             text: root.port-status;
                             wrap: word-wrap;
                         }
@@ -4179,7 +4219,7 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.prepare-connection(root.port-index, baud-choice.current-index, protocol-choice.current-index); }
                         }
-                        Text {
+                        if !root.compact-connection || root.selection-status-key != UiStatus.selection-none || root.port-index >= 0 : Text {
                             text: root.selection-status;
                             wrap: word-wrap;
                         }
@@ -4187,7 +4227,7 @@ export component PreviewWindow inherits Window {
                             text: root.selection-detail;
                             wrap: word-wrap;
                         }
-                        Button {
+                        connect-button := Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("Connect selected adapter");
                             primary: true;
@@ -4196,8 +4236,11 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.connect-adapter(); }
                         }
-                        Button {
+                        probe-button := Button {
                             preferred-height: WorkbenchTheme.control-height;
+                            visible: !root.compact-connection || root.native-active || root.probe-available;
+                            min-height: self.visible ? WorkbenchTheme.control-height : 0px;
+                            max-height: self.min-height;
                             text: @tr("Probe capabilities once");
                             enabled: (root.workbench-connection-open) && (root.probe-available);
                             accessible-role: button;
@@ -4384,6 +4427,7 @@ export component PreviewWindow inherits Window {
                                     accessible-role: text;
                                     accessible-label: self.text;
                                 }
+                                compact-rows: root.height < 640px;
                                 if root.live-gap-text(trend) != "" : Text {
                                     text: root.live-gap-text(trend);
                                     wrap: word-wrap;
@@ -4649,34 +4693,47 @@ export component PreviewWindow inherits Window {
                         }
                         frame-results := VerticalLayout {
                             if root.native-frame-rows.length > 0 : WorkbenchResultCard {
-                                Text {
-                                    text: @tr("Frame 00 · Historical data by ECU");
-                                    color: WorkbenchTheme.foreground;
-                                    font-weight: 600;
-                                    wrap: word-wrap;
+                                compact-rows: root.height < 640px;
+                                HorizontalLayout {
+                                    spacing: WorkbenchTheme.space-2;
+                                    Text {
+                                        text: @tr("Frame 00 · Historical data by ECU");
+                                        color: WorkbenchTheme.foreground;
+                                        font-weight: 600;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+                                    if root.native-frame-age-value != "" : Text {
+                                        text: root.native-frame-age-description;
+                                        color: WorkbenchTheme.foreground;
+                                        horizontal-alignment: right;
+                                        wrap: word-wrap;
+                                    }
                                 }
                                 Text {
                                     text: @tr("The capture time is unknown. Separate replies may refer to different events. The PID and frame identify the request.");
                                     color: WorkbenchTheme.foreground;
                                     wrap: word-wrap;
                                 }
-                                if root.native-frame-age-value != "" : Text {
-                                    text: root.native-frame-age-description;
-                                    color: WorkbenchTheme.foreground;
-                                    wrap: word-wrap;
-                                }
-                                if root.native-frame-sources.keys.length > 2 : FrameSources {
-                                    sources: root.native-frame-sources;
-                                    index <=> root.native-source-index;
-                                    total: root.native-frame-rows.length;
-                                    shown: root.selected-native.length;
-                                }
-                                FrameReview {
-                                    total: root.selected-native.length;
-                                    attention: root.flagged-native.length;
-                                    focused <=> root.review-native;
+                                HorizontalLayout {
+                                    spacing: WorkbenchTheme.space-3;
+                                    if root.native-frame-sources.keys.length > 2 : FrameSources {
+                                        preferred-width: WorkbenchTheme.connection-width;
+                                        max-width: WorkbenchTheme.connection-width;
+                                        sources: root.native-frame-sources;
+                                        index <=> root.native-source-index;
+                                        total: root.native-frame-rows.length;
+                                        shown: root.selected-native.length;
+                                    }
+                                    FrameReview {
+                                        horizontal-stretch: 1;
+                                        total: root.selected-native.length;
+                                        attention: root.flagged-native.length;
+                                        focused <=> root.review-native;
+                                    }
                                 }
                                 for row in root.visible-native-frames : ResponseRow {
+                                    compact: root.height < 640px;
                                     text: root.native-frame-row-text(row);
                                     caution: root.native-frame-warning(row);
                                 }
@@ -5494,7 +5551,7 @@ export component PreviewWindow inherits Window {
                             Button {
                                 preferred-height: WorkbenchTheme.control-height;
                                 text: @tr("Import request recording…");
-                                primary: self.enabled;
+                                primary: self.enabled && !root.recording-summary-present;
                                 enabled: (root.workbench-page == 5) && (root.recording-import-available);
                                 accessible-role: button;
                                 accessible-label: self.text;
@@ -5527,6 +5584,13 @@ export component PreviewWindow inherits Window {
                         }
                         if root.recording-replay-status != "" : Text {
                             text: root.recording-replay-status;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        if !root.recording-replay-available || root.recording-incomplete : Text {
+                            text: @tr("VIN comparison (0902) requires a complete request recording.");
+                            color: WorkbenchTheme.foreground;
                             wrap: word-wrap;
                             accessible-role: text;
                             accessible-label: self.text;
@@ -5749,19 +5813,25 @@ export component PreviewWindow inherits Window {
                             height: self.visible ? self.preferred-height : 0px;
                             visible: root.recording-replay-available && root.recorded-history.charts.length > 0;
                             alignment: start;
-                            spacing: WorkbenchTheme.space-2;
-                            Text {
-                                text: @tr("Recorded trends by ECU");
-                                font-size: 18px;
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
-                            }
-                            Text {
-                                text: root.recorded-history-range;
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
+                            spacing: root.height < 640px ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
+                            HorizontalLayout {
+                                spacing: WorkbenchTheme.space-3;
+                                Text {
+                                    text: @tr("Recorded trends by ECU");
+                                    font-size: 18px;
+                                    font-weight: 600;
+                                    color: WorkbenchTheme.accent;
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
+                                Text {
+                                    text: root.recorded-history-range;
+                                    horizontal-alignment: right;
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
                             }
                             if root.recorded-history.truncated : WorkbenchAlert {
                                 text: @tr("Only the most recent responses are shown.");
@@ -5774,6 +5844,7 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                             }
                             for trend in root.recorded-history.charts : WorkbenchResultCard {
+                                compact-rows: root.height < 640px;
                                 Text {
                                     text: root.recorded-trend-heading(trend);
                                     font-weight: 600;
@@ -6014,24 +6085,32 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         if root.recorded-frames.length > 0 : WorkbenchResultCard {
+                            compact-rows: root.height < 640px;
                             Text {
                                 text: @tr("Recorded freeze frames (CAN) · Historical evidence only");
                                 color: WorkbenchTheme.foreground;
                                 font-weight: 600;
                                 wrap: word-wrap;
                             }
-                            if root.recorded-frame-sources.keys.length > 2 : FrameSources {
-                                sources: root.recorded-frame-sources;
-                                index <=> root.recorded-source-index;
-                                total: root.recorded-frames.length;
-                                shown: root.selected-recorded.length;
-                            }
-                            FrameReview {
-                                total: root.selected-recorded.length;
-                                attention: root.flagged-recorded.length;
-                                focused <=> root.review-recorded;
+                            HorizontalLayout {
+                                spacing: WorkbenchTheme.space-3;
+                                if root.recorded-frame-sources.keys.length > 2 : FrameSources {
+                                    preferred-width: WorkbenchTheme.connection-width;
+                                    max-width: WorkbenchTheme.connection-width;
+                                    sources: root.recorded-frame-sources;
+                                    index <=> root.recorded-source-index;
+                                    total: root.recorded-frames.length;
+                                    shown: root.selected-recorded.length;
+                                }
+                                FrameReview {
+                                    horizontal-stretch: 1;
+                                    total: root.selected-recorded.length;
+                                    attention: root.flagged-recorded.length;
+                                    focused <=> root.review-recorded;
+                                }
                             }
                             for row in root.visible-recorded-frames : ResponseRow {
+                                compact: root.height < 640px;
                                 text: root.recorded-frame-text(row);
                                 caution: root.recorded-warning(row);
                             }

@@ -67,6 +67,7 @@ RECORDING_IMPORT_NAME = "Import request recording…"
 # Offline recordings: replay is local and read-only, never an adapter (#154).
 REQUIRED_RECORDING_PAGE_NAMES = {
     "Offline recording summary",
+    "VIN comparison (0902) requires a complete request recording.",
     "Replay is local and read-only. It does not open an adapter. Each PID "
     "advances independently; no global recording chronology is reconstructed.",
     "No recording imported",

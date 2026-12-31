@@ -623,6 +623,9 @@ fn filter_console_options(
 }
 
 fn configure_measurements(ui: &PreviewWindow) {
+    let choices = ui.global::<ChoiceLookup>();
+    choices.on_unique_position(choice::unique_position);
+    choices.on_matching_positions(choice::matching_positions);
     ui.on_filter_console_options(filter_console_options);
     ui.on_console_draft_option(|options, draft| {
         options
@@ -6746,8 +6749,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime_paths.ensure_app_data_dir()?;
     }
     let ui = PreviewWindow::new()?;
-    ui.global::<ChoiceLookup>()
-        .on_unique_position(choice::unique_position);
     imported_connection::configure(&ui);
     ui.on_dtc_code_index(|code| dtc_code_index(&code));
     configure_measurements(&ui);

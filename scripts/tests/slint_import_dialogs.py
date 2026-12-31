@@ -25,8 +25,8 @@ finally:
     sys.path.pop(0)
 
 GUIDANCE = " If the dialog did not open, check your system’s file chooser."
-NO_FILE = "No file selected." + GUIDANCE
-NO_FOLDER = "No folder selected." + GUIDANCE
+NO_FILE = "Warning · No file selected." + GUIDANCE
+NO_FOLDER = "Warning · No folder selected." + GUIDANCE
 RECORDING = "Import request recording…", "Open a request recording"
 
 

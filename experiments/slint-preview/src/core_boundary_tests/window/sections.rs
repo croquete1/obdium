@@ -145,6 +145,171 @@ fn settings_links_preserve_drafts_and_move_arrows_away_from_inactive_fields() {
 }
 
 #[test]
+fn vehicle_choices_expose_focus_and_ignore_modified_activation_in_both_themes() {
+    let ui = open(3);
+    ui.on_probe_adapter(|| panic!("changing preferences must not probe"));
+    ui.on_read_vin(|| panic!("changing preferences must not identify a vehicle"));
+    for (scheme, disabled, ink) in [
+        (1, [0xe1, 0xe9, 0xed, 255], [0x16, 0x66, 0x75, 255]),
+        (2, [0x26, 0x34, 0x3c, 255], [0x79, 0xca, 0xd2, 255]),
+    ] {
+        ui.invoke_prepare_visual_evidence(3, scheme, false, false, false);
+        ui.set_identify_after_connect(false);
+        ui.set_remember_capabilities(false);
+        let snapshot = || {
+            slint::platform::update_timers_and_animations();
+            ui.window().take_snapshot().unwrap()
+        };
+        let first = snapshot();
+        let stride = first.width() as usize * 4;
+        let bottom = first
+            .as_bytes()
+            .chunks_exact(stride)
+            .enumerate()
+            .skip_while(|(_, row)| {
+                row.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| **p == disabled)
+                    .count()
+                    < 690
+            })
+            .take_while(|(_, row)| {
+                row.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| **p == disabled)
+                    .count()
+                    >= 690
+            })
+            .last()
+            .map(|(y, _)| y)
+            .expect("disabled identify button");
+        click(&ui, slint::LogicalPosition::new(130., bottom as f32 + 20.));
+        assert!(ui.get_identify_after_connect());
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        let focused = snapshot();
+        let edges = focused
+            .as_bytes()
+            .chunks_exact(stride)
+            .skip(bottom + 1)
+            .take(40)
+            .filter(|row| row.as_chunks::<4>().0.iter().filter(|p| **p == ink).count() > 690)
+            .count();
+        assert!(edges >= 4, "no two-pixel focus outline in scheme {scheme}");
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Control.into(),
+        });
+        press(&ui, " ".into());
+        ui.window().dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Control.into(),
+        });
+        assert!(ui.get_identify_after_connect());
+        press(&ui, " ".into());
+        assert!(!ui.get_identify_after_connect());
+        press(&ui, Key::Tab.into());
+        press(&ui, Key::Return.into());
+        assert!(ui.get_remember_capabilities());
+        assert!(!ui.get_identify_after_connect());
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
+fn historical_filter_previews_real_rows_and_commits_only_on_acceptance() {
+    use slint::{ModelRc, VecModel};
+    let ui = open(2);
+    crate::configure_measurements(&ui);
+    ui.on_read_frame(|| panic!("changing the filter must never request a frame"));
+    let labels = [
+        "DTC",
+        "PID 0x04",
+        "PID 0x05",
+        "PID 0x06",
+        "PID 0x07",
+        "RPM · PID 0x0C",
+        "Velocidade · PID 0x0D",
+        "Pressão · PID 0x0A",
+        "Pressão · PID 0x0B",
+    ];
+    let model = |labels: &[&str]| {
+        ModelRc::new(VecModel::from(
+            labels
+                .iter()
+                .copied()
+                .map(SharedString::from)
+                .collect::<Vec<_>>(),
+        ))
+    };
+    ui.set_native_frame_names(model(&labels));
+    ui.set_frame_read_available(true);
+    jump(&ui, 656);
+    let key = |k: Key| press(&ui, k.into());
+    let type_query = |query: &str| {
+        for c in query.chars() {
+            press(&ui, c.to_string().into());
+        }
+    };
+    key(Key::Return);
+    key(Key::DownArrow);
+    assert_eq!(ui.get_native_frame_index(), 0, "preview changed the PID");
+    key(Key::Escape);
+    assert_eq!(ui.get_native_frame_index(), 0);
+    key(Key::Return);
+    let menu_height = || {
+        slint::platform::update_timers_and_animations();
+        let image = ui.window().take_snapshot().unwrap();
+        let mut edges = image
+            .as_bytes()
+            .chunks_exact(image.width() as usize * 4)
+            .enumerate()
+            .filter_map(|(y, row)| {
+                let ink = row
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|&&pixel| pixel == [0x16, 0x66, 0x75, 255])
+                    .count();
+                (ink > 875).then_some(y)
+            });
+        let top = edges.next().expect("top of the list");
+        edges.next_back().expect("bottom of the list") - top
+    };
+    let full = menu_height();
+    type_query("pressao");
+    let filtered = menu_height();
+    assert!(
+        full > 300 && (150..=180).contains(&filtered),
+        "unfiltered {full}, two results {filtered}"
+    );
+    key(Key::DownArrow);
+    key(Key::Return);
+    assert_eq!(ui.get_native_frame_index(), 8, "wrong original index");
+    key(Key::Return);
+    type_query("absent");
+    let empty = menu_height();
+    assert!((110..=135).contains(&empty), "empty result {empty}");
+    key(Key::Return);
+    assert_eq!(ui.get_native_frame_index(), 8);
+    key(Key::Escape);
+    key(Key::Return);
+    type_query("0d vel");
+    key(Key::Return);
+    assert_eq!(ui.get_native_frame_index(), 6);
+    // Replacing a model while browsing must not accept an obsolete row.
+    key(Key::Return);
+    type_query("rpm");
+    ui.set_native_frame_names(model(&labels[0..7]));
+    slint::platform::update_timers_and_animations();
+    key(Key::Return);
+    assert_eq!(ui.get_native_frame_index(), 6);
+    key(Key::Escape);
+    key(Key::Home);
+    assert_eq!(ui.get_native_frame_index(), 0);
+    ui.hide().unwrap();
+}
+
+#[test]
 fn enabled_selectors_accept_keys_without_starting_a_read_or_reusing_a_stale_target() {
     let ui = open(2);
     ui.on_read_dtcs(|_| panic!("section navigation must not request DTCs"));
@@ -1417,7 +1582,10 @@ fn imported_units_are_a_reversible_draft_and_never_replace_an_unfinished_edit() 
     assert_eq!(ui.get_local_unit_count(), 0);
     assert_eq!(ui.get_pending_unit_count(), 6);
     jump(&ui, 477);
-    click(&ui, slint::LogicalPosition::new(220., 256.));
+    // Focus starts on the speed selector. The next stop restores only
+    // this field even when the session banner occupies another row.
+    press(&ui, Key::Tab.into());
+    press(&ui, Key::Space.into());
     assert_eq!(ui.get_speed_choice(), 1);
     assert_eq!(ui.get_pending_unit_count(), 5);
     assert_eq!(ui.get_temperature_choice(), 0);
@@ -1456,27 +1624,43 @@ fn locked_connection_choices_keep_their_values_and_change_surface_in_both_themes
         SharedString::from("Demo"),
     ])));
     let initial = (ui.get_baud_index(), ui.get_protocol_index());
-    for (scheme, fill) in [(1, [225, 233, 237, 255]), (2, [38, 52, 60, 255])] {
+    for (scheme, fill, active) in [
+        (1, [225, 233, 237, 255], [255; 4]),
+        (2, [38, 52, 60, 255], [22, 29, 33, 255]),
+    ] {
         ui.invoke_prepare_visual_evidence(1, scheme, true, true, false);
-        let inactive_pixels = |available| {
+        let snapshot = |available| {
             ui.set_selection_available(available);
             slint::platform::update_timers_and_animations();
-            let image = ui.window().take_snapshot().unwrap();
-            // Count only the top of the connection pane, above the action buttons.
-            let width = image.width() as usize;
-            image
-                .as_bytes()
-                .as_chunks::<4>()
-                .0
-                .chunks_exact(width)
-                .take(280)
-                .flat_map(|line| &line[225..460])
-                .filter(|&&pixel| pixel == fill)
-                .count()
+            ui.window().take_snapshot().unwrap()
         };
-        let locked = inactive_pixels(false);
-        let available = inactive_pixels(true);
-        assert!(locked > available + 2500, "{locked} vs {available}");
+        let locked = snapshot(false);
+        let available = snapshot(true);
+        // Locate all three changed surfaces, excluding unchanged buttons
+        // and the toolbar even when it wraps above the connection pane.
+        let stride = locked.width() as usize * 4;
+        let switched: Vec<_> = locked
+            .as_bytes()
+            .chunks_exact(stride)
+            .zip(available.as_bytes().chunks_exact(stride))
+            .enumerate()
+            .filter_map(|(y, (before, after))| {
+                let pixels = before.as_chunks::<4>().0[245..450]
+                    .iter()
+                    .zip(&after.as_chunks::<4>().0[245..450])
+                    .filter(|(off, on)| **off == fill && **on == active)
+                    .count();
+                (pixels > 145).then_some(y)
+            })
+            .collect();
+        let controls = switched
+            .chunk_by(|a, b| *b <= *a + 11)
+            .filter(|rows| rows.len() >= 18)
+            .count();
+        assert_eq!(
+            controls, 3,
+            "missing a port, baud or protocol surface in theme {scheme}"
+        );
         assert_eq!((ui.get_baud_index(), ui.get_protocol_index()), initial);
     }
     ui.hide().unwrap();

@@ -24,7 +24,7 @@ export component Button inherits FocusScope {
         }
         return reject;
     }
-    private property <brush> ink: !root.enabled ? WorkbenchTheme.inactive-ink
+    out property <brush> ink: !root.enabled ? WorkbenchTheme.inactive-ink
         : root.primary ? WorkbenchTheme.plot : WorkbenchTheme.foreground;
     Rectangle {
         background: !root.enabled ? WorkbenchTheme.inactive-fill
@@ -44,7 +44,7 @@ export component Button inherits FocusScope {
             border-color: WorkbenchTheme.plot;
             border-radius: 2px;
         }
-        if !root.enabled && root.width >= label.preferred-width + 40px : UnavailableMark {
+        if !root.enabled && root.width >= label.preferred-width + 48px : UnavailableMark {
             x: 7px;
             y: (parent.height - self.height) / 2;
         }
@@ -68,7 +68,7 @@ export component Button inherits FocusScope {
     }
 }
 
-// A read-only counterpart for disabled consent fields. Only the native
+// A read-only counterpart for disabled consent fields. Only the interactive
 // checkbox can edit the value or receive keyboard focus.
 export component UnavailableChoice inherits HorizontalLayout {
     in property <string> text;
