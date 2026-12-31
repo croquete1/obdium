@@ -43,6 +43,7 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
         false,
     );
     if (view.mode == 1 && view.cursor != 0 && span.cursor_time.is_empty())
+        || (view.pinned_at.is_some() && span.time_pin.time.is_empty())
         || rows.iter().any(|r| r.status == ReadingState::Invalid)
         || !rows.iter().any(|r| r.count > 0)
     {
@@ -62,6 +63,7 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     panel.set_mode(input.view.mode);
     panel.set_span(span.span.into());
     panel.set_time_ticks(span.ticks);
+    panel.set_time_pin(span.time_pin);
     panel.set_cursor_time(span.cursor_time);
     panel.set_cursor_x(span.cursor_x);
     panel.set_window_index(input.view.window as i32);

@@ -12,7 +12,7 @@ import zlib
 
 
 PAGES = ("live", "diagnostics", "vehicle", "demo", "recordings", "settings", "console")
-SIZES = ((960, 540), (1440, 880))
+SIZES = ((960, 540), (1024, 768), (1440, 880))
 
 
 def cases():
@@ -155,6 +155,13 @@ def lane_cases():
         if size == (960, 540):
             for page, fixture in ((1, "monitor-session-lanes-wide"), (5, "playback-session-lanes-wide")):
                 yield page, appearance, language, *size, "closed", 1.0, fixture
+
+
+def pinned_lane_cases():
+    for page, appearance, language, width, height, panels, scale, fixture in lane_cases():
+        if fixture in ("monitor-session-lanes", "playback-session-lanes"):
+            for mode in ((panels, "closed") if (width, height) == (960, 540) else (panels,)):
+                yield page, appearance, language, width, height, mode, scale, fixture.replace("-lanes", "-pin")
 
 
 def scaled_lane_cases():
@@ -511,6 +518,52 @@ def validate_lane_viewport(pixels, width, height, appearance, fixture, scale=1.0
         raise ValueError(f"clipped lane time axis: {fixture}")
 
 
+def validate_time_pin(pixels, width, height, appearance, fixture, panels):
+    """Check both rulers and the key against the six visible traces."""
+    reference, cursor, reading = map(bytes.fromhex, {
+        1: ("5145ac", "25323a", "166675"),
+        2: ("b7adff", "e5edf0", "79cad2"),
+    }[appearance])
+    if len(pixels) != width * height * 3:
+        raise ValueError("invalid pinned image size")
+
+    # Count painted pixels per column. A button or a single marker cannot
+    # stand in for the two rulers, which extend through all six traces.
+    def column(ink, start, end, minimum):
+        counts = [0] * width
+        for y in range(height // 4, height):
+            left = y * width * 3
+            offset = left + start * 3
+            stop = left + end * 3
+            while (offset := pixels.find(ink, offset, stop)) != -1:
+                if offset % 3 == 0:
+                    counts[(offset - left) // 3] += 1
+                offset += 3
+        x = max(range(start, end), key=counts.__getitem__)
+        if counts[x] < minimum:
+            raise ValueError(f"missing time ruler: {fixture}")
+        return x
+
+    # A at 12 s, cursor at 42 s. Playback stops at the cursor. The live
+    # snapshot also includes readings up to 56 s.
+    first = column(reference, width // 3, width * 4 // 5, 135)
+    second = column(cursor, width * 2 // 3, width, 90)
+    if second - first < width // 8:
+        raise ValueError(f"misplaced time reference: {fixture}")
+    if fixture == "monitor-session-pin" and panels == "closed" and (width, height) == (960, 540):
+        # The six cursor readings must be alongside the plot above the
+        # axis, even when both side panels are closed.
+        bands = []
+        for y in range(height // 2, height - 24):
+            if pixels[(y * width + 60) * 3:(y * width + 380) * 3].count(reading) < 2:
+                continue
+            if not bands or y - bands[-1][-1] > 4:
+                bands.append([])
+            bands[-1].append(y)
+        if sum(len(band) >= 5 for band in bands) != 6:
+            raise ValueError("missing compact lane readings")
+
+
 def validate_monitor_key(pixels, width, height, appearance, fixture):
     """Require the last key and its value below a full-width plot, not on it."""
     if (width, height) != (960, 540) or len(pixels) != width * height * 3:
@@ -721,7 +774,7 @@ def validate_trend_overview(pixels, width, height, appearance, recorded):
 
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
-                lanes=None, overview=None):
+                lanes=None, overview=None, time_pin=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -743,6 +796,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         )
     if lanes is not None:
         validate_lane_viewport(pixels, width, height, *lanes)
+    if time_pin is not None:
+        validate_time_pin(pixels, width, height, *time_pin)
     if comparison is not None:
         validate_comparison_viewport(pixels, width, height, *comparison)
     if expanded is not None:
@@ -793,7 +848,7 @@ def capture_matrix(binary, directory):
         cases(), monitor_cases(), session_monitor_cases(), playback_cases(), comparison_cases(),
         timeline_session_cases(), compact_timeline_cases(), monitor_key_cases(), local_workspace_cases(),
         expanded_sidebar_cases(), trend_inspection_cases(), wide_chart_cases(), recorded_pair_cases(),
-        collapsed_pending_cases(), desktop_grid_cases(), lane_cases(), scaled_lane_cases(),
+        collapsed_pending_cases(), desktop_grid_cases(), lane_cases(), scaled_lane_cases(), pinned_lane_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -825,7 +880,8 @@ def capture_matrix(binary, directory):
             ) else None,
             overview=(appearance, page == 5) if fixture in ("chart-zoom", "recorded-chart-zoom") else None,
             expanded=expanded_checks(fixture, panels, appearance),
-            lanes=(appearance, fixture, actual_scale) if fixture.endswith(("-lanes", "-lanes-wide")) else None,
+            lanes=(appearance, fixture, actual_scale) if fixture.endswith(("-lanes", "-lanes-wide", "-pin")) else None,
+            time_pin=(appearance, fixture, panels) if fixture.endswith("-pin") else None,
             file_peak=fixture == "playback-ecu" and panels == "open" and (width, height, scale) == (960, 540, 1.0),
             pair_theme=appearance if fixture == "playback-ecu" or (
                 fixture in ("monitor-ecu", "monitor-ecu-wide") and panels == "open"

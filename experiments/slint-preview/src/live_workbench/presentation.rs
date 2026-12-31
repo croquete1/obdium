@@ -176,6 +176,7 @@ impl Board {
             panel.set_stacked(false);
             panel.set_common_ticks(ModelRc::default());
             panel.set_pair(Default::default());
+            panel.set_time_pin(Default::default());
             panel.set_legend(ModelRc::default());
             panel.set_isolated(0);
             panel.set_cursor(0);
@@ -225,8 +226,9 @@ impl Board {
         }
         panel.set_stacked(self.view.stacked());
         panel.set_common_ticks(common_ticks(&rows));
+        span.sync(&mut self.view);
         panel.set_pair(span.pair);
-        self.view.update_limit(span.steps);
+        panel.set_time_pin(span.time_pin);
         panel.set_max_cursor(self.view.max_cursor as i32);
         if self.view.mode == 1 {
             let names = line_names(ui, &rows);

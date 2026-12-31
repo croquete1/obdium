@@ -231,7 +231,7 @@ component Controls inherits HorizontalLayout {
         horizontal-stretch: 1;
     }
     PlaybackButton {
-        min-width: WorkbenchTheme.control-height;
+        min-width: root.short-edges ? WorkbenchTheme.control-height : 66px;
         text: root.short-edges ? "|‹" : @tr("Start");
         accessible-label: @tr("Start");
         enabled: root.enabled && !PlaybackPanel.first;
@@ -259,7 +259,7 @@ component Controls inherits HorizontalLayout {
         clicked => { PlaybackPanel.request(PlaybackAction.next, 0); }
     }
     PlaybackButton {
-        min-width: WorkbenchTheme.control-height;
+        min-width: root.short-edges ? WorkbenchTheme.control-height : 66px;
         text: root.short-edges ? "›|" : @tr("End");
         accessible-label: @tr("End");
         enabled: root.enabled && !PlaybackPanel.last;

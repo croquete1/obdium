@@ -566,6 +566,30 @@ struct Projection<'a> {
     single_trace: bool,
 }
 
+// Inspect the exact same lane at both instants. A gap in one trace
+// cannot borrow a nearby observation from another trace or ECU.
+fn project_pin(
+    result: &mut WatchTrace,
+    points: &[Sample],
+    cursor: Sample,
+    measured: Scale,
+    vertical: Scale,
+    scale: Bounds,
+) {
+    let Some(at) = scale.pinned else { return };
+    match paired::Observation::at(points, at) {
+        paired::Observation::Unique(sample) => {
+            result.pinned = measured.label(f64::from(sample.value)).into();
+            result.pinned_y = coordinates(&sample, vertical, scale.start, scale.duration).1 as f32;
+            if let Some(point) = cursor {
+                result.time_delta = number(f64::from(point.value) - f64::from(sample.value)).into();
+            }
+        }
+        paired::Observation::Ambiguous => result.pin_ambiguous = true,
+        paired::Observation::Missing => {}
+    }
+}
+
 fn row<S>(
     lane: &Lane<S>,
     values: Option<&[Sample]>,
@@ -666,6 +690,9 @@ fn row<S>(
     } else {
         points.iter().rev().nth(view.cursor).copied().flatten()
     };
+    if let Some(scale) = bounds {
+        project_pin(&mut result, points, cursor, measured, vertical, scale);
+    }
     if let Some(point) = cursor {
         result.cursor = measured.label(f64::from(point.value)).into();
         result.cursor_file_time = bounds
@@ -779,6 +806,7 @@ struct Bounds {
     start: Instant,
     duration: Duration,
     selected: Option<Instant>,
+    pinned: Option<Instant>,
     file_origin: Option<Instant>,
 }
 
@@ -795,6 +823,7 @@ impl Bounds {
 pub(super) struct TimeAxis {
     inspection_times: Vec<Instant>,
     pub pair: crate::ChartPair,
+    pub time_pin: crate::TimePin,
     pub span: String,
     pub ticks: ModelRc<slint::SharedString>,
     pub steps: usize,

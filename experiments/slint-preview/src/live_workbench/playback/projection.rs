@@ -228,7 +228,7 @@ impl Player {
             row.title = localized_live_pid_name(ui, lane.pid);
             row.source = label(ui, lane.source);
         }
-        self.view.update_limit(axis.steps);
+        axis.sync(&mut self.view);
         let sources = std::iter::once(ui.global::<WatchPanel>().get_all_sources())
             .chain(self.file.sources.iter().map(|&id| label(ui, id)))
             .collect();
@@ -241,6 +241,7 @@ impl Player {
             stacked: self.view.stacked(),
             common_ticks: presentation::common_ticks(&rows),
             pair: axis.pair,
+            time_pin: axis.time_pin,
             layouts,
             traces: ModelRc::new(VecModel::from(rows)),
             legend,

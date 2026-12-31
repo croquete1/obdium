@@ -9,7 +9,7 @@ export { PairStatus, PairPoint, ChartPair }
 import { ChartGapBand, AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
-export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at, history-at, stack }
+export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at, history-at, stack, pin-time }
 export enum WatchFormat { csv, json, txt, png }
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 
@@ -70,6 +70,10 @@ export struct WatchTrace {
     below-area: string,
     cursor: string,
     cursor-ambiguous: bool,
+    pinned: string,
+    pin-ambiguous: bool,
+    pinned-y: float,
+    time-delta: string,
     cursor-age: string,
     cursor-file-time: string,
     cursor-y: float,
@@ -119,8 +123,11 @@ export struct ChartLayouts {
     pids: [int],
 }
 
+export struct TimePin { time: string, x: float, span: string }
+
 export struct ChartData {
     stacked: bool,
+    time-pin: TimePin,
     pair: ChartPair,
     layouts: ChartLayouts,
     common-ticks: [string],
@@ -143,6 +150,7 @@ export struct ChartData {
 export global WatchPanel {
     out property <ChartData> plot: {
         stacked: WatchPanel.stacked,
+        time-pin: WatchPanel.time-pin,
         layouts: WatchPanel.layouts,
         pair: WatchPanel.pair,
         common-ticks: WatchPanel.common-ticks,
@@ -164,6 +172,7 @@ export global WatchPanel {
     in-out property <[WatchTrace]> traces;
     in-out property <[string]> sources;
     in-out property <bool> stacked;
+    in-out property <TimePin> time-pin;
     in-out property <[string]> common-ticks;
     in-out property <ChartPair> pair;
     in-out property <ChartLayouts> layouts;
@@ -277,6 +286,25 @@ export global WatchPanel {
     }
     public pure function share(count: int, total: int) -> string {
         return WatchPanel.number("" + round(1000 * count / max(1, total)) / 10) + " %";
+    }
+    // A subtraction of two percentages is expressed in percentage points.
+    public pure function difference-unit(unit: string) -> string {
+        return unit == "%" ? @tr("pp") : unit;
+    }
+    public pure function reference-value(trace: WatchTrace) -> string {
+        if trace.pin-ambiguous { return @tr("Multiple readings"); }
+        if trace.status == ReadingState.invalid { return WatchPanel.status-label(trace.status); }
+        return trace.pinned == "" ? @tr("No sample")
+            : WatchPanel.number(trace.pinned) + " " + trace.unit;
+    }
+    public pure function reference-delta(trace: WatchTrace) -> string {
+        if trace.time-delta == "" {
+            return trace.pin-ambiguous || trace.cursor-ambiguous ? @tr("Multiple readings")
+                : trace.status == ReadingState.invalid ? WatchPanel.status-label(trace.status)
+                : @tr("No pair");
+        }
+        return "Δ " + (trace.time-delta.to-float() > 0 ? "+" : "")
+            + WatchPanel.number(trace.time-delta) + " " + WatchPanel.difference-unit(trace.unit);
     }
     public pure function inspected(trace: WatchTrace) -> string {
         if trace.cursor-ambiguous { return @tr("Multiple readings"); }
@@ -662,6 +690,7 @@ component Distribution inherits VerticalLayout {
 component DifferencePlot inherits PairTrend {
     in property <ChartData> data;
     pair: root.data.pair;
+    difference-unit: WatchPanel.difference-unit(root.pair.unit);
     first-source: root.data.traces.length >= 2 ? root.data.traces[0].source : "";
     second-source: root.data.traces.length >= 2 ? root.data.traces[1].source : "";
     positions: root.data.cursor-positions;
@@ -670,12 +699,12 @@ component DifferencePlot inherits PairTrend {
     mean-label: WatchPanel.number(root.pair.mean);
     absolute-label: WatchPanel.number(root.pair.mean-absolute);
     cursor-time: WatchPanel.number(root.data.cursor-time) + " s";
-    step-label: WatchPanel.number(root.pair.step-value) + " " + root.pair.unit
+    step-label: WatchPanel.number(root.pair.step-value) + " " + WatchPanel.difference-unit(root.pair.unit)
         + " · " + WatchPanel.number(root.pair.step-seconds) + " s";
-    positive-label: WatchPanel.number(root.pair.positive-value) + " " + root.pair.unit;
-    negative-label: WatchPanel.number(root.pair.negative-value) + " " + root.pair.unit;
-    peak-label: WatchPanel.number(root.pair.peak-value) + " " + root.pair.unit;
-    selected-value: root.pair.difference == "" ? "" : WatchPanel.number(root.pair.difference) + " " + root.pair.unit;
+    positive-label: WatchPanel.number(root.pair.positive-value) + " " + WatchPanel.difference-unit(root.pair.unit);
+    negative-label: WatchPanel.number(root.pair.negative-value) + " " + WatchPanel.difference-unit(root.pair.unit);
+    peak-label: WatchPanel.number(root.pair.peak-value) + " " + WatchPanel.difference-unit(root.pair.unit);
+    selected-value: root.pair.difference == "" ? "" : WatchPanel.number(root.pair.difference) + " " + WatchPanel.difference-unit(root.pair.unit);
     first: root.data.time-ticks.length > 0 ? WatchPanel.number(root.data.time-ticks[0]) + " s" : "";
     last: root.data.time-ticks.length > 1 ? WatchPanel.number(root.data.time-ticks[root.data.time-ticks.length - 1]) + " s" : "";
     time-label: @tr("Difference at cursor") + " · " + WatchPanel.number(root.data.cursor-time) + " s";
@@ -703,7 +732,7 @@ component PairReading inherits VerticalLayout {
     }
     MetricLabel {
         text: root.pair.difference == "" ? @tr("No unique pair at this instant")
-            : WatchPanel.number(root.pair.difference) + " " + root.pair.unit;
+            : WatchPanel.number(root.pair.difference) + " " + WatchPanel.difference-unit(root.pair.unit);
         min-height: root.fallback-time == "" ? 0px : 20px;
         font-size: root.pair.difference == "" ? 13px : 16px;
         font-weight: 700;
@@ -997,7 +1026,7 @@ component MetricsPlot inherits Rectangle {
     private property <bool> changes: root.order-view && root.changes-requested;
     private property <string> change-caption: !root.inspecting ? @tr("Select a reading")
         : root.trace.cursor-change == "" ? @tr("No adjacent pair")
-        : "Δ " + WatchPanel.number(root.trace.cursor-change) + " " + root.trace.unit
+        : "Δ " + WatchPanel.number(root.trace.cursor-change) + " " + WatchPanel.difference-unit(root.trace.unit)
             + " · " + WatchPanel.number(root.trace.cursor-elapsed) + " s";
     changed order-view => { if !root.order-view { root.changes-requested = false; } }
     private property <bool> order-view: root.can-inspect-order && root.order-requested;
@@ -1214,9 +1243,9 @@ component MetricsPlot inherits Rectangle {
             }
             Button {
                 text: (root.page-width < 540px ? "Δ " : @tr("Largest Δ") + " ")
-                    + WatchPanel.number(root.trace.deviation) + "\u{a0}" + root.trace.unit;
+                    + WatchPanel.number(root.trace.deviation) + "\u{a0}" + WatchPanel.difference-unit(root.trace.unit);
                 accessible-label: WatchPanel.identify(root.trace, @tr("Go to largest deviation from mean") + " · "
-                    + WatchPanel.number(root.trace.deviation) + " " + root.trace.unit);
+                    + WatchPanel.number(root.trace.deviation) + " " + WatchPanel.difference-unit(root.trace.unit));
                 preferred-height: WorkbenchTheme.control-height;
                 clicked => { root.control(WatchAction.deviation-at, root.trace.deviation-offset); }
             }
@@ -1553,7 +1582,7 @@ component MetricsPlot inherits Rectangle {
                     vertical-alignment: center;
                 }
                 if root.changes : MetricLabel {
-                    text: root.trace.change-start > 0 ? "± " + WatchPanel.number(root.trace.change-scale) + " " + root.trace.unit
+                    text: root.trace.change-start > 0 ? "± " + WatchPanel.number(root.trace.change-scale) + " " + WatchPanel.difference-unit(root.trace.unit)
                         : root.trace.unchanged > 0 ? "0 " + root.trace.unit : "—";
                     color: WorkbenchTheme.foreground;
                     font-weight: 600;
@@ -1591,7 +1620,7 @@ component MetricsPlot inherits Rectangle {
                 }
                 if !root.changes && root.order-view && root.trace.change-start > 0 : Button {
                     private property <bool> at-start: root.inspecting && root.cursor == root.trace.change-start;
-                    private property <string> delta: "Δ " + WatchPanel.number(root.trace.change-value) + " " + root.trace.unit;
+                    private property <string> delta: "Δ " + WatchPanel.number(root.trace.change-value) + " " + WatchPanel.difference-unit(root.trace.unit);
                     height: 32px;
                     min-width: 0px;
                     text: (self.at-start || (root.inspecting && root.cursor > root.trace.change-start)
@@ -1955,17 +1984,61 @@ component ComparisonRow inherits HorizontalLayout {
         ? (root.trace.status == ReadingState.observed ? WorkbenchTheme.accent : WorkbenchTheme.warning)
         : !root.inspecting ? WorkbenchTheme.foreground
         : root.trace.cursor == "" ? WorkbenchTheme.warning : WorkbenchTheme.accent;
-    private property <string> range: WatchPanel.range-label(root.trace);
+    in property <bool> pinned;
+    private property <string> range: root.pinned
+        ? "A " + WatchPanel.reference-value(root.trace) + " · " + WatchPanel.reference-delta(root.trace)
+        : WatchPanel.range-label(root.trace);
+    in property <bool> compact-key;
+    private property <string> source-caption: root.trace.source + (root.inspecting ? " · " + root.trace.code : root.age);
     spacing: root.grid ? 6px : 10px;
     alignment: root.grid ? stretch : start;
     TraceKey { number: root.number; ink: root.ink; }
-    if root.grid : VerticalLayout {
+    if root.grid && root.compact-key : VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        HorizontalLayout {
+            spacing: 6px;
+            MetricLabel {
+                text: root.trace.title;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+            MetricLabel {
+                text: root.reading;
+                font-weight: 700;
+                color: root.reading-ink;
+                wrap: no-wrap;
+                horizontal-alignment: right;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            MetricLabel {
+                text: root.source-caption;
+                font-size: 12px;
+                wrap: no-wrap;
+            }
+            MetricLabel {
+                text: root.range;
+                color: !root.pinned ? WorkbenchTheme.foreground
+                    : root.trace.time-delta == "" ? WorkbenchTheme.warning : WorkbenchTheme.chart-violet;
+                font-size: 12px;
+                wrap: no-wrap;
+                overflow: elide;
+                horizontal-stretch: 1;
+                horizontal-alignment: right;
+            }
+        }
+    }
+    if root.grid && !root.compact-key : VerticalLayout {
         horizontal-stretch: 1;
         MetricLabel { text: root.trace.title; font-weight: 600; }
         HorizontalLayout {
             spacing: 5px;
             MetricLabel {
-                text: root.trace.source + (root.inspecting ? " · " + root.trace.code : root.age);
+                text: root.source-caption;
                 horizontal-stretch: 1;
             }
             MetricLabel {
@@ -2031,6 +2104,8 @@ component ComparisonLane inherits Rectangle {
     in property <bool> embedded-key;
     in property <bool> print-mode;
     in property <length> cursor-left;
+    in property <bool> pinned;
+    in property <length> pin-left;
     callback isolate();
     private property <length> pad: min(9px, self.height * 0.16);
     private property <length> graph-height: max(1px, self.height - 2 * self.pad);
@@ -2038,7 +2113,8 @@ component ComparisonLane inherits Rectangle {
     private property <string> reading: root.inspecting ? WatchPanel.inspected(root.trace)
         : root.print-mode ? root.trace.unit : WatchPanel.latest(root.trace, root.timed);
     private property <length> key-width: root.inset - root.scale-width - 10px;
-    private property <length> scale-width: root.inset >= 188px && root.height >= 44px ? 68px : 0px;
+    private property <bool> compact-key: root.embedded-key && root.height < 66px;
+    private property <length> scale-width: !root.compact-key && root.inset >= 188px && root.height >= 44px ? 68px : 0px;
     Rectangle {
         x: 1px;
         y: 0px;
@@ -2048,9 +2124,9 @@ component ComparisonLane inherits Rectangle {
     }
     TraceLink {
         x: 5px;
-        y: 4px;
+        y: root.compact-key ? 2px : 4px;
         width: root.key-width;
-        height: max(1px, root.height - 8px);
+        height: max(1px, root.height - 2 * self.y);
         interactive: !root.print-mode && root.trace.count > 0;
         action: WatchPanel.trace-action(root.trace, false);
         open-chart => { root.isolate(); }
@@ -2060,26 +2136,31 @@ component ComparisonLane inherits Rectangle {
             ink: root.ink;
             timed: root.timed;
             inspecting: root.inspecting;
+            pinned: root.pinned;
             grid: true;
+            compact-key: root.compact-key;
         }
         if !root.embedded-key : Rectangle {
             accessible-role: text;
-            accessible-label: WatchPanel.identify(root.trace, root.reading) + " · " + WatchPanel.range-label(root.trace);
+            accessible-label: WatchPanel.identify(root.trace, root.reading) + " · " + WatchPanel.range-label(root.trace)
+                + (root.pinned ? " · A " + WatchPanel.reference-value(root.trace) + " · " + WatchPanel.reference-delta(root.trace) : "");
             TraceKey { x: 2px; number: root.number; ink: root.ink; }
             VerticalLayout {
                 x: 29px;
                 width: max(1px, parent.width - self.x);
                 alignment: center;
                 if root.height >= 45px : Text {
-                    text: root.trace.code + (root.key-width >= 136px ? " · " + root.trace.source : "");
+                    text: root.pinned && !root.print-mode ? "A " + WatchPanel.reference-value(root.trace)
+                        : root.trace.code + (root.key-width >= 136px ? " · " + root.trace.source : "");
                     font-size: 12px;
                     color: WorkbenchTheme.foreground;
                     overflow: elide;
                     accessible-role: none;
                 }
                 Text {
-                    text: root.reading;
-                    color: root.inspecting && root.trace.cursor == "" ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                    text: root.pinned ? WatchPanel.reference-delta(root.trace) : root.reading;
+                    color: root.pinned ? (root.trace.time-delta == "" ? WorkbenchTheme.warning : WorkbenchTheme.chart-violet)
+                        : root.inspecting && root.trace.cursor == "" ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
                     font-size: 13px;
                     font-weight: 700;
                     overflow: elide;
@@ -2123,6 +2204,20 @@ component ComparisonLane inherits Rectangle {
         commands: root.trace.overlay;
         stroke: root.ink;
     }
+    // The pinned instant is shared. Only a unique reading gets a dot.
+    if root.pinned && abs(root.pin-left - root.cursor-left) >= 3px : Rectangle {
+        x: root.pin-left - 1px;
+        width: 2px;
+        background: WorkbenchTheme.chart-violet;
+        if root.trace.pinned != "" : Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: root.pad + root.graph-height * root.trace.pinned-y / 100 - self.height / 2;
+            width: 8px;
+            height: 8px;
+            background: WorkbenchTheme.chart-violet;
+            border-radius: 4px;
+        }
+    }
     // Paint the ruler above gap bands so a missing sample cannot hide
     // the shared instant. Only an observed reading receives a marker.
     if root.inspecting : Rectangle {
@@ -2161,14 +2256,25 @@ component Overlay inherits VerticalLayout {
     private property <int> key-columns: root.grid ? 3 : 1;
     private property <bool> can-stack: root.data.traces.length > 1 && root.isolated == 0;
     private property <bool> stacked: root.can-stack && root.data.stacked;
-    // On wide plots put the complete key beside each lane instead of
-    // repeating it underneath. Short windows retain the two-row legend.
+    private property <bool> pinned: root.stacked && root.inspecting && root.data.time-pin.time != "";
+    private property <string> pin-label: "A " + WatchPanel.number(root.data.time-pin.time) + " s";
+    private property <string> pin-summary: root.pin-label + " · Δt " + WatchPanel.number(root.data.time-pin.span) + " s";
+    function toggle-pin() {
+        if root.stacked && root.inspecting && !root.show-differences {
+            root.control(WatchAction.pin-time, root.pinned ? 0 : 1);
+        }
+    }
+    // Keep the readings and their traces on the same baseline. On a
+    // short display two lines per lane leave room for all six sources.
     private property <bool> embedded-key: root.stacked && !root.print-mode && !root.has-summary
-        && !root.grid && root.viewport-width >= 920px && root.data.traces.length > 2
-        && root.lane-space >= 66px * root.data.traces.length;
+        && root.data.traces.length > 2 && root.viewport-width >= (root.grid ? 660px : 920px)
+        && root.lane-space >= (root.grid ? WorkbenchTheme.control-height : 66px) * root.data.traces.length;
+    // A compact key shares the scale caption with the cursor controls.
+    // Reserve only the filter, cursor and time axis in this layout.
+    private property <length> control-row: WorkbenchTheme.control-height + 8px;
     private property <length> lane-space: root.viewport-height - root.page-controls
-        - (root.wide-chart ? 96px : 148px)
-        - (!root.timed && !root.moving ? WorkbenchTheme.control-height + 8px : 0px);
+        - (root.wide-chart ? 96px : root.grid ? 2 * root.control-row + 28px : 148px)
+        - (!root.timed && !root.moving ? root.control-row : 0px);
     private property <bool> compact-cursor: root.stacked && root.inspecting && !root.grid
         && root.narrow && root.has-summary && root.short-window && root.viewport-width >= 392px;
     private property <bool> paired-key: !root.print-mode && root.inspecting
@@ -2219,7 +2325,8 @@ component Overlay inherits VerticalLayout {
         ? @tr("Dashed line · Mean {} {}", WatchPanel.number(root.data.traces[root.solo].mean), root.data.traces[root.solo].unit)
         : "";
     if root.print-mode : MetricLabel {
-        text: (root.inspecting ? @tr("Cursor · {} s", WatchPanel.number(root.data.cursor-time)) + "   ·   " : "")
+        text: (root.pinned ? root.pin-summary + "   ·   " : "")
+            + (root.inspecting ? @tr("Cursor · {} s", WatchPanel.number(root.data.cursor-time)) + "   ·   " : "")
             + (root.show-mean ? @tr("Elapsed time") + " · " + root.mean-key
                 : @tr("Time from the first visible reading · Sources with the same PID and unit share a scale."));
         font-weight: 600;
@@ -2254,6 +2361,17 @@ component Overlay inherits VerticalLayout {
             enabled: !root.show-differences;
             clicked => { root.control(WatchAction.stack, root.stacked ? 0 : 1); }
         }
+        if root.stacked && root.inspecting && !root.show-differences : Button {
+            text: root.viewport-width < 580px ? (root.pinned ? "A ×" : "A +")
+                : root.pinned ? @tr("Clear A") : @tr("Pin A");
+            preferred-height: WorkbenchTheme.control-height;
+            accessible-label: root.pinned ? @tr("Clear time reference") + " · " + root.pin-summary
+                : @tr("Pin cursor time as reference A");
+            accessible-checkable: true;
+            accessible-checked: root.pinned;
+            primary: root.pinned;
+            clicked => { root.toggle-pin(); }
+        }
         inspect-button := Button {
             text: root.inspecting ? @tr("Close cursor") : root.moving ? @tr("Pause and inspect") : @tr("Inspect readings");
             preferred-height: WorkbenchTheme.control-height;
@@ -2265,7 +2383,10 @@ component Overlay inherits VerticalLayout {
             text: root.show-differences ? @tr("Traces") : @tr("Differences");
             preferred-height: WorkbenchTheme.control-height;
             accessible-label: root.show-differences ? @tr("Show both traces") : @tr("Show differences over time");
-            clicked => { root.difference-requested = !root.difference-requested; }
+            clicked => {
+                if root.pinned { root.toggle-pin(); }
+                root.difference-requested = !root.difference-requested;
+            }
         }
         if root.inspecting && (!root.narrow || root.grid || root.compact-cursor) : InstantStepper {
             compact: root.compact-cursor;
@@ -2334,14 +2455,15 @@ component Overlay inherits VerticalLayout {
                 : self.levels.length == 3 ? max(52px, measure.preferred-width + 12px) : 8px;
             private property <length> graph-width: max(1px, self.width - self.inset - 8px);
             private property <length> cursor-left: self.inset + self.graph-width * root.data.cursor-x / 100;
-            private property <bool> paired: root.inspecting && !root.print-mode && root.data.pair.applicable
+            private property <length> pin-left: self.inset + self.graph-width * root.data.time-pin.x / 100;
+            private property <bool> paired: root.inspecting && !root.pinned && !root.print-mode && root.data.pair.applicable
                 && root.data.traces.length == 2 && root.isolated == 0;
             private property <bool> has-peak: self.paired && root.data.pair.peak > 0
                 && root.data.pair.peak <= root.data.cursor-positions.length;
             private property <length> peak-x: self.has-peak ? self.inset + self.graph-width
                 * root.data.cursor-positions[root.data.cursor-positions.length - root.data.pair.peak] / 100 : 0px;
             private property <string> peak-text: self.has-peak ? @tr("Peak") + " Δ "
-                + WatchPanel.number(root.data.pair.peak-value) + " " + root.data.pair.unit : "";
+                + WatchPanel.number(root.data.pair.peak-value) + " " + WatchPanel.difference-unit(root.data.pair.unit) : "";
             private property <bool> close-readings: self.paired && root.data.pair.difference != ""
                 && abs(root.data.traces[0].cursor-y - root.data.traces[1].cursor-y) * (self.height - 16px) / 100 < 6px;
             pure function tick-position(i: int) -> length {
@@ -2525,6 +2647,8 @@ component Overlay inherits VerticalLayout {
                 embedded-key: root.embedded-key;
                 print-mode: root.print-mode;
                 cursor-left: canvas.cursor-left;
+                pinned: root.pinned;
+                pin-left: canvas.pin-left;
                 isolate => { root.control(WatchAction.isolate, i + 1); }
             }
             // Match the source badge, trace and cursor even in greyscale.
@@ -2586,7 +2710,10 @@ component Overlay inherits VerticalLayout {
                 span: canvas.graph-width;
                 count: root.data.cursor-positions.length;
                 back: root.data.cursor;
-                label: @tr("Cursor · {} s", WatchPanel.number(root.data.cursor-time));
+                can-pin: root.stacked;
+                toggle-pin => { root.toggle-pin(); }
+                label: @tr("Cursor · {} s", WatchPanel.number(root.data.cursor-time))
+                    + (root.pinned ? " · " + root.pin-summary : root.stacked ? " · " + @tr("Pin cursor time as reference A") : "");
                 locate(x) => { return WatchPanel.nearest-position(root.data.cursor-positions, x); }
                 select(position) => { root.control(WatchAction.cursor-at, position); }
                 close => { inspect-button.focus(); root.control(WatchAction.cursor, 0); }
@@ -2636,11 +2763,21 @@ component Overlay inherits VerticalLayout {
         }
         Rectangle {
             height: 20px;
-            if root.compact-cursor : MetricLabel {
+            pin-measure := Text {
+                visible: false;
+                text: root.pinned ? root.pin-summary : "";
+                font-size: 12px;
+                font-weight: 700;
+            }
+            if root.compact-cursor || root.pinned : MetricLabel {
                 x: 4px;
                 width: canvas.inset - 15px;
                 font-size: 12px;
-                text: root.timed ? @tr("Time in file") : @tr("Elapsed time");
+                color: root.pinned ? WorkbenchTheme.chart-violet : WorkbenchTheme.foreground;
+                font-weight: root.pinned ? 700 : 400;
+                text: root.pinned ? (self.width >= pin-measure.preferred-width ? root.pin-summary : root.pin-label)
+                    : root.timed ? @tr("Time in file") : @tr("Elapsed time");
+                accessible-label: root.pinned ? root.pin-summary : self.text;
                 overflow: elide;
                 wrap: no-wrap;
             }
@@ -2651,8 +2788,15 @@ component Overlay inherits VerticalLayout {
                 label: WatchPanel.number(root.data.cursor-time) + " s"
                     + (!canvas.paired ? "" : canvas.has-peak && root.data.cursor == root.data.pair.peak
                         ? " · " + canvas.peak-text : root.data.pair.difference == "" ? " · Δ ×"
-                        : " · Δ " + WatchPanel.number(root.data.pair.difference) + " " + root.data.pair.unit);
+                        : " · Δ " + WatchPanel.number(root.data.pair.difference) + " " + WatchPanel.difference-unit(root.data.pair.unit));
                 y: 0px;
+            }
+            pinned-time := AxisSelection {
+                visible: root.pinned && time-pin.clear-of(self.x, self.width);
+                anchor: canvas.pin-left;
+                available: parent.width;
+                label: "A";
+                background: WorkbenchTheme.chart-violet;
             }
             peak-pin := AxisSelection {
                 // Shift the badge away from the cursor only while the
@@ -2669,7 +2813,8 @@ component Overlay inherits VerticalLayout {
                 y: 0px;
             }
             for tick[i] in root.data.time-ticks : MetricLabel {
-                visible: time-pin.clear-of(self.x, self.width) && peak-pin.clear-of(self.x, self.width);
+                visible: time-pin.clear-of(self.x, self.width) && peak-pin.clear-of(self.x, self.width)
+                    && pinned-time.clear-of(self.x, self.width);
                 x: max(0px, min(parent.width - self.width, canvas.tick-position(i) - self.width / 2));
                 y: 0px;
                 width: self.preferred-width;
@@ -2691,6 +2836,7 @@ component Overlay inherits VerticalLayout {
             ComparisonRow {
                 private property <int> series: row * root.key-columns + column;
                 trace: root.legend-rows[self.series];
+                pinned: root.pinned;
                 number: root.isolated > 0 ? root.isolated : root.first-line + self.series;
                 ink: root.ink(root.isolated > 0 ? root.isolated - 1 : self.series);
                 selected: root.isolated > 0;

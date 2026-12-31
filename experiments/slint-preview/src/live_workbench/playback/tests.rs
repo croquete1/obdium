@@ -1204,6 +1204,65 @@ fn switching_recorded_lanes_keeps_the_file_position_and_the_missing_reply() {
 }
 
 #[test]
+fn lane_reference_subtracts_the_recorded_endpoints_without_seeking_or_filling_a_gap() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    let action = |kind, value| panel.invoke_navigate(kind, value);
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    action(WatchAction::Mode, 1);
+    action(WatchAction::Cursor, 1);
+    action(WatchAction::CursorAt, 16);
+    action(WatchAction::PinTime, 1);
+    action(WatchAction::Stack, 1);
+    action(WatchAction::PinTime, -1);
+    action(WatchAction::PinTime, 2);
+    assert!(panel.get_plot().time_pin.time.is_empty());
+    action(WatchAction::PinTime, 1);
+    action(WatchAction::CursorAt, 1);
+    action(WatchAction::PinTime, 1);
+    let forward = panel.get_plot();
+    assert_eq!(forward.time_pin.time, "12");
+    assert_eq!(forward.cursor_time, "42");
+    assert_eq!(forward.time_pin.span, "30");
+    let speed = forward.traces.row_data(1).unwrap();
+    assert_eq!(speed.pinned, "54");
+    assert_eq!(speed.cursor, "41");
+    assert_eq!(speed.time_delta, "-13");
+    let gap = forward.traces.row_data(2).unwrap();
+    assert_eq!(gap.cursor, "39");
+    assert!(gap.pinned.is_empty() && gap.time_delta.is_empty());
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    assert!(!panel.get_playing());
+
+    action(WatchAction::PinTime, 0);
+    action(WatchAction::PinTime, 1);
+    action(WatchAction::CursorAt, 16);
+    let reverse = panel.get_plot();
+    assert_eq!(reverse.time_pin.time, "42");
+    assert_eq!(reverse.cursor_time, "12");
+    assert_eq!(reverse.time_pin.span, "30");
+    assert_eq!(reverse.traces.row_data(1).unwrap().time_delta, "13");
+    let gap = reverse.traces.row_data(2).unwrap();
+    assert!(gap.cursor.is_empty() && gap.time_delta.is_empty());
+    assert_eq!(gap.pinned, "39");
+    action(WatchAction::Stack, 0);
+    assert!(panel.get_plot().time_pin.time.is_empty());
+    assert_eq!(panel.get_plot().cursor_time, "12");
+    action(WatchAction::Stack, 1);
+    action(WatchAction::PinTime, 1);
+    assert_eq!(panel.get_plot().time_pin.time, "12");
+    panel.invoke_request(PlaybackAction::Seek, 1000);
+    let rewound = panel.get_plot();
+    assert!(rewound.cursor_time.is_empty() && rewound.time_pin.time.is_empty());
+    assert!(rewound
+        .traces
+        .iter()
+        .all(|r| r.pinned.is_empty() && r.time_delta.is_empty()));
+    assert!(f.targets.borrow().is_empty());
+}
+
+#[test]
 fn dragging_the_recorded_cursor_keeps_the_playhead_paused() {
     use slint::platform::{Key, PointerEventButton, WindowEvent};
 

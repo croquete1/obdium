@@ -864,7 +864,7 @@ pub(super) fn run(
     let panels = if automatic { "open".to_owned() } else { panels };
     if !(1..=7).contains(&page)
         || !(0..=2).contains(&appearance)
-        || !matches!((width, height), (960, 540) | (1440, 880))
+        || !matches!((width, height), (960, 540) | (1024, 768) | (1440, 880))
         || !matches!(panels.as_str(), "open" | "closed")
         || !matches!(
             fixture.as_str(),
@@ -881,6 +881,7 @@ pub(super) fn run(
                 | "monitor-session-cursor"
                 | "monitor-lanes"
                 | "monitor-session-lanes"
+                | "monitor-session-pin"
                 | "monitor-histogram"
                 | "monitor-export"
                 | "monitor-session-selection"
@@ -901,6 +902,7 @@ pub(super) fn run(
                 | "playback-session-compare"
                 | "playback-session-cursor"
                 | "playback-session-lanes"
+                | "playback-session-pin"
                 | "playback-session-pending"
                 | "frame"
                 | "capture-consent"

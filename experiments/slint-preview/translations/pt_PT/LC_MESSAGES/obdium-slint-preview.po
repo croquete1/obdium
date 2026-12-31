@@ -2134,6 +2134,18 @@ msgstr "A ↔ cursor · Amostras {} · Lacunas {}"
 msgid "Pin A"
 msgstr "Fixar A"
 
+msgid "Pin cursor time as reference A"
+msgstr "Fixar o instante do cursor como referência A"
+
+msgid "Clear time reference"
+msgstr "Limpar referência temporal"
+
+msgid "No pair"
+msgstr "Sem par"
+
+msgid "pp"
+msgstr "p.p."
+
 msgid "Clear reference"
 msgstr "Limpar referência"
 

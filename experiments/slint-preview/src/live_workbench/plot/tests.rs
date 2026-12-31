@@ -803,6 +803,70 @@ fn paired_difference_requires_unambiguous_contemporaneous_peers_in_display_units
 }
 
 #[test]
+fn lane_reference_uses_exact_instants_and_rejects_duplicate_or_evicted_samples() {
+    let start = Instant::now();
+    let at = |n| start + Duration::from_nanos(n);
+    let sample = |n, value| {
+        Some(LiveHistorySample {
+            observed_at: at(n),
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    let lanes = [
+        lane(at(9)),
+        Lane {
+            source: EcuSource::Can11(0x7e9),
+            ..lane(at(9))
+        },
+    ];
+    let mut view = View {
+        mode: 1,
+        cursor: 1,
+        separate_traces: true,
+        page_len: 2,
+        pinned_at: Some(at(1)),
+        ..Default::default()
+    };
+    let project = |view: &View, one, two| {
+        project_windows(
+            &lanes,
+            vec![Some(one), Some(two)],
+            view,
+            at(9),
+            false,
+            Some(start),
+        )
+    };
+    let (rows, axis) = project(
+        &view,
+        vec![sample(1, 21.), sample(1, 33.), sample(9, 9.)],
+        vec![sample(1, 0.), sample(2, 1.), sample(9, 0.)],
+    );
+    assert_eq!(axis.time_pin.time, "0.000000001");
+    assert_eq!(axis.time_pin.span, "0.000000008");
+    assert!(rows[0].pin_ambiguous && rows[0].pinned.is_empty() && rows[0].time_delta.is_empty());
+    assert_eq!(rows[1].pinned, "0");
+    assert_eq!(rows[1].time_delta, "0");
+    let (rows, _) = project(
+        &view,
+        vec![sample(2, 1.), sample(9, 9.)],
+        vec![sample(1, 42.), sample(9, 1.), sample(9, 1.)],
+    );
+    assert!(!rows[0].pin_ambiguous && rows[0].pinned.is_empty() && rows[0].time_delta.is_empty());
+    assert!(rows[1].cursor_ambiguous && rows[1].time_delta.is_empty());
+    assert_eq!(rows[1].pinned, "42");
+
+    let (rows, axis) = project(&view, vec![sample(2, 1.)], vec![sample(9, 9.)]);
+    assert!(rows
+        .iter()
+        .all(|r| r.pinned.is_empty() && r.time_delta.is_empty()));
+    assert!(axis.time_pin.time.is_empty());
+    axis.sync(&mut view);
+    assert!(view.pinned_at.is_none());
+}
+
+#[test]
 fn ambiguous_observations_do_not_pick_the_first_value_for_the_cursor_legend() {
     let now = Instant::now();
     let second = Lane {

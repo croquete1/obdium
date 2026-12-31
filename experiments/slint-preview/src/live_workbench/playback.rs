@@ -354,7 +354,8 @@ pub(crate) fn visual_fixture(
         "playback-cursor"
         | "playback-isolated"
         | "playback-session-cursor"
-        | "playback-session-lanes" => {
+        | "playback-session-lanes"
+        | "playback-session-pin" => {
             panel.invoke_navigate(WatchAction::Mode, 1);
             let isolate = fixture == "playback-isolated";
             if isolate {
@@ -362,7 +363,8 @@ pub(crate) fn visual_fixture(
             }
             panel.invoke_navigate(WatchAction::Cursor, 1);
             panel.invoke_navigate(WatchAction::CursorAt, 16);
-            let stacked = fixture == "playback-session-lanes";
+            let pin = fixture == "playback-session-pin";
+            let stacked = pin || fixture == "playback-session-lanes";
             if stacked {
                 panel.invoke_navigate(WatchAction::Stack, 1);
             }
@@ -379,6 +381,11 @@ pub(crate) fn visual_fixture(
                     .is_none_or(|r| r.cursor != if isolate { "" } else { "54" })
             {
                 return Err(Error::other("Incorrect comparison reading"));
+            }
+            if pin {
+                panel.invoke_navigate(WatchAction::PinTime, 1);
+                panel.invoke_navigate(WatchAction::CursorAt, 1);
+                super::verify_reference(&panel.get_plot())?;
             }
         }
         "playback-shared" => {

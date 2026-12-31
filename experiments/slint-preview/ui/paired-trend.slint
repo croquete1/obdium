@@ -136,6 +136,7 @@ component Caption inherits Text {
 // observation, a ring is equality, and a cross has no numeric height.
 export component PairTrend inherits VerticalLayout {
     in property <ChartPair> pair;
+    in property <string> difference-unit;
     in property <length> graph-height: 100px;
     in property <[float]> positions;
     in property <int> cursor;
@@ -183,9 +184,9 @@ export component PairTrend inherits VerticalLayout {
             font-size: root.compact-key ? 12px : WorkbenchTheme.body-font-size;
             horizontal-stretch: 1;
             text: @tr("Pairs {} / {}", root.pair.matched, root.pair.points.length)
-                + (root.pair.unit == "" || root.compact-key ? "" : " · " + root.pair.unit);
+                + (root.difference-unit == "" || root.compact-key ? "" : " · " + root.difference-unit);
             accessible-label: @tr("Pairs {} / {} · Equal {}", root.pair.matched, root.pair.points.length, root.pair.equal)
-                + " · " + root.pair.unit;
+                + " · " + root.difference-unit;
             font-weight: 600;
         }
         Caption {
@@ -251,7 +252,7 @@ export component PairTrend inherits VerticalLayout {
         Caption {
             horizontal-stretch: 1;
             text: "– – " + @tr("Mean Δ {}", root.mean-label);
-            accessible-label: @tr("Mean signed difference {} {}", root.mean-label, root.pair.unit);
+            accessible-label: @tr("Mean signed difference {} {}", root.mean-label, root.difference-unit);
             color: WorkbenchTheme.observed;
             font-weight: 600;
         }
@@ -259,7 +260,7 @@ export component PairTrend inherits VerticalLayout {
             horizontal-stretch: 1;
             horizontal-alignment: right;
             text: @tr("Mean |Δ| {}", root.absolute-label);
-            accessible-label: @tr("Mean absolute difference {} {}", root.absolute-label, root.pair.unit);
+            accessible-label: @tr("Mean absolute difference {} {}", root.absolute-label, root.difference-unit);
             font-weight: 600;
             color: WorkbenchTheme.chart-violet;
         }

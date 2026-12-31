@@ -36,6 +36,12 @@ pub(super) fn horizontal(at: Instant, start: Instant, span: Duration) -> f64 {
 }
 
 impl TimeAxis {
+    pub(in crate::live_workbench) fn sync(&self, view: &mut View) {
+        view.update_limit(self.steps);
+        view.inspected_at = self.bounds.and_then(|bounds| bounds.selected);
+        view.pinned_at = self.bounds.and_then(|bounds| bounds.pinned);
+    }
+
     pub(super) fn new<S: PartialEq>(
         lanes: &[super::Lane<S>],
         windows: &[Option<Vec<Sample>>],
@@ -105,7 +111,19 @@ impl TimeAxis {
         // to the first visible reading, including in an isolated PNG.
         let origin = epoch.unwrap_or(start);
         let offset = start.saturating_duration_since(origin);
+        let pinned = view.pinned_at.filter(|at| {
+            view.stacked() && selected.is_some() && inspection_times.binary_search(at).is_ok()
+        });
+        let time_pin = match (pinned, selected) {
+            (Some(at), Some(cursor)) => crate::TimePin {
+                time: label(at.saturating_duration_since(origin)),
+                x: horizontal(at, start, duration) as f32,
+                span: label(cursor.max(at).duration_since(cursor.min(at))),
+            },
+            _ => Default::default(),
+        };
         Self {
+            time_pin,
             span: seconds(duration),
             pair,
             ticks: ticks(offset, duration),
@@ -120,6 +138,7 @@ impl TimeAxis {
                 start,
                 duration,
                 selected,
+                pinned,
                 file_origin: epoch,
             }),
         }

@@ -80,6 +80,9 @@ struct View {
     cursor: usize,
     // At offset zero, distinguish an explicitly selected bar from idle.
     inspect_latest: bool,
+    // Pin an observation time, never an offset that can change as a window advances.
+    inspected_at: Option<Instant>,
+    pinned_at: Option<Instant>,
     max_cursor: usize,
     isolated: usize,
     separate_traces: bool,
@@ -97,6 +100,8 @@ impl Default for View {
             window: 2,
             cursor: 0,
             inspect_latest: false,
+            inspected_at: None,
+            pinned_at: None,
             max_cursor: 0,
             isolated: 0,
             separate_traces: false,
@@ -179,6 +184,8 @@ impl View {
     fn clear_cursor(&mut self) {
         self.cursor = 0;
         self.inspect_latest = false;
+        self.pinned_at = None;
+        self.inspected_at = None;
     }
 
     // Only the active, displayed interval targets can freeze a frame.
@@ -248,7 +255,15 @@ impl View {
             // between them never seeks, changes the selection or pauses a run.
             Stack if self.can_separate() && matches!(value, 0 | 1) => {
                 self.separate_traces = value == 1;
+                if !self.separate_traces {
+                    self.pinned_at = None;
+                }
             }
+            PinTime if self.stacked() && self.cursor > 0 => match value {
+                1 if self.pinned_at.is_none() => self.pinned_at = self.inspected_at,
+                0 => self.pinned_at = None,
+                _ => {}
+            },
             Isolate | Detail
                 if ((action == Isolate && self.mode == 1)
                     || (action == Detail && self.mode != 1))
@@ -315,6 +330,7 @@ impl View {
             _ => {}
         }
         if self.cursor != previous {
+            self.inspected_at = None;
             self.inspect_latest = false;
         }
         action == Cursor && self.cursor != previous
@@ -739,6 +755,29 @@ impl Controller {
     }
 }
 
+fn verify_reference(data: &crate::ChartData) -> std::io::Result<()> {
+    use slint::Model;
+    let pin = &data.time_pin;
+    if !data.stacked
+        || pin.time != "12"
+        || data.cursor_time != "42"
+        || pin.span != "30"
+        || data
+            .traces
+            .row_data(1)
+            .is_none_or(|r| r.pinned != "54" || r.cursor != "41" || r.time_delta != "-13")
+        || data
+            .traces
+            .row_data(2)
+            .is_none_or(|r| !r.pinned.is_empty() || r.cursor != "39" || !r.time_delta.is_empty())
+    {
+        return Err(std::io::Error::other(
+            "Incorrect reference or difference across a gap",
+        ));
+    }
+    Ok(())
+}
+
 /// Exercise both session and offline layouts using only the synthetic history.
 /// No worker, adapter, session, user settings or timers are constructed.
 pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Result<()> {
@@ -748,7 +787,8 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     let selection = matches!(fixture, "monitor-selection" | "monitor-session-selection");
     let pending = fixture == "monitor-session-pending";
     let paired = fixture == "monitor-ecu";
-    let stacked = matches!(fixture, "monitor-lanes" | "monitor-session-lanes");
+    let pin = fixture == "monitor-session-pin";
+    let stacked = pin || matches!(fixture, "monitor-lanes" | "monitor-session-lanes");
     let inspecting =
         paired || stacked || matches!(fixture, "monitor-cursor" | "monitor-session-cursor");
     let detail = matches!(fixture, "monitor-detail" | "monitor-distribution");
@@ -865,6 +905,15 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
                 .view
                 .navigate(WatchAction::Stack, 1, board.sources.len());
         }
+        if pin {
+            board
+                .view
+                .navigate(WatchAction::CursorAt, 23, board.sources.len());
+            board.present(ui, Default::default(), now);
+            board
+                .view
+                .navigate(WatchAction::PinTime, 1, board.sources.len());
+        }
         board.view.navigate(
             WatchAction::CursorAt,
             if both { 8 } else { 23 },
@@ -873,6 +922,9 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         board.present(ui, Default::default(), now);
         let traces = panel.get_traces();
         let first = usize::from(!paired);
+        if pin {
+            verify_reference(&panel.get_plot())?;
+        }
         if panel.get_stacked() != stacked
             || panel.get_cursor_time() != if both { "42" } else { "12" }
             || (paired

@@ -53,7 +53,8 @@ class SlintVisualEvidenceTests(unittest.TestCase):
 
     def test_matrix_has_every_page_language_theme_and_size(self):
         cases = list(CAPTURE.cases())
-        self.assertEqual(len(cases), 133)
+        self.assertEqual(len(cases), 197)
+        self.assertIn((1024, 768), CAPTURE.SIZES)
         self.assertEqual(len(set(cases)), len(cases))
         for page in range(1, 8):
             for appearance in (1, 2):
@@ -62,7 +63,7 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                         self.assertIn((page, appearance, language, *size, "open", 1.0, "default"), cases)
         self.assertEqual({case[-2] for case in cases}, {1.0, 1.25, 1.5, 2.0})
         charts = [case for case in cases if case[-1] == "chart"]
-        self.assertEqual(len(charts), 8)
+        self.assertEqual(len(charts), 12)
         self.assertEqual(set(charts), {
             (1, appearance, language, *size, "closed", 1.0, "chart")
             for appearance in (1, 2)
@@ -298,6 +299,44 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             validate(rows[:-1] + [433])
         with self.assertRaisesRegex(ValueError, "clipped lane time axis"):
             validate(rows, tick=False)
+
+    def test_pins_cover_both_origins_and_keep_the_compact_closed_state(self):
+        cases = list(CAPTURE.pinned_lane_cases())
+        self.assertEqual(len(cases), len(set(cases)))
+        self.assertEqual(len(cases), 8 * (len(CAPTURE.SIZES) + 1))
+        for page, fixture in ((1, "monitor-session-pin"), (5, "playback-session-pin")):
+            for width, height in CAPTURE.SIZES:
+                for mode in (("open", "closed") if width == 960 else ("open" if width <= 1024 else "closed",)):
+                    for appearance in (1, 2):
+                        for language in ("en", "pt_PT"):
+                            self.assertIn((page, appearance, language, width, height, mode, 1.0, fixture), cases)
+
+    def test_pins_require_two_separate_rulers_and_every_compact_reading(self):
+        width, height = 960, 540
+
+        def validate(first=450, second=780, readings=6):
+            pixels = bytearray(width * height * 3)
+            for x, ink in ((first, "5145ac"), (second, "25323a")):
+                if x is None:
+                    continue
+                for y in range(270, 510):
+                    offset = (y * width + x) * 3
+                    pixels[offset:offset + 6] = bytes.fromhex(ink) * 2
+            for number in range(readings):
+                for y in range(274 + number * 40, 285 + number * 40):
+                    offset = (y * width + 280) * 3
+                    pixels[offset:offset + 36] = bytes.fromhex("166675") * 12
+            CAPTURE.validate_time_pin(pixels, width, height, 1, "monitor-session-pin", "closed")
+
+        validate()
+        with self.assertRaisesRegex(ValueError, "missing time ruler"):
+            validate(first=None)
+        with self.assertRaisesRegex(ValueError, "missing time ruler"):
+            validate(second=None)
+        with self.assertRaisesRegex(ValueError, "misplaced time reference"):
+            validate(first=695, second=710)
+        with self.assertRaisesRegex(ValueError, "missing compact lane readings"):
+            validate(readings=5)
 
     def test_lane_scaling_covers_every_compact_view_without_replacing_normal_dpi(self):
         base = set(CAPTURE.lane_cases())

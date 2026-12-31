@@ -579,8 +579,28 @@ function Assert-OfflineTimeline {
     Invoke-MonitorButton 'Inspect readings'
     $null = Get-TestControl 'Cursor · 14 s' $textRole
     Assert-DisabledButton 'Later comparison time'
+    $start = Get-TestControl 'Start' $buttonRole
+    $end = Get-TestControl 'End' $buttonRole
+    if ([Math]::Min($start.Current.BoundingRectangle.Width, $end.Current.BoundingRectangle.Width) -lt 60) {
+        throw 'Full timeline edge labels lack space'
+    }
+    $pinLabel = 'Pin cursor time as reference A'
+    $reference = 'Clear time reference · A 14 s · Δt '
+    $toggle = [Windows.Automation.TogglePattern]::Pattern
+    $button = Get-TestControl $pinLabel $buttonRole
+    if ($button.GetCurrentPattern($toggle).Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+        throw 'The playback cursor unexpectedly started with a reference'
+    }
+    $button.GetCurrentPattern($toggle).Toggle()
+    $null = Get-TestControl ($reference + '0 s') $buttonRole
     Invoke-MonitorButton 'Earlier comparison time'
     $null = Get-TestControl 'Cursor · 12 s' $textRole
+    $clear = Get-TestControl ($reference + '2 s') $buttonRole
+    if ($clear.GetCurrentPattern($toggle).Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
+        throw 'Stepping lost the playback reference'
+    }
+    $clear.GetCurrentPattern($toggle).Toggle()
+    $null = Get-TestControl $pinLabel $buttonRole
     $null = Get-TestControl 'Instant 8 of 29' $textRole
     Set-ComparisonLanes $false
     $null = Get-TestControl 'Cursor · 12 s' $textRole

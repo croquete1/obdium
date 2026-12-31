@@ -882,8 +882,11 @@ def tab_until_focused(
     *,
     reader: TransitionSnapshots,
     backwards: bool = False,
+    role: Atspi.Role | None = None,
 ) -> object:
-    """Move focus to one button using Tab or Shift+Tab without activating it."""
+    """Move focus to a named control without activating it."""
+    if role is None:
+        role = Atspi.Role.PUSH_BUTTON
     # The settled snapshot from the previous key is the next baseline.
     # Only keep the names, never a proxy to an old button.
     before = focused_names(read_names(application, deadline, reader))
@@ -897,10 +900,10 @@ def tab_until_focused(
             matches = [
                 node
                 for current, node in named
-                if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
+                if current == name and node.get_role() == role
             ]
             if len(matches) > 1:
-                raise DuplicateButtonError(f"AT-SPI exposed duplicate buttons named {name!r}")
+                raise DuplicateButtonError(f"AT-SPI exposed duplicate controls named {name!r}")
             if matches and matches[0].get_state_set().contains(Atspi.StateType.FOCUSED):
                 return matches[0]
             after = focused_names(named)
@@ -968,6 +971,48 @@ def exercise_timeline(window_id: str, reader: TransitionSnapshots, deadline: flo
     activate("Next instant")
     wait_for_accessible_name(reader.application, "Instant 2 of 29", deadline, reader=reader)
     require_single_button(read_names(reader.application, deadline, reader), "Previous instant", enabled=True)
+
+
+def exercise_time_pin(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
+    """Compare two observed times without seeking the synthetic replay."""
+    def verify(name: str) -> None:
+        wait_for_accessible_name(reader.application, name, deadline, reader=reader)
+
+    def toggle(name: str, *, pressed: bool = False, backwards: bool = False) -> None:
+        verify(name)
+        role = Atspi.Role.TOGGLE_BUTTON
+        tab_until_focused(reader.application, name, deadline, reader=reader, backwards=backwards, role=role)
+        buttons = [node for label, node in read_names(reader.application, deadline, reader)
+                   if label == name and node.get_role() == role]
+        if len(buttons) != 1:
+            raise AssertionError(f"Expected a single {name!r} toggle")
+        states = buttons[0].get_state_set()
+        if not states.contains(Atspi.StateType.FOCUSED) or not states.contains(Atspi.StateType.ENABLED):
+            raise AssertionError(f"Lost focus or availability of {name!r}")
+        if states.contains(Atspi.StateType.PRESSED) != pressed:
+            raise AssertionError(f"Incorrect pressed state for {name!r}")
+        focus_window(window_id)
+        send_space_key()
+
+    tab_until_focused(reader.application, "Chart layout", deadline, reader=reader, role=Atspi.Role.COMBO_BOX)
+    require_combo_labels(reader.application, {"Chart layout"}, reader=reader, deadline=deadline)
+    focused = focused_names(read_names(reader.application, deadline, reader))
+    if ("Chart layout", Atspi.Role.COMBO_BOX) not in focused:
+        raise AssertionError("Focus left the chart selector before choosing Compare")
+    focus_window(window_id)
+    send_key("Down")
+    toggle("Separate traces on the same time axis")
+    activate_workspace_button(window_id, reader, deadline, "Inspect readings")
+    verify("Cursor · 2 s")
+    toggle("Pin cursor time as reference A", backwards=True)
+    verify("Clear time reference · A 2 s · Δt 0 s")
+    activate_workspace_button(window_id, reader, deadline, "Earlier comparison time")
+    verify("Cursor · 0 s")
+    verify("Instant 2 of 29")
+    toggle("Clear time reference · A 2 s · Δt 2 s", pressed=True, backwards=True)
+    verify("Pin cursor time as reference A")
+    verify("Cursor · 0 s")
+    verify("Instant 2 of 29")
 
 
 def enable_atspi_for_smoke() -> None:
@@ -1159,6 +1204,8 @@ def run(executable: Path) -> int:
 
         stage = "navigate the monitor timeline and step once by keyboard"
         exercise_timeline(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
+        stage = "compare two replay times and clear the reference with the keyboard"
+        exercise_time_pin(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
         application = reader.application
 
         stage = "verify read-only console access with Ctrl+7"
@@ -1383,7 +1430,7 @@ def run(executable: Path) -> int:
         print(
             "AT-SPI smoke passed: all seven workbench pages via Ctrl+1..7, labelled "
             "controls, disconnected gates, Tab focus, Space/Enter activation, "
-            "two synthetic samples, labelled return to Live "
+            "two synthetic samples, timed replay comparison and reference, labelled return to Live "
             f"({len(named)} accessible nodes)"
         )
         return 0

@@ -638,6 +638,20 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
         # One initial snapshot and one per settled key, even for large charts.
         self.assertEqual(reads.call_count, 3)
 
+    def test_timeline_focus_requires_the_expected_accessible_role(self):
+        for role in (smoke.Atspi.Role.COMBO_BOX, smoke.Atspi.Role.TOGGLE_BUTTON):
+            with self.subTest(role=role):
+                target = "Chart layout" if role == smoke.Atspi.Role.COMBO_BOX else "Pin cursor time as reference A"
+                workbench = self._use(_FakeWorkbench(["Other", target]))
+                workbench.buttons["Other"].name = target
+                workbench.buttons[target].role = role
+                reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+                control = smoke.tab_until_focused(
+                    workbench.application, target, time.monotonic() + 2, reader=reader, role=role,
+                )
+                self.assertEqual(control.get_role(), role)
+                self.assertEqual(workbench.keys, ["Tab", "Tab"])
+
     def test_workspace_activation_rechecks_focus_after_tab(self):
         target = "Try an example"
         workbench = self._use(_FakeWorkbench([target, "Open monitor JSON…"]))

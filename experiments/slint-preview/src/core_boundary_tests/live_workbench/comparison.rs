@@ -182,6 +182,129 @@ fn separated_traces_preserve_the_inspected_values_and_the_png_time_axis() {
 }
 
 #[test]
+fn lane_reference_is_local_and_never_moves_to_a_different_time_base() {
+    let f = Fixture::simulated(29);
+    let panel = f.ui.global::<WatchPanel>();
+    let action = |kind, value| panel.invoke_control(kind, value, 0);
+    action(WatchAction::Mode, 1);
+    action(WatchAction::Stack, 1);
+    action(WatchAction::Cursor, 1);
+    action(WatchAction::CursorAt, 23);
+    action(WatchAction::PinTime, 1);
+    action(WatchAction::CursorAt, 8);
+    let view = panel.get_plot();
+    assert_eq!(view.time_pin.time, "12");
+    assert_eq!(view.time_pin.span, "30");
+    assert_eq!(view.cursor_time, "42");
+    assert_eq!(view.traces.row_data(0).unwrap().time_delta, "280");
+    let left = view.traces.row_data(1).unwrap();
+    let right = view.traces.row_data(2).unwrap();
+    assert_eq!(left.time_delta, "-13");
+    assert_eq!(left.pinned, "54");
+    assert!(right.time_delta.is_empty() && right.pinned.is_empty());
+    assert_eq!(right.cursor, "39");
+    assert_eq!(panel.invoke_reference_delta(left), "Δ -13 km/h");
+    assert_eq!(panel.invoke_reference_delta(right), "Sem par");
+    let load = view.traces.row_data(4).unwrap();
+    assert_eq!(load.unit, "%");
+    assert_eq!(panel.invoke_inspected(load.clone()), "84 %");
+    assert_eq!(panel.invoke_reference_delta(load.clone()), "Δ +22 p.p.");
+    crate::apply_ui_language(&f.ui, crate::UiLanguage::English).unwrap();
+    assert_eq!(panel.invoke_reference_delta(load), "Δ +22 pp");
+    action(WatchAction::Isolate, 3);
+    action(WatchAction::Isolate, 0);
+    assert!(panel.get_time_pin().time.is_empty());
+    assert!(panel.get_cursor_time().is_empty());
+    action(WatchAction::Cursor, 1);
+    action(WatchAction::PinTime, 1);
+    assert_eq!(panel.get_time_pin().time, "56");
+    action(WatchAction::Window, 0);
+    assert!(panel.get_time_pin().time.is_empty());
+    assert!(panel
+        .get_traces()
+        .iter()
+        .all(|r| r.pinned.is_empty() && r.time_delta.is_empty()));
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+}
+
+#[test]
+fn lane_reference_shortcut_keeps_the_first_ruler_in_the_export() {
+    use slint::platform::{Key, WindowEvent};
+
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, false, false, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(1440., 880.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    let action = |kind, value| panel.invoke_control(kind, value, 0);
+    action(WatchAction::Mode, 1);
+    action(WatchAction::Stack, 1);
+    action(WatchAction::Cursor, 1);
+    slint::platform::update_timers_and_animations();
+    // Hit the last time on the actual right-hand ruler, independently of
+    // the local font metrics or translated controls above the lanes.
+    let image = ui.window().take_snapshot().unwrap();
+    let width = image.width() as usize;
+    let rows = image
+        .as_bytes()
+        .as_chunks::<4>()
+        .0
+        .chunks_exact(width)
+        .collect::<Vec<_>>();
+    let (x, hits) = (width * 9 / 10..width)
+        .map(|x| {
+            let hits = rows
+                .iter()
+                .enumerate()
+                .filter_map(|(y, row)| (row[x] == [0x25, 0x32, 0x3a, 255]).then_some(y))
+                .collect::<Vec<_>>();
+            (x, hits)
+        })
+        .max_by_key(|(_, hits)| hits.len())
+        .unwrap();
+    assert!(
+        hits.len() > 200,
+        "expected the latest cursor at {x}, {} pixels",
+        hits.len()
+    );
+    click_at(ui, x as f32, hits[hits.len() / 2] as f32);
+    let key = |k| crate::test_window::press_key(ui, k);
+    key(Key::LeftArrow.into());
+    assert_eq!(panel.get_cursor_time(), "54");
+    key("a".into());
+    action(WatchAction::CursorAt, 23);
+    assert_eq!(panel.get_cursor_time(), "12");
+    let root = directory("comparison-lane-reference");
+    let ruler_height = |bytes: &[u8]| {
+        let (width, pixels) = decoded_plot(bytes);
+        let x = 24 + 244 + ((width - 48 - 244 - 8) * (2 * 56 + 96 * 54)) / (100 * 56);
+        pixels
+            .chunks_exact(width * 4)
+            .filter(|row| row.as_chunks::<4>().0[x - 2..=x + 2].contains(&[0x51, 0x45, 0xac, 255]))
+            .count()
+    };
+    let pinned = f.save(root.join("pinned.png"), WatchFormat::Png, true);
+    let height = ruler_height(&pinned);
+    assert!(
+        height > 130,
+        "missing reference at 54 seconds, {height} pixels"
+    );
+    key("a".into());
+    let free = f.save(root.join("free.png"), WatchFormat::Png, true);
+    assert!(ruler_height(&free) < 70);
+    assert_eq!(panel.get_cursor_time(), "12");
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
 fn compact_ranges_replace_the_readings_in_place_and_keep_the_same_selection() {
     use slint::platform::WindowEvent;
     let f = Fixture::simulated(29);
