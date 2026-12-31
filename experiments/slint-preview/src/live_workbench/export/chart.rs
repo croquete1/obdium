@@ -44,6 +44,10 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
         .iter()
         .map(|lane| plot::window(&input.history, lane, options.units, view.limit()))
         .collect::<Vec<_>>();
+    let peaks = windows
+        .iter()
+        .map(|window| window.as_deref().and_then(plot::peak_change))
+        .collect::<Vec<_>>();
     let (mut rows, span) =
         plot::project_windows(&input.lanes, windows, &view, input.now, false, None);
     if (view.mode == 1 && view.cursor != 0 && span.cursor_time.is_empty())
@@ -53,13 +57,19 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     {
         return None;
     }
-    for (row, (title, source)) in rows.iter_mut().zip(options.labels) {
+    for ((row, (title, source)), peak) in rows.iter_mut().zip(options.labels).zip(peaks) {
         let mut slots = vec![true; (row.count + row.gaps) as usize];
         for index in row.missing_positions.iter() {
             *slots.get_mut(index as usize)? = false;
         }
         if slots.iter().filter(|valid| **valid).count() != row.count as usize {
             return None;
+        }
+        if let Some(peak) = peak {
+            if slots.get(peak.index..=peak.index + 1)? != [true, true] {
+                return None;
+            }
+            plot::export_peak(row, peak);
         }
         row.export_slots = ModelRc::new(VecModel::from(slots));
         row.title = title.into();

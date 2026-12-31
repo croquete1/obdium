@@ -32,6 +32,7 @@ export struct TraceSymbol { x: float, y: float }
 
 export struct WatchTrace {
     export-slots: [bool],
+    export-pair: int, export-delta: string, export-elapsed: string,
     missing-positions: [int],
     selection: IntervalStats,
     interval-plot: IntervalPlot,
@@ -3374,10 +3375,10 @@ export component MonitorSheet inherits Window {
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 10px;
-                for label[col] in [@tr("ECU"), @tr("Unit"), @tr("Readings"), @tr("Gaps"), @tr("Min"), @tr("Mean"), @tr("Max")] : MetricLabel {
+                for label[col] in [@tr("ECU"), @tr("Unit"), @tr("Readings"), @tr("Gaps"), @tr("Min"), @tr("Mean"), @tr("Max"), @tr("Largest Δ"), @tr("Elapsed time")] : MetricLabel {
                     private property <WatchTrace> series: parent.trace;
                     private property <bool> header: index == 0;
-                    width: col == 0 ? 282px : 118px;
+                    width: col == 0 ? 209px : col == 1 || col == 3 ? 77px : col == 7 ? 129px : 96px;
                     font-size: 15px;
                     font-weight: self.header || col == 0 ? 700 : 500;
                     horizontal-alignment: col == 0 ? left : center;
@@ -3386,14 +3387,26 @@ export component MonitorSheet inherits Window {
                     text: self.header ? (col == 0 ? "PID / " + label : label)
                         : col == 0 ? (root.first-line + index - 1) + "   " + self.series.code + "   " + self.series.source
                         : col == 2 ? self.series.count : col == 3 ? self.series.gaps
+                        : col == 7 ? (self.series.export-pair == 0 ? "—"
+                            : WatchPanel.number(self.series.export-delta) + " " + WatchPanel.difference-unit(self.series.unit))
+                        : col == 8 ? (self.series.export-pair == 0 ? "—" : WatchPanel.number(self.series.export-elapsed) + " s")
                         : self.series.count == 0 ? "—" : col == 1 ? self.series.unit
                         : WatchPanel.number(col == 4 ? self.series.minimum : col == 5 ? self.series.mean : self.series.maximum);
                 }
                 Rectangle {
                     horizontal-stretch: 1;
                     private property <[bool]> slots: parent.trace.export-slots;
+                    private property <int> pair: parent.trace.export-pair;
+                    if index > 0 && self.pair > 0 : Rectangle {
+                        private property <length> step: parent.width / max(1, parent.slots.length);
+                        x: (parent.pair - 1) * self.step;
+                        width: 2 * self.step - 2px;
+                        y: parent.height - 8px;
+                        height: 3px;
+                        background: WorkbenchTheme.foreground;
+                    }
                     if index == 0 : MetricLabel {
-                        text: @tr("Read order · Tall marks indicate gaps");
+                        text: @tr("Read order · Tall marks: gaps · Underline: largest Δ");
                         font-size: 15px;
                         font-weight: 700;
                         color: WorkbenchTheme.header-text;

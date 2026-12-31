@@ -304,7 +304,20 @@ fn portable_chart_is_a_real_png_rendered_by_the_plot_components() {
         let mut saw_gap = false;
         for row in 0..rows {
             let y = page_height + 48 + (1 + row) * 40;
+            let underline = scan(y + 33).as_chunks::<4>().0;
             let marks = scan(y + 20).as_chunks::<4>().0;
+            // The strip ends at 1560 - 24 outer margin - 12 cell padding.
+            // Count real reading centres under the line, independent of raster rounding.
+            let mut selected = Vec::new();
+            for slot in 0..28 {
+                let x = 1098 + (2 * slot + 1) * 426 / 56;
+                if underline[x] == [0x25, 0x32, 0x3a, 0xff] {
+                    assert_eq!(marks[x], [0x16, 0x66, 0x75, 0xff]);
+                    selected.push(slot);
+                }
+            }
+            assert_eq!(selected.len(), 2, "mode {mode} row {row}");
+            assert_eq!(selected[1], selected[0] + 1);
             let strip = &marks[1100..1524];
             assert!(strip.contains(&[0x16, 0x66, 0x75, 0xff]));
             let tall = scan(y + 10).as_chunks::<4>().0;

@@ -188,11 +188,39 @@ fn adjacent_changes(
     })
 }
 
+pub(super) struct PeakChange {
+    pub(super) index: usize,
+    pub(super) delta: f64,
+    pub(super) elapsed: Duration,
+}
+
+// Use the last equal maximum, including flat pairs. A missing pair is
+// never a zero delta and cannot win a tie.
+pub(super) fn peak_change(points: &[Sample]) -> Option<PeakChange> {
+    adjacent_changes(points)
+        .enumerate()
+        .filter_map(|(index, pair)| {
+            pair.map(|(delta, elapsed)| PeakChange {
+                index,
+                delta,
+                elapsed,
+            })
+        })
+        .max_by(|a, b| a.delta.abs().total_cmp(&b.delta.abs()))
+}
+
+pub(super) fn export_peak(row: &mut WatchTrace, peak: PeakChange) {
+    row.export_pair = (peak.index + 1) as i32;
+    row.export_delta = number(peak.delta).into();
+    row.export_elapsed = seconds(peak.elapsed).into();
+}
+
 fn card_changes(card: &mut crate::DashboardCard, points: &[Sample], held_language: Option<i32>) {
-    let peak = adjacent_changes(points)
-        .flatten()
-        .map(|(delta, _)| delta.abs())
-        .fold(0., f64::max);
+    let Some(change) = peak_change(points) else {
+        return;
+    };
+    let peak = change.delta.abs();
+    card.peak_back = (points.len() - 1 - change.index) as i32;
     let mut rise = 0.;
     let mut fall = 0.;
     let bars = adjacent_changes(points)
@@ -208,9 +236,6 @@ fn card_changes(card: &mut crate::DashboardCard, points: &[Sample], held_languag
             // The held window is immutable. Use the newest equal peak and
             // keep the same reverse positions as the chart inspector.
             let back = (points.len() - 1 - index) as i32;
-            if delta.abs() == peak {
-                card.peak_back = back;
-            }
             if delta > 0. && delta >= rise {
                 rise = delta;
                 card.rise_back = back;

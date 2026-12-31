@@ -2314,6 +2314,9 @@ msgstr "Ordem de leitura"
 msgid "Requires 4 valid readings"
 msgstr "Requer 4 leituras válidas"
 
+msgid "Read order · Tall marks: gaps · Underline: largest Δ"
+msgstr "Ordem · Barras altas: lacunas · Sublinhado: maior Δ"
+
 msgid "Read order · Tall marks indicate gaps"
 msgstr "Ordem de leitura · Marcas altas indicam lacunas"
 

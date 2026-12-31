@@ -41,6 +41,36 @@ fn history(start: Instant, values: &[Option<f32>]) -> LiveHistory {
 }
 
 #[test]
+fn export_peak_keeps_signed_latest_tie_and_never_crosses_missing_readings() {
+    let start = Instant::now();
+    let point = |second, value| {
+        Some(LiveHistorySample {
+            observed_at: start + Duration::from_secs(second),
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    let points = [
+        point(0, 0.),
+        point(1, 4.),
+        None,
+        point(6, 100.),
+        point(9, 96.),
+    ];
+    let mut row = WatchTrace::default();
+    export_peak(&mut row, peak_change(&points).unwrap());
+    assert_eq!(row.export_pair, 4);
+    assert_eq!(row.export_delta, "-4");
+    assert_eq!(row.export_elapsed, "3");
+    assert!(peak_change(&points[1..4]).is_none());
+    let flat = peak_change(&[point(1, 0.), point(3, 0.), point(4, 0.)]).unwrap();
+    assert_eq!(
+        (flat.index, flat.delta, flat.elapsed),
+        (1, 0., Duration::from_secs(1))
+    );
+}
+
+#[test]
 fn card_bars_use_signed_changes_not_elapsed_rates_and_preserve_unpaired_slots() {
     let start = Instant::now();
     let at = start + Duration::from_secs(8);
