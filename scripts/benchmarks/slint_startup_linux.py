@@ -51,6 +51,14 @@ def require_container() -> None:
         raise RuntimeError("requires offline, read-only mounts and private Xvfb/D-Bus")
 
 
+def require_legacy_layout(release: Path) -> None:
+    # tauri-utils recognises a Cargo output directory by this marker. Without
+    # it, an existing database can hide a missing bundled resource directory.
+    marker = release / ".cargo-lock"
+    if not marker.is_file() or marker.is_symlink():
+        raise RuntimeError("mount the Cargo release directory including .cargo-lock")
+
+
 def checked_file(path: Path, expected: str, exact_size: int | None = None) -> None:
     info = path.lstat()
     if (
@@ -138,11 +146,10 @@ def settings(child, legacy: bool, desktop, smoke, deadline: float) -> tuple[floa
     atspi = smoke.Atspi
     visible = visible_window(child, deadline)
     smoke.enable_atspi_for_smoke()
+    button = "Settings", atspi.Role.PUSH_BUTTON if legacy else atspi.Role.TOGGLE_BUTTON
     if legacy:
-        button = "SETTINGS", atspi.Role.PUSH_BUTTON
         result = "EXPORT PREFERENCES FOR SLINT", atspi.Role.PUSH_BUTTON
     else:
-        button = "Settings", atspi.Role.TOGGLE_BUTTON
         result = "Language", atspi.Role.COMBO_BOX
     activated = False
     reader = None
@@ -212,6 +219,8 @@ def measure(app: str, profile: str, digest: str) -> dict:
     for filename, sha in RESOURCES.items():
         checked_file(RELEASE / "data" / filename, sha)
     legacy = app == "tauri"
+    if legacy:
+        require_legacy_layout(RELEASE)
     env, db = private_profile(profile == "prepared")
     original = db.lstat() if db.exists() else None
     smoke.Atspi.init()

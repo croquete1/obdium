@@ -36,7 +36,7 @@ The following identify the source tree, executable SHA-256 digests and local tes
 - Docker `sha256:0cf1f0df0b8c91fb3874ba07bc2f6bcae2ead0619f3c53d07dce0fb44e65b492`
 - Ubuntu 24.04 x86-64 · Rust 1.100.0 · Python 3.12.3 · WebKitGTK 2.52.6 · AT-SPI 2.52.0 · Xvfb 21.1.12 · 1920 × 1200
 
-Use release builds from the same reviewed tree and a dedicated target directory. Prepopulate the dependency cache. Tauri needs the bundled frontend assets. Keep the four resources from `backend/data` under `target/release/data`. A different layout can stop Tauri from finding the database. The test rejects that result.
+Use release builds from the same reviewed tree and a dedicated target directory. Prepopulate the dependency cache. Tauri needs the bundled frontend assets. Keep the four resources from `backend/data` under `target/release/data`. Mount the complete Cargo release directory including its hidden `.cargo-lock`. Without it Tauri looks for installed system resources. An existing database can hide the problem. The probe rejects this layout before launch.
 
 ~~~sh
 export CARGO_TARGET_DIR="$PWD/target"

@@ -36,7 +36,7 @@ Identidades da árvore, dos executáveis e da imagem local de teste. Os resumos 
 - Docker `sha256:0cf1f0df0b8c91fb3874ba07bc2f6bcae2ead0619f3c53d07dce0fb44e65b492`
 - Ubuntu 24.04 x86-64 · Rust 1.100.0 · Python 3.12.3 · WebKitGTK 2.52.6 · AT-SPI 2.52.0 · Xvfb 21.1.12 · 1920 × 1200
 
-Usar duas compilações de produção da mesma árvore revista e uma pasta de compilação dedicada. A cache de dependências deve estar pronta. O Tauri precisa dos recursos da interface integrados. Manter a estrutura `target/release/data` com os quatro recursos de `backend/data`. Outra localização pode impedir o Tauri de encontrar a base. O ensaio recusa esse resultado.
+Usar duas compilações de produção da mesma árvore revista e uma pasta de compilação dedicada. A cache de dependências deve estar pronta. O Tauri precisa dos recursos da interface integrados. Manter a estrutura `target/release/data` com os quatro recursos de `backend/data`. Montar a pasta de compilação completa, incluindo o ficheiro oculto `.cargo-lock`. Sem esse ficheiro, o Tauri procura os recursos instalados no sistema. Uma base já preparada pode ocultar o problema. O ensaio rejeita essa configuração antes do arranque.
 
 ~~~sh
 export CARGO_TARGET_DIR="$PWD/target"
