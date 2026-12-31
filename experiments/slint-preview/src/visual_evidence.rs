@@ -1064,6 +1064,59 @@ fn compact_navigation_and_each_workspace_fit_with_both_panels_open() {
 
 #[cfg(all(test, feature = "test-support"))]
 #[test]
+fn demo_status_tracks_pair_each_half_with_its_own_label() {
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    ui.show().unwrap();
+    for (width, compact) in [(960., true), (1440., false)] {
+        ui.window().set_size(LogicalSize::new(width, 880.));
+        for (theme, valid, missing) in [
+            (1, [0x16, 0x66, 0x75, 0xff], [0x87, 0x55, 0x1d, 0xff]),
+            (2, [0x79, 0xca, 0xd2, 0xff], [0xf2, 0xbf, 0x75, 0xff]),
+        ] {
+            prepare_workspace(&ui);
+            ui.invoke_prepare_visual_evidence(4, theme, true, true, false);
+            populate_demo(&ui).unwrap();
+            slint::platform::update_timers_and_animations();
+            let frame = ui.window().take_snapshot().unwrap();
+            let track = |ink: [u8; 4]| {
+                frame
+                    .as_bytes()
+                    .as_chunks::<4>()
+                    .0
+                    .chunks_exact(frame.width() as usize)
+                    .enumerate()
+                    .find_map(|(y, row)| {
+                        // Exclude the selected tab underline and the demo button.
+                        let edge = if theme == 1 {
+                            [0x63, 0x7c, 0x87, 255]
+                        } else {
+                            [0x82, 0x9a, 0xa4, 255]
+                        };
+                        let x = row[500..]
+                            .windows(65)
+                            .position(|run| run[0] == edge && run[1..].iter().all(|p| *p == ink))?
+                            + 501;
+                        let length = row[x..].iter().take_while(|p| **p == ink).count();
+                        (length < 180).then_some((x, y, length))
+                    })
+                    .unwrap()
+            };
+            let (x, y, w) = track(valid);
+            let (other_x, other_y, other_w) = track(missing);
+            assert!(w.abs_diff(other_w) <= 2, "{width} {theme}: {w} {other_w}");
+            if compact {
+                assert!(x.abs_diff(other_x) <= 2 && other_y > y);
+            } else {
+                assert!(other_x > x + w && other_y.abs_diff(y) <= 2);
+            }
+        }
+    }
+    ui.hide().unwrap();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
 fn compact_demo_exposes_zero_and_no_reply_before_filters() {
     use slint::Model;
     let ui = super::core_boundary_tests::headless_window();

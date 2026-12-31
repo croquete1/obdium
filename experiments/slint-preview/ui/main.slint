@@ -198,65 +198,54 @@ export struct DtcBreakdown {
 export struct FrameChoices { keys: [string], labels: [string] }
 
 // Keep each count tied to its category even when colours are indistinguishable.
-component StatusKey inherits HorizontalLayout {
+// Keep each count and its share on the same axis in narrow and wide layouts.
+// A zero count has an empty track, never a minimum-width coloured segment.
+component StatusKey inherits VerticalLayout {
     in property <string> label;
     in property <int> count;
+    in property <int> total;
     in property <brush> ink;
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
-    spacing: WorkbenchTheme.space-1;
-    Rectangle {
-        width: 10px;
+    spacing: 1px;
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
         Rectangle {
+            width: 10px;
             height: 10px;
+            cross-axis-self-alignment: center;
             border-width: 1px;
             border-color: root.ink;
             background: root.count == 0 ? transparent : root.ink;
         }
-    }
-    Text {
-        text: root.label;
-        color: WorkbenchTheme.foreground;
-        wrap: word-wrap;
-        horizontal-stretch: 1;
-        vertical-alignment: center;
-        accessible-role: none;
-    }
-    Text {
-        text: root.count;
-        font-weight: 700;
-        color: root.count > 0 ? root.ink : WorkbenchTheme.foreground;
-        vertical-alignment: center;
-        accessible-role: none;
-    }
-}
-
-component VinSummary inherits VerticalLayout {
-    in property <[int]> counts;
-    in property <string> summary;
-    in property <bool> wide;
-    private property <[string]> labels: [@tr("VIN received"), @tr("No reply"), @tr("Support not reported")];
-    private property <[brush]> inks: [WorkbenchTheme.observed, WorkbenchTheme.error, WorkbenchTheme.warning];
-    accessible-role: text;
-    accessible-label: root.summary;
-    spacing: WorkbenchTheme.space-2;
-    if root.wide : HorizontalLayout {
-        spacing: WorkbenchTheme.space-3;
-        for label[i] in root.labels : StatusKey {
-            label: label;
-            count: root.counts[i];
-            ink: root.inks[i];
+        Text {
+            text: root.label;
+            color: WorkbenchTheme.foreground;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        Text {
+            text: root.count;
+            font-weight: 700;
+            color: root.count > 0 ? root.ink : WorkbenchTheme.foreground;
+            vertical-alignment: center;
+            accessible-role: none;
         }
     }
-    if !root.wide : VerticalLayout {
-        spacing: WorkbenchTheme.space-1;
-        for label[i] in root.labels : HorizontalLayout {
-            StatusKey {
-                label: label;
-                count: root.counts[i];
-                ink: root.inks[i];
-            }
+    if root.total > 0 : Rectangle {
+        height: 6px;
+        background: WorkbenchTheme.plot;
+        border-width: 1px;
+        border-color: WorkbenchTheme.control-border;
+        if root.count > 0 : Rectangle {
+            x: 1px;
+            y: 1px;
+            height: parent.height - 2px;
+            width: max(0px, parent.width - 2px) * root.count / max(1, root.total);
+            background: root.ink;
         }
     }
 }
@@ -269,23 +258,24 @@ component StatusSummary inherits VerticalLayout {
     in property <[string]> labels;
     in property <[int]> counts;
     in property <[brush]> inks;
-    private property <int> total: root.counts[0] + root.counts[1] + root.counts[2] + root.counts[3];
     in property <bool> wide;
+    private property <int> total: root.counts[0] + root.counts[1] + root.counts[2]
+        + (root.counts.length == 4 ? root.counts[3] : 0);
+    private property <int> columns: root.wide ? root.labels.length : root.labels.length == 3 ? 1 : 2;
     spacing: WorkbenchTheme.space-1;
     accessible-role: text;
     accessible-label: root.summary;
-    if !root.wide : VerticalLayout {
-        spacing: WorkbenchTheme.space-1;
-        for start in [0, 2] : HorizontalLayout {
-            spacing: WorkbenchTheme.space-3;
-            for offset in [0, 1] : StatusKey {
-                label: root.labels[start + offset];
-                count: root.counts[start + offset];
-                ink: root.inks[start + offset];
-            }
+    for row in ceil(root.labels.length / max(1, root.columns)) : HorizontalLayout {
+        spacing: WorkbenchTheme.space-3;
+        for column in root.columns : StatusKey {
+            private property <int> slot: row * root.columns + column;
+            label: root.labels[self.slot];
+            count: root.counts[self.slot];
+            total: root.total;
+            ink: root.inks[self.slot];
         }
     }
-    if !root.wide && root.total > 0 : Rectangle {
+    if !root.wide && root.counts.length == 4 && root.total > 0 : Rectangle {
         height: 5px;
         for count[i] in root.counts : Rectangle {
             private property <int> before: i == 0 ? 0 : i == 1 ? root.counts[0]
@@ -295,29 +285,11 @@ component StatusSummary inherits VerticalLayout {
             background: root.inks[i];
         }
     }
-    if root.wide : HorizontalLayout {
-        spacing: WorkbenchTheme.space-3;
-        for count[i] in root.counts : VerticalLayout {
-            min-width: 0px;
-            preferred-width: 0px;
-            horizontal-stretch: 1;
-            spacing: WorkbenchTheme.space-1;
-            StatusKey {
-                label: root.labels[i];
-                count: count;
-                ink: root.inks[i];
-            }
-            Rectangle {
-                height: 5px;
-                background: WorkbenchTheme.section-fill;
-                Rectangle {
-                    x: 0px;
-                    width: parent.width * count / max(1, root.total);
-                    background: root.inks[i];
-                }
-            }
-        }
-    }
+}
+
+component VinSummary inherits StatusSummary {
+    labels: [@tr("VIN received"), @tr("No reply"), @tr("Support not reported")];
+    inks: [WorkbenchTheme.observed, WorkbenchTheme.error, WorkbenchTheme.warning];
 }
 
 component DtcResponses inherits VerticalLayout {
