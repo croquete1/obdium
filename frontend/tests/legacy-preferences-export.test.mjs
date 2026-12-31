@@ -210,3 +210,46 @@ test("exporter output matches the shared fixture imported by the Slint preview",
   // experiments/slint-preview/src/preferences.rs imports this exact file.
   assert.equal(serializeLegacyPreferences(JSON.stringify(source)), fixture);
 });
+
+test("obviously oversized input is rejected without allocating its UTF-8 bytes", (t) => {
+  const encode = t.mock.method(TextEncoder.prototype, "encode");
+  assert.throws(
+    () => serializeLegacyPreferences("x".repeat(1024 * 1024)),
+    { name: "RangeError", message: "Legacy settings exceed the file size limit" },
+  );
+  assert.equal(encode.mock.callCount(), 0);
+});
+
+test("exact UTF-8 byte limit is preserved across UTF-16 representations", () => {
+  const encoder = new TextEncoder();
+  const prefix = '{"ignored":"';
+  const suffix = '"}';
+  const available = MAX_LEGACY_PREFERENCES_BYTES - encoder.encode(prefix + suffix).byteLength;
+  const expected = serializeLegacyPreferences("{}");
+  for (const character of ["x", "é", "😀", "\ud800", "\udc00"]) {
+    const width = encoder.encode(character).byteLength;
+    const value = character.repeat(Math.floor(available / width)) + "x".repeat(available % width);
+    const exact = prefix + value + suffix;
+    const excess = prefix + value + "x" + suffix;
+    assert.equal(encoder.encode(exact).byteLength, MAX_LEGACY_PREFERENCES_BYTES);
+    assert.equal(serializeLegacyPreferences(exact), expected);
+    assert.equal(encoder.encode(excess).byteLength, MAX_LEGACY_PREFERENCES_BYTES + 1);
+    assert.throws(
+      () => serializeLegacyPreferences(excess),
+      { name: "RangeError", message: "Legacy settings exceed the file size limit" },
+    );
+  }
+});
+
+test("oversized settings fail the export action before opening a picker", async () => {
+  let picks = 0;
+  const action = legacyExportHandler({ pick: async () => { picks++; return null; } });
+  action.storage.value = JSON.stringify({ ignored: "x".repeat(1024 * 1024) });
+  const snapshot = action.storage.value;
+  await action.handler();
+  assert.equal(picks, 0);
+  assert.equal(action.writes.length, 0);
+  assert.equal(action.storage.value, snapshot);
+  assert.equal(action.status.textContent, "Could not export legacy preferences.");
+  assert.equal(action.button.disabled, false);
+});
