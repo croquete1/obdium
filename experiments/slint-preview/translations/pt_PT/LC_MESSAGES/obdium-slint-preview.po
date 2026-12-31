@@ -1624,6 +1624,30 @@ msgstr "As leituras do modo 01 exigem um inventário concluído que indique supo
 msgid "The temporary monitor holds up to 32 definitions. It rotates one Mode 01 or Mode 22 request at a time, at least one second apart. Starting it sends requests automatically until you stop or disconnect. Stopping prevents new requests; one already in progress may still finish. Definitions are not saved, and their meaning and scaling are not verified."
 msgstr "A monitorização temporária aceita até 32 definições. Alterna pedidos: modo 01 ou modo 22, um de cada vez e com pelo menos um segundo de intervalo. Ao iniciar, envia pedidos automaticamente até parar a monitorização ou desligar. Ao parar, não são enviados novos pedidos; o pedido em curso pode terminar. As definições não são guardadas e o seu significado e escala não são verificados."
 
+msgid "Incomplete replies. Review the individual ECU results."
+msgstr "Respostas incompletas. Consulte os resultados de cada ECU."
+
+msgid "The filter only changes this list. Monitoring still includes all definitions."
+msgstr "O filtro altera apenas esta lista. A monitorização continua a incluir todas as definições."
+
+msgid "No matching alerts. Readings may still be pending."
+msgstr "Sem alertas correspondentes. Pode haver leituras pendentes."
+
+msgid "Show only definitions requiring attention ({})"
+msgstr "Mostrar apenas definições que requerem atenção ({})"
+
+msgid "Definitions · Observed {} · Incomplete {} · Failed or disconnected {} · Pending {}"
+msgstr "Definições · Observadas {} · Incompletas {} · Falhas ou desconexões {} · Pendentes {}"
+
+msgid "Failed or disconnected"
+msgstr "Falhas ou desconexões"
+
+msgid "Incomplete replies"
+msgstr "Respostas incompletas"
+
+msgid "Observed definitions"
+msgstr "Definições observadas"
+
 msgid "Tracked definitions: {} of 32"
 msgstr "Definições monitorizadas: {} de 32"
 

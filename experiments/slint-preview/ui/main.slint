@@ -162,6 +162,14 @@ struct CustomPidMonitorEntry {
     result-rows: [CustomPidResultRow],
 }
 
+export enum DefinitionState { pending, observed, incomplete, failure }
+export struct MonitorReview {
+    observed: int,
+    incomplete: int,
+    failures: int,
+    pending: int,
+}
+
 export enum ImportPicker { none, preferences, recording, profiles }
 export enum ReportStatus { idle, choosing, saved, cancelled, expired, invalid, occupied, failed, unverified }
 
@@ -3127,6 +3135,15 @@ export component PreviewWindow inherits Window {
     }
 
     pure callback reading-summary([LiveResultRow]) -> ReadingSummary;
+    pure callback monitor-review([CustomPidMonitorEntry]) -> MonitorReview;
+    pure callback monitor-category(CustomPidMonitorEntry) -> DefinitionState;
+    out property <MonitorReview> monitor-summary: root.monitor-review(root.custom-pid-monitor-entries);
+    out property <int> monitor-alerts: root.monitor-summary.incomplete + root.monitor-summary.failures;
+    in-out property <bool> definition-attention-only;
+    changed custom-pid-monitor-count => { root.definition-attention-only = false; }
+    public pure function show-definition(state: DefinitionState) -> bool {
+        return !root.definition-attention-only || state == DefinitionState.failure || state == DefinitionState.incomplete;
+    }
     pure callback custom-summary([CustomPidResultRow]) -> CustomSummary;
     private property <CustomSummary> custom-review: root.custom-summary(root.custom-pid-result-rows);
     pure callback has-reading-bytes([LiveResultRow]) -> bool;
@@ -5196,7 +5213,34 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.stop-custom-pid-monitor(); }
                         }
+                        if root.custom-pid-monitor-count > 0 : StatusSummary {
+                            wide: diagnostics-scroll.visible-width >= root.summary-breakpoint;
+                            labels: [@tr("Observed definitions"), @tr("Incomplete replies"), @tr("Failed or disconnected"), @tr("Pending")];
+                            counts: [root.monitor-summary.observed, root.monitor-summary.incomplete,
+                                root.monitor-summary.failures, root.monitor-summary.pending];
+                            inks: [WorkbenchTheme.observed, WorkbenchTheme.warning, WorkbenchTheme.error, WorkbenchTheme.foreground];
+                            summary: @tr("Definitions · Observed {} · Incomplete {} · Failed or disconnected {} · Pending {}",
+                                root.monitor-summary.observed, root.monitor-summary.incomplete,
+                                root.monitor-summary.failures, root.monitor-summary.pending);
+                        }
+                        if root.custom-pid-monitor-count > 1 : WorkbenchCheckBox {
+                            text: @tr("Show only definitions requiring attention ({})", root.monitor-alerts);
+                            accessible-label: self.text;
+                            checked <=> root.definition-attention-only;
+                        }
+                        if root.definition-attention-only : Text {
+                            text: root.monitor-alerts == 0
+                                ? @tr("No matching alerts. Readings may still be pending.")
+                                : @tr("The filter only changes this list. Monitoring still includes all definitions.");
+                            wrap: word-wrap;
+                            color: WorkbenchTheme.foreground;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                            accessible-live-region: polite;
+                        }
                         for entry in root.custom-pid-monitor-entries : WorkbenchResultCard {
+                            private property <DefinitionState> category: root.monitor-category(entry);
+                            visible: root.show-definition(self.category);
                             Text {
                                 text: entry.mode == 1
                                     ? @tr("User-defined: {} (Mode 01 PID {})", entry.name, entry.identifier)
@@ -5204,10 +5248,12 @@ export component PreviewWindow inherits Window {
                                 font-size: 16px;
                                 wrap: word-wrap;
                             }
-                            Text {
-                                text: root.custom-pid-monitor-status-text(entry.status);
-                                color: entry.status == CustomPidMonitorStatus.observed ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
-                                wrap: word-wrap;
+                            ResponseRow {
+                                invalid: parent.category == DefinitionState.failure;
+                                caution: self.invalid || parent.category == DefinitionState.incomplete;
+                                text: parent.category == DefinitionState.incomplete && entry.status == CustomPidMonitorStatus.observed
+                                    ? @tr("Incomplete replies. Review the individual ECU results.")
+                                    : root.custom-pid-monitor-status-text(entry.status);
                             }
                             for row in entry.result-rows : ResponseRow {
                                 text: root.custom-pid-result-row-text(row);

@@ -563,6 +563,51 @@ enum ResponseCategory {
     Other,
 }
 
+fn custom_response_category(row: &CustomPidResultRow) -> ResponseCategory {
+    match row.kind {
+        CustomPidResultKind::Value
+            if !row.source.is_empty()
+                && (row.equivalent_unit.is_empty() || !row.equivalent_value.is_empty()) =>
+        {
+            ResponseCategory::Valid
+        }
+        CustomPidResultKind::InvalidMeasurement => ResponseCategory::Invalid,
+        CustomPidResultKind::NoReply => ResponseCategory::Missing,
+        _ => ResponseCategory::Other,
+    }
+}
+
+fn monitor_category(entry: &CustomPidMonitorEntry) -> DefinitionState {
+    use CustomPidMonitorStatus as Status;
+    match entry.status {
+        Status::Failed | Status::Disconnected => DefinitionState::Failure,
+        Status::AdapterNoData | Status::NoEcuReply => DefinitionState::Incomplete,
+        _ if entry
+            .result_rows
+            .iter()
+            .any(|row| !matches!(custom_response_category(&row), ResponseCategory::Valid)) =>
+        {
+            DefinitionState::Incomplete
+        }
+        Status::Observed if entry.result_rows.row_count() > 0 => DefinitionState::Observed,
+        Status::Observed => DefinitionState::Incomplete,
+        Status::Waiting | Status::Reading => DefinitionState::Pending,
+    }
+}
+
+fn monitor_review(entries: ModelRc<CustomPidMonitorEntry>) -> MonitorReview {
+    let mut review = MonitorReview::default();
+    for entry in entries.iter() {
+        match monitor_category(&entry) {
+            DefinitionState::Failure => review.failures += 1,
+            DefinitionState::Incomplete => review.incomplete += 1,
+            DefinitionState::Observed => review.observed += 1,
+            DefinitionState::Pending => review.pending += 1,
+        }
+    }
+    review
+}
+
 fn review_readings<T: Clone + 'static>(
     rows: ModelRc<T>,
     classify: impl Fn(&T) -> ResponseCategory,
@@ -860,18 +905,10 @@ fn configure_measurements(ui: &PreviewWindow) {
         });
         ReadingSummary { counts, attention }
     });
+    ui.on_monitor_category(|entry| monitor_category(&entry));
+    ui.on_monitor_review(monitor_review);
     ui.on_custom_summary(|rows| {
-        let (counts, attention) = review_readings(rows, |row| match row.kind {
-            CustomPidResultKind::Value
-                if !row.source.is_empty()
-                    && (row.equivalent_unit.is_empty() || !row.equivalent_value.is_empty()) =>
-            {
-                ResponseCategory::Valid
-            }
-            CustomPidResultKind::InvalidMeasurement => ResponseCategory::Invalid,
-            CustomPidResultKind::NoReply => ResponseCategory::Missing,
-            _ => ResponseCategory::Other,
-        });
+        let (counts, attention) = review_readings(rows, custom_response_category);
         CustomSummary { counts, attention }
     });
     ui.on_has_reading_bytes(|rows| {

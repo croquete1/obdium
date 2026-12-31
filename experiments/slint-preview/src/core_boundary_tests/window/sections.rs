@@ -2082,6 +2082,68 @@ fn mode06_filters_preserve_repeated_tests_and_uncertain_support() {
 }
 
 #[test]
+fn temporary_monitor_filters_whole_definitions_without_losing_partial_evidence() {
+    use crate::{
+        CustomPidMonitorEntry, CustomPidMonitorStatus as Status, CustomPidResultKind,
+        CustomPidResultRow,
+    };
+    use slint::{Model, ModelRc, VecModel};
+    let ui = open(2);
+    ui.on_start_custom_pid_monitor(|| panic!("filter must not start monitoring"));
+    let zero = CustomPidResultRow {
+        source: "7E8".into(),
+        value: "0".into(),
+        kind: CustomPidResultKind::Value,
+        ..Default::default()
+    };
+    let missing = CustomPidResultRow {
+        source: "7E9".into(),
+        kind: CustomPidResultKind::NoReply,
+        ..Default::default()
+    };
+    let entry = |name: &str, status, rows: Vec<CustomPidResultRow>| CustomPidMonitorEntry {
+        name: name.into(),
+        status,
+        result_rows: ModelRc::new(VecModel::from(rows)),
+        ..Default::default()
+    };
+    crate::configure_measurements(&ui);
+    ui.set_custom_pid_monitor_entries(ModelRc::new(VecModel::from(vec![
+        entry("zero", Status::Observed, vec![zero.clone()]),
+        entry("mixed", Status::Observed, vec![zero.clone(), missing]),
+        entry("old", Status::Failed, vec![zero]),
+        entry("pending", Status::Reading, vec![]),
+        entry("empty", Status::Observed, vec![]),
+    ])));
+    slint::platform::update_timers_and_animations();
+    let review = ui.get_monitor_summary();
+    assert_eq!(
+        (
+            review.observed,
+            review.incomplete,
+            review.failures,
+            review.pending
+        ),
+        (1, 2, 1, 1)
+    );
+    ui.set_definition_attention_only(true);
+    let shown = ui
+        .get_custom_pid_monitor_entries()
+        .iter()
+        .filter(|e| ui.invoke_show_definition(ui.invoke_monitor_category(e.clone())))
+        .collect::<Vec<_>>();
+    assert_eq!(shown.len(), 3);
+    assert_eq!(shown[0].name, "mixed");
+    assert_eq!(shown[0].result_rows.row_count(), 2);
+    assert_eq!(shown[1].name, "old");
+    assert_eq!(ui.get_custom_pid_monitor_count(), 5);
+    ui.set_custom_pid_monitor_entries(ModelRc::default());
+    slint::platform::update_timers_and_animations();
+    assert!(!ui.get_definition_attention_only());
+    ui.hide().unwrap();
+}
+
+#[test]
 fn response_review_keeps_unknown_sources_and_conversion_failures_separate_from_zero() {
     use crate::{CustomPidResultKind, CustomPidResultRow, LiveResultKind, LiveResultRow};
     use slint::{Model, ModelRc, VecModel};
