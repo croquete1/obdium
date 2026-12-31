@@ -6670,7 +6670,7 @@ export component PreviewWindow inherits Window {
                             cancel-review := Button {
                                 preferred-height: WorkbenchTheme.control-height;
                                 enabled: root.review-active;
-                                text: @tr("Cancel");
+                                text: @tr("Cancel review");
                                 accessible-label: @tr("Cancel preference review");
                                 clicked => {
                                     root.cancel-preferences();
