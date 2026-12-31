@@ -31,6 +31,7 @@ export struct Percentile { value: string, position: float, offset: int }
 export struct TraceSymbol { x: float, y: float }
 
 export struct WatchTrace {
+    export-slots: [bool],
     selection: IntervalStats,
     interval-plot: IntervalPlot,
     symbols: [TraceSymbol],
@@ -3306,7 +3307,65 @@ export component MonitorSheet inherits Window {
     in property <string> requested;
     init => { Palette.color-scheme = ColorScheme.light; }
     background: WorkbenchTheme.surface;
+    // The comparison key and its caption can extend below the plot.
+    // Leave room for both and keep a bottom margin in the PNG.
+    out property <int> summary-height: 64 + 40 * (1 + WatchPanel.traces.length);
     VerticalLayout {
+        y: root.height - root.summary-height * 1px + 48px;
+        height: root.summary-height * 1px - 64px;
+        x: 24px;
+        width: root.width - 48px;
+        for index in WatchPanel.traces.length + 1 : Rectangle {
+            height: 40px;
+            private property <bool> heading: index == 0;
+            background: self.heading ? WorkbenchTheme.header
+                : Math.mod(index, 2) == 1 ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+            HorizontalLayout {
+                private property <WatchTrace> trace: WatchPanel.traces[max(0, index - 1)];
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                for label[col] in [@tr("ECU"), @tr("Unit"), @tr("Readings"), @tr("Gaps"), @tr("Min"), @tr("Mean"), @tr("Max")] : MetricLabel {
+                    private property <WatchTrace> series: parent.trace;
+                    private property <bool> header: index == 0;
+                    width: col == 0 ? 282px : 118px;
+                    font-size: 15px;
+                    font-weight: self.header || col == 0 ? 700 : 500;
+                    horizontal-alignment: col == 0 ? left : center;
+                    color: self.header ? WorkbenchTheme.header-text
+                        : col == 3 && self.series.gaps > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                    text: self.header ? (col == 0 ? "PID / " + label : label)
+                        : col == 0 ? (root.first-line + index - 1) + "   " + self.series.code + "   " + self.series.source
+                        : col == 2 ? self.series.count : col == 3 ? self.series.gaps
+                        : self.series.count == 0 ? "—" : col == 1 ? self.series.unit
+                        : WatchPanel.number(col == 4 ? self.series.minimum : col == 5 ? self.series.mean : self.series.maximum);
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    private property <[bool]> slots: parent.trace.export-slots;
+                    if index == 0 : MetricLabel {
+                        text: @tr("Read order · Tall marks indicate gaps");
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: WorkbenchTheme.header-text;
+                    }
+                    if index > 0 && self.slots.length == 0 : MetricLabel { text: @tr("No numeric readings"); }
+                    for valid[i] in self.slots : Rectangle {
+                        visible: index > 0;
+                        private property <length> step: parent.width / max(1, parent.slots.length);
+                        x: i * self.step;
+                        width: max(1px, self.step - 2px);
+                        height: valid ? 12px : 26px;
+                        y: (parent.height - self.height) / 2;
+                        background: valid ? WorkbenchTheme.accent : WorkbenchTheme.warning;
+                    }
+                }
+            }
+        }
+    }
+    VerticalLayout {
+        height: root.height - root.summary-height * 1px;
+        y: 0px;
         alignment: start;
         spacing: 14px;
         padding: 24px;

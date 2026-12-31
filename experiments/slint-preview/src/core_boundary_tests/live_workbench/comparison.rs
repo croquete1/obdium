@@ -57,7 +57,7 @@ fn png_keeps_the_comparison_cursor_and_the_isolated_signal_key() {
     assert_eq!(panel.get_traces().row_data(2).unwrap().cursor, "39");
     let isolated = f.save(root.join("isolated.png"), WatchFormat::Png, true);
     let (width, single) = decoded_plot(&isolated);
-    assert_eq!(single.len(), width * 598 * 4);
+    assert_eq!(single.len(), width * (598 + 144) * 4);
     let ink = |color: [u8; 4]| {
         single
             .as_chunks::<4>()
@@ -127,10 +127,11 @@ fn separated_traces_preserve_the_inspected_values_and_the_png_time_axis() {
 
     let png = f.save(root.join("lanes.png"), WatchFormat::Png, true);
     let (width, pixels) = decoded_plot(&png);
-    assert_eq!(pixels.len(), width * 738 * 4);
+    assert_eq!(pixels.len(), width * (738 + 344) * 4);
     // The exported ruler starts after the page margin and lane labels.
     let x = 24 + 244 + ((width - 48 - 244 - 8) * (2 * 56 + 96 * 12)) / (100 * 56);
-    let rows = pixels.chunks_exact(4 * width);
+    // Restrict colour matching to the original chart, excluding coverage ticks.
+    let rows = pixels[..738 * width * 4].chunks_exact(4 * width);
     let ruler = rows
         .clone()
         .filter(|row| {
@@ -379,7 +380,7 @@ fn lane_reference_shortcut_keeps_the_first_ruler_in_the_export() {
     assert_eq!(extra_rows, 14 + 7 * 32);
     assert!(ruler_height(&interval) > 130);
     assert!(
-        pixels[original.len()..]
+        pixels[original.len() - 344 * pinned_width * 4..pixels.len() - 344 * interval_width * 4]
             .as_chunks::<4>()
             .0
             .iter()
@@ -927,7 +928,7 @@ fn comparing_sources_matches_the_pid_before_paging_and_preserves_a_missing_reply
     assert_eq!(rows[1]["samples"].as_array().unwrap().len(), 27);
     let bytes = f.save(root.join("paired.png"), WatchFormat::Png, false);
     let (width, pixels) = decoded_plot(&bytes);
-    assert_eq!(pixels.len(), width * 626 * 4);
+    assert_eq!(pixels.len(), width * (626 + 184) * 4);
     let pixels = pixels.as_chunks::<4>().0;
     for color in [[0x16, 0x66, 0x75, 0xff], [0x87, 0x55, 0x1d, 0xff]] {
         assert!(pixels.iter().filter(|p| **p == color).count() > 300);
@@ -1567,10 +1568,10 @@ fn histogram_export_marks_the_selected_bar_and_keeps_the_latest_selection_visibl
         let (width, rgba) = decoded_plot(&png);
         let pixels = rgba.as_chunks::<4>().0;
         let height = pixels.len() / width;
-        assert_eq!((width, height), (1560, 714));
+        assert_eq!((width, height), (1560, 714 + 144));
         // Sample well inside the two populated bars, away from grid lines,
         // and count the chosen value's ink above its timestamp.
-        let row = &pixels[height * 2 / 3 * width..];
+        let row = &pixels[(height - 144) * 2 / 3 * width..];
         assert_eq!(row[width / 8], first);
         assert_eq!(row[7 * width / 12], fourth);
         let headline = pixels

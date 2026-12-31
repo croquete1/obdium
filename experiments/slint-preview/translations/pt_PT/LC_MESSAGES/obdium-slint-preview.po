@@ -2302,6 +2302,9 @@ msgstr "Ordem de leitura"
 msgid "Requires 4 valid readings"
 msgstr "Requer 4 leituras válidas"
 
+msgid "Read order · Tall marks indicate gaps"
+msgstr "Ordem de leitura · Marcas altas indicam lacunas"
+
 msgid "Observed percentiles"
 msgstr "Percentis observados"
 

@@ -186,7 +186,7 @@ fn expanded_panel_and_distribution_export_only_the_requested_ecu() {
             false,
         );
         let info = png::Decoder::new(Cursor::new(&png)).read_info().unwrap();
-        assert_eq!(info.info().height, 714);
+        assert_eq!(info.info().height, 714 + 144);
         panel.invoke_control(WatchAction::Detail, 0, 0);
         assert_eq!(panel.get_isolated(), 0);
         let grid = f.save(
@@ -267,7 +267,10 @@ fn portable_chart_is_a_real_png_rendered_by_the_plot_components() {
         assert_ne!(bytes, previous);
         let mut reader = png::Decoder::new(Cursor::new(&bytes)).read_info().unwrap();
         assert_eq!(reader.info().width, 1560);
-        assert_eq!(reader.info().height, if mode == 1 { 738 } else { 714 });
+        assert_eq!(
+            reader.info().height,
+            if mode == 1 { 738 + 344 } else { 714 + 264 }
+        );
         let metadata = &reader.info().uncompressed_latin1_text;
         assert!(metadata
             .iter()
@@ -288,6 +291,27 @@ fn portable_chart_is_a_real_png_rendered_by_the_plot_components() {
             ink > 300,
             "no plotted values for mode {mode} ({ink} accent pixels)"
         );
+        let page_height = if mode == 1 { 738 } else { 714 };
+        let rows = if mode == 1 { 6 } else { 4 };
+        let scan = |y: usize| &pixels[y * 1560 * 4..(y + 1) * 1560 * 4];
+        // The caption must never be painted on top of the new header.
+        for y in page_height + 48..page_height + 88 {
+            assert!(!scan(y)
+                .as_chunks::<4>()
+                .0
+                .contains(&[0x25, 0x32, 0x3a, 0xff]));
+        }
+        let mut saw_gap = false;
+        for row in 0..rows {
+            let y = page_height + 48 + (1 + row) * 40;
+            let marks = scan(y + 20).as_chunks::<4>().0;
+            let strip = &marks[1100..1524];
+            assert!(strip.contains(&[0x16, 0x66, 0x75, 0xff]));
+            let tall = scan(y + 10).as_chunks::<4>().0;
+            assert!(!tall[1100..1524].contains(&[0x16, 0x66, 0x75, 0xff]));
+            saw_gap |= tall[1100..1524].contains(&[0x87, 0x55, 0x1d, 0xff]);
+        }
+        assert!(saw_gap, "the demo contains a missing response");
         previous = bytes;
         assert_eq!(f.ui.get_language_index(), 1);
     }

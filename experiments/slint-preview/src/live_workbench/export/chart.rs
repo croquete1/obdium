@@ -37,14 +37,23 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     // The sheet prints all lanes and the interval table. It has no
     // interactive detail overlay, so skip that additional projection.
     view.interval_row = 0;
-    let (mut rows, span) = plot::project(
-        &input.lanes,
-        &input.history,
-        options.units,
-        &view,
-        input.now,
-        false,
-    );
+    // Build the printed coverage and plot from the same bounded window.
+    // Missing positions are not sensor values and never enter the mean.
+    let windows = input
+        .lanes
+        .iter()
+        .map(|lane| plot::window(&input.history, lane, options.units, view.limit()))
+        .collect::<Vec<_>>();
+    let coverage = windows
+        .iter()
+        .map(|points| {
+            points
+                .as_ref()
+                .map(|points| points.iter().map(Option::is_some).collect::<Vec<_>>())
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let (mut rows, span) =
+        plot::project_windows(&input.lanes, windows, &view, input.now, false, None);
     if (view.mode == 1 && view.cursor != 0 && span.cursor_time.is_empty())
         || (view.pinned_at.is_some() && span.time_pin.time.is_empty())
         || rows.iter().any(|r| r.status == ReadingState::Invalid)
@@ -52,7 +61,12 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     {
         return None;
     }
-    for (row, (title, source)) in rows.iter_mut().zip(options.labels) {
+    for ((row, (title, source)), slots) in rows.iter_mut().zip(options.labels).zip(coverage) {
+        if slots.iter().filter(|valid| **valid).count() != row.count as usize {
+            return None;
+        }
+        row.gaps = slots.iter().filter(|valid| !**valid).count() as i32;
+        row.export_slots = ModelRc::new(VecModel::from(slots));
         row.title = title.into();
         row.source = source.into();
     }
@@ -93,7 +107,8 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     } else {
         0
     };
-    let height = height + table_height;
+    // Reserve the summary below the existing sheet, preserving the chart geometry.
+    let height = height + table_height + sheet.get_summary_height() as u32;
     sheet.window().set_size(PhysicalSize::new(WIDTH, height));
     sheet.show().ok()?;
     let pixels = sheet.window().take_snapshot();
