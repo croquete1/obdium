@@ -137,6 +137,8 @@ class SlintThemeContrastTests(unittest.TestCase):
         self.assertIn("editor.has-focus ? WorkbenchTheme.accent : WorkbenchTheme.control-border", editor)
         colors = theme_colors(theme)
         for scheme in (0, 1):
+            for fill in ("plot", "inactive-fill"):
+                self.assertGreaterEqual(contrast_ratio(colors["inactive-ink"][scheme], colors[fill][scheme]), 4.5)
             for edge in ("accent", "control-border"):
                 for fill in ("plot", "surface", "panel"):
                     self.assertGreaterEqual(contrast_ratio(colors[edge][scheme], colors[fill][scheme]), 3)

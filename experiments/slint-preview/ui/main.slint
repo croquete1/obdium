@@ -2287,6 +2287,13 @@ export component PreviewWindow inherits Window {
         : root.dtc-lookup-status == DtcLookupStatus.expired ? @tr("The catalogue took too long to load. No result was applied.")
         : "";
     callback edit-dtc-search(string);
+    public function clear-dtc-query() {
+        if root.workbench-page != 2 || root.dtc-search-input == "" { return; }
+        root.dtc-search-input = "";
+        // Invalidate any result already in flight through the same edit path.
+        root.edit-dtc-search("");
+        lookup-input.focus();
+    }
     callback find-dtc();
     function lookup-reported(code: string) {
         if root.dtc-lookup-status == DtcLookupStatus.loading || code == "" { return; }
@@ -4682,6 +4689,13 @@ export component PreviewWindow inherits Window {
                                         accessible-role: button;
                                         accessible-label: self.text;
                                         clicked => { root.find-dtc(); }
+                                    }
+                                    Button {
+                                        preferred-height: WorkbenchTheme.control-height;
+                                        text: @tr("Clear");
+                                        accessible-label: @tr("Clear search") + " · DTC";
+                                        enabled: root.workbench-page == 2 && root.dtc-search-input != "";
+                                        clicked => { root.clear-dtc-query(); }
                                     }
                                 }
                             }

@@ -104,6 +104,16 @@ fn diagnostic_links_move_typing_between_the_lookup_and_the_custom_pid() {
     assert_eq!(ui.get_custom_pid_name(), "R");
     jump(&ui, 91);
     assert_eq!(ui.get_dtc_search_input(), "P");
+    let edits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorded = edits.clone();
+    ui.on_edit_dtc_search(move |value| recorded.borrow_mut().push(value.to_string()));
+    ui.invoke_clear_dtc_query();
+    ui.invoke_clear_dtc_query();
+    assert!(ui.get_dtc_search_input().is_empty());
+    assert_eq!(&*edits.borrow(), &[""]);
+    press(&ui, "U".into());
+    assert_eq!(ui.get_dtc_search_input(), "U");
+    assert_eq!(&*edits.borrow(), &["", "U"]);
     ui.hide().unwrap();
 }
 
