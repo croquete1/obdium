@@ -19,9 +19,9 @@ pub(crate) fn position(elapsed: Duration, span: Duration) -> f64 {
 
 // A finite range can still overflow when subtracting opposite extremes.
 // Halving only in that case retains all the resolution of narrow ranges.
-pub(crate) fn ordinate(value: f64, low: f64, high: f64) -> f64 {
+pub(crate) fn fraction(value: f64, low: f64, high: f64) -> f64 {
     if low == high {
-        return 50.0;
+        return 0.5;
     }
     let span = high - low;
     let fraction = if span.is_finite() {
@@ -29,7 +29,11 @@ pub(crate) fn ordinate(value: f64, low: f64, high: f64) -> f64 {
     } else {
         (value * 0.5 - low * 0.5) / (high * 0.5 - low * 0.5)
     };
-    95.0 - 90.0 * fraction.clamp(0.0, 1.0)
+    fraction.clamp(0.0, 1.0)
+}
+
+pub(crate) fn ordinate(value: f64, low: f64, high: f64) -> f64 {
+    95.0 - 90.0 * fraction(value, low, high)
 }
 
 pub(crate) fn line<T>(samples: &[Option<T>], coordinates: impl Fn(&T) -> (f64, f64)) -> String {

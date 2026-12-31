@@ -32,8 +32,11 @@ export component WorkbenchCheckBox inherits FocusScope {
         return accept;
     }
     Rectangle {
-        border-width: root.has-focus ? 2px : 0px;
-        border-color: WorkbenchTheme.accent;
+        background: !root.enabled ? WorkbenchTheme.inactive-fill
+            : root.has-focus || hit.pressed ? WorkbenchTheme.section-fill
+            : hit.has-hover ? WorkbenchTheme.panel : transparent;
+        border-width: root.has-focus ? 2px : hit.has-hover && root.enabled ? 1px : 0px;
+        border-color: root.has-focus ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
         border-radius: WorkbenchTheme.radius-sm;
     }
     contents := HorizontalLayout {
@@ -43,9 +46,10 @@ export component WorkbenchCheckBox inherits FocusScope {
             width: 20px;
             height: 20px;
             cross-axis-self-alignment: center;
-            background: !root.enabled ? WorkbenchTheme.panel
+            background: !root.enabled ? WorkbenchTheme.inactive-fill
                 : root.checked ? WorkbenchTheme.accent : WorkbenchTheme.plot;
-            border-color: !root.enabled || hit.has-hover ? WorkbenchTheme.foreground : WorkbenchTheme.accent;
+            border-color: !root.enabled ? WorkbenchTheme.inactive-ink
+                : root.has-focus || hit.has-hover ? WorkbenchTheme.foreground : WorkbenchTheme.accent;
             border-width: WorkbenchTheme.border-width * 2;
             border-radius: WorkbenchTheme.radius-sm;
             if root.checked : Path {
@@ -54,7 +58,7 @@ export component WorkbenchCheckBox inherits FocusScope {
                 viewbox-width: 20;
                 viewbox-height: 20;
                 commands: "M 4 10 L 8 14 L 16 6";
-                stroke: root.enabled ? WorkbenchTheme.plot : WorkbenchTheme.foreground;
+                stroke: root.enabled ? WorkbenchTheme.plot : WorkbenchTheme.inactive-ink;
                 stroke-width: 2px;
                 stroke-line-cap: round;
                 stroke-line-join: round;
@@ -63,13 +67,14 @@ export component WorkbenchCheckBox inherits FocusScope {
         }
         if root.text != "" : Text {
             text: root.text;
-            color: WorkbenchTheme.foreground;
+            color: root.enabled ? WorkbenchTheme.foreground : WorkbenchTheme.inactive-ink;
             font-size: WorkbenchTheme.body-font-size;
             vertical-alignment: center;
             wrap: word-wrap;
             accessible-role: none;
         }
         @children
+        if !root.enabled : UnavailableMark { cross-axis-self-alignment: center; }
     }
     hit := TouchArea {
         enabled: root.enabled;

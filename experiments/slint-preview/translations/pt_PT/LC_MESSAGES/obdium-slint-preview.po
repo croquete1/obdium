@@ -2146,6 +2146,9 @@ msgstr "ECU principal menos ECU de comparação"
 msgid "Largest difference"
 msgstr "Maior diferença"
 
+msgid "Observed values · Select a count to inspect the latest reading"
+msgstr "Valores observados · Selecione a contagem para ver a última leitura"
+
 msgid "Statistics"
 msgstr "Estatísticas"
 

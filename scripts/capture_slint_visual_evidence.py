@@ -179,6 +179,7 @@ def custom_history_cases():
         yield 2, appearance, language, *size, panels, 1.0, "custom-history"
         yield 2, appearance, language, *size, panels, 1.0, "custom-difference"
         yield 2, appearance, language, *size, panels, 1.0, "custom-statistics"
+        yield 2, appearance, language, *size, panels, 1.0, "custom-histogram"
 
 
 def recording_picker_cases():
@@ -277,6 +278,33 @@ def expanded_checks(fixture, panels, appearance):
     if wide and view in ("playback-panels", "playback-connected"):
         return appearance, False, view == "playback-panels"
     return None
+
+
+def validate_custom_histogram(pixels, width, height, appearance):
+    """The five difference bins contain 0, 2, 10, 8 and 2 valid pairs."""
+    ink = bytes.fromhex("166675" if appearance == 1 else "79cad2")
+    pattern = re.compile(b"(?:" + re.escape(ink) + b"){12,}")
+    # Locate full-width sections of the bars, excluding rounded corners.
+    columns = {}
+    stride = width * 3
+    for y in range(height):
+        for run in pattern.finditer(pixels[y * stride:(y + 1) * stride]):
+            if run.start() % 3:
+                continue
+            x = run.start() // 3
+            length = len(run.group()) // 3
+            bars = columns.setdefault(x, [])
+            if bars and bars[-1][1] == y - 1:
+                top, _, longest = bars.pop()
+                bars.append((top, y, max(longest, length)))
+            else:
+                bars.append((y, y, length))
+    for bars in columns.values():
+        sizes = [size for top, end, size in bars if end - top >= 7]
+        if len(sizes) == 4 and all(abs(size - sizes[1] * count / 10) <= 2
+                                   for size, count in zip(sizes, (2, 10, 8, 2))):
+            return
+    raise ValueError(f"misaligned or incorrect custom PID histogram at {width}x{height}")
 
 
 def validate_custom_statistics(pixels, width, height, appearance):
@@ -1192,7 +1220,7 @@ def validate_trend_overview(pixels, width, height, appearance, recorded):
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
                 lanes=None, overview=None, time_pin=None, interval=None, inspected=None, file_map=None, focused_map=None,
-                cards=None, custom_statistics=None):
+                cards=None, custom_statistics=None, custom_histogram=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -1207,6 +1235,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         pixels = stream.read(stride * height + 1)
     if len(pixels) != stride * height:
         raise ValueError("invalid snapshot byte count")
+    if custom_histogram is not None:
+        validate_custom_histogram(pixels, width, height, custom_histogram)
     if custom_statistics is not None:
         validate_custom_statistics(pixels, width, height, custom_statistics)
     if monitor_theme is not None:
@@ -1311,6 +1341,7 @@ def capture_matrix(binary, directory):
                 "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference", "recorded-chart-distribution",
             ) else None,
             overview=(appearance, page == 5) if fixture in ("chart-zoom", "recorded-chart-zoom") else None,
+            custom_histogram=appearance if fixture == "custom-histogram" else None,
             custom_statistics=appearance if fixture == "custom-statistics" else None,
             expanded=expanded_checks(fixture, panels, appearance),
             lanes=(appearance, fixture, actual_scale) if fixture.endswith(("-lanes", "-lanes-wide", "-pin")) else None,

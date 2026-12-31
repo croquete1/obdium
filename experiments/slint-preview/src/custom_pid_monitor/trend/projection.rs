@@ -1,9 +1,10 @@
 use super::super::history::{Frame, Reading};
 use super::{CustomPidMonitor, Entry, Selection};
 use crate::diagnostic_view::{custom_equivalent, source_text};
-use crate::trace_geometry::{label, line, ordinate, position};
+use crate::trace_geometry::{fraction, label, line, ordinate, position};
 use crate::{
-    CustomCursor, CustomCurve, CustomLine, CustomPoint, CustomReadingKind, ObservationGap,
+    CustomBucket, CustomCursor, CustomCurve, CustomLine, CustomPoint, CustomReadingKind,
+    ObservationGap,
 };
 use obdium::custom_pid::CustomPidMode;
 use obdium::pid_support::EcuSource;
@@ -138,15 +139,70 @@ fn point(reading: Reading, preferences: UnitPreferences, scale: Option<Scale>) -
     point
 }
 
+const HISTOGRAM_BINS: usize = 5;
+
+// Use the very same domain as the plot. A constant domain has one
+// bucket, and the rightmost bucket includes the upper endpoint.
+#[derive(Default)]
+struct Distribution {
+    buckets: [CustomBucket; HISTOGRAM_BINS],
+    low: [f64; HISTOGRAM_BINS],
+    high: [f64; HISTOGRAM_BINS],
+}
+
+impl Distribution {
+    fn record(&mut self, value: f64, back: i32, scale: Scale) {
+        let n = self.buckets.len();
+        let index = if scale.low == scale.high {
+            0
+        } else {
+            ((fraction(value, scale.low, scale.high) * n as f64) as usize).min(n - 1)
+        };
+        let bucket = &mut self.buckets[index];
+        if bucket.count == 0 || value < self.low[index] {
+            self.low[index] = value;
+        }
+        if bucket.count == 0 || value > self.high[index] {
+            self.high[index] = value;
+        }
+        bucket.count += 1;
+        bucket.back = back;
+    }
+
+    fn finish(self, scale: Scale) -> ModelRc<CustomBucket> {
+        let n = if scale.low == scale.high {
+            1
+        } else {
+            self.buckets.len()
+        };
+        model(
+            self.buckets
+                .into_iter()
+                .take(n)
+                .enumerate()
+                .map(|(i, mut bucket)| {
+                    if bucket.count > 0 {
+                        bucket.low = number(self.low[i]);
+                        bucket.high = number(self.high[i]);
+                    }
+                    bucket
+                })
+                .collect(),
+        )
+    }
+}
+
 #[derive(Default)]
 struct Statistics {
     min: Option<f64>,
     max: Option<f64>,
     mean: f64,
+    distribution: Distribution,
 }
 
 impl Statistics {
-    fn record(&mut self, line: &mut CustomLine, value: f64, back: i32) {
+    fn record(&mut self, line: &mut CustomLine, value: f64, back: i32, scale: Scale) {
+        self.distribution.record(value, back, scale);
         line.valid += 1;
         let n = f64::from(line.valid);
         // Opposite signs can overflow the subtraction even for finite inputs.
@@ -167,8 +223,9 @@ impl Statistics {
         }
     }
 
-    fn finish(self, line: &mut CustomLine) {
-        if line.valid > 0 {
+    fn finish(self, line: &mut CustomLine, scale: Option<Scale>) {
+        if let Some(scale) = scale.filter(|_| line.valid > 0) {
+            line.buckets = self.distribution.finish(scale);
             line.mean = if (0.001..1e9).contains(&self.mean.abs()) {
                 format!("{:.3}", self.mean)
                     .trim_end_matches('0')
@@ -203,7 +260,7 @@ fn trace(
         sample.x = x as f32;
         sample.time = axis.time(frame.at);
         if let (Some(value), Some(scale)) = (reading.value(), axis.scale) {
-            stats.record(&mut trace, value.value, back);
+            stats.record(&mut trace, value.value, back, scale);
             path.push(Some((x, scale.ordinate(value.value))));
         } else {
             // A marked column describes one attempt, not an interpolated duration.
@@ -212,7 +269,7 @@ fn trace(
         }
         points.push(sample);
     }
-    stats.finish(&mut trace);
+    stats.finish(&mut trace, axis.scale);
     trace.commands = line(&path, |point| *point).into();
     trace.points = model(points);
     trace
@@ -256,6 +313,10 @@ fn differences(entry: &Entry, selected: Selection, axis: &Axis) -> (CustomLine, 
             peak = (values.len() - i) as i32;
         }
     }
+    let scale = Scale {
+        low: -limit,
+        high: limit,
+    };
     let mut series = CustomLine::default();
     let mut stats = Statistics::default();
     let mut points = Vec::with_capacity(values.len());
@@ -270,14 +331,14 @@ fn differences(entry: &Entry, selected: Selection, axis: &Axis) -> (CustomLine, 
             sample.kind = CustomReadingKind::Value;
             sample.value = number(delta);
             sample.y = ordinate(delta, -limit, limit) as f32;
-            stats.record(&mut series, delta, (frames.len() - i) as i32);
+            stats.record(&mut series, delta, (frames.len() - i) as i32, scale);
         } else {
             sample.kind = CustomReadingKind::Missing;
             sample.band = band(entry, axis, i);
         }
         points.push(sample);
     }
-    stats.finish(&mut series);
+    stats.finish(&mut series, Some(scale));
     series.points = model(points);
     (series, number(limit), peak)
 }

@@ -14,6 +14,20 @@ SPEC.loader.exec_module(CAPTURE)
 
 
 class SlintVisualEvidenceTests(unittest.TestCase):
+    def test_custom_histogram_checks_both_counts_and_baseline(self):
+        for theme, color in [(1, "166675"), (2, "79cad2")]:
+            def chart(offset, last):
+                bars = []
+                for x, size in [(offset, 16), (0, 80), (0, 64), (0, last)]:
+                    row = (bytes(x * 3) + bytes.fromhex(color) * size).ljust(300, bytes(1))
+                    bars.append(row * 12 + bytes(300))
+                return b"".join(bars)
+
+            CAPTURE.validate_custom_histogram(chart(0, 16), 100, 52, theme)
+            for broken in (chart(4, 16), chart(0, 32)):
+                with self.assertRaisesRegex(ValueError, "histogram"):
+                    CAPTURE.validate_custom_histogram(broken, 100, 52, theme)
+
     def test_custom_statistics_require_complete_gap_strips_in_source_order(self):
         for theme, color in [(1, "87551d"), (2, "f2bf75")]:
             def strip(count):

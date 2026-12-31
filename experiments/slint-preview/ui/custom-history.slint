@@ -11,7 +11,9 @@ export struct CustomPoint {
     kind: CustomReadingKind, time: string, value: string, code: string,
     equivalent: string, equivalent-unit: string, x: float, y: float, band: ObservationGap,
 }
+export struct CustomBucket { low: string, high: string, count: int, back: int }
 export struct CustomLine {
+    buckets: [CustomBucket],
     source: string, valid: int, commands: string, points: [CustomPoint],
     minimum: string, maximum: string, mean: string, minimum-back: int, maximum-back: int,
 }
@@ -30,6 +32,13 @@ export global CustomTrendPanel {
     in-out property <bool> active;
     in-out property <bool> show-delta;
     in-out property <bool> statistics;
+    in-out property <int> distribution;
+    public function open-histogram(side: int) {
+        if !self.statistics || side < 0 || side > 2 || (side != 0 && !self.paired) { return; }
+        self.show-delta = side == 2;
+        self.distribution = side + 1;
+    }
+    changed statistics => { if !self.statistics { self.distribution = 0; } }
     changed active => { if !self.active { self.show-delta = false; self.statistics = false; } }
     in-out property <bool> example;
     in-out property <bool> reading;
@@ -298,13 +307,12 @@ component StatisticsRow inherits Rectangle {
     HorizontalLayout {
         padding-bottom: 10px;
         spacing: 4px;
-        Cell {
+        TrendButton {
             width: root.column;
             text: root.name;
-            horizontal-alignment: center;
-            font-weight: 700;
-            accessible-role: text;
-            accessible-label: root.label;
+            enabled: root.line.valid > 0;
+            accessible-label: @tr("Histograms") + " · " + root.label;
+            clicked => { CustomTrendPanel.open-histogram(root.side); }
         }
         Cell {
             width: root.column;
@@ -351,7 +359,7 @@ component TrendStatistics inherits Rectangle {
         HorizontalLayout {
             spacing: 4px;
             height: 22px;
-            for title in [root.unit, @tr("Readings"), @tr("Min"), @tr("Mean"), @tr("Max")] : Cell {
+            for title in [@tr("Histograms"), @tr("Readings"), @tr("Min"), @tr("Mean"), @tr("Max")] : Cell {
                 text: title;
                 horizontal-alignment: center;
                 width: (root.width - 26px) / 5;
@@ -369,6 +377,78 @@ component TrendStatistics inherits Rectangle {
     }
 }
 
+component TrendDistribution inherits Rectangle {
+    in property <CustomLine> series;
+    in property <string> unit;
+    callback inspect(int);
+    background: WorkbenchTheme.plot;
+    border-color: WorkbenchTheme.control-border;
+    border-width: 1px;
+    border-radius: WorkbenchTheme.radius-sm;
+    private property <string> title: CustomTrendPanel.distribution == 3
+        ? "Δ · " + @tr("Primary ECU minus comparison ECU") : root.series.source;
+    VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+        HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 6px;
+            TrendButton {
+                text: @tr("Statistics");
+                clicked => { CustomTrendPanel.distribution = 0; }
+            }
+            Cell {
+                text: root.title + " · " + root.unit;
+                font-weight: 700;
+                horizontal-alignment: left;
+                horizontal-stretch: 1;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+        }
+        if root.series.valid == 0 : Cell {
+            text: @tr("No numeric readings");
+            horizontal-alignment: center;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        for bucket in root.series.buckets : HorizontalLayout {
+            spacing: 8px;
+            min-height: 32px;
+            Cell {
+                width: root.width * 0.32;
+                text: bucket.count == 0 ? "—" : WatchPanel.number(bucket.low)
+                    + (bucket.high == bucket.low ? "" : " … " + WatchPanel.number(bucket.high));
+                font-weight: 600;
+                accessible-role: text;
+                accessible-label: @tr("Observed") + " · " + self.text + " " + root.unit;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 16px;
+                cross-axis-self-alignment: center;
+                background: WorkbenchTheme.panel;
+                border-radius: 3px;
+                if bucket.count > 0 : Rectangle {
+                    x: 0px;
+                    width: max(2px, parent.width * bucket.count / max(1, root.series.valid));
+                    background: CustomTrendPanel.distribution == 2 ? WorkbenchTheme.chart-violet : WorkbenchTheme.accent;
+                    border-radius: 3px;
+                }
+            }
+            TrendButton {
+                width: 84px;
+                text: bucket.count + "/" + root.series.valid;
+                enabled: bucket.count > 0;
+                accessible-label: root.title + " · " + @tr("Readings") + " " + self.text + " · "
+                    + WatchPanel.number(bucket.low) + " … " + WatchPanel.number(bucket.high) + " " + root.unit
+                    + " · " + @tr("Latest");
+                clicked => { root.inspect(bucket.back); }
+            }
+        }
+    }
+}
+
 export component CustomHistory inherits Rectangle {
     in property <bool> running;
     in property <bool> pending;
@@ -376,6 +456,8 @@ export component CustomHistory inherits Rectangle {
     callback close();
     callback stop();
     private property <bool> compact: root.width < 750px;
+    private property <int> distribution: CustomTrendPanel.statistics
+        && (CustomTrendPanel.paired || CustomTrendPanel.distribution == 1) ? CustomTrendPanel.distribution : 0;
     private property <bool> show-plot: !CustomTrendPanel.statistics || root.height >= 600px;
     private property <CustomCurve> data: CustomTrendPanel.curve;
     private property <CustomCursor> cursor: CustomTrendPanel.cursor;
@@ -447,7 +529,7 @@ export component CustomHistory inherits Rectangle {
                 width: min(self.preferred-width + 2px, root.width * 0.46);
             }
         }
-        HorizontalLayout {
+        if root.distribution == 0 || root.show-plot : HorizontalLayout {
             height: WorkbenchTheme.control-height;
             spacing: 6px;
             SourceValue {
@@ -455,7 +537,7 @@ export component CustomHistory inherits Rectangle {
                 unit: root.unit;
                 compact: root.compact;
             }
-            if root.data.sources.length > 1 : TrendButton {
+            if root.data.sources.length > 1 && root.distribution == 0 : TrendButton {
                 text: CustomTrendPanel.paired ? @tr("One ECU") : @tr("Compare");
                 accessible-label: CustomTrendPanel.paired ? @tr("Show only the primary ECU") : @tr("Compare two ECUs");
                 clicked => { CustomTrendPanel.control(CustomTrendAction.compare, 0, ""); }
@@ -470,13 +552,25 @@ export component CustomHistory inherits Rectangle {
                 unit: root.unit;
                 compact: root.compact;
             }
-            TrendButton {
+            if root.distribution == 0 : TrendButton {
                 text: root.difference ? @tr("Traces") : @tr("Difference");
                 accessible-label: root.difference ? @tr("Show both traces") : @tr("Primary ECU minus comparison ECU");
                 clicked => { CustomTrendPanel.show-delta = !CustomTrendPanel.show-delta; chart.focus(); }
             }
         }
-        if CustomTrendPanel.statistics : TrendStatistics {
+        if root.distribution > 0 : TrendDistribution {
+            series: root.distribution == 1 ? root.data.primary : root.distribution == 2 ? root.data.peer : root.data.difference;
+            unit: root.unit;
+            max-height: 236px;
+            vertical-stretch: 1;
+            inspect(back) => {
+                CustomTrendPanel.show-delta = root.distribution == 3;
+                CustomTrendPanel.statistics = false;
+                CustomTrendPanel.control(CustomTrendAction.inspect, back, "");
+                chart.focus();
+            }
+        }
+        if CustomTrendPanel.statistics && root.distribution == 0 : TrendStatistics {
             data: root.data;
             unit: root.unit;
             max-height: root.show-plot ? 208px : 280px;
@@ -502,7 +596,8 @@ export component CustomHistory inherits Rectangle {
             height: 24px;
             spacing: 8px;
             Cell {
-                text: CustomTrendPanel.statistics ? WatchPanel.number(root.data.start) + " – "
+                text: root.distribution > 0 && root.show-plot ? (root.difference ? root.delta : root.motion)
+                    : CustomTrendPanel.statistics ? WatchPanel.number(root.data.start) + " – "
                     + WatchPanel.number(root.data.end) + " s"
                     : root.cursor.expired ? root.motion : root.difference ? root.delta : root.motion;
                 horizontal-alignment: left;
@@ -513,7 +608,7 @@ export component CustomHistory inherits Rectangle {
                 horizontal-stretch: 1;
             }
             Cell {
-                text: CustomTrendPanel.statistics ? @tr("Readings") + " · " + CustomTrendPanel.count
+                text: CustomTrendPanel.statistics && !(root.distribution > 0 && root.show-plot) ? root.unit + " · " + @tr("Readings") + " · " + CustomTrendPanel.count
                     : CustomTrendPanel.position + " · " + root.timing;
                 accessible-role: text;
                 accessible-label: self.text;
@@ -553,7 +648,14 @@ export component CustomHistory inherits Rectangle {
                 }
             }
         }
-        if CustomTrendPanel.statistics : HorizontalLayout {
+        if root.distribution > 0 : Cell {
+            height: 22px;
+            horizontal-alignment: left;
+            text: @tr("Observed values · Select a count to inspect the latest reading");
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        if CustomTrendPanel.statistics && root.distribution == 0 : HorizontalLayout {
             height: 22px;
             spacing: 6px;
             Cell {

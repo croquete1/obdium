@@ -124,6 +124,8 @@ fn custom_history_compares_the_same_instant_without_submitting_another_request()
     assert_eq!(curve.primary.mean, "0");
     assert_eq!(curve.peer.mean, "42");
     assert_eq!(curve.difference.mean, "-42");
+    assert_eq!(curve.primary.buckets.row_data(0).unwrap().count, 1);
+    assert_eq!(curve.peer.buckets.row_data(4).unwrap().count, 1);
     panel.invoke_control(CustomTrendAction::Ecu, 0, "CAN 7E9".into());
     let swapped = panel.get_curve();
     assert_eq!(swapped.difference.points.row_data(0).unwrap().value, "42");
@@ -159,6 +161,25 @@ fn custom_example_exposes_real_zero_negative_response_and_adapter_gap_without_tr
     assert_eq!(curve.primary.mean, "22.5");
     assert_eq!(curve.peer.mean, "16.87");
     assert_eq!(curve.difference.mean, "5.545");
+    panel.set_statistics(true);
+    panel.invoke_open_histogram(1);
+    assert_eq!(panel.get_distribution(), 2);
+    assert!(!panel.get_show_delta());
+    panel.invoke_open_histogram(2);
+    assert_eq!(panel.get_distribution(), 3);
+    assert!(panel.get_show_delta());
+    let bins = curve.difference.buckets.iter().collect::<Vec<_>>();
+    assert_eq!(
+        bins.iter().map(|b| b.count).collect::<Vec<_>>(),
+        [0, 2, 10, 8, 2]
+    );
+    assert_eq!(bins[0].back, 0);
+    assert_eq!(bins[1].low, "-13");
+    assert_eq!(bins[1].high, "-7");
+    assert_eq!(bins[2].back, 3);
+    assert_eq!(bins[4].high, "28");
+    panel.invoke_control(CustomTrendAction::Inspect, bins[4].back, "".into());
+    assert_eq!(panel.get_cursor().back, 7);
     panel.invoke_control(
         CustomTrendAction::Inspect,
         curve.peer.minimum_back,

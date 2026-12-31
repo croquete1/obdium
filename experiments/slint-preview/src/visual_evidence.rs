@@ -920,6 +920,7 @@ pub(super) fn run(
                 | "custom-history"
                 | "custom-difference"
                 | "custom-statistics"
+                | "custom-histogram"
                 | "recording-picker"
                 | "playback-open"
                 | "playback-panels"
@@ -1012,7 +1013,13 @@ pub(super) fn run(
         let panel = ui.global::<crate::CustomTrendPanel>();
         panel.invoke_control(crate::CustomTrendAction::Example, 0, "".into());
         panel.set_show_delta(fixture == "custom-difference");
-        panel.set_statistics(fixture == "custom-statistics");
+        panel.set_statistics(matches!(
+            fixture.as_str(),
+            "custom-statistics" | "custom-histogram"
+        ));
+        if fixture == "custom-histogram" {
+            panel.invoke_open_histogram(2);
+        }
         panel.invoke_control(crate::CustomTrendAction::Inspect, 22, "".into());
         if !panel.get_example() || !panel.get_paired() || panel.get_cursor().back != 22 {
             return Err(io::Error::other("Missing custom PID comparison").into());
