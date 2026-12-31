@@ -1047,9 +1047,32 @@ fn mode06_filters_preserve_repeated_tests_and_uncertain_support() {
     assert_eq!(visible.row_count(), 2);
     assert_eq!(visible.row_data(0).unwrap().relation, Limit::Above);
     assert_eq!(visible.row_data(1).unwrap().support, Support::PageMissing);
+    ui.set_limit_selection(2);
+    assert_eq!(ui.get_visible_monitor().row_count(), 1);
+    assert_eq!(
+        ui.get_visible_monitor().row_data(0).unwrap().support,
+        Support::PageMissing
+    );
+    ui.set_limit_selection(1);
+    assert_eq!(ui.get_visible_monitor().row_count(), 0);
+    ui.set_limit_selection(99);
+    assert_eq!(ui.get_visible_monitor().row_count(), 2);
+    ui.set_limit_selection(3);
+    assert_eq!(
+        ui.get_visible_monitor().row_data(0).unwrap().relation,
+        Limit::Above
+    );
     ui.set_monitor_source_index(2);
     slint::platform::update_timers_and_animations();
     assert!(!ui.get_monitor_attention_only());
+    assert_eq!(ui.get_limit_selection(), 0);
+    ui.set_limit_selection(4);
+    assert_eq!(ui.get_visible_monitor().row_count(), 1);
+    assert_eq!(
+        ui.get_visible_monitor().row_data(0).unwrap().kind,
+        MonitorKind::NoData
+    );
+    ui.set_limit_selection(0);
     assert_eq!(
         ui.get_visible_monitor().row_data(1).unwrap().kind,
         MonitorKind::NoData

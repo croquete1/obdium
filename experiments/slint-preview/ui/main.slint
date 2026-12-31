@@ -660,6 +660,59 @@ export struct LimitSummary {
     below: int, within: int, above: int, unavailable: int, attention: [MonitorRow],
 }
 
+component LimitDistribution inherits VerticalLayout {
+    in property <LimitSummary> counts;
+    in-out property <int> selection;
+    private property <[int]> sizes: [root.counts.below, root.counts.within, root.counts.above, root.counts.unavailable];
+    private property <[string]> labels: [@tr("Below minimum"), @tr("Within numerical limits"), @tr("Above maximum"), @tr("Cannot compare")];
+    private property <int> total: root.counts.below + root.counts.within + root.counts.above + root.counts.unavailable;
+    spacing: WorkbenchTheme.space-1;
+    for size[i] in root.sizes : HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        Text {
+            text: root.labels[i];
+            min-width: 90px;
+            preferred-width: 180px;
+            horizontal-stretch: 0;
+            wrap: word-wrap;
+            color: WorkbenchTheme.foreground;
+            font-weight: root.selection == i + 1 ? 700 : 400;
+            accessible-role: text;
+            accessible-label: self.text + " · " + size + " / " + root.total;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 16px;
+            background: WorkbenchTheme.plot;
+            border-color: WorkbenchTheme.control-border;
+            border-width: 1px;
+            if size > 0 : Rectangle {
+                x: 2px;
+                y: 2px;
+                height: parent.height - 4px;
+                width: max(2px, (parent.width - 4px) * size / max(1, root.total));
+                background: i == 1 ? WorkbenchTheme.accent : i == 3 ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
+            }
+        }
+        Text {
+            width: 32px;
+            text: size;
+            color: WorkbenchTheme.foreground;
+            font-weight: 600;
+            horizontal-alignment: right;
+            accessible-role: none;
+        }
+    }
+    ComboBox {
+        preferred-height: WorkbenchTheme.control-height;
+        accessible-label: @tr("Filter by numerical limits") + " · "
+            + @tr("Below {} · Within limits {} · Above {} · Cannot compare {}",
+                root.counts.below, root.counts.within, root.counts.above, root.counts.unavailable);
+        model: [@tr("All numerical categories"), root.labels[0], root.labels[1], root.labels[2], root.labels[3]];
+        current-index <=> root.selection;
+    }
+}
+
 component MonitorBand inherits VerticalLayout {
     in property <MonitorRow> data;
     private property <brush> ink: root.data.relation == LimitPosition.within ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
@@ -1472,13 +1525,16 @@ export component PreviewWindow inherits Window {
     pure callback limit-summary([MonitorRow]) -> LimitSummary;
     in-out property <int> monitor-source-index;
     in-out property <bool> monitor-attention-only;
-    changed monitor-rows => { root.monitor-source-index = 0; root.monitor-attention-only = false; }
-    changed monitor-source-index => { root.monitor-attention-only = false; }
+    in-out property <int> limit-selection;
+    pure callback filter-limits([MonitorRow], int) -> [MonitorRow];
+    changed monitor-rows => { root.monitor-source-index = 0; root.monitor-attention-only = false; root.limit-selection = 0; }
+    changed monitor-source-index => { root.monitor-attention-only = false; root.limit-selection = 0; }
     out property <FrameChoices> monitor-choices: root.monitor-sources(root.monitor-rows, @tr("All test sources"), @tr("Legacy"));
     out property <[MonitorRow]> selected-monitor: root.select-monitor(root.monitor-rows, root.monitor-source-index, root.monitor-choices);
     out property <LimitSummary> limit-counts: root.limit-summary(root.selected-monitor);
-    out property <[MonitorRow]> visible-monitor: root.monitor-attention-only && root.limit-counts.attention.length > 0
+    out property <[MonitorRow]> monitor-candidates: root.monitor-attention-only && root.limit-counts.attention.length > 0
         ? root.limit-counts.attention : root.selected-monitor;
+    out property <[MonitorRow]> visible-monitor: root.filter-limits(root.monitor-candidates, root.limit-selection);
     in property <bool> monitor-limited;
     in property <string> monitor-index-text;
     in property <bool> monitor-index-limited;
@@ -5700,19 +5756,24 @@ export component PreviewWindow inherits Window {
                                 current-index <=> root.monitor-source-index;
                                 accessible-label: @tr("Filter Mode 06 tests by ECU");
                             }
-                            if root.selected-monitor.length > 0 : Text {
-                                text: @tr("Below {} · Within limits {} · Above {} · Cannot compare {}",
-                                    root.limit-counts.below, root.limit-counts.within, root.limit-counts.above, root.limit-counts.unavailable);
-                                color: root.limit-counts.attention.length > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
-                                font-weight: 600;
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
+                            if root.selected-monitor.length > 0 : LimitDistribution {
+                                counts: root.limit-counts;
+                                selection <=> root.limit-selection;
                             }
                             if root.limit-counts.attention.length > 0 && root.limit-counts.attention.length < root.selected-monitor.length : WorkbenchCheckBox {
                                 text: @tr("Only out-of-range readings and warnings ({})", root.limit-counts.attention.length);
                                 accessible-label: self.text;
                                 checked <=> root.monitor-attention-only;
+                            }
+                            if root.selected-monitor.length > 0 : Text {
+                                text: root.visible-monitor.length == 0 ? @tr("No matches. Clear the numerical filter or the warning filter.")
+                                    : @tr("Showing {} of {} · To review in this source selection: {}", root.visible-monitor.length, root.selected-monitor.length, root.limit-counts.attention.length);
+                                color: root.limit-counts.attention.length > 0 || root.visible-monitor.length == 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                                accessible-live-region: polite;
                             }
                             for row in root.visible-monitor : VerticalLayout {
                                 spacing: WorkbenchTheme.space-1;

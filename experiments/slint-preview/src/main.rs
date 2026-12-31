@@ -547,6 +547,17 @@ fn configure_measurements(ui: &PreviewWindow) {
         frame_sources(rows.iter().map(|r| r.source), all, legacy)
     });
     ui.on_select_monitor(|rows, index, sources| select_frames(rows, index, sources, |r| &r.source));
+    ui.on_filter_limits(|rows, selection| {
+        use slint::ModelExt;
+        let relation = match selection {
+            1 => LimitPosition::Below,
+            2 => LimitPosition::Within,
+            3 => LimitPosition::Above,
+            4 => LimitPosition::Unavailable,
+            _ => return rows,
+        };
+        ModelRc::new(rows.filter(move |row| row.relation == relation))
+    });
     ui.on_limit_summary(|rows| {
         let mut summary = LimitSummary::default();
         let mut attention = Vec::new();

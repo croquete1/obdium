@@ -321,3 +321,9 @@ d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --feat
 Os quadros manuais e gravados partilham a contagem de respostas a rever e o filtro opcional. A mudança de ECU ou de resultados limpa a seleção. As falhas sem origem continuam visíveis.
 
 c51bc392907a7487c58efa2a4d30847d00455055 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). Windows UI Automation, AT-SPI (sete ecrãs), X11 e Wayland passaram localmente. F22.09 continua pendente.
+
+### Limites do Modo 06 · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Quatro barras com contagens por ECU separam os resultados abaixo, dentro, acima e sem comparação. O filtro numérico combina-se com os avisos e reinicia ao mudar de origem. Limites numéricos não determinam aprovação.
+
+86bb206cb56129b9e97ecec475eb5dc6dfead9e1 · cargo test --locked --offline --features test-support · Windows 407 · Linux 412 · Python 459. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). Windows UI Automation, AT-SPI, X11 e Wayland passaram localmente. F22.09 continua pendente.

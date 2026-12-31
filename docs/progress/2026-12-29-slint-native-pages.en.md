@@ -321,3 +321,9 @@ d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --feat
 Manual and recorded frames share review counts and optional filtering. A source or model change clears the filter. Unassigned failures remain visible.
 
 c51bc392907a7487c58efa2a4d30847d00455055 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). Windows UI Automation, AT-SPI (seven pages), X11 and Wayland passed locally. F22.09 remains pending.
+
+### Mode 06 limits · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Four labelled counts per source distinguish below, within, above and unavailable. Numerical filtering combines with warnings and resets on source changes. Limits do not imply a test verdict.
+
+86bb206cb56129b9e97ecec475eb5dc6dfead9e1 · cargo test --locked --offline --features test-support · Windows 407 · Linux 412 · Python 459. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). Windows UI Automation, AT-SPI, X11 and Wayland passed locally. F22.09 remains pending.

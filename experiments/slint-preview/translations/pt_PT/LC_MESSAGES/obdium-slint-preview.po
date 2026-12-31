@@ -1150,6 +1150,21 @@ msgstr "Respostas a rever · {} de {}"
 msgid "Show only replies to review"
 msgstr "Mostrar apenas respostas a rever"
 
+msgid "Cannot compare"
+msgstr "Sem comparação"
+
+msgid "Filter by numerical limits"
+msgstr "Filtrar pelos limites numéricos"
+
+msgid "All numerical categories"
+msgstr "Todas as categorias numéricas"
+
+msgid "No matches. Clear the numerical filter or the warning filter."
+msgstr "Sem resultados. Limpe o filtro numérico ou o filtro de avisos."
+
+msgid "Showing {} of {} · To review in this source selection: {}"
+msgstr "A mostrar {} de {} · A rever nas origens selecionadas: {}"
+
 msgid "Unknown source"
 msgstr "Origem desconhecida"
 
