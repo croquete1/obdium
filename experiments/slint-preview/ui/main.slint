@@ -1060,6 +1060,40 @@ export component PreviewWindow inherits Window {
     in property <string> native-capability-age-value: "";
     in property <bool> native-capability-age-singular: false;
     out property <string> native-capability-age-description: response-age-text(root.native-capability-age-present, root.native-capability-age-value, root.native-capability-age-singular);
+    in property <int> native-requested-protocol-number: -1;
+    in property <int> native-reported-protocol-number: -1;
+    in property <string> native-confirmed-ecu-sources: "";
+    in property <bool> native-protocol-probe-pending: false;
+    in property <bool> native-probe-duration-present: false;
+    in property <string> native-probe-duration-value: "";
+    // These properties arrive separately; only a complete, non-pending observation
+    // may assert correlation (and protocol 0 is a requested selection, not evidence).
+    out property <bool> native-protocol-evidence-confirmed: !root.native-protocol-probe-pending
+        && root.native-reported-protocol-number >= 1 && root.native-reported-protocol-number <= 9
+        && root.native-confirmed-ecu-sources != "";
+    out property <string> native-protocol-evidence-heading: @tr("Protocol evidence");
+    out property <string> native-protocol-requested-text: root.native-requested-protocol-number < 0
+        ? @tr("Requested selection: no active session")
+        : @tr("Requested selection: {}", root.protocol-label(root.native-requested-protocol-number));
+    out property <string> native-protocol-reported-text: root.native-protocol-evidence-confirmed
+        ? @tr("Adapter report (AT DPN): {} — matched to ECU response", root.protocol-label(root.native-reported-protocol-number))
+        : root.native-protocol-probe-pending
+            ? @tr("Adapter report (AT DPN): probe in progress")
+            : @tr("Adapter report (AT DPN): no validated result in this session");
+    out property <string> native-protocol-ecu-text: root.native-protocol-evidence-confirmed
+        ? @tr("ECU sources confirmed: {}", root.native-confirmed-ecu-sources)
+        : root.native-protocol-probe-pending
+            ? @tr("ECU sources: probe in progress")
+            : @tr("ECU sources: none confirmed in this session");
+    out property <string> native-protocol-duration-text: root.native-protocol-evidence-confirmed
+        && root.native-probe-duration-present && root.native-probe-duration-value != ""
+        ? @tr("Capability probe duration: {} ms", root.measurement-text(root.native-probe-duration-value, root.language-index))
+        : root.native-protocol-probe-pending
+            ? @tr("Capability probe duration: measuring")
+            : @tr("Capability probe duration: unavailable");
+    out property <string> native-protocol-evidence-note: root.native-protocol-evidence-confirmed
+        ? @tr("The reported protocol was correlated with ECU PID 00. Probe duration is not a measured CAN bus rate.")
+        : @tr("Protocol correlation is not confirmed. Probe duration is not a measured CAN bus rate.");
     in property <[CapabilityDetailRow]> demo-capability-rows;
     out property <int> demo-capability-row-count: root.demo-capability-rows.length;
     out property <string> demo-capability-row-zero: root.demo-capability-rows.length > 0 ? capability-detail-row-text(root.demo-capability-rows[0]) : "";
@@ -3029,6 +3063,47 @@ export component PreviewWindow inherits Window {
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.probe-adapter(); }
+                        }
+                        WorkbenchResultCard {
+                            Text {
+                                text: root.native-protocol-evidence-heading;
+                                color: WorkbenchTheme.foreground;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.native-protocol-requested-text;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.native-protocol-reported-text;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.native-protocol-ecu-text;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.native-protocol-duration-text;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.native-protocol-evidence-note;
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
                         }
                     }
                 }

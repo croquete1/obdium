@@ -9,10 +9,42 @@ use obdium::isotp::CanId;
 use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
 use obdium::live_history::{LiveHistory, LiveHistorySample};
 use obdium::pid_support::{EcuSource, PidSupport};
+use obdium::protocol::ProtocolSelection;
 use obdium::readiness::{
     MonitorAvailability, MonitorCompleteness, ReadinessRead, ReadinessReadStatus,
 };
 use obdium::scalar::{Scalar, Unit, UnitPreferences};
+use std::time::Duration;
+
+pub(crate) struct ProtocolEvidenceView {
+    pub requested_protocol_number: Option<i32>,
+    pub reported_protocol_number: Option<i32>,
+    pub confirmed_sources: Vec<String>,
+    pub probe_duration: Option<Duration>,
+}
+
+/// A report is exposed only through a snapshot created after protocol/ECU correlation.
+pub(crate) fn protocol_evidence_view(
+    requested: Option<ProtocolSelection>,
+    capabilities: Option<&CapabilitySnapshot>,
+    probe_duration: Option<Duration>,
+) -> ProtocolEvidenceView {
+    let requested_protocol_number = requested.map(|selection| match selection {
+        ProtocolSelection::Automatic => 0,
+        ProtocolSelection::Manual(protocol) => i32::from(protocol as u8),
+    });
+    let reported_protocol_number = capabilities.map(|snapshot| i32::from(snapshot.protocol as u8));
+    let confirmed_sources = capabilities
+        .map(|snapshot| snapshot.sources().map(source_text).collect())
+        .unwrap_or_default();
+
+    ProtocolEvidenceView {
+        requested_protocol_number,
+        reported_protocol_number,
+        confirmed_sources,
+        probe_duration: capabilities.and(probe_duration),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CapabilityDetailKind {
@@ -2533,5 +2565,44 @@ mod tests {
         assert!(text.contains("No validated ECU replies"));
         assert!(text.contains("CAN 18DAF110: no reply"));
         assert!(!text.contains("Zero codes"));
+    }
+}
+
+#[cfg(test)]
+mod protocol_evidence_tests {
+    use super::*;
+    use obdium::protocol::ObdProtocol;
+
+    #[test]
+    fn protocol_panel_keeps_the_request_report_and_each_confirmed_ecu() {
+        let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
+            "A9",
+            "18DAF110 06 41 00 00 10 00 00\r18DAF111 06 41 00 00 10 00 00",
+        )
+        .expect("correlated synthetic automatic probe");
+        let view = protocol_evidence_view(
+            Some(ProtocolSelection::Automatic),
+            Some(&snapshot),
+            Some(Duration::from_micros(812_345)),
+        );
+
+        assert_eq!(view.requested_protocol_number, Some(0));
+        assert_eq!(view.reported_protocol_number, Some(9));
+        assert_eq!(view.confirmed_sources, ["CAN 18DAF110", "CAN 18DAF111"]);
+        assert_eq!(view.probe_duration, Some(Duration::from_micros(812_345)));
+    }
+
+    #[test]
+    fn protocol_panel_keeps_unknown_fields_explicit_before_confirmation() {
+        let view = protocol_evidence_view(
+            Some(ProtocolSelection::Manual(ObdProtocol::Can29At250)),
+            None,
+            Some(Duration::from_millis(15)),
+        );
+
+        assert_eq!(view.requested_protocol_number, Some(9));
+        assert_eq!(view.reported_protocol_number, None);
+        assert!(view.confirmed_sources.is_empty());
+        assert_eq!(view.probe_duration, None);
     }
 }

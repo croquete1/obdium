@@ -30,10 +30,11 @@ pub use crate::obd::AdapterFailureKind;
 use crate::obd::{AdapterIdentity, Error as AdapterError};
 use crate::pid_collection::CollectionError;
 use crate::pid_support::{EcuSource, PidInventory, PidSupport};
+use crate::protocol::ProtocolSelection;
 use crate::readiness::{ReadinessDecodeError, ReadinessRead};
 use crate::runtime_paths::RuntimePaths;
 use std::io;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticSessionPhase {
@@ -276,6 +277,8 @@ pub struct DiagnosticSession {
     capability_checkpoint_available: bool,
     capabilities: Option<CapabilitySnapshot>,
     capabilities_observed_at: Option<Instant>,
+    requested_selection: Option<ProtocolSelection>,
+    capability_probe_duration: Option<Duration>,
     pid_inventory: Option<(PidInventory, Instant)>,
     adapter_identity: Option<(AdapterIdentity, Instant)>,
     live_read: Option<LiveRead>,
@@ -327,6 +330,8 @@ impl DiagnosticSession {
             capability_checkpoint_available: false,
             capabilities: None,
             capabilities_observed_at: None,
+            requested_selection: None,
+            capability_probe_duration: None,
             pid_inventory: None,
             adapter_identity: None,
             live_read: None,
@@ -380,6 +385,18 @@ impl DiagnosticSession {
 
     pub fn capabilities_observed_at(&self) -> Option<Instant> {
         self.capabilities_observed_at
+    }
+
+    /// Selection requested by the current or most recent connection attempt.
+    /// Cleanup errors preserve it for the connection evidence panel.
+    pub fn requested_selection(&self) -> Option<ProtocolSelection> {
+        self.requested_selection
+    }
+
+    /// Monotonic worker time for the last successful capability probe.
+    /// This is not a measurement of CAN bus bit rate or ECU response timing.
+    pub fn capability_probe_duration(&self) -> Option<Duration> {
+        self.capability_probe_duration
     }
 
     /// Last completed discovery on this session, never a read checkpoint.
@@ -573,7 +590,9 @@ impl DiagnosticSession {
         if !self.can_connect() {
             return Err(DiagnosticSessionError::InvalidState);
         }
+        let requested_selection = target.protocol();
         self.failure = None;
+        self.requested_selection = Some(requested_selection);
         self.advance_generation()?;
         self.clear_results();
         if self.worker.is_none() {
@@ -848,6 +867,7 @@ impl DiagnosticSession {
         self.failure = None;
         self.advance_generation()?;
         self.recording.finish(RecordingPhase::Stopped);
+        self.requested_selection = None;
         self.clear_results();
         self.dispatch(
             DiagnosticRequest::Disconnect,
@@ -1054,6 +1074,8 @@ impl DiagnosticSession {
                 self.live_history.observe_protocol(snapshot.protocol);
                 self.capabilities = Some(snapshot);
                 self.capabilities_observed_at = Some(observed_at);
+                self.capability_probe_duration =
+                    Some(observed_at.saturating_duration_since(completion.started));
                 self.capability_checkpoint_available = true;
                 self.phase = DiagnosticSessionPhase::Connected;
             }
@@ -1216,6 +1238,7 @@ impl DiagnosticSession {
         self.capability_checkpoint_available = false;
         self.capabilities = None;
         self.capabilities_observed_at = None;
+        self.capability_probe_duration = None;
     }
 
     fn clear_read_results(&mut self) {
@@ -1638,13 +1661,23 @@ mod tests {
 
     fn complete(state: &Rc<RefCell<FakeState>>, sequence: u64, result: DiagnosticResult) {
         let now = Instant::now();
+        complete_with_times(state, sequence, result, now, now);
+    }
+
+    fn complete_with_times(
+        state: &Rc<RefCell<FakeState>>,
+        sequence: u64,
+        result: DiagnosticResult,
+        started: Instant,
+        finished: Instant,
+    ) {
         state
             .borrow_mut()
             .completions
             .push_back(DiagnosticCompletion {
                 sequence,
-                started: now,
-                finished: now,
+                started,
+                finished,
                 result,
             });
     }
@@ -3899,11 +3932,13 @@ mod tests {
             );
             assert!(session.poll());
             assert_eq!(session.failure().as_ref(), Some(&expected));
+            assert_eq!(session.requested_selection(), Some(target().protocol()));
             assert!(!session.can_connect());
             let sequence = last_sequence(&state);
             complete(&state, sequence, DiagnosticResult::Disconnected);
             assert!(session.poll());
             assert_eq!(session.failure().as_ref(), Some(&expected));
+            assert_eq!(session.requested_selection(), Some(target().protocol()));
             assert_eq!(state.borrow().requests.len(), 2);
         }
     }
@@ -3989,9 +4024,17 @@ mod tests {
     fn disconnect_clears_observations_before_the_worker_finishes() {
         let (mut session, state) = session_with_fake();
         session.connect(target()).expect("connect request");
+        assert_eq!(
+            session.requested_selection(),
+            Some(ProtocolSelection::Manual(
+                crate::protocol::ObdProtocol::Can11At500
+            ))
+        );
         complete_connect(&mut session, &state);
         session.probe().expect("explicit capability probe");
         complete_probe(&mut session, &state);
+        assert_eq!(session.requested_selection(), Some(target().protocol()));
+        assert_eq!(session.capability_probe_duration(), Some(Duration::ZERO));
         session
             .read_live(LivePid::EngineSpeed)
             .expect("explicit live read");
@@ -4013,6 +4056,8 @@ mod tests {
 
         session.disconnect().expect("explicit disconnect");
         assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+        assert_eq!(session.requested_selection(), None);
+        assert_eq!(session.capability_probe_duration(), None);
         assert!(session
             .live_history()
             .series_for(LivePid::EngineSpeed)
@@ -4030,6 +4075,31 @@ mod tests {
         assert!(session.poll());
         assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
         assert_eq!(session.notice(), DiagnosticSessionNotice::Disconnected);
+    }
+
+    #[test]
+    fn capability_probe_duration_uses_the_accepted_monotonic_completion() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit capability probe");
+
+        let duration = Duration::from_millis(37);
+        let finished = Instant::now();
+        let started = finished.checked_sub(duration).expect("valid test interval");
+        complete_with_times(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::Probe(Ok(can_snapshot())),
+            started,
+            finished,
+        );
+
+        assert!(session.poll());
+        assert_eq!(session.capability_probe_duration(), Some(duration));
+
+        session.probe().expect("refresh clears prior timing");
+        assert_eq!(session.capability_probe_duration(), None);
     }
 
     #[test]

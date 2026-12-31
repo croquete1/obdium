@@ -87,6 +87,50 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertIn("root.preferences-backup-available && root.restore-preferences-confirmed", self.ui)
         self.assertIn('accessible-label: self.text + ". " + @tr("I understand that restoring replaces the current preference snapshot");', self.ui)
 
+    def test_protocol_evidence_panel_keeps_unknowns_explicit_and_accessible(self):
+        self.assertIn("connection-scroll := ScrollView {", self.ui)
+        self.assertIn('out property <string> native-protocol-requested-text:', self.ui)
+        self.assertIn('out property <string> native-protocol-reported-text:', self.ui)
+        self.assertIn('out property <string> native-protocol-ecu-text:', self.ui)
+        self.assertIn('out property <string> native-protocol-duration-text:', self.ui)
+        self.assertIn('@tr("Adapter report (AT DPN): no validated result in this session")', self.ui)
+        self.assertIn('@tr("ECU sources: none confirmed in this session")', self.ui)
+
+        panel = self.ui.split("text: root.native-protocol-evidence-heading;", 1)[1]
+        panel = panel.split("\n                        }\n                    }", 1)[0]
+        for field in (
+            "native-protocol-requested-text",
+            "native-protocol-reported-text",
+            "native-protocol-ecu-text",
+            "native-protocol-duration-text",
+            "native-protocol-evidence-note",
+        ):
+            with self.subTest(field=field):
+                text = panel.split(f"text: root.{field};", 1)[1].split("}", 1)[0]
+                self.assertIn("accessible-role: text;", text)
+                self.assertIn("accessible-label: self.text;", text)
+
+    def test_protocol_note_never_affirms_unconfirmed_correlation(self):
+        note = self.ui.split("native-protocol-evidence-note:", 1)[1].split(";", 1)[0]
+        self.assertIn("root.native-protocol-evidence-confirmed", note)
+        self.assertIn('@tr("Protocol correlation is not confirmed. Probe duration is not a measured CAN bus rate.")', note)
+
+    def test_protocol_positive_evidence_requires_a_valid_report_and_ecu_sources(self):
+        self.assertIn("native-protocol-evidence-confirmed:", self.ui)
+        evidence = self.ui.split("native-protocol-evidence-confirmed:", 1)[1].split(";", 1)[0]
+        for condition in ("!root.native-protocol-probe-pending", "root.native-reported-protocol-number >= 1",
+                          "root.native-reported-protocol-number <= 9", 'root.native-confirmed-ecu-sources != ""'):
+            self.assertIn(condition, evidence)
+        for field in ("native-protocol-reported-text", "native-protocol-ecu-text"):
+            value = self.ui.split(field + ":", 1)[1].split(";", 1)[0]
+            self.assertIn("root.native-protocol-evidence-confirmed", value)
+
+    def test_probe_duration_requires_confirmed_evidence_and_a_present_value(self):
+        duration = self.ui.split("native-protocol-duration-text:", 1)[1].split(";", 1)[0]
+        self.assertIn("root.native-protocol-evidence-confirmed", duration)
+        self.assertIn("root.native-probe-duration-present", duration)
+        self.assertIn('root.native-probe-duration-value != ""', duration)
+
 
 if __name__ == "__main__":
     unittest.main()
