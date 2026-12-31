@@ -232,6 +232,14 @@ export component WorkbenchLineEdit inherits Rectangle {
         edited(value) => { root.edited(value); }
         accepted(value) => { root.accepted(value); }
     }
+    // A native placeholder can be faint. Keep field edges and keyboard focus
+    // visible against both the page surface and inset cards.
+    if root.enabled : Rectangle {
+        border-width: editor.has-focus ? 2px : WorkbenchTheme.border-width;
+        border-color: editor.has-focus ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+        border-radius: WorkbenchTheme.radius-sm;
+        accessible-role: none;
+    }
     // Keep the native editor as the only accessible field and source of truth.
     if !root.enabled : Rectangle {
         background: WorkbenchTheme.inactive-fill;

@@ -643,6 +643,7 @@ export struct OemRow {
     label: string,
     value: string,
 }
+export struct OemSearch { rows: [OemRow], matches: int, total: int }
 
 export enum MonitorKind { missing, no-data, raw }
 export enum MonitorSupport { advertised, not-advertised, page-missing, unknown-ecu }
@@ -1799,12 +1800,15 @@ export component PreviewWindow inherits Window {
     pure callback review-oem([OemRow], int, FrameChoices, bool) -> [OemRow];
     in-out property <int> oem-source-index;
     in-out property <bool> oem-attention;
-    changed oem-rows => { root.oem-source-index = 0; root.oem-attention = false; }
-    changed oem-source-index => { root.oem-attention = false; }
+    in-out property <string> oem-query;
+    pure callback search-oem([OemRow], string) -> OemSearch;
+    changed oem-rows => { root.oem-query = ""; root.oem-source-index = 0; root.oem-attention = false; }
+    changed oem-source-index => { root.oem-query = ""; root.oem-attention = false; }
     out property <FrameChoices> oem-choices: root.oem-sources(root.oem-rows, @tr("All OEM sources"), @tr("Legacy"));
     out property <[OemRow]> selected-oem: root.review-oem(root.oem-rows, root.oem-source-index, root.oem-choices, false);
     out property <[OemRow]> review-rows: root.review-oem(root.selected-oem, 0, root.oem-choices, true);
-    out property <[OemRow]> visible-oem: root.oem-attention ? root.review-rows : root.selected-oem;
+    out property <OemSearch> oem-search: root.search-oem(root.oem-attention ? root.review-rows : root.selected-oem, root.oem-query);
+    out property <[OemRow]> visible-oem: root.oem-search.rows;
     in property <VehicleScanStatus> vehicle-scan-status-key: VehicleScanStatus.none;
     in property <bool> vehicle-scan-age-present: false;
     in property <string> vehicle-scan-age-value: "";
@@ -5886,6 +5890,30 @@ export component PreviewWindow inherits Window {
                             text: @tr("Hide decoded values with verified length");
                             checked <=> root.oem-attention;
                             accessible-label: self.text;
+                        }
+                        if root.oem-search.total > 0 || root.oem-query != "" : HorizontalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            measurement-query := WorkbenchLineEdit {
+                                label: @tr("Find OEM measurement, DID or unit");
+                                placeholder-text: self.label;
+                                text <=> root.oem-query;
+                                preferred-height: WorkbenchTheme.control-height;
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Clear search");
+                                enabled: root.oem-query != "";
+                                clicked => { root.oem-query = ""; measurement-query.focus(); }
+                            }
+                        }
+                        if root.oem-query != "" : Text {
+                            text: root.oem-search.matches == 0 ? @tr("No matching measurements with the current filters.")
+                                : @tr("Matching measurements: {} of {}", root.oem-search.matches, root.oem-search.total);
+                            color: root.oem-search.matches == 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                            accessible-live-region: polite;
                         }
                         if root.oem-rows.length > 0 : Text {
                             text: @tr("OEM rows shown: {} of {} · Profile headings and general warnings remain visible.",

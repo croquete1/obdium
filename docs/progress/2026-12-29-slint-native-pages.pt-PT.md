@@ -333,3 +333,9 @@ Quatro barras com contagens por ECU separam os resultados abaixo, dentro, acima 
 O acesso OEM nas gravações abre a análise por ECU. Os cabeçalhos dos perfis delimitam as origens. O filtro pode ocultar valores de comprimento verificado e preserva avisos gerais de truncagem e registos ilegíveis. Perfis em falta recebem um aviso explícito.
 
 565cb9d8ee21cbf4dfa6d43fb8dbbdad6727055f · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 459. Python Windows (#531) 178 failures / 61 errors / 5 skipped. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). Windows UI Automation, AT-SPI, X11 e Wayland passaram localmente. Matriz automática de 817 capturas em Linux. F22.09 continua pendente.
+
+### Pesquisa OEM e contraste dos campos · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Pesquisar por nome, DID ou unidade mantém os cabeçalhos e avisos globais. O contraste mínimo calculado dos contornos dos campos nas superfícies do tema é 3,75:1 em repouso e 5,60:1 com foco.
+
+ced752fc1973d7f8a393f7eaacd977d2be2fbbef · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.

@@ -1040,7 +1040,21 @@ fn offline_oem_filter_keeps_source_boundaries_and_report_warnings() {
             Kind::Truncated
         ]
     );
+    ui.set_oem_query("  rpm ".into());
+    assert_eq!(
+        kinds(),
+        [
+            Kind::Selected,
+            Kind::Value,
+            Kind::Unreadable,
+            Kind::Truncated
+        ]
+    );
+    assert_eq!(ui.get_oem_search().matches, 1);
     ui.set_oem_attention(true);
+    assert_eq!(ui.get_oem_search().matches, 0);
+    assert_eq!(kinds(), [Kind::Selected, Kind::Unreadable, Kind::Truncated]);
+    ui.set_oem_query("can 7e9".into());
     assert_eq!(
         kinds(),
         [
@@ -1052,6 +1066,7 @@ fn offline_oem_filter_keeps_source_boundaries_and_report_warnings() {
     );
     ui.set_oem_source_index(2);
     slint::platform::update_timers_and_animations();
+    assert!(ui.get_oem_query().is_empty());
     assert!(!ui.get_oem_attention());
     assert!(ui.invoke_oem_caution(Kind::NotFound));
     assert_eq!(

@@ -131,6 +131,16 @@ class SlintThemeContrastTests(unittest.TestCase):
                             3.0,
                         )
 
+    def test_enabled_input_focus_and_resting_edges(self):
+        theme = THEME_PATH.read_text(encoding="utf-8")
+        editor = theme.split("export component WorkbenchLineEdit", 1)[1].split("\n}", 1)[0]
+        self.assertIn("editor.has-focus ? WorkbenchTheme.accent : WorkbenchTheme.control-border", editor)
+        colors = theme_colors(theme)
+        for scheme in (0, 1):
+            for edge in ("accent", "control-border"):
+                for fill in ("plot", "surface", "panel"):
+                    self.assertGreaterEqual(contrast_ratio(colors[edge][scheme], colors[fill][scheme]), 3)
+
     def test_contrast_calculation_uses_wcag_relative_luminance(self):
         self.assertAlmostEqual(contrast_ratio("#000000", "#FFFFFF"), 21.0)
         self.assertAlmostEqual(contrast_ratio("#777777", "#777777"), 1.0)

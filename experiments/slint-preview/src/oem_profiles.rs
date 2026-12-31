@@ -188,6 +188,48 @@ pub(crate) fn starts_group(row: &OemRow) -> bool {
     )
 }
 
+pub(crate) fn search(rows: slint::ModelRc<OemRow>, query: slint::SharedString) -> crate::OemSearch {
+    use slint::Model;
+    let query = query.trim();
+    let mut total = 0;
+    let mut matches = 0;
+    // Keep headings and report diagnostics independent of the measurement filter.
+    let mut visible = Vec::new();
+    let needle = (query.len() <= 256).then(|| query.to_lowercase());
+    for row in rows.iter() {
+        if matches!(
+            row.kind,
+            OemRowKind::Value
+                | OemRowKind::UnverifiedValue
+                | OemRowKind::NoValue
+                | OemRowKind::NotDecoded
+        ) {
+            total += 1;
+            if !query.is_empty()
+                && !needle.as_ref().is_some_and(|term| {
+                    row.label.to_lowercase().contains(term)
+                        || row.unit.to_lowercase().contains(term)
+                })
+            {
+                continue;
+            }
+            matches += 1;
+        }
+        if !query.is_empty() {
+            visible.push(row);
+        }
+    }
+    crate::OemSearch {
+        rows: if query.is_empty() {
+            rows
+        } else {
+            slint::ModelRc::new(slint::VecModel::from(visible))
+        },
+        total,
+        matches,
+    }
+}
+
 pub(crate) fn review(
     rows: impl Iterator<Item = OemRow>,
     source: Option<&str>,

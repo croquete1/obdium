@@ -333,3 +333,9 @@ Four labelled counts per source distinguish below, within, above and unavailable
 The OEM shortcut in recordings opens per-ECU review. Profile headings delimit sources. Filtering can hide verified-length values while preserving truncation and unreadable record warnings. Missing profiles receive an explicit warning.
 
 565cb9d8ee21cbf4dfa6d43fb8dbbdad6727055f · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 459. Python Windows (#531) 178 failures / 61 errors / 5 skipped. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). Windows UI Automation, AT-SPI, X11 and Wayland passed locally. Linux automated matrix of 817 captures. F22.09 remains pending.
+
+### OEM search and field contrast · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Search by name, DID or unit retains headings and global warnings. Minimum calculated input border contrast against theme surfaces is 3.75:1 at rest and 5.60:1 with focus.
+
+ced752fc1973d7f8a393f7eaacd977d2be2fbbef · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

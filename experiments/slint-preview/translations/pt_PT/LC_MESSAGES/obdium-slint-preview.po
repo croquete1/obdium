@@ -1171,6 +1171,15 @@ msgstr "Todas as origens OEM"
 msgid "Filter offline profiles by ECU"
 msgstr "Filtrar perfis offline por ECU"
 
+msgid "Find OEM measurement, DID or unit"
+msgstr "Pesquisar medição OEM, DID ou unidade"
+
+msgid "No matching measurements with the current filters."
+msgstr "Nenhuma medição corresponde aos filtros atuais."
+
+msgid "Matching measurements: {} of {}"
+msgstr "Medições encontradas: {} de {}"
+
 msgid "Hide decoded values with verified length"
 msgstr "Ocultar valores descodificados com comprimento verificado"
 

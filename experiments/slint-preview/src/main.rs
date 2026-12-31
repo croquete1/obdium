@@ -596,6 +596,7 @@ fn configure_measurements(ui: &PreviewWindow) {
             legacy,
         )
     });
+    ui.on_search_oem(oem_profiles::search);
     ui.on_review_oem(|rows, index, choices, attention| {
         let source = usize::try_from(index)
             .ok()
