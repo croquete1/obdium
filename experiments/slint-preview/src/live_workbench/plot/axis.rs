@@ -9,7 +9,7 @@ pub(super) fn label(elapsed: Duration) -> SharedString {
     text.trim_end_matches('0').trim_end_matches('.').into()
 }
 
-fn ticks(offset: Duration, span: Duration) -> ModelRc<SharedString> {
+pub(super) fn ticks(offset: Duration, span: Duration) -> ModelRc<SharedString> {
     let parts = match span.as_nanos() {
         0 => 0,
         1..=3 => 1,
@@ -41,6 +41,7 @@ impl TimeAxis {
         view.inspected_at = self.bounds.and_then(|bounds| bounds.selected);
         view.pinned_at = self.bounds.and_then(|bounds| bounds.pinned);
         view.interval_table = self.time_pin.show_table;
+        view.interval_row = self.time_pin.detail as usize;
     }
 
     pub(super) fn new<S: PartialEq>(
@@ -119,6 +120,11 @@ impl TimeAxis {
             (Some(at), Some(cursor)) => crate::TimePin {
                 time: label(at.saturating_duration_since(origin)),
                 show_table: view.interval_table,
+                detail: if view.interval_table && view.interval_row <= windows.len() {
+                    view.interval_row as i32
+                } else {
+                    0
+                },
                 x: horizontal(at, start, duration) as f32,
                 span: label(cursor.max(at).duration_since(cursor.min(at))),
             },

@@ -34,6 +34,9 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     sheet.set_first_line(input.view.isolated.max(1) as i32);
     let mut view = input.view;
     view.isolated = 0;
+    // The sheet prints all lanes and the interval table. It has no
+    // interactive detail overlay, so skip that additional projection.
+    view.interval_row = 0;
     let (mut rows, span) = plot::project(
         &input.lanes,
         &input.history,

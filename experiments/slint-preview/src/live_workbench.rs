@@ -84,6 +84,8 @@ struct View {
     inspected_at: Option<Instant>,
     pinned_at: Option<Instant>,
     interval_table: bool,
+    // One-based row in the current comparison page. Zero shows the full table.
+    interval_row: usize,
     max_cursor: usize,
     isolated: usize,
     separate_traces: bool,
@@ -104,6 +106,7 @@ impl Default for View {
             inspected_at: None,
             pinned_at: None,
             interval_table: false,
+            interval_row: 0,
             max_cursor: 0,
             isolated: 0,
             separate_traces: false,
@@ -186,6 +189,7 @@ impl View {
     fn clear_reference(&mut self) {
         self.pinned_at = None;
         self.interval_table = false;
+        self.interval_row = 0;
     }
 
     fn clear_cursor(&mut self) {
@@ -266,6 +270,16 @@ impl View {
                     self.clear_reference();
                 }
             }
+            IntervalRow
+                if self.interval_table
+                    && self.stacked()
+                    && self.pinned_at.is_some()
+                    && self.inspected_at.is_some()
+                    && self.cursor > 0
+                    && (0..=self.page_len as i32).contains(&value) =>
+            {
+                self.interval_row = value as usize;
+            }
             IntervalTable
                 if self.stacked()
                     && self.pinned_at.is_some()
@@ -274,6 +288,9 @@ impl View {
                     && matches!(value, 0 | 1) =>
             {
                 self.interval_table = value == 1;
+                if !self.interval_table {
+                    self.interval_row = 0;
+                }
             }
             PinTime if self.stacked() && self.cursor > 0 => match value {
                 1 if self.pinned_at.is_none() => self.pinned_at = self.inspected_at,
@@ -807,6 +824,33 @@ fn verify_reference(data: &crate::ChartData, interval: bool) -> std::io::Result<
     Ok(())
 }
 
+fn verify_interval_focus(data: &crate::ChartData) -> std::io::Result<()> {
+    use slint::Model;
+    verify_reference(data, true)?;
+    if data.time_pin.detail != 3
+        || data.traces.row_data(2).is_none_or(|r| {
+            let plot = r.interval_plot;
+            plot.reversed
+                || plot.flat
+                || plot.commands.is_empty()
+                || plot.breaks.row_count() != 1
+                || plot.ticks.row_count() != 5
+                || r.selection.maximum_at != "14"
+                || r.selection.minimum_at != "34"
+        })
+        || data
+            .traces
+            .iter()
+            .enumerate()
+            .any(|(i, r)| i != 2 && !r.interval_plot.commands.is_empty())
+    {
+        return Err(std::io::Error::other(
+            "Incorrect observation or times for the selected sensor",
+        ));
+    }
+    Ok(())
+}
+
 /// Exercise both session and offline layouts using only the synthetic history.
 /// No worker, adapter, session, user settings or timers are constructed.
 pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Result<()> {
@@ -816,7 +860,8 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     let selection = matches!(fixture, "monitor-selection" | "monitor-session-selection");
     let pending = fixture == "monitor-session-pending";
     let paired = fixture == "monitor-ecu";
-    let interval = fixture == "monitor-session-interval";
+    let inspect = fixture == "monitor-session-inspect";
+    let interval = inspect || fixture == "monitor-session-interval";
     let pin = interval || fixture == "monitor-session-pin";
     let stacked = pin || matches!(fixture, "monitor-lanes" | "monitor-session-lanes");
     let inspecting =
@@ -960,6 +1005,13 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         }
         if pin {
             verify_reference(&panel.get_plot(), interval)?;
+        }
+        if inspect {
+            board
+                .view
+                .navigate(WatchAction::IntervalRow, 3, board.sources.len());
+            board.present(ui, Default::default(), now);
+            verify_interval_focus(&panel.get_plot())?;
         }
         if panel.get_stacked() != stacked
             || panel.get_cursor_time() != if both { "42" } else { "12" }

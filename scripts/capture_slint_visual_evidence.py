@@ -169,6 +169,11 @@ def interval_cases():
         yield (*fields, fixture.replace("-pin", "-interval"))
 
 
+def inspected_interval_cases():
+    for *fields, fixture in pinned_lane_cases():
+        yield (*fields, fixture.replace("-pin", "-inspect"))
+
+
 def scaled_lane_cases():
     # The compact window fits the CI display even at double density.
     for page, appearance, language, width, height, panels, _, fixture in lane_cases():
@@ -929,7 +934,7 @@ def capture_matrix(binary, directory):
         timeline_session_cases(), compact_timeline_cases(), monitor_key_cases(), local_workspace_cases(),
         expanded_sidebar_cases(), trend_inspection_cases(), wide_chart_cases(), recorded_pair_cases(),
         collapsed_pending_cases(), desktop_grid_cases(), lane_cases(), scaled_lane_cases(), pinned_lane_cases(),
-        interval_cases(),
+        interval_cases(), inspected_interval_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"

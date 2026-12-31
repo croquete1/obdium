@@ -614,6 +614,22 @@ function Assert-OfflineTimeline {
     $null = Get-TestControl 'Vehicle speed · CAN 7E8 · 010D · Min 54 · Mean 57 · Max 60 km/h · Samples 2 · Marked gaps 0' $textRole
     $null = Get-TestControl 'Vehicle speed · CAN 7E9 · 010D · Min 58 · Mean 58 · Max 58 km/h · Samples 1 · Marked gaps 1' $textRole
     $null = Get-TestControl 'Instant 8 of 29' $textRole
+    Invoke-MonitorButton 'Inspect interval for Vehicle speed from CAN 7E9'
+    $null = Get-TestControl 'Min 58 · Last occurrence at 14 s' $textRole
+    $null = Get-TestControl 'Max 58 · Last occurrence at 14 s' $textRole
+    $null = Get-TestControl 'Sample mean 58' $textRole
+    $null = Get-TestControl 'Cursor · No sample' $textRole
+    $null = Get-TestControl 'No pair' $textRole
+    Invoke-MonitorButton 'Previous series'
+    $null = Get-TestControl 'Min 54 · Last occurrence at 12 s' $textRole
+    $null = Get-TestControl 'Max 60 · Last occurrence at 14 s' $textRole
+    $null = Get-TestControl 'Sample mean 57' $textRole
+    $null = Get-TestControl 'Δ -6 km/h' $textRole
+    Invoke-MonitorButton 'Next series'
+    $null = Get-TestControl 'Sample mean 58' $textRole
+    $null = Get-TestControl 'Instant 8 of 29' $textRole
+    Invoke-MonitorButton 'Back to interval table'
+    $null = Get-TestControl 'Vehicle speed · CAN 7E9 · 010D · Min 58 · Mean 58 · Max 58 km/h · Samples 1 · Marked gaps 1' $textRole
     $close = (Get-TestControl $back $buttonRole).GetCurrentPattern($toggle)
     if ($close.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
         throw 'The interval table was not reported as active'
@@ -704,4 +720,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, bar and table navigation in expanded histograms, wide chart and timeline controls, cursor retention across grid changes, live and recorded comparison lanes, live comparison stepping, same-PID differences and unpaired instants, recording observation times, timed playback, comparison at distinct observation times, interval statistics with a missing response and copy confirmation.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, bar and table navigation in expanded histograms, wide chart and timeline controls, cursor retention across grid changes, live and recorded comparison lanes, live comparison stepping, same-PID differences and unpaired instants, recording observation times, timed playback, comparison at distinct observation times, interval statistics, series inspection with a missing response and copy confirmation.'

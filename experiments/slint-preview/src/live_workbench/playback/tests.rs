@@ -1237,6 +1237,21 @@ fn lane_reference_subtracts_the_recorded_endpoints_without_seeking_or_filling_a_
     let gap = forward.traces.row_data(2).unwrap();
     assert_eq!(gap.cursor, "39");
     assert!(gap.pinned.is_empty() && gap.time_delta.is_empty());
+    action(WatchAction::IntervalRow, 3);
+    let detail = panel.get_plot();
+    super::super::verify_interval_focus(&detail).unwrap();
+    let focused = detail.traces.row_data(2).unwrap();
+    let line = focused.interval_plot;
+    assert_eq!(
+        line.ticks.iter().map(|t| t.to_string()).collect::<Vec<_>>(),
+        ["12", "19.5", "27", "34.5", "42"]
+    );
+    let stop = line.breaks.row_data(0).unwrap();
+    assert_eq!(stop.left, 2.);
+    assert_eq!(stop.right, 8.4);
+    assert_eq!(line.maximum_x, stop.right);
+    assert_eq!(detail.time_pin.time, forward.time_pin.time);
+    assert_eq!(detail.cursor_time, forward.cursor_time);
     assert_eq!(panel.get_elapsed(), "00:42.000");
     assert!(!panel.get_playing());
 
@@ -1245,6 +1260,15 @@ fn lane_reference_subtracts_the_recorded_endpoints_without_seeking_or_filling_a_
     action(WatchAction::CursorAt, 16);
     let reverse = panel.get_plot();
     assert!(!reverse.time_pin.show_table);
+    assert_eq!(reverse.time_pin.detail, 0);
+    action(WatchAction::IntervalTable, 1);
+    action(WatchAction::IntervalRow, 3);
+    let flipped = panel.get_plot().traces.row_data(2).unwrap().interval_plot;
+    assert!(flipped.reversed);
+    assert_eq!(line.commands, flipped.commands);
+    assert_eq!(flipped.maximum_x, line.maximum_x);
+    assert_eq!(flipped.minimum_x, line.minimum_x);
+    assert_eq!(flipped.breaks.row_data(0).unwrap(), stop);
     for (before, after) in forward.traces.iter().zip(reverse.traces.iter()) {
         assert_eq!(before.selection, after.selection);
     }
@@ -1264,7 +1288,22 @@ fn lane_reference_subtracts_the_recorded_endpoints_without_seeking_or_filling_a_
     assert_eq!(panel.get_plot().time_pin.time, "12");
     action(WatchAction::IntervalTable, 1);
     assert!(panel.get_plot().time_pin.show_table);
+    action(WatchAction::IntervalRow, 2);
+    let same = panel.get_plot().traces.row_data(1).unwrap();
+    assert!(same.interval_plot.flat);
+    assert_eq!(same.selection.count, 1);
+    assert_eq!(same.interval_plot.minimum_x, 50.);
+    assert_eq!(same.interval_plot.maximum_x, 50.);
+    assert_eq!(same.interval_plot.ticks.row_count(), 1);
+    assert_eq!(same.selection.minimum_at, "12");
+    assert_eq!(same.selection.maximum_at, "12");
+    action(WatchAction::IntervalRow, 3);
+    let absent = panel.get_plot().traces.row_data(2).unwrap();
+    assert_eq!(absent.selection.count, 0);
+    assert!(absent.interval_plot.commands.is_empty());
+    assert!(absent.selection.minimum_at.is_empty() && absent.selection.maximum_at.is_empty());
     panel.invoke_request(PlaybackAction::Seek, 1000);
+    assert_eq!(panel.get_plot().time_pin.detail, 0);
     assert!(!panel.get_plot().time_pin.show_table);
     let rewound = panel.get_plot();
     assert!(rewound.cursor_time.is_empty() && rewound.time_pin.time.is_empty());

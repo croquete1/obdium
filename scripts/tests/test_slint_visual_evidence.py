@@ -327,6 +327,14 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for *fields, name in CAPTURE.pinned_lane_cases()
         })
 
+    def test_inspection_is_captured_for_each_live_and_playback_interval(self):
+        cases = list(CAPTURE.inspected_interval_cases())
+        self.assertEqual(len(cases), 32)
+        self.assertEqual(set(cases), {
+            (*fields, name.replace("-interval", "-inspect"))
+            for *fields, name in CAPTURE.interval_cases()
+        })
+
     def test_interval_table_needs_six_means_and_the_gap_on_the_right_ecu(self):
         width, height = 960, 540
 

@@ -240,6 +240,68 @@ fn lane_reference_is_local_and_never_moves_to_a_different_time_base() {
 }
 
 #[test]
+fn compact_interval_table_keeps_extended_addresses_pid_and_rpm_digits_distinguishable() {
+    let ui = crate::test_window::headless_window();
+    crate::configure_measurements(&ui);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    let mut missing = vec![];
+    for (scheme, language) in [
+        (1, crate::UiLanguage::English),
+        (2, crate::UiLanguage::PortuguesePortugal),
+    ] {
+        crate::apply_ui_language(&ui, language).unwrap();
+        ui.invoke_prepare_visual_evidence(1, scheme, true, true, false);
+        crate::live_workbench::visual_fixture(&ui, "monitor-session-interval").unwrap();
+        let panel = ui.global::<WatchPanel>();
+        let rows = panel.get_traces();
+        assert_eq!(rows.row_count(), 6);
+        let mut sample = rows.row_data(0).unwrap();
+        sample.source = "CAN 18DAF110".into();
+        sample.selection.minimum = "12222.25".into();
+        sample.selection.mean = "13728.125".into();
+        sample.selection.maximum = "16383.75".into();
+        let render = |data: &crate::WatchTrace| {
+            rows.set_row_data(0, data.clone());
+            slint::platform::update_timers_and_animations();
+            let frame = ui.window().take_snapshot().unwrap();
+            assert_eq!(frame.width(), 960);
+            // The final six rows sit below the comparison controls, to
+            // the right of both sidebars. Ignore labels elsewhere.
+            frame
+                .as_bytes()
+                .chunks_exact(960 * 4)
+                .skip(298)
+                .take(184)
+                .flat_map(|row| row[495 * 4..944 * 4].iter().copied())
+                .collect::<Vec<_>>()
+        };
+        let reference = render(&sample);
+        assert_eq!(reference, render(&sample));
+        for key in ["source", "pid", "minimum", "mean", "maximum", "unit"] {
+            let mut other = sample.clone();
+            match key {
+                "source" => other.source = "CAN 18DAF111".into(),
+                "pid" => other.code = "010D".into(),
+                "minimum" => other.selection.minimum = "12222.75".into(),
+                "mean" => other.selection.mean = "13728.126".into(),
+                "maximum" => other.selection.maximum = "16383.25".into(),
+                "unit" => other.unit = "km/h".into(),
+                _ => unreachable!(),
+            }
+            if reference == render(&other) {
+                missing.push((language, key));
+            }
+        }
+    }
+    ui.hide().unwrap();
+    assert!(
+        missing.is_empty(),
+        "identical pixels for distinct values: {missing:?}"
+    );
+}
+
+#[test]
 fn lane_reference_shortcut_keeps_the_first_ruler_in_the_export() {
     use slint::platform::{Key, WindowEvent};
 
@@ -323,12 +385,65 @@ fn lane_reference_shortcut_keeps_the_first_ruler_in_the_export() {
             .count()
             > 25
     );
+    key(Key::DownArrow.into());
+    assert_eq!(panel.get_time_pin().detail, 1);
+    key(Key::Return.into());
+    assert_eq!(panel.get_time_pin().detail, 0);
+    key(Key::Return.into());
+    key(Key::DownArrow.into());
+    key(Key::DownArrow.into());
+    assert_eq!(panel.get_time_pin().detail, 3);
+    action(WatchAction::IntervalRow, 7);
+    action(WatchAction::IntervalRow, -1);
+    assert_eq!(panel.get_time_pin().detail, 3);
+    let focus = panel.get_traces().row_data(2).unwrap();
+    assert!(focus.interval_plot.reversed && !focus.interval_plot.commands.is_empty());
+    // The second ECU skips both 12 s and 44 s in this longer interval.
+    assert_eq!(focus.interval_plot.breaks.row_count(), 2);
+    assert_eq!(focus.interval_plot.breaks.row_data(0).unwrap().left, 2.);
+    assert_eq!(
+        focus.interval_plot.breaks.row_data(1).unwrap().left,
+        (2. + 96. * 30. / 42.) as f32
+    );
+    assert_eq!(panel.get_time_pin().time, "54");
+    assert_eq!(panel.get_cursor_time(), "12");
+    // The exported document must retain every lane and the complete table.
+    let detailed = f.save(root.join("detail.png"), WatchFormat::Png, true);
+    let (detail_width, detail_pixels) = decoded_plot(&detailed);
+    assert_eq!(
+        (detail_width, detail_pixels.len()),
+        (interval_width, pixels.len())
+    );
+    // The two actual export requests can have different UTC timestamps.
+    // Check every other pixel, including the graph and its six-row key.
+    for (index, (a, b)) in pixels
+        .chunks_exact(4)
+        .zip(detail_pixels.chunks_exact(4))
+        .enumerate()
+    {
+        let (x, y) = (index % interval_width, index / interval_width);
+        if !(interval_width - 450..interval_width - 24).contains(&x) || !(96..129).contains(&y) {
+            assert_eq!(a, b, "the inspector altered the exported image at {x},{y}");
+        }
+    }
+    key(Key::UpArrow.into());
+    assert_eq!(panel.get_time_pin().detail, 2);
+    key(Key::Escape.into());
+    assert_eq!(panel.get_time_pin().detail, 0);
+    assert!(panel.get_time_pin().show_table);
+    // Press the middle of the third data row, inside the ruler bounds.
+    slint::platform::update_timers_and_animations();
+    click_at(ui, width as f32 * 0.74, hits[hits.len() / 2] as f32);
+    assert_eq!(panel.get_time_pin().detail, 3);
     key(Key::RightArrow.into());
+    assert_eq!(panel.get_time_pin().detail, 3);
     assert!(panel.get_time_pin().show_table);
     assert_eq!(panel.get_cursor_time(), "14");
     key(Key::LeftArrow.into());
     key("I".into());
     assert!(!panel.get_time_pin().show_table);
+    action(WatchAction::IntervalRow, 2);
+    assert_eq!(panel.get_time_pin().detail, 0);
     key("a".into());
     let free = f.save(root.join("free.png"), WatchFormat::Png, true);
     assert!(ruler_height(&free) < 70);

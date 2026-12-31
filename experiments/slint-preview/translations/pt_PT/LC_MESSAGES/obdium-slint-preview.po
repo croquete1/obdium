@@ -4924,3 +4924,27 @@ msgstr "Gravação interrompida · Ctrl+6"
 
 msgid "Recording limit reached · Ctrl+6"
 msgstr "Limite de gravação atingido · Ctrl+6"
+
+msgid "Open · ECU · PID · Unit"
+msgstr "Abrir · ECU · PID · Unid."
+
+msgid "Inspect interval for {} from {}"
+msgstr "Inspecionar intervalo de {} em {}"
+
+msgid "Table"
+msgstr "Tabela"
+
+msgid "Back to interval table"
+msgstr "Voltar à tabela do intervalo"
+
+msgid "Previous series"
+msgstr "Série anterior"
+
+msgid "Next series"
+msgstr "Série seguinte"
+
+msgid "Sample mean"
+msgstr "Média das amostras"
+
+msgid "Last occurrence at {} s"
+msgstr "Última ocorrência aos {} s"

@@ -73,7 +73,18 @@ fn nearest_position(positions: ModelRc<f32>, x: f32) -> i32 {
         .map_or(0, |(i, _)| (positions.row_count() - i) as i32)
 }
 
+fn compact_address(source: SharedString) -> SharedString {
+    // Only the extended CAN prefix may be omitted in a narrow ECU
+    // column. Keep all eight address digits and all anonymised aliases.
+    match source.strip_prefix("CAN ") {
+        Some(id) if id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()) => id.into(),
+        _ => source,
+    }
+}
+
 pub(super) fn configure_numbers(ui: &PreviewWindow) {
+    ui.global::<WatchPanel>()
+        .on_compact_address(compact_address);
     ui.global::<WatchPanel>()
         .on_nearest_position(nearest_position);
     let weak = ui.as_weak();

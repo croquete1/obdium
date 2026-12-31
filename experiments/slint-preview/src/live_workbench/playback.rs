@@ -356,7 +356,8 @@ pub(crate) fn visual_fixture(
         | "playback-session-cursor"
         | "playback-session-lanes"
         | "playback-session-pin"
-        | "playback-session-interval" => {
+        | "playback-session-interval"
+        | "playback-session-inspect" => {
             panel.invoke_navigate(WatchAction::Mode, 1);
             let isolate = fixture == "playback-isolated";
             if isolate {
@@ -364,7 +365,8 @@ pub(crate) fn visual_fixture(
             }
             panel.invoke_navigate(WatchAction::Cursor, 1);
             panel.invoke_navigate(WatchAction::CursorAt, 16);
-            let interval = fixture == "playback-session-interval";
+            let inspect = fixture == "playback-session-inspect";
+            let interval = inspect || fixture == "playback-session-interval";
             let pin = interval || fixture == "playback-session-pin";
             let stacked = pin || fixture == "playback-session-lanes";
             if stacked {
@@ -391,6 +393,10 @@ pub(crate) fn visual_fixture(
                     panel.invoke_navigate(WatchAction::IntervalTable, 1);
                 }
                 super::verify_reference(&panel.get_plot(), interval)?;
+                if inspect {
+                    panel.invoke_navigate(WatchAction::IntervalRow, 3);
+                    super::verify_interval_focus(&panel.get_plot())?;
+                }
             }
         }
         "playback-shared" => {

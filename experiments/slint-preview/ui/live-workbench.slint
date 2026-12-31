@@ -1,5 +1,6 @@
-import { IntervalStats, IntervalRow } from "interval-summary.slint";
-export { IntervalStats }
+import { IntervalDetail } from "interval-detail.slint";
+import { IntervalStats, IntervalRow, IntervalPlot, ObservationGap, ComparisonLine } from "interval-summary.slint";
+export { IntervalStats, ObservationGap }
 import { CursorStep } from "chart-area.slint";
 import { ScrollView, Palette } from "std-widgets.slint";
 import { Button } from "workbench-button.slint";
@@ -11,7 +12,7 @@ export { PairStatus, PairPoint, ChartPair }
 import { ChartGapBand, AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
-export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at, history-at, stack, pin-time, interval-table }
+export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at, history-at, stack, pin-time, interval-table, interval-row }
 export enum WatchFormat { csv, json, txt, png }
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 
@@ -26,12 +27,11 @@ export struct WatchChoice {
 
 export struct Percentile { value: string, position: float, offset: int }
 
-export struct ObservationGap { left: float, right: float, elapsed: string }
-
 export struct TraceSymbol { x: float, y: float }
 
 export struct WatchTrace {
     selection: IntervalStats,
+    interval-plot: IntervalPlot,
     symbols: [TraceSymbol],
     breaks: [ObservationGap],
     percentiles: [Percentile],
@@ -126,7 +126,7 @@ export struct ChartLayouts {
     pids: [int],
 }
 
-export struct TimePin { time: string, x: float, span: string, show-table: bool }
+export struct TimePin { time: string, x: float, span: string, show-table: bool, detail: int }
 
 export struct ChartData {
     stacked: bool,
@@ -216,6 +216,7 @@ export global WatchPanel {
     in-out property <bool> chart-available;
     callback save(WatchFormat, bool);
     pure callback number(string) -> string;
+    pure callback compact-address(string) -> string;
     public pure function status-label(status: ReadingState) -> string {
         return status == ReadingState.missing ? @tr("No reply")
         : status == ReadingState.stale ? @tr("Stale")
@@ -2084,16 +2085,6 @@ component ComparisonRow inherits HorizontalLayout {
     if !root.narrow && !root.grid : MetricLabel { text: root.range; }
 }
 
-component ComparisonLine inherits Path {
-    fit: fill;
-    viewbox-width: 100;
-    viewbox-height: 100;
-    stroke-line-cap: round;
-    stroke-line-join: round;
-    stroke-width: 2px;
-    fill: transparent;
-}
-
 // Every lane uses the same horizontal transform as the overlay and its
 // inspector. The axis limits come from the projected PID + unit group.
 component ComparisonLane inherits Rectangle {
@@ -2245,18 +2236,27 @@ component ComparisonLane inherits Rectangle {
 component IntervalSheet inherits Rectangle {
     in property <ChartData> data;
     in property <int> first-line;
+    in property <bool> interactive;
+    callback inspect(int);
+    // Keep every row in the exported sheet even when the interactive
+    // inspector is open on a particular sensor.
+    private property <int> chosen: root.interactive && root.data.time-pin.detail > 0
+        && root.data.time-pin.detail <= root.data.traces.length ? root.data.time-pin.detail : 0;
     private property <length> line-height: self.height / (root.data.traces.length + 1);
     accessible-role: groupbox;
     accessible-label: @tr("Interval from A at {} s to cursor at {} s, including both endpoints",
         WatchPanel.number(root.data.time-pin.time), WatchPanel.number(root.data.cursor-time));
     background: WorkbenchTheme.plot;
-    IntervalRow {
+    if root.chosen == 0 : IntervalRow {
         heading: true;
+        interactive: root.interactive;
         height: root.line-height;
         y: 0px;
         number(value) => { return WatchPanel.number(value); }
     }
-    for trace[i] in root.data.traces : IntervalRow {
+    for trace[i] in root.chosen == 0 ? root.data.traces : [] : IntervalRow {
+        interactive: root.interactive;
+        inspect => { root.inspect(i + 1); }
         y: (i + 1) * root.line-height;
         height: root.line-height;
         stats: trace.selection;
@@ -2264,10 +2264,28 @@ component IntervalSheet inherits Rectangle {
         title: trace.title;
         code: trace.code;
         source: trace.source;
+        address: WatchPanel.compact-address(trace.source);
         unit: trace.unit;
         invalid: trace.status == ReadingState.invalid;
         ink: WatchPanel.trace-ink(root.first-line + i);
         number(value) => { return WatchPanel.number(value); }
+    }
+    if root.chosen > 0 : IntervalDetail {
+        private property <WatchTrace> trace: root.data.traces[root.chosen - 1];
+        chosen: root.chosen;
+        count: root.data.traces.length;
+        stats: self.trace.selection;
+        plot: self.trace.interval-plot;
+        ink: WatchPanel.trace-ink(root.first-line + root.chosen - 1);
+        identity: (root.first-line + root.chosen - 1) + " · " + self.trace.source + " · " + self.trace.code
+            + (self.trace.unit == "" ? "" : " · " + self.trace.unit);
+        title: self.trace.title;
+        reference: WatchPanel.reference-value(self.trace);
+        current: WatchPanel.inspected(self.trace);
+        difference: WatchPanel.reference-delta(self.trace);
+        invalid: self.trace.status == ReadingState.invalid;
+        number(value) => { return WatchPanel.number(value); }
+        inspect(index) => { root.inspect(index); }
     }
 }
 
@@ -2749,6 +2767,11 @@ component Overlay inherits VerticalLayout {
                 border-color: root.ink(i);
             }
             if root.interval-open : IntervalSheet {
+                interactive: true;
+                inspect(row) => {
+                    time-control.focus();
+                    root.control(WatchAction.interval-row, row);
+                }
                 x: 1px;
                 y: 1px;
                 width: parent.width - 2px;
@@ -2756,7 +2779,11 @@ component Overlay inherits VerticalLayout {
                 first-line: root.first-line;
                 data: root.data;
             }
-            if root.inspecting && !root.print-mode : TimeInspector {
+            time-control := TimeInspector {
+                visible: root.inspecting && !root.print-mode;
+                table-count: root.data.traces.length;
+                table-row: root.data.time-pin.detail;
+                inspect-row(row) => { root.control(WatchAction.interval-row, row); }
                 positive-peak: root.data.pair.positive-peak;
                 negative-peak: root.data.pair.negative-peak;
                 jump-back: root.data.pair.previous-difference;

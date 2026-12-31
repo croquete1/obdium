@@ -1,12 +1,38 @@
 import { WorkbenchTheme } from "workbench-theme.slint";
 
+import { TraceAction } from "chart-interaction.slint";
+
+export component ComparisonLine inherits Path {
+    fit: fill;
+    viewbox-width: 100;
+    viewbox-height: 100;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    stroke-width: 2px;
+    fill: transparent;
+}
+
+export struct ObservationGap { left: float, right: float, elapsed: string }
+
+export struct IntervalPlot {
+    commands: string,
+    ticks: [string],
+    breaks: [ObservationGap],
+    minimum-x: float,
+    maximum-x: float,
+    mean-y: float,
+    flat: bool,
+    reversed: bool,
+}
+
 export struct IntervalStats {
     count: int, gaps: int,
     minimum: string, mean: string, maximum: string,
+    minimum-at: string, maximum-at: string,
     low: float, average: float, high: float,
 }
 
-component Cell inherits Text {
+export component Cell inherits Text {
     font-size: 13px;
     color: WorkbenchTheme.foreground;
     horizontal-alignment: right;
@@ -51,9 +77,12 @@ component RangeRail inherits Rectangle {
 
 export component IntervalRow inherits Rectangle {
     in property <bool> heading;
+    in property <bool> interactive;
+    callback inspect();
     in property <int> ordinal;
     in property <string> title;
     in property <string> source;
+    in property <string> address;
     in property <string> code;
     in property <string> unit;
     in property <brush> ink;
@@ -62,10 +91,15 @@ export component IntervalRow inherits Rectangle {
     pure callback number(string) -> string;
     private property <bool> wide: root.width >= 860px;
     private property <bool> compact: root.width < 630px;
-    private property <length> quantity: clamp(root.width * 0.066, 33px, 88px);
-    private property <length> gap-width: max(root.compact ? 63px : 68px, root.quantity);
-    private property <length> metric: clamp(root.width * (root.wide ? 0.11 : 0.132), 53px, 114px);
-    private property <length> values-x: root.width - root.gap-width - root.quantity - 3 * root.metric - 6px;
+    private property <bool> tight: root.width < 516px;
+    private property <length> quantity: root.tight ? 23px : clamp(root.width * 0.066, 33px, 88px);
+    private property <length> gap-width: root.tight ? 48px : max(root.compact ? 63px : 68px, root.quantity);
+    // A three-decimal mean may need one more digit and a heavier weight
+    // than either measured endpoint, even for the same RPM scale.
+    private property <length> metric: clamp(root.width * (root.wide ? 0.11 : 0.125), 60px, 114px);
+    private property <length> mean-width: max(root.compact ? 76px : 82px, root.metric);
+    private property <length> values-width: 2 * root.metric + root.mean-width;
+    private property <length> values-x: root.width - root.gap-width - root.quantity - root.values-width - 6px;
     private property <length> label-end: root.wide ? min(root.values-x - 152px, 474px) : root.values-x;
     private property <length> key-width: root.compact ? 21px : 30px;
     private property <bool> stacked-title: root.height >= 30px && root.label-end >= 275px;
@@ -115,8 +149,9 @@ export component IntervalRow inherits Rectangle {
         // ahead of the optional title even when the sidebar is collapsed.
         y: !root.heading && root.stacked-title ? root.height / 2 - root.line : 0px;
         height: !root.heading && root.stacked-title ? root.line : root.height;
-        text: root.heading ? (root.with-title ? @tr("ECU · PID · Sensor · Unit") : @tr("ECU · PID · Unit"))
-            : root.width < 456px ? root.source + " " + root.code
+        text: root.heading ? (root.interactive ? @tr("Open · ECU · PID · Unit")
+            : root.with-title ? @tr("ECU · PID · Sensor · Unit") : @tr("ECU · PID · Unit"))
+            : root.tight ? root.address + " " + root.code
             : root.with-title && !root.stacked-title ? root.identity + " · " + root.title : root.identity;
         font-size: root.identity-font;
         font-weight: root.heading ? 700 : 500;
@@ -155,32 +190,36 @@ export component IntervalRow inherits Rectangle {
     }
     if !root.heading && root.stats.count == 0 : Cell {
         x: root.values-x;
-        width: 3 * root.metric - 3px;
+        width: root.values-width - 3px;
         text: root.caption;
         color: root.invalid ? WorkbenchTheme.error : WorkbenchTheme.warning;
         horizontal-alignment: center;
         font-size: root.compact ? 12px : 13px;
     }
     for value[i] in root.heading || root.stats.count > 0 ? root.values : [] : Cell {
-        x: root.values-x + i * root.metric;
-        width: root.metric - 3px;
+        x: root.values-x + (i == 0 ? 0px : root.metric + (i == 2 ? root.mean-width : 0px));
+        width: (i == 1 ? root.mean-width : root.metric) - 3px;
         text: value;
         font-size: root.compact ? 12px : 13px;
         font-weight: root.heading || i == 1 ? 700 : 400;
         color: !root.heading && root.stats.count > 0 && i == 1 ? root.ink : WorkbenchTheme.foreground;
     }
     Cell {
-        x: root.values-x + 3 * root.metric;
+        x: root.values-x + root.values-width;
         width: root.quantity - 3px;
         text: root.heading ? (root.quantity > 81px ? root.recorded : "N") : root.invalid ? "—" : root.stats.count;
         font-weight: root.heading ? 700 : 400;
     }
     Cell {
-        x: root.values-x + 3 * root.metric + root.quantity;
+        x: root.values-x + root.values-width + root.quantity;
         width: root.gap-width;
         font-size: root.compact ? 12px : 13px;
-        text: root.heading ? @tr("Gaps") : root.invalid ? "—" : root.stats.gaps;
+        text: root.heading ? (root.tight ? @tr("Gap") : @tr("Gaps")) : root.invalid ? "—" : root.stats.gaps;
         color: !root.heading && root.stats.gaps > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
         font-weight: root.heading || root.stats.gaps > 0 ? 700 : 400;
+    }
+    if root.interactive && !root.heading : TraceAction {
+        action: @tr("Inspect interval for {} from {}", root.title, root.source);
+        activate => { root.inspect(); }
     }
 }

@@ -38,6 +38,8 @@ impl Scale {
 #[derive(Debug)]
 struct Stats {
     measured: Scale,
+    minimum_at: Instant,
+    maximum_at: Instant,
     mean: f64,
     count: i32,
 }
@@ -54,19 +56,33 @@ fn statistics(points: &[Sample]) -> Option<Stats> {
     summarize(points.iter().flatten())
 }
 
-fn summarize<'a>(samples: impl Iterator<Item = &'a LiveHistorySample>) -> Option<Stats> {
-    let mut values = samples.map(|p| f64::from(p.value));
-    let first = values.next().filter(|v| v.is_finite())?;
-    let (low, high, sum, count) = values.try_fold(
-        (first, first, first, 1),
-        |(low, high, sum, count), value| {
-            value
-                .is_finite()
-                .then_some((low.min(value), high.max(value), sum + value, count + 1))
-        },
-    )?;
+fn summarize<'a>(mut samples: impl Iterator<Item = &'a LiveHistorySample>) -> Option<Stats> {
+    let first = samples.next().filter(|p| p.value.is_finite())?;
+    let (mut minimum, mut maximum) = (first, first);
+    let mut sum = f64::from(first.value);
+    let mut count = 1;
+    // The projected history is ordered. On equal extrema retain the
+    // latest observation in the selection, independent of cursor direction.
+    for sample in samples {
+        if !sample.value.is_finite() {
+            return None;
+        }
+        if sample.value <= minimum.value {
+            minimum = sample;
+        }
+        if sample.value >= maximum.value {
+            maximum = sample;
+        }
+        sum += f64::from(sample.value);
+        count += 1;
+    }
     Some(Stats {
-        measured: Scale { low, high },
+        measured: Scale {
+            low: f64::from(minimum.value),
+            high: f64::from(maximum.value),
+        },
+        minimum_at: minimum.observed_at,
+        maximum_at: maximum.observed_at,
         mean: sum / f64::from(count),
         count,
     })
@@ -368,12 +384,15 @@ fn seconds(value: Duration) -> String {
 
 fn coordinates(p: &LiveHistorySample, scale: Scale, start: Instant, span: Duration) -> (f64, f64) {
     let x = axis::horizontal(p.observed_at, start, span);
-    let y = if scale.high == scale.low {
+    (x, vertical_position(f64::from(p.value), scale))
+}
+
+fn vertical_position(value: f64, scale: Scale) -> f64 {
+    if scale.high == scale.low {
         50.0
     } else {
-        95.0 - 90.0 * ((f64::from(p.value) - scale.low) / (scale.high - scale.low))
-    };
-    (x, y)
+        95.0 - 90.0 * ((value - scale.low) / (scale.high - scale.low))
+    }
 }
 
 // One time axis across sources. There is deliberately no shared numerical
@@ -438,11 +457,17 @@ fn comparison_symbols(
 
 // A missing response has no timestamp. Only mark an interval if both
 // neighbouring readings exist on the displayed time axis.
-fn observation_gaps(points: &[Sample], bounds: Bounds, trace: &mut WatchTrace) {
+fn observation_gaps(
+    points: &[Sample],
+    bounds: Bounds,
+    trace: &mut WatchTrace,
+    inspect_interval: bool,
+) {
     let start = bounds.start;
     let span = bounds.duration;
     let selected = bounds.selection();
     let mut bands = Vec::new();
+    let mut detail = Vec::new();
     let mut previous: Option<Instant> = None;
     let mut interrupted = false;
     for sample in points {
@@ -455,8 +480,18 @@ fn observation_gaps(points: &[Sample], bounds: Bounds, trace: &mut WatchTrace) {
             // Gap markers do not carry a timestamp. Count the distinct open
             // bands intersecting the selection, never invent a failure time
             // or count one missing sample for every other ECU's reading.
-            if selected.is_some_and(|(from, to)| before < to && at > from) {
+            if let Some((from, to)) = selected.filter(|&(from, to)| before < to && at > from) {
                 trace.selection.gaps += 1;
+                if inspect_interval && from < to {
+                    // Show only the overlapping part. The duration between
+                    // the observed neighbours remains that of the full gap.
+                    let span = to.duration_since(from);
+                    detail.push(ObservationGap {
+                        left: axis::horizontal(before.max(from), from, span) as f32,
+                        right: axis::horizontal(at.min(to), from, span) as f32,
+                        elapsed: seconds(at.duration_since(before)).into(),
+                    });
+                }
             }
             let left = axis::horizontal(before, start, span) as f32;
             let right = axis::horizontal(at, start, span) as f32;
@@ -472,6 +507,9 @@ fn observation_gaps(points: &[Sample], bounds: Bounds, trace: &mut WatchTrace) {
         previous = Some(at);
     }
     trace.breaks = ModelRc::new(VecModel::from(bands));
+    if !detail.is_empty() {
+        trace.interval_plot.breaks = ModelRc::new(VecModel::from(detail));
+    }
 }
 
 // Shade the distance to the sample mean on the same axis as the trace.
@@ -579,6 +617,33 @@ struct Projection<'a> {
     marker_slot: f64,
     pair_lane: Option<usize>,
     single_trace: bool,
+    inspect_interval: bool,
+}
+
+// Keep the gaps between included readings. Interpolating across either
+// boundary would suggest an observation that was never made.
+fn interval_plot(
+    result: &mut WatchTrace,
+    points: &[Sample],
+    from: Instant,
+    to: Instant,
+    stats: &Stats,
+) {
+    let inside = |point: &Sample| point.is_some_and(|p| (from..=to).contains(&p.observed_at));
+    let (Some(first), Some(last)) = (
+        points.iter().position(inside),
+        points.iter().rposition(inside),
+    ) else {
+        return;
+    };
+    let span = to.duration_since(from);
+    let scale = stats.measured;
+    let plot = &mut result.interval_plot;
+    plot.commands = overlay(&points[first..=last], scale, from, span).into();
+    plot.minimum_x = axis::horizontal(stats.minimum_at, from, span) as f32;
+    plot.maximum_x = axis::horizontal(stats.maximum_at, from, span) as f32;
+    plot.flat = scale.low == scale.high;
+    plot.mean_y = vertical_position(stats.mean, scale) as f32;
 }
 
 // Inspect the exact same lane at both instants. A gap in one trace
@@ -590,9 +655,18 @@ fn project_pin(
     measured: Scale,
     vertical: Scale,
     scale: Bounds,
+    inspect_interval: bool,
 ) {
     let Some(at) = scale.pinned else { return };
     if let Some((from, to)) = scale.selection() {
+        let origin = scale.file_origin.unwrap_or(scale.start);
+        if inspect_interval {
+            result.interval_plot.reversed = at > from;
+            result.interval_plot.ticks = axis::ticks(
+                from.saturating_duration_since(origin),
+                to.duration_since(from),
+            );
+        }
         let in_range = points
             .iter()
             .flatten()
@@ -606,7 +680,12 @@ fn project_pin(
                 }
             };
             let range = stats.measured;
+            if inspect_interval {
+                interval_plot(result, points, from, to, &stats);
+            }
             result.selection = crate::IntervalStats {
+                minimum_at: axis::label(stats.minimum_at.duration_since(origin)),
+                maximum_at: axis::label(stats.maximum_at.duration_since(origin)),
                 count: stats.count,
                 minimum: measured.label(range.low).into(),
                 mean: measured.label(stats.mean).into(),
@@ -646,6 +725,7 @@ fn row<S>(
         marker_slot,
         pair_lane,
         single_trace,
+        inspect_interval,
     } = projection;
     let mut result = WatchTrace {
         code: format!("01{:02X}", lane.pid.number()).into(),
@@ -732,7 +812,15 @@ fn row<S>(
         points.iter().rev().nth(view.cursor).copied().flatten()
     };
     if let Some(scale) = bounds {
-        project_pin(&mut result, points, cursor, measured, vertical, scale);
+        project_pin(
+            &mut result,
+            points,
+            cursor,
+            measured,
+            vertical,
+            scale,
+            inspect_interval,
+        );
     }
     if let Some(point) = cursor {
         result.cursor = measured.label(f64::from(point.value)).into();
@@ -767,7 +855,7 @@ fn row<S>(
                 result.max_offset = extreme_offset(points, times, measured.high);
             }
             if (single_trace || view.stacked()) && result.gaps > 0 && !span.is_zero() {
-                observation_gaps(points, bounds, &mut result);
+                observation_gaps(points, bounds, &mut result, inspect_interval);
             }
             if single_trace && measured.low < measured.high {
                 shade_deviations(&mut result, points, vertical, stats.mean, start, span);
@@ -993,6 +1081,7 @@ pub(super) fn project_windows<S: PartialEq>(
             let single_trace = view.isolated != 0 || lanes.len() == 1;
             let projection = Projection {
                 single_trace,
+                inspect_interval: axis.time_pin.detail == (i + 1) as i32,
                 times: if single_trace {
                     &axis.inspection_times
                 } else {

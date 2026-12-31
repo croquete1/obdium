@@ -1766,7 +1766,7 @@ fn interval_statistics_respect_exact_times_zero_duplicate_observations_and_axis_
             ..lane(at(9))
         },
     ];
-    let project = |a, b| {
+    let project = |a, b, row| {
         let view = View {
             mode: 1,
             page_len: 2,
@@ -1774,6 +1774,7 @@ fn interval_statistics_respect_exact_times_zero_duplicate_observations_and_axis_
             pinned_at: Some(at(a)),
             cursor: b,
             interval_table: true,
+            interval_row: row,
             ..Default::default()
         };
         project_windows(
@@ -1786,7 +1787,23 @@ fn interval_statistics_respect_exact_times_zero_duplicate_observations_and_axis_
         )
     };
     // Six distinct instants. Positions count back from the end of the plot.
-    let (forward, axis) = project(1, 2);
+    let (forward, axis) = project(1, 2, 1);
+    assert_eq!(axis.time_pin.detail, 1);
+    let focus = &forward[0].interval_plot;
+    assert!(!focus.reversed && !focus.flat);
+    assert_eq!(focus.minimum_x, 2.);
+    assert_eq!(focus.maximum_x, (2. + 96. * 6. / 7.) as f32);
+    assert_eq!(focus.mean_y, 56.);
+    assert_eq!(
+        focus.commands,
+        "M 2.000 95.000 L 15.714 65.000 M 84.286 35.000 L 84.286 5.000 L 98.000 80.000"
+    );
+    assert_eq!(focus.breaks.row_count(), 1);
+    let gap = focus.breaks.row_data(0).unwrap();
+    assert_eq!(gap.left, (2. + 96. / 7.) as f32);
+    assert_eq!(gap.right, focus.maximum_x);
+    assert!(forward[1].interval_plot.commands.is_empty());
+    assert_eq!(forward[1].interval_plot.breaks.row_count(), 0);
     assert!(axis.time_pin.show_table);
     assert_eq!(axis.time_pin.time, "0.000000001");
     assert_eq!(axis.cursor_time, "0.000000008");
@@ -1794,6 +1811,8 @@ fn interval_statistics_respect_exact_times_zero_duplicate_observations_and_axis_
     assert_eq!((range.count, range.gaps), (5, 1));
     assert_eq!(range.minimum, "0");
     assert_eq!(range.mean, "26");
+    assert_eq!(range.minimum_at, "0.000000001");
+    assert_eq!(range.maximum_at, "0.000000007");
     assert_eq!(range.maximum, "60");
     assert_eq!(range.low, 0.);
     assert_eq!(range.average, 26. / 300.);
@@ -1804,10 +1823,22 @@ fn interval_statistics_respect_exact_times_zero_duplicate_observations_and_axis_
     let missing = &forward[1].selection;
     assert_eq!((missing.count, missing.gaps), (0, 1));
     assert!(missing.minimum.is_empty() && missing.maximum.is_empty() && missing.mean.is_empty());
-    let (reverse, _) = project(8, 5);
+    let (reverse, _) = project(8, 5, 1);
+    assert!(reverse[0].interval_plot.reversed);
+    assert_eq!(reverse[0].interval_plot.commands, focus.commands);
+    let (empty, _) = project(1, 2, 2);
+    let empty_trace = &empty[1].interval_plot;
+    assert!(empty_trace.commands.is_empty() && empty[1].selection.minimum_at.is_empty());
+    let clipped = empty_trace.breaks.row_data(0).unwrap();
+    assert_eq!((clipped.left, clipped.right), (2., 98.));
+    let (off_page, stale) = project(1, 2, 3);
+    assert_eq!(stale.time_pin.detail, 0);
+    assert!(off_page
+        .iter()
+        .all(|row| row.interval_plot.commands.is_empty()));
     assert_eq!(&reverse[0].selection, range);
     assert_eq!(&reverse[1].selection, missing);
-    let (same, _) = project(7, 3);
+    let (same, _) = project(7, 3, 1);
     let repeated = &same[0].selection;
     assert_eq!((repeated.count, repeated.gaps), (2, 0));
     assert_eq!(repeated.mean, "50");

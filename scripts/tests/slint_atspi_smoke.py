@@ -1032,6 +1032,21 @@ def exercise_time_pin(window_id: str, reader: TransitionSnapshots, deadline: flo
     )
     toggle(hide, pressed=True, retained=True)
     verify(show, clear, *position)
+    toggle(show, retained=True)
+    action = "Inspect interval for Vehicle speed from CAN 7E9"
+    verify(hide, action, *position)
+    activate_workspace_button(window_id, reader, deadline, action, backwards=True)
+    # Both samples are genuine zeros. A tied extremum retains the most
+    # recent timestamp, even with the cursor to the left of the pin.
+    verify(
+        hide, clear, *position, "Back to interval table", "Sample mean 0",
+        "Min 0 · Last occurrence at 2 s", "Max 0 · Last occurrence at 2 s",
+        "A · 0 km/h", "Cursor · 0 km/h", "Δ 0 km/h",
+    )
+    send_key("Escape")
+    verify(hide, clear, action, *position)
+    toggle(hide, pressed=True)
+    verify(show, clear, *position)
     toggle(clear, pressed=True, backwards=True)
     verify("Pin cursor time as reference A", *position)
 
