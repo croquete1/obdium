@@ -96,6 +96,17 @@ Under vehicle identification, select **Show alerts and general results
 only** to group ECU alerts by category. The category counts exclude
 general results, which remain visible even when no ECU alert matches.
 
+In a monitor PNG, the underline identifies the two consecutive readings
+with the largest absolute change for each PID and ECU. The table shows
+the signed change and the time between those readings. Gaps break pairs.
+A dash means no valid pair was available.
+
+In **Settings**, after importing a profile, save or discard any pending
+unit changes and select **Save portable profile…**. Choose a new JSON
+file outside the settings folder. The copy keeps the six saved units,
+omits the serial port selection and disables automatic connection.
+Review it through the preferences importer on the other installation.
+
 In the monitor sidebar, tall marks locate gaps in read order for each
 series. One mark can represent several missed requests. A valid zero
 remains a reading. The strip uses positions in each series, so marks on
