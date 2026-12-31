@@ -118,6 +118,32 @@ fn diagnostic_links_move_typing_between_the_lookup_and_the_custom_pid() {
 }
 
 #[test]
+fn holding_an_activation_key_sends_one_offline_lookup_per_press() {
+    let ui = open(2);
+    let count = std::rc::Rc::new(std::cell::Cell::new(0));
+    let calls = count.clone();
+    ui.on_find_dtc(move || calls.set(calls.get() + 1));
+    jump(&ui, 91);
+    ui.set_dtc_search_input("P0300".into());
+    press(&ui, Key::Tab.into());
+    for (index, text) in [SharedString::from(Key::Return), SharedString::from(" ")]
+        .into_iter()
+        .enumerate()
+    {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        for _ in 0..3 {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressRepeated { text: text.clone() });
+        }
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+        assert_eq!(count.get(), index + 1);
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
 fn vehicle_links_never_type_in_the_manual_vin_after_leaving_it() {
     let ui = open(3);
     ui.on_probe_adapter(|| panic!("navigation must not start identification"));

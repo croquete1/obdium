@@ -353,7 +353,7 @@ export component WorkbenchNavigation inherits FocusScope {
             return accept;
         }
         if event.text == " " || event.text == Key.Return {
-            root.clicked();
+            if !event.repeat { root.clicked(); }
             return accept;
         }
         return reject;

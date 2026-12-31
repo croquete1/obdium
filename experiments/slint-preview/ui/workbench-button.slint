@@ -19,7 +19,8 @@ export component Button inherits FocusScope {
     key-pressed(event) => {
         if root.enabled && !event.modifiers.alt && !event.modifiers.control && !event.modifiers.meta
             && (event.text == Key.Space || event.text == Key.Return) {
-            root.clicked();
+            // A held activation key can outlive a page or a confirmation.
+            if !event.repeat { root.clicked(); }
             return accept;
         }
         return reject;
@@ -44,13 +45,25 @@ export component Button inherits FocusScope {
             border-color: WorkbenchTheme.plot;
             border-radius: 2px;
         }
-        if !root.enabled && root.width >= label.preferred-width + 48px : UnavailableMark {
-            x: 7px;
+        if root.enabled && root.primary && (hit.has-hover || hit.pressed) : Rectangle {
+            x: 4px;
+            y: parent.height - 6px;
+            height: hit.pressed ? 3px : 1px;
+            width: parent.width - 8px;
+            background: WorkbenchTheme.plot;
+        }
+        // Keep single-symbol steppers centred. A second minus icon beside
+        // their own glyph would obscure which direction they move.
+        private property <bool> marked: !root.enabled && root.width >= 64px
+            && root.width >= label.preferred-width + 20px;
+        private property <bool> compact-mark: self.marked && root.width < label.preferred-width + 48px;
+        if self.marked : UnavailableMark {
+            x: parent.compact-mark ? 4px : 7px;
             y: (parent.height - self.height) / 2;
         }
         label := Text {
-            x: 4px;
-            width: max(0px, parent.width - 8px);
+            x: parent.compact-mark ? 18px : 4px;
+            width: max(0px, parent.width - (parent.compact-mark ? 20px : 8px));
             height: parent.height;
             text: root.text;
             color: root.ink;
