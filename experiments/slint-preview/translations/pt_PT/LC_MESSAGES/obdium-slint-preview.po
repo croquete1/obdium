@@ -4834,3 +4834,15 @@ msgstr "Abaixo: {} · No intervalo: {} · Acima: {}"
 
 msgid "Select a bar to compare intervals"
 msgstr "Selecione uma barra para comparar intervalos"
+
+msgid "Rises"
+msgstr "Subidas"
+
+msgid "Falls"
+msgstr "Descidas"
+
+msgid "Unchanged"
+msgstr "Sem variação"
+
+msgid "Unpaired"
+msgstr "Sem par"

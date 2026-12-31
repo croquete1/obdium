@@ -1202,11 +1202,39 @@ fn signed_history_preserves_zero_gaps_and_both_directions() {
             rows[0].change_levels.iter().collect::<Vec<_>>(),
             [-0.25, 0., 0., 0., 1., 0.]
         );
+        assert_eq!((rows[0].rises, rows[0].unchanged, rows[0].falls), (1, 1, 1));
         assert_eq!(rows[0].cursor_change, expected);
         assert_eq!(
             rows[0].cursor_elapsed,
             if expected.is_empty() { "" } else { "1" }
         );
+    }
+}
+
+#[test]
+fn flat_transitions_are_distinct_from_isolated_observations() {
+    let start = Instant::now();
+    for (values, counts) in [
+        ([Some(0.), None, Some(0.)], (0, 0, 0)),
+        ([Some(0.), Some(0.), Some(0.)], (0, 2, 0)),
+        ([Some(1.), Some(2.), Some(3.)], (2, 0, 0)),
+        ([Some(3.), Some(2.), Some(1.)], (0, 0, 2)),
+    ] {
+        let at = start + Duration::from_secs(3);
+        let view = View {
+            mode: 2,
+            isolated: 1,
+            ..Default::default()
+        };
+        let (rows, _) = project(
+            &[lane(at)],
+            &history(start, &values),
+            Default::default(),
+            &view,
+            at,
+            false,
+        );
+        assert_eq!((rows[0].rises, rows[0].unchanged, rows[0].falls), counts);
     }
 }
 

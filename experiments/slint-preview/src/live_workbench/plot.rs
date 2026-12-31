@@ -169,6 +169,9 @@ fn histogram(trace: &mut WatchTrace, points: &[Sample], scale: Scale, view: &Vie
         };
         let change = f64::from(after.value) - f64::from(before.value);
         changes[back] = change;
+        trace.rises += i32::from(change > 0.);
+        trace.falls += i32::from(change < 0.);
+        trace.unchanged += i32::from(change == 0.);
         if back == cursor {
             trace.cursor_change = number(change).into();
             trace.cursor_elapsed = seconds(

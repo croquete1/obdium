@@ -322,3 +322,9 @@ O resumo distingue a contagem do intervalo e o total acumulado. A faixa assinala
 Os histogramas ampliados comparam as leituras abaixo, dentro e acima do intervalo selecionado. O texto complementa a faixa proporcional. Nos dois temas, o contraste mínimo é de 5,34:1 nas marcas e 11,21:1 no texto. Os gráficos baixos mantêm a disposição anterior.
 
 2e40032fda138569ba570eb86b3d0381e2b42dd3 · cargo test --locked --offline --features test-support · Windows 412 · Linux 417 · Python Linux 461 · F22.09 IN_PROGRESS.
+
+### Contagem de variações consecutivas · #514 · #531 · F08/F22 · IN_PROGRESS
+
+O gráfico de variações distingue subidas, leituras iguais, descidas e pares interrompidos. Um marcador vazio identifica a igualdade mesmo no zero. Não se comparam leituras separadas por lacunas.
+
+b66598631f5343957f6b1891ec09de476565794e · cargo test --locked --offline --features test-support · Windows 413 · Linux 418 · Python Linux 461 · F22.09 IN_PROGRESS.

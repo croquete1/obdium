@@ -117,11 +117,11 @@ class SlintThemeContrastTests(unittest.TestCase):
 
     def test_interval_comparison_marks_stand_out_in_both_schemes(self):
         colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
-        for mark in ("accent", "warning", "chart-violet"):
+        for mark in ("accent", "warning", "chart-violet", "foreground"):
             for scheme in (0, 1):
                 with self.subTest(mark=mark, scheme=scheme):
                     self.assertGreaterEqual(
-                        contrast_ratio(colors[mark][scheme], colors["panel"][scheme]), 3.0
+                        contrast_ratio(colors[mark][scheme], colors["panel"][scheme]), 4.5
                     )
 
     def test_theme_reader_rejects_malformed_hex_colors(self):
