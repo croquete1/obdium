@@ -177,6 +177,7 @@ def inspected_interval_cases():
 def custom_history_cases():
     for appearance, language, size, panels in itertools.product((1, 2), ("en", "pt_PT"), SIZES, ("open", "closed")):
         yield 2, appearance, language, *size, panels, 1.0, "custom-history"
+        yield 2, appearance, language, *size, panels, 1.0, "custom-difference"
 
 
 def recording_picker_cases():

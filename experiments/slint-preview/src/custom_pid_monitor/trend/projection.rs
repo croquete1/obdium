@@ -175,15 +175,7 @@ fn trace(
             }
         } else {
             // A marked column describes one attempt, not an interpolated duration.
-            let midpoint = |other: &Frame| ((axis.x(other) + x) * 0.5) as f32;
-            sample.band = ObservationGap {
-                left: index
-                    .checked_sub(1)
-                    .and_then(|i| frames.get(i))
-                    .map_or(0.0, midpoint),
-                right: frames.get(index + 1).map_or(100.0, midpoint),
-                ..Default::default()
-            };
+            sample.band = band(entry, axis, index);
             path.push(None);
         }
         points.push(sample);
@@ -191,6 +183,68 @@ fn trace(
     trace.commands = line(&path, |point| *point).into();
     trace.points = model(points);
     trace
+}
+
+fn band(entry: &Entry, axis: &Axis, i: usize) -> ObservationGap {
+    let frames = &entry.history.frames;
+    let x = axis.x(&frames[i]);
+    let midpoint = |other: &Frame| ((axis.x(other) + x) * 0.5) as f32;
+    ObservationGap {
+        left: i
+            .checked_sub(1)
+            .and_then(|j| frames.get(j))
+            .map_or(0.0, midpoint),
+        right: frames.get(i + 1).map_or(100.0, midpoint),
+        ..Default::default()
+    }
+}
+
+// Pair by request, never by display text, sample order within a response,
+// or proximity in time. Keep the definition's unit (including temperature).
+fn differences(entry: &Entry, selected: Selection, axis: &Axis) -> (CustomLine, SharedString, i32) {
+    let Some(second) = selected.second else {
+        return Default::default();
+    };
+    let frames = &entry.history.frames;
+    let values: Vec<_> = frames
+        .iter()
+        .map(|frame| {
+            let a = frame.reading(selected.source).value()?;
+            let b = frame.reading(Some(second)).value()?;
+            let delta = a.value - b.value;
+            delta.is_finite().then_some(delta)
+        })
+        .collect();
+    let mut limit = 0.0_f64;
+    let mut peak = 0;
+    for (i, value) in values.iter().enumerate() {
+        if let Some(value) = value.filter(|v| v.abs() >= limit) {
+            limit = value.abs();
+            peak = (values.len() - i) as i32;
+        }
+    }
+    let mut series = CustomLine::default();
+    let mut points = Vec::with_capacity(values.len());
+    for (i, (frame, value)) in frames.iter().zip(values).enumerate() {
+        let x = axis.x(frame) as f32;
+        let mut sample = CustomPoint {
+            x,
+            time: axis.time(frame.at),
+            ..Default::default()
+        };
+        if let Some(delta) = value {
+            sample.kind = CustomReadingKind::Value;
+            sample.value = number(delta);
+            sample.y = ordinate(delta, -limit, limit) as f32;
+            series.valid += 1;
+        } else {
+            sample.kind = CustomReadingKind::Missing;
+            sample.band = band(entry, axis, i);
+        }
+        points.push(sample);
+    }
+    series.points = model(points);
+    (series, number(limit), peak)
 }
 
 pub(super) fn curve(monitor: &CustomPidMonitor, entry: &Entry, selected: Selection) -> CustomCurve {
@@ -229,7 +283,11 @@ pub(super) fn curve(monitor: &CustomPidMonitor, entry: &Entry, selected: Selecti
         CustomPidMode::Mode01 => format!("01 {:02X}", entry.definition.identifier()),
         CustomPidMode::Mode22 => format!("22 {:04X}", entry.definition.identifier()),
     };
+    let (difference, limit, peak) = differences(entry, selected, &axis);
     CustomCurve {
+        difference,
+        limit,
+        peak,
         definitions: model(
             definitions
                 .iter()

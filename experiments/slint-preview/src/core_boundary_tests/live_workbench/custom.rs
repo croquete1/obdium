@@ -119,6 +119,13 @@ fn custom_history_compares_the_same_instant_without_submitting_another_request()
     assert_eq!(curve.peer.points.row_data(0).unwrap().value, "42");
     assert_eq!(curve.low, "0");
     assert_eq!(curve.high, "42");
+    assert_eq!(curve.difference.points.row_data(0).unwrap().value, "-42");
+    assert_eq!(curve.peak, 1);
+    panel.invoke_control(CustomTrendAction::Ecu, 0, "CAN 7E9".into());
+    let swapped = panel.get_curve();
+    assert_eq!(swapped.difference.points.row_data(0).unwrap().value, "42");
+    assert_eq!(curve.definitions, swapped.definitions);
+    assert_eq!(curve.sources, swapped.sources);
     panel.invoke_control(CustomTrendAction::Inspect, 1, "".into());
     assert!(!panel.get_cursor().following);
     assert_eq!(worker.borrow().submitted_requests, before);
@@ -140,6 +147,15 @@ fn custom_example_exposes_real_zero_negative_response_and_adapter_gap_without_tr
     assert!(panel.get_example());
     let curve = panel.get_curve();
     assert_eq!(curve.positions.row_count(), 27);
+    assert_eq!(curve.difference.valid, 22);
+    for gap in [5, 8, 12, 18, 21] {
+        let missing = curve.difference.points.row_data(gap).unwrap();
+        assert_eq!(missing.kind, CustomReadingKind::Missing);
+        assert!(missing.value.is_empty());
+    }
+    assert_eq!(curve.difference.points.row_data(0).unwrap().value, "0");
+    assert_eq!(curve.difference.points.row_data(0).unwrap().y, 50.0);
+    assert_eq!(curve.difference.points.row_data(1).unwrap().value, "-7");
     assert_eq!(curve.primary.points.row_data(0).unwrap().value, "0");
     let negative = curve.peer.points.row_data(5).unwrap();
     assert_eq!(negative.kind, CustomReadingKind::Negative);

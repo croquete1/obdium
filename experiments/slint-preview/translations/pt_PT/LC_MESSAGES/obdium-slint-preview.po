@@ -2137,6 +2137,15 @@ msgstr "Inspecionar histórico por ECU"
 msgid "Inspect {} by ECU"
 msgstr "Inspecionar {} por ECU"
 
+msgid "No paired readings"
+msgstr "Sem leituras emparelhadas"
+
+msgid "Primary ECU minus comparison ECU"
+msgstr "ECU principal menos ECU de comparação"
+
+msgid "Largest difference"
+msgstr "Maior diferença"
+
 msgid "Panels"
 msgstr "Painéis"
 

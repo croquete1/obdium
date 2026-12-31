@@ -175,7 +175,17 @@ export component ComboBox inherits FocusScope {
             : trigger.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
         border-width: root.highlighted ? 2px : 1px;
         border-color: !root.available ? WorkbenchTheme.control-border
-            : root.highlighted || trigger.has-hover ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+            : root.highlighted ? WorkbenchTheme.foreground
+            : trigger.has-hover ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+        if root.highlighted : Rectangle {
+            x: 3px;
+            y: 3px;
+            width: parent.width - 6px;
+            height: parent.height - 6px;
+            border-color: WorkbenchTheme.accent;
+            border-width: 1px;
+            border-radius: 2px;
+        }
         border-radius: WorkbenchTheme.radius-sm;
         HorizontalLayout {
             padding-left: WorkbenchTheme.space-3;

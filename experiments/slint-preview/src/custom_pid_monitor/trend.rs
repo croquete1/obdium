@@ -161,7 +161,21 @@ impl CustomPidMonitor {
         panel.set_reading(entry.status == super::EntryStatus::Reading);
         let key = projection::Key::new(self, selection, last.at);
         if !panel.get_active() || self.projected.get() != Some(key) {
-            panel.set_curve(projection::curve(self, entry, selection));
+            let previous = panel.get_curve();
+            let mut curve = projection::curve(self, entry, selection);
+            // Slint closes a popup when its model is replaced. A new reading
+            // changes the plot, but usually leaves all three choices intact.
+            use slint::Model;
+            for (current, old) in [
+                (&mut curve.definitions, previous.definitions),
+                (&mut curve.sources, previous.sources),
+                (&mut curve.alternatives, previous.alternatives),
+            ] {
+                if current.iter().eq(old.iter()) {
+                    *current = old;
+                }
+            }
+            panel.set_curve(curve);
             self.projected.set(Some(key));
         }
         panel.set_cursor(projection::cursor(entry, selection));

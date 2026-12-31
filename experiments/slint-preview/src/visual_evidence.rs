@@ -918,6 +918,7 @@ pub(super) fn run(
                 | "monitor-session-export"
                 | "recorded-chart"
                 | "custom-history"
+                | "custom-difference"
                 | "recording-picker"
                 | "playback-open"
                 | "playback-panels"
@@ -957,7 +958,7 @@ pub(super) fn run(
         || (fixture.starts_with("capture-") && (page != 6 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || ((fixture == "chart" || fixture.starts_with("monitor-")) && page != 1)
-        || (fixture == "custom-history" && page != 2)
+        || (fixture.starts_with("custom-") && page != 2)
         || (fixture == "frame" && (page != 2 || panels != "closed"))
         || ((fixture == "recording-picker" || fixture.starts_with("playback-")) && page != 5)
         || (fixture == "recorded-chart" && (page != 5 || panels != "closed"))
@@ -1004,11 +1005,12 @@ pub(super) fn run(
         ui.set_visual_evidence_catalogue(true);
         super::vin_view::catalogue::synthetic::populate(&ui, fixture == "catalogue-install");
     }
-    if fixture == "custom-history" {
+    if fixture.starts_with("custom-") {
         super::live_workbench::configure_numbers(&ui);
         super::custom_pid_monitor::attach(&ui, &Rc::default());
         let panel = ui.global::<crate::CustomTrendPanel>();
         panel.invoke_control(crate::CustomTrendAction::Example, 0, "".into());
+        panel.set_show_delta(fixture == "custom-difference");
         panel.invoke_control(crate::CustomTrendAction::Inspect, 22, "".into());
         if !panel.get_example() || !panel.get_paired() || panel.get_cursor().back != 22 {
             return Err(io::Error::other("Missing custom PID comparison").into());
