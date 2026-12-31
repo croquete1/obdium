@@ -224,7 +224,17 @@ export component ComboBox inherits FocusScope {
             : trigger.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
         border-width: root.highlighted ? 2px : 1px;
         border-color: !root.available ? WorkbenchTheme.control-border
-            : root.highlighted || trigger.has-hover ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+            : root.highlighted ? WorkbenchTheme.foreground
+            : trigger.has-hover ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+        if root.highlighted : Rectangle {
+            x: 3px;
+            y: 3px;
+            width: parent.width - 6px;
+            height: parent.height - 6px;
+            border-color: WorkbenchTheme.accent;
+            border-width: 1px;
+            border-radius: 2px;
+        }
         border-radius: WorkbenchTheme.radius-sm;
         HorizontalLayout {
             padding-left: WorkbenchTheme.space-3;
@@ -264,12 +274,12 @@ export component ComboBox inherits FocusScope {
     }
 
     menu := PopupWindow {
-        width: root.searchable ? max(root.width, 310px) : root.width;
+        width: max(root.width, root.searchable ? 310px : 240px);
         x: (root.width - self.width) / 2;
         // A no-match announcement takes one row. Keep the search and current
         // value visible without covering the page with unused result slots.
         height: max(1, min(root.count, root.visible-rows)) * root.row-height + 2 * WorkbenchTheme.space-1
-            + (root.searchable ? root.search-height : 0px);
+            + (root.searchable ? root.search-height : WorkbenchTheme.toolbar-height);
         y: -2px;
         close-policy: close-on-click-outside;
         forward-focus: keys;
@@ -307,6 +317,32 @@ export component ComboBox inherits FocusScope {
                             accessible-role: text;
                             accessible-label: self.preview >= 0 && self.preview < root.model.length
                                 ? root.model[self.preview] + " · " + self.text : self.text;
+                        }
+                    }
+                    if !root.searchable : Rectangle {
+                        height: WorkbenchTheme.toolbar-height;
+                        background: WorkbenchTheme.panel;
+                        HorizontalLayout {
+                            padding-left: WorkbenchTheme.space-2;
+                            padding-right: WorkbenchTheme.space-2;
+                            spacing: WorkbenchTheme.space-2;
+                            Text {
+                                text: root.candidate == root.current-index ? @tr("Current choice") : @tr("Preview · Enter to apply");
+                                font-weight: 600;
+                                font-size: WorkbenchTheme.body-font-size;
+                                color: WorkbenchTheme.foreground;
+                                vertical-alignment: center;
+                                accessible-role: text;
+                                accessible-live-region: polite;
+                                accessible-label: self.text + " · " + root.model[root.candidate];
+                            }
+                            Text {
+                                text: (root.candidate + 1) + " / " + root.count;
+                                color: WorkbenchTheme.foreground;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                font-size: WorkbenchTheme.body-font-size;
+                            }
                         }
                     }
                     if root.searchable : Rectangle {
@@ -380,7 +416,7 @@ export component ComboBox inherits FocusScope {
                                     width: max(0px, parent.width - (parent.current ? 48px : 24px));
                                     height: parent.height;
                                     text: parent.label;
-                                    wrap: root.searchable ? word-wrap : no-wrap;
+                                    wrap: word-wrap;
                                     font-size: WorkbenchTheme.body-font-size;
                                     font-weight: parent.current ? 700 : 400;
                                     color: WorkbenchTheme.foreground;

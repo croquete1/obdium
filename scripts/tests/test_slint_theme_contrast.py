@@ -141,6 +141,15 @@ class SlintThemeContrastTests(unittest.TestCase):
                 for fill in ("plot", "surface", "panel"):
                     self.assertGreaterEqual(contrast_ratio(colors[edge][scheme], colors[fill][scheme]), 3)
 
+    def test_choice_preview_and_keyboard_focus_remain_legible_on_both_fills(self):
+        colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
+        for index, scheme in enumerate(("dark", "light")):
+            for surface in ("panel", "plot", "section-fill"):
+                with self.subTest(scheme=scheme, surface=surface):
+                    background = colors[surface][index]
+                    self.assertGreaterEqual(contrast_ratio(colors["foreground"][index], background), 4.5)
+                    self.assertGreaterEqual(contrast_ratio(colors["accent"][index], background), 3.0)
+
     def test_contrast_calculation_uses_wcag_relative_luminance(self):
         self.assertAlmostEqual(contrast_ratio("#000000", "#FFFFFF"), 21.0)
         self.assertAlmostEqual(contrast_ratio("#777777", "#777777"), 1.0)

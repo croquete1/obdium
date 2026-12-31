@@ -233,13 +233,15 @@ fn enabled_choice_has_a_distinct_edge_at_rest_on_hover_and_on_focus() {
         let edge = |pixels: &[u8], expected: [u8; 4], thickness: usize| {
             let at = |y: usize| &pixels[y * stride + 4 * x..][..4];
             let line = at(top - 1);
-            assert_eq!(at(top + 2), expected, "selector background at {top}");
+            assert_eq!(at(top + 3), expected, "selector background at {top}");
             if thickness == 2 {
+                assert_eq!(at(top + 1), expected);
+                assert_edge_contrast(at(top + 2), at(top + 1), at(top + 3), scheme);
                 assert_eq!(at(top), line, "focus ring must be two pixels thick");
             } else {
                 assert_eq!(at(top), expected);
             }
-            assert_edge_contrast(line, at(top - 2), at(top + 2), scheme);
+            assert_edge_contrast(line, at(top - 2), at(top + 1), scheme);
         };
         let position = slint::LogicalPosition::new(x as f32, top as f32 + 13.);
         ui.window()

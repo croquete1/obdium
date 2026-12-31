@@ -1885,6 +1885,12 @@ msgstr "Em uso · {}"
 msgid "Enter to select · Esc to cancel"
 msgstr "Enter para selecionar · Esc para cancelar"
 
+msgid "Current choice"
+msgstr "Opção atual"
+
+msgid "Preview · Enter to apply"
+msgstr "Prévia · Enter para aplicar"
+
 msgid "Find an option"
 msgstr "Procurar opção"
 
