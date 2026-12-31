@@ -107,6 +107,17 @@ file outside the settings folder. The copy keeps the six saved units,
 omits the serial port selection and disables automatic connection.
 Review it through the preferences importer on the other installation.
 
+On a section bar, use Left and Right to preview a destination. Home
+and End focus the first and last sections. Enter or Space opens the
+focused section. The filled button and underline mark the active section
+even while the keyboard focus moves elsewhere.
+
+Read each change chart in the PNG from left to right. Bars above and below
+the line show increases and decreases between adjacent readings. Each row
+uses its own largest absolute change as its scale. A dot means no change.
+A cross marks an interval without two valid readings. These are differences,
+not rates per second.
+
 In the monitor sidebar, tall marks locate gaps in read order for each
 series. One mark can represent several missed requests. A valid zero
 remains a reading. The strip uses positions in each series, so marks on
