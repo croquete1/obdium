@@ -52,6 +52,17 @@ During recording, separate meters show exchange count and space including
 conversion. A text warning identifies each budget at 90% or more. The
 recording state is authoritative for whether acquisition has stopped.
 
+In custom PID **Statistics**, switch to **P25–75** to compare the middle
+half of each series on its chart scale. Each marker uses the nearest
+rank among at least four valid observations in the visible interval.
+Select a percentile to inspect the newest request with that value.
+Differences require both ECUs to have replied to the same request.
+
+In the vehicle catalogue, **Clear** removes the search text. When no
+results match, **All fields** clears both the query and the status filter,
+selects all sections and returns focus to search. This leaves the entered
+VIN and the original-value preference unchanged.
+
 In searchable lists, **Ctrl+Home** and **Ctrl+End** preview the first and
 last matching choices. **Clear** restores the list, **Enter** applies the
 preview and **Esc** leaves the original selection unchanged.
