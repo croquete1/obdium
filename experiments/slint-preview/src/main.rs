@@ -490,6 +490,23 @@ fn replay_pattern(query: &str) -> Option<String> {
     (pattern.len() <= 11).then_some(pattern)
 }
 
+// Fold Portuguese labels for search only. Never rewrite a protocol identifier,
+// command draft, measurement or stored profile.
+fn search_label(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' => 'a',
+            'é' | 'ê' => 'e',
+            'í' => 'i',
+            'ó' | 'ô' | 'õ' => 'o',
+            'ú' | 'ü' => 'u',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect()
+}
+
 fn filter_console_options(
     options: ModelRc<ConsoleOption>,
     query: SharedString,
@@ -500,15 +517,29 @@ fn filter_console_options(
         return ModelRc::default();
     }
     let query = query.to_lowercase();
+    let terms = query.split_whitespace().collect::<Vec<_>>();
+    let byte_pair = (terms.len() == 2
+        && terms
+            .iter()
+            .all(|term| term.len() == 2 && term.bytes().all(|c| c.is_ascii_hexdigit())))
+    .then(|| terms.concat());
+    let labels = terms
+        .iter()
+        .map(|term| search_label(term))
+        .collect::<Vec<_>>();
     let matches = options
         .iter()
         .filter(|item| category == 0 || item.category == category)
         .filter(|item| {
             let code = item.code.to_ascii_lowercase();
-            let label = item.label.to_lowercase();
-            query
-                .split_whitespace()
-                .all(|term| code.contains(term) || label.contains(term))
+            if let Some(pair) = &byte_pair {
+                return code == *pair;
+            }
+            let label = search_label(&item.label);
+            terms
+                .iter()
+                .zip(&labels)
+                .all(|(term, folded)| code.contains(*term) || label.contains(folded))
         })
         .collect::<Vec<_>>();
     ModelRc::new(VecModel::from(matches))
@@ -516,6 +547,12 @@ fn filter_console_options(
 
 fn configure_measurements(ui: &PreviewWindow) {
     ui.on_filter_console_options(filter_console_options);
+    ui.on_console_draft_option(|options, draft| {
+        options
+            .iter()
+            .find(|item| item.code.eq_ignore_ascii_case(&draft))
+            .unwrap_or_default()
+    });
     let catalogue = ui.as_weak();
     ui.on_filter_catalogue(move |rows, query, section, values_only| {
         let Some(window) = catalogue.upgrade() else {

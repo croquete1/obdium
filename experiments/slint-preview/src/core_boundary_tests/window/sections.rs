@@ -1422,6 +1422,21 @@ fn console_search_keeps_the_draft_and_never_issues_or_selects_a_read() {
         ui.invoke_clear_console_filters();
         assert_eq!(codes().len(), 13);
         assert!(ui.get_console_search().is_empty());
+        ui.set_console_search("01 0c".into());
+        assert_eq!(codes(), ["010C"]);
+        ui.set_console_search("0C 01".into());
+        assert!(codes().is_empty());
+        ui.set_console_search("01 01".into());
+        assert_eq!(codes(), ["0101"]);
+        assert!(ui.get_console_draft().code.is_empty());
+        ui.set_console_code("010c".into());
+        assert_eq!(ui.get_console_draft().code, "010C");
+        assert_eq!(ui.get_console_code(), "010c");
+        ui.set_console_code("010".into());
+        if matches!(language, crate::UiLanguage::PortuguesePortugal) {
+            ui.set_console_search("identificacao".into());
+            assert!(codes().contains(&"ATI".to_string()));
+        }
         ui.set_console_search(" dtC  0a ".into());
         assert_eq!(codes(), ["0A"]);
         let label = ui.get_console_options().row_data(1).unwrap().label;
@@ -1441,6 +1456,7 @@ fn console_search_keeps_the_draft_and_never_issues_or_selects_a_read() {
 #[test]
 fn console_description_fills_the_draft_without_submitting() {
     let ui = open(7);
+    crate::configure_measurements(&ui);
     let (session, _worker, _) = super::super::new_failure_session();
     let weak = ui.as_weak();
     ui.on_edit_console(move |code| {
@@ -1453,6 +1469,7 @@ fn console_description_fills_the_draft_without_submitting() {
     // primary button would pick a different background.
     ui.set_console_code("0100".into());
     let selected = ui.window().take_snapshot().unwrap();
+    assert_eq!(ui.get_console_draft().code, "0100");
     ui.set_console_code("".into());
     let frame = ui.window().take_snapshot().unwrap();
     // Identify the first 64px code chip and click well inside its description.

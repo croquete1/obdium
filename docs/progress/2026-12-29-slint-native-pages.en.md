@@ -345,3 +345,9 @@ ced752fc1973d7f8a393f7eaacd977d2be2fbbef · cargo test --locked --offline --feat
 Identification separates confirmed codes from zero-code replies and supports per-ECU alert review. All four DTC panels preserve continuations, missing and unverified replies when focusing on a code.
 
 bb17a8c9d3ab0f0e48deeb7aa7ecbc105e306fb3 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. A baseline Linux unit preferences save failure did not recur in ten isolated runs. Cause unconfirmed. F22.09 remains pending.
+
+### Read selection, search and unit preferences · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Read selection shows the chosen operation and search respects byte order. Portuguese labels support accent-insensitive search in console and OEM results. A duplicate handle reproduced a persistent unit file lock on Linux. Explicit unlock ends the transaction. Nine preference tests passed ten times. Earlier failures may have other causes.
+
+74dfdabd757caa973c8ffd1fcdb440fa7ec1ce73 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

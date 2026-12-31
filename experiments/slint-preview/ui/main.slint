@@ -1281,7 +1281,8 @@ component ConsoleChoice inherits Rectangle {
         height: parent.height;
         enabled: root.active;
         primary: root.selected;
-        accessible-label: @tr("Fill in {} · {}", root.code, root.description);
+        accessible-label: root.selected ? @tr("Selected read: {} · {}", root.code, root.description)
+            : @tr("Fill in {} · {}", root.code, root.description);
         clicked => { root.choose(root.code); }
     }
     // Retain the native focus outline while pairing every label with a known fill.
@@ -3471,6 +3472,8 @@ export component PreviewWindow inherits Window {
         root.console-category = 0;
         root.console-search = "";
     }
+    pure callback console-draft-option([ConsoleOption], string) -> ConsoleOption;
+    out property <ConsoleOption> console-draft: root.console-draft-option(root.console-options, root.console-code);
     pure callback filter-console-options([ConsoleOption], string, int) -> [ConsoleOption];
     out property <[ConsoleOption]> visible-console-options: root.console-search == "" && root.console-category == 0
         ? root.console-options : root.filter-console-options(root.console-options, root.console-search, root.console-category);
@@ -6263,6 +6266,16 @@ export component PreviewWindow inherits Window {
                             code <=> root.console-code;
                             select-code(value) => { root.edit-console(value); }
                         }
+                        Text {
+                            text: root.console-draft.code == "" ? @tr("Choose a code below or enter it in the field.")
+                                : @tr("Selected read: {} · {}", root.console-draft.code, root.console-draft.label);
+                            color: root.console-draft.code == "" ? WorkbenchTheme.foreground : WorkbenchTheme.accent;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                            accessible-live-region: polite;
+                        }
                         if root.console-blocked : WorkbenchAlert {
                             text: root.console-message;
                             error: root.console-gate == ConsoleGate.invalid && !root.demo-active;
@@ -6428,7 +6441,7 @@ export component PreviewWindow inherits Window {
                                     horizontal-stretch: 1;
                                     code: self.option.code;
                                     description: self.option.label;
-                                    selected: root.console-code == self.option.code;
+                                    selected: root.console-draft.code == self.option.code;
                                     active: root.workbench-page == 7 && !root.demo-active;
                                     choose(code) => { root.choose-console-code(code); }
                                 }

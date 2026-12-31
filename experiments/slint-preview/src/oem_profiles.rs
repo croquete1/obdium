@@ -195,7 +195,7 @@ pub(crate) fn search(rows: slint::ModelRc<OemRow>, query: slint::SharedString) -
     let mut matches = 0;
     // Keep headings and report diagnostics independent of the measurement filter.
     let mut visible = Vec::new();
-    let needle = (query.len() <= 256).then(|| query.to_lowercase());
+    let needle = (query.len() <= 256).then(|| crate::search_label(query));
     for row in rows.iter() {
         if matches!(
             row.kind,
@@ -207,8 +207,8 @@ pub(crate) fn search(rows: slint::ModelRc<OemRow>, query: slint::SharedString) -
             total += 1;
             if !query.is_empty()
                 && !needle.as_ref().is_some_and(|term| {
-                    row.label.to_lowercase().contains(term)
-                        || row.unit.to_lowercase().contains(term)
+                    crate::search_label(&row.label).contains(term)
+                        || crate::search_label(&row.unit).contains(term)
                 })
             {
                 continue;

@@ -345,3 +345,9 @@ ced752fc1973d7f8a393f7eaacd977d2be2fbbef · cargo test --locked --offline --feat
 A identificação distingue códigos confirmados de respostas sem códigos e permite rever alertas por ECU. Nos quatro painéis DTC, o filtro por código preserva respostas fragmentadas, em falta e não verificadas.
 
 bb17a8c9d3ab0f0e48deeb7aa7ecbc105e306fb3 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. Uma falha inicial de gravação das unidades em Linux não se repetiu em dez execuções isoladas. Causa por confirmar. F22.09 continua pendente.
+
+### Pesquisa, seleção de leituras e gravação de unidades · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+A consola identifica a leitura escolhida e respeita a ordem dos bytes na pesquisa. Os nomes portugueses admitem pesquisa sem acentos na consola e nos perfis OEM. Em Linux foi reproduzido um bloqueio persistente com um descritor duplicado. A gravação das unidades liberta o bloqueio no fim da transação. Nove testes de preferências passaram em dez repetições, sem atribuir todas as falhas anteriores a esta causa.
+
+74dfdabd757caa973c8ffd1fcdb440fa7ec1ce73 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.

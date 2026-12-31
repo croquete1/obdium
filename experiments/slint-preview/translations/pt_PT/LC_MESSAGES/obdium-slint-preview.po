@@ -1171,6 +1171,12 @@ msgstr "Todas as origens OEM"
 msgid "Filter offline profiles by ECU"
 msgstr "Filtrar perfis offline por ECU"
 
+msgid "Choose a code below or enter it in the field."
+msgstr "Escolha um código abaixo ou escreva-o no campo."
+
+msgid "Selected read: {} · {}"
+msgstr "Leitura selecionada: {} · {}"
+
 msgid "Focus on ECUs reporting {}"
 msgstr "Ver ECU que comunicaram {}"
 
