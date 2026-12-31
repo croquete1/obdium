@@ -315,3 +315,9 @@ c4431fc1d672f7c54b10787b8dc324487886cda5 · cargo test --locked --offline --feat
 Cada unidade pode voltar ao valor guardado sem perder outras alterações. A contagem anuncia o que falta guardar. O teste repõe uma de seis escolhas importadas e verifica as restantes sem gravar. O aviso sobre a superfície atinge 5,84:1 no tema claro e 9,57:1 no escuro.
 
 d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). F22.09 continua pendente.
+
+### Quadro 00 por ECU · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Os quadros manuais e gravados partilham a contagem de respostas a rever e o filtro opcional. A mudança de ECU ou de resultados limpa a seleção. As falhas sem origem continuam visíveis.
+
+c51bc392907a7487c58efa2a4d30847d00455055 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). Windows UI Automation, AT-SPI (sete ecrãs), X11 e Wayland passaram localmente. F22.09 continua pendente.

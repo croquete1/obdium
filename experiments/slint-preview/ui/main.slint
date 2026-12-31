@@ -893,6 +893,27 @@ export enum UiStatus {
 }
 
 export enum FrameResponse { positive, negative, pending }
+component FrameReview inherits VerticalLayout {
+    in property <int> total;
+    in property <int> attention;
+    in-out property <bool> focused;
+    spacing: WorkbenchTheme.space-1;
+    Text {
+        text: @tr("Replies to review · {} of {}", root.attention, root.total);
+        color: root.attention > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        font-weight: 600;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
+    if root.attention > 0 && root.attention < root.total : WorkbenchCheckBox {
+        text: @tr("Show only replies to review");
+        checked <=> root.focused;
+        accessible-label: self.text;
+    }
+}
+
 component FrameSources inherits VerticalLayout {
     in property <string> label: @tr("Freeze frame ECU");
     in property <FrameChoices> sources;
@@ -1505,9 +1526,15 @@ export component PreviewWindow inherits Window {
     pure callback recorded-sources([RecordedFrame], string, string) -> FrameChoices;
     pure callback select-recorded-frames([RecordedFrame], int, FrameChoices) -> [RecordedFrame];
     in-out property <int> recorded-source-index;
-    changed recorded-frames => { root.recorded-source-index = 0; }
+    in-out property <bool> review-recorded;
+    changed recorded-frames => { root.recorded-source-index = 0; root.review-recorded = false; }
+    changed recorded-source-index => { root.review-recorded = false; }
+    pure callback recorded-attention([RecordedFrame]) -> [RecordedFrame];
+    out property <[RecordedFrame]> flagged-recorded: root.recorded-attention(root.selected-recorded);
+    out property <[RecordedFrame]> visible-recorded-frames: root.review-recorded && root.flagged-recorded.length > 0
+        ? root.flagged-recorded : root.selected-recorded;
     out property <FrameChoices> recorded-frame-sources: root.recorded-sources(root.recorded-frames, @tr("All frame sources"), @tr("Legacy"));
-    out property <[RecordedFrame]> visible-recorded-frames: root.select-recorded-frames(root.recorded-frames, root.recorded-source-index, root.recorded-frame-sources);
+    out property <[RecordedFrame]> selected-recorded: root.select-recorded-frames(root.recorded-frames, root.recorded-source-index, root.recorded-frame-sources);
     in property <bool> recorded-frames-limited: false;
     pure function recorded-measurement(row: RecordedFrame) -> string {
         if row.alternate-unit != "" && (row.alternate-unit == root.recorded-speed-unit || row.alternate-unit == root.recorded-temperature-unit) {
@@ -1936,9 +1963,15 @@ export component PreviewWindow inherits Window {
     pure callback native-sources([NativeFrameRow], string, string) -> FrameChoices;
     pure callback select-native-frames([NativeFrameRow], int, FrameChoices) -> [NativeFrameRow];
     in-out property <int> native-source-index;
-    changed native-frame-rows => { root.native-source-index = 0; }
+    in-out property <bool> review-native;
+    changed native-frame-rows => { root.native-source-index = 0; root.review-native = false; }
+    changed native-source-index => { root.review-native = false; }
+    pure callback native-attention([NativeFrameRow]) -> [NativeFrameRow];
+    out property <[NativeFrameRow]> flagged-native: root.native-attention(root.selected-native);
+    out property <[NativeFrameRow]> visible-native-frames: root.review-native && root.flagged-native.length > 0
+        ? root.flagged-native : root.selected-native;
     out property <FrameChoices> native-frame-sources: root.native-sources(root.native-frame-rows, @tr("All frame sources"), @tr("Legacy"));
-    out property <[NativeFrameRow]> visible-native-frames: root.select-native-frames(root.native-frame-rows, root.native-source-index, root.native-frame-sources);
+    out property <[NativeFrameRow]> selected-native: root.select-native-frames(root.native-frame-rows, root.native-source-index, root.native-frame-sources);
     in property <string> native-frame-age-value;
     out property <string> frame-code-only-label: @tr("Stored DTC only");
     out property <string> native-frame-age-description: root.native-frame-age-value == "" ? ""
@@ -1962,9 +1995,10 @@ export component PreviewWindow inherits Window {
         return capability-pid-name-text(row.sample.pid) + ": " + root.recorded-measurement(row.sample);
     }
 
+    pure callback native-warning(NativeFrameRow) -> bool;
+    pure callback recorded-warning(RecordedFrame) -> bool;
     public pure function native-frame-warning(row: NativeFrameRow) -> bool {
-        return row.kind == NativeFrameKind.negative || row.kind == NativeFrameKind.missing
-            || row.kind == NativeFrameKind.no-data || row.kind == NativeFrameKind.unsupported;
+        return root.native-warning(row);
     }
     public pure function native-frame-row-text(row: NativeFrameRow) -> string {
         let detail = @tr("{} · PID 0x{} · {}", root.source-text(row.sample.source), row.sample.requested-pid, root.native-frame-value(row));
@@ -4390,7 +4424,12 @@ export component PreviewWindow inherits Window {
                                     sources: root.native-frame-sources;
                                     index <=> root.native-source-index;
                                     total: root.native-frame-rows.length;
-                                    shown: root.visible-native-frames.length;
+                                    shown: root.selected-native.length;
+                                }
+                                FrameReview {
+                                    total: root.selected-native.length;
+                                    attention: root.flagged-native.length;
+                                    focused <=> root.review-native;
                                 }
                                 for row in root.visible-native-frames : ResponseRow {
                                     text: root.native-frame-row-text(row);
@@ -5705,12 +5744,16 @@ export component PreviewWindow inherits Window {
                                 sources: root.recorded-frame-sources;
                                 index <=> root.recorded-source-index;
                                 total: root.recorded-frames.length;
-                                shown: root.visible-recorded-frames.length;
+                                shown: root.selected-recorded.length;
+                            }
+                            FrameReview {
+                                total: root.selected-recorded.length;
+                                attention: root.flagged-recorded.length;
+                                focused <=> root.review-recorded;
                             }
                             for row in root.visible-recorded-frames : ResponseRow {
                                 text: root.recorded-frame-text(row);
-                                caution: row.fault != UiStatus.none || row.no-data || row.empty-response
-                                    || row.source == "" || row.response != FrameResponse.positive;
+                                caution: root.recorded-warning(row);
                             }
                             if root.recorded-frames-limited : Text {
                                 text: @tr("Partial view. Further entries exceed the 32-row limit.");

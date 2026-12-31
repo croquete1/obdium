@@ -218,7 +218,9 @@ fn each_frame_keeps_its_request_and_query_time_across_settings_and_navigation() 
     let sources = ui.get_native_frame_sources();
     assert_eq!(sources.labels.row_count(), 3);
     assert_eq!(sources.labels.row_data(2).unwrap(), "CAN 7E9");
+    slint::platform::update_timers_and_animations();
     ui.set_native_source_index(2);
+    slint::platform::update_timers_and_animations();
     let selected = ui.get_visible_native_frames();
     assert_eq!(selected.row_count(), 3);
     assert!(selected.iter().all(|r| r.sample.source == "CAN 7E9"));
@@ -240,7 +242,21 @@ fn each_frame_keeps_its_request_and_query_time_across_settings_and_navigation() 
         rows.row_data(5).unwrap().sample,
         unassigned,
     ])));
+    // Finish the model replacement before simulating user input.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_flagged_recorded().row_count(), 2);
+    ui.set_review_recorded(true);
+    let flagged = ui.get_visible_recorded_frames();
+    assert_eq!(flagged.row_count(), 2);
+    assert_eq!(
+        flagged.row_data(0).unwrap().response,
+        FrameResponse::Pending
+    );
+    assert!(flagged.row_data(1).unwrap().no_data);
+    assert_eq!(ui.get_flagged_native().row_count(), 0);
     ui.set_recorded_source_index(1);
+    slint::platform::update_timers_and_animations();
+    assert!(!ui.get_review_recorded());
     let recorded = ui.get_visible_recorded_frames();
     assert_eq!(recorded.row_count(), 2);
     assert_eq!(

@@ -358,6 +358,24 @@ fn frame_sources(
     }
 }
 
+fn native_warning(row: &NativeFrameRow) -> bool {
+    matches!(
+        row.kind,
+        NativeFrameKind::Negative
+            | NativeFrameKind::Missing
+            | NativeFrameKind::NoData
+            | NativeFrameKind::Unsupported
+    )
+}
+
+fn recorded_warning(row: &RecordedFrame) -> bool {
+    row.fault != UiStatus::None
+        || row.no_data
+        || row.empty_response
+        || row.source.is_empty()
+        || row.response != FrameResponse::Positive
+}
+
 fn select_frames<T: Clone + 'static>(
     rows: ModelRc<T>,
     index: i32,
@@ -790,6 +808,16 @@ fn configure_measurements(ui: &PreviewWindow) {
     });
     ui.on_recorded_sources(|rows, all, legacy| {
         frame_sources(rows.iter().map(|r| r.source), all, legacy)
+    });
+    ui.on_native_warning(|row| native_warning(&row));
+    ui.on_recorded_warning(|row| recorded_warning(&row));
+    ui.on_native_attention(|rows| {
+        use slint::ModelExt;
+        ModelRc::new(rows.filter(native_warning))
+    });
+    ui.on_recorded_attention(|rows| {
+        use slint::ModelExt;
+        ModelRc::new(rows.filter(recorded_warning))
     });
     ui.on_select_native_frames(|rows, index, sources| {
         select_frames(rows, index, sources, |r| &r.sample.source)

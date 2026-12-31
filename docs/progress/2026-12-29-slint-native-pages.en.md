@@ -315,3 +315,9 @@ c4431fc1d672f7c54b10787b8dc324487886cda5 · cargo test --locked --offline --feat
 Each unit can return to its saved choice without discarding other edits. A live count announces pending edits. The test restores one of six imported choices without saving. Warning text on the surface reaches 5.84:1 in light mode and 9.57:1 in dark mode.
 
 d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). F22.09 remains pending.
+
+### Frame 00 by ECU · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Manual and recorded frames share review counts and optional filtering. A source or model change clears the filter. Unassigned failures remain visible.
+
+c51bc392907a7487c58efa2a4d30847d00455055 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). Windows UI Automation, AT-SPI (seven pages), X11 and Wayland passed locally. F22.09 remains pending.

@@ -1144,6 +1144,12 @@ msgstr "Alterações por guardar · {} de 6"
 msgid "All six units match the saved settings"
 msgstr "As seis unidades correspondem às definições guardadas"
 
+msgid "Replies to review · {} of {}"
+msgstr "Respostas a rever · {} de {}"
+
+msgid "Show only replies to review"
+msgstr "Mostrar apenas respostas a rever"
+
 msgid "Unknown source"
 msgstr "Origem desconhecida"
 
