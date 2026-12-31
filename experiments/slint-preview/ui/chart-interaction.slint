@@ -138,6 +138,8 @@ export component TimeInspector inherits FocusScope {
     in property <int> count;
     in property <int> back;
     in property <bool> accept-current;
+    in property <int> previous-reversal;
+    in property <int> next-reversal;
     in property <int> previous-run;
     in property <int> next-run;
     in property <int> positive-peak;
@@ -185,6 +187,11 @@ export component TimeInspector inherits FocusScope {
         }
         if event.text == Key.LeftArrow { root.choose(root.current - 1); }
         else if event.text == Key.RightArrow { root.choose(root.current + 1); }
+        else if event.text == "r" || event.text == "R" {
+            let target = event.modifiers.shift ? root.previous-reversal : root.next-reversal;
+            if target == 0 { return reject; }
+            root.choose(root.count - target + 1);
+        }
         else if event.modifiers.shift && event.text == Key.UpArrow && root.positive-peak > 0 {
             root.choose(root.count - root.positive-peak + 1);
         }

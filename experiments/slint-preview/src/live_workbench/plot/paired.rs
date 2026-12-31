@@ -147,6 +147,7 @@ pub(super) fn project<S: PartialEq>(
     if extent > 0. {
         pair.extent = super::number(extent).into();
     }
+    let mut previous = None;
     let mut marks = Vec::with_capacity(instants.len());
     for (index, value) in values.into_iter().enumerate() {
         // Cursor 1 is the newest instant. Zero means no target.
@@ -174,6 +175,10 @@ pub(super) fn project<S: PartialEq>(
             second,
             ..Default::default()
         };
+        // A missing, non-unique or equal pair breaks direction. Never infer
+        // a crossing time between two recorded observations.
+        point.reversal = mark_reversal(&mut pair, previous, value, cursor, view.cursor);
+        previous = value;
         if let Some(value) = value {
             pair.matched += 1;
             point.paired = true;
@@ -266,6 +271,28 @@ fn steps_preserve_direction_ignore_gaps_and_use_real_spacing() {
     }
 }
 
+fn mark_reversal(
+    pair: &mut ChartPair,
+    previous: Option<f64>,
+    current: Option<f64>,
+    back: usize,
+    cursor: usize,
+) -> bool {
+    let (Some(a), Some(b)) = (previous, current) else {
+        return false;
+    };
+    if a == 0. || b == 0. || a.is_sign_positive() == b.is_sign_positive() {
+        return false;
+    }
+    pair.reversals += 1;
+    if back > cursor {
+        pair.previous_reversal = back as i32;
+    } else if back < cursor && pair.next_reversal == 0 {
+        pair.next_reversal = back as i32;
+    }
+    true
+}
+
 fn mark_runs(pair: &mut ChartPair, values: &[Option<f64>], instants: &[Instant], cursor: usize) {
     let sign = |v: &Option<f64>| v.and_then(|n| n.partial_cmp(&0.0));
     let mut offset = 0;
@@ -293,6 +320,31 @@ fn mark_runs(pair: &mut ChartPair, values: &[Option<f64>], instants: &[Instant],
             }
         }
     }
+}
+
+#[test]
+fn reversal_navigation_stops_at_gaps_and_equal_pairs() {
+    let values = [
+        Some(-1.),
+        Some(0.00001),
+        Some(-2.),
+        None,
+        Some(1.),
+        Some(-0.),
+        Some(-3.),
+        Some(2.),
+    ];
+    let mut pair = ChartPair::default();
+    let mut previous = None;
+    for (index, value) in values.into_iter().enumerate() {
+        let marked = mark_reversal(&mut pair, previous, value, values.len() - index, 6);
+        assert_eq!(marked, matches!(index, 1 | 2 | 7));
+        previous = value;
+    }
+    assert_eq!(
+        (pair.reversals, pair.previous_reversal, pair.next_reversal),
+        (3, 7, 1)
+    );
 }
 
 #[test]

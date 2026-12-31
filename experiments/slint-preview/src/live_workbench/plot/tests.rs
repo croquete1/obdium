@@ -902,6 +902,9 @@ fn the_difference_plot_tracks_signed_pairs_zeros_and_unpaired_instants_without_i
     assert_eq!(pair.mean_absolute, "2");
     assert!((pair.mean_level + 1. / 6.).abs() < 1e-6);
     assert_eq!(pair.absolute_level, 0.5);
+    assert_eq!((pair.reversals, pair.next_reversal), (1, 4));
+    assert!(pair.points.row_data(3).unwrap().reversal);
+    assert_eq!(project(1).1.pair.previous_reversal, 4);
     assert_eq!(pair.positive, 1);
     assert_eq!((pair.peak, pair.peak_value.as_str()), (4, "-4"));
     assert_eq!((pair.step_start, pair.step_value.as_str()), (5, "-6"));

@@ -250,3 +250,9 @@ d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --feat
 O botão Histograma e a tecla H alternam a vista manual ou gravada mantendo os extremos. As cinco faixas excluem lacunas e incluem o máximo na última. Valores constantes usam uma só faixa. A vista substitui a curva para caber em 960 × 540. Um teste verifica a visibilidade da contagem acima da coluna selecionada.
 
 c51bc392907a7487c58efa2a4d30847d00455055 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). Windows UI Automation, AT-SPI (sete ecrãs), X11 e Wayland passaram localmente. F22.09 continua pendente.
+
+### Inversões entre ECUs · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Setas e R ou Shift+R percorrem inversões entre diferenças consecutivas de sinais opostos. Igualdade ou ausência de par interrompem a comparação. No ensaio visual isolado com dados sintéticos diferentes dos habituais, o maior salto mudou de 2 para 14 s. Verificaram-se os novos extremos e os saltos de 42 para 48 e 22 s. Linux x86_64 · Xvfb 960 × 540 · --chart-benchmark · SHA-256 af0531386d4ad4d929c1317801b9dbaa9ceb5e3dcd840587b4413de9bb9cd32d · 3 × 45 · ms (p50/p95) · modelUpdateMs 0.0203/0.0311, 0.0290/0.0370, 0.0260/0.0379 · wholeWindowSnapshotMs 4.991/5.321, 5.314/5.631, 5.170/5.570 · 61 → 60. A captura exclui apresentação física e comparação Tauri (#462).
+
+86bb206cb56129b9e97ecec475eb5dc6dfead9e1 · cargo test --locked --offline --features test-support · Windows 407 · Linux 412 · Python 459. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). Windows UI Automation, AT-SPI, X11 e Wayland passaram localmente. F22.09 continua pendente.

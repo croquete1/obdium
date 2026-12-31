@@ -4676,6 +4676,24 @@ msgstr "Faixa {} · {} leituras"
 msgid "Trend"
 msgstr "Tendência"
 
+msgid "Sign changes · {}"
+msgstr "Inversões · {}"
+
+msgid "Difference turned positive"
+msgstr "A diferença passou a positiva"
+
+msgid "Difference turned negative"
+msgstr "A diferença passou a negativa"
+
+msgid "Next sign change"
+msgstr "Próxima inversão"
+
+msgid "Previous sign change"
+msgstr "Inversão anterior"
+
+msgid "R next sign change, Shift+R previous"
+msgstr "R para a próxima inversão, Shift+R para a anterior"
+
 msgid "Show changes"
 msgstr "Ver variações"
 

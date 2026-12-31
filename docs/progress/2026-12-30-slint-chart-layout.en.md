@@ -250,3 +250,9 @@ d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --feat
 The Histogram button and H toggle manual and recorded views without changing endpoints. Equal-width bins exclude gaps and include the maximum. Constant readings use one bin. Switching in place keeps the chart within 960 × 540. A pixel test checks the count above the selected bar.
 
 c51bc392907a7487c58efa2a4d30847d00455055 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). Windows UI Automation, AT-SPI (seven pages), X11 and Wayland passed locally. F22.09 remains pending.
+
+### Sign reversals between ECUs · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Arrows and R or Shift+R navigate sign reversals between consecutive paired differences. Gaps and equality break the chain. An isolated synthetic fixture shifted the largest step from 2 to 14 s. Both endpoints and jumps from 42 to 48 and 22 s were checked. Linux x86_64 · Xvfb 960 × 540 · --chart-benchmark · SHA-256 af0531386d4ad4d929c1317801b9dbaa9ceb5e3dcd840587b4413de9bb9cd32d · 3 × 45 · ms (p50/p95) · modelUpdateMs 0.0203/0.0311, 0.0290/0.0370, 0.0260/0.0379 · wholeWindowSnapshotMs 4.991/5.321, 5.314/5.631, 5.170/5.570 · 61 → 60. Snapshot timing excludes compositor presentation and Tauri comparison (#462).
+
+86bb206cb56129b9e97ecec475eb5dc6dfead9e1 · cargo test --locked --offline --features test-support · Windows 407 · Linux 412 · Python 459. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). Windows UI Automation, AT-SPI, X11 and Wayland passed locally. F22.09 remains pending.

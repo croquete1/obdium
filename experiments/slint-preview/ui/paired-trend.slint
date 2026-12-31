@@ -7,6 +7,7 @@ export enum PairStatus { missing, unique, ambiguous }
 export struct PairPoint {
     first: PairStatus,
     second: PairStatus,
+    reversal: bool,
     paired: bool,
     equal: bool,
     level: float,
@@ -42,6 +43,9 @@ export struct ChartPair {
     run-first: int,
     run-last: int,
     run-seconds: string,
+    reversals: int,
+    previous-reversal: int,
+    next-reversal: int,
     previous-run: int,
     next-run: int,
     previous-difference: int,
@@ -58,6 +62,7 @@ export component PairMarks inherits Rectangle {
     in property <length> amplitude;
     in property <length> baseline;
     in property <length> missing-y;
+    in property <bool> show-reversals;
     for point[i] in (root.positions.length == root.pair.points.length ? root.pair.points : []) : Rectangle {
         x: parent.width * root.positions[i] / 100;
         width: 0px;
@@ -89,6 +94,18 @@ export component PairMarks inherits Rectangle {
             border-color: WorkbenchTheme.accent;
             border-width: 2px;
             background: WorkbenchTheme.plot;
+        }
+        if point.reversal && root.show-reversals : Text {
+            text: point.level > 0 ? "↑" : "↓";
+            color: WorkbenchTheme.chart-violet;
+            x: -7px;
+            y: root.missing-y;
+            width: 14px;
+            height: 19px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-label: point.level > 0 ? @tr("Difference turned positive") : @tr("Difference turned negative");
         }
         if !point.paired : Text {
             text: "×";
@@ -191,6 +208,30 @@ export component PairTrend inherits VerticalLayout {
             color: WorkbenchTheme.warning;
             font-weight: 700;
         }
+        if !root.coverage && root.pair.reversals > 0 && root.expanded : HorizontalLayout {
+            spacing: WorkbenchTheme.space-1;
+            Button {
+                height: 26px;
+                width: 32px;
+                text: "‹";
+                accessible-label: @tr("Previous sign change") + " (Shift+R)";
+                enabled: root.pair.previous-reversal > 0;
+                clicked => { root.select(root.pair.previous-reversal); }
+            }
+            Caption {
+                text: @tr("Sign changes · {}", root.pair.reversals);
+                color: WorkbenchTheme.chart-violet;
+                font-weight: 600;
+            }
+            Button {
+                height: 26px;
+                width: 32px;
+                text: "›";
+                accessible-label: @tr("Next sign change") + " (R)";
+                enabled: root.pair.next-reversal > 0;
+                clicked => { root.select(root.pair.next-reversal); }
+            }
+        }
         if root.pair.matched > 0 : Button {
             text: root.coverage ? "Δ" : "ECU";
             height: 26px;
@@ -290,6 +331,8 @@ export component PairTrend inherits VerticalLayout {
                 back: root.cursor;
                 positive-peak: root.pair.positive-peak;
                 negative-peak: root.pair.negative-peak;
+                previous-reversal: root.pair.previous-reversal;
+                next-reversal: root.pair.next-reversal;
                 previous-run: root.pair.previous-run;
                 next-run: root.pair.next-run;
                 label: root.cursor-time + " · " + root.at-cursor;
@@ -371,6 +414,7 @@ export component PairTrend inherits VerticalLayout {
                 amplitude: field.amplitude;
                 baseline: field.baseline;
                 missing-y: root.graph-height - 23px;
+                show-reversals: true;
             }
             if root.pair.matched > 1 && root.pair.extent != "" : Rectangle {
                 y: field.baseline - field.amplitude * root.pair.mean-level - 1px;
@@ -409,7 +453,7 @@ export component PairTrend inherits VerticalLayout {
                     accessible-role: none;
                 }
             }
-            if field.valid && root.missing > 0 && root.selected-value != "" : Rectangle {
+            if field.valid && root.missing > 0 && root.selected-value != "" && !root.pair.points[root.current].reversal : Rectangle {
                 x: field.cursor-x - 4px;
                 y: root.graph-height - 18px;
                 width: 8px;
@@ -427,7 +471,8 @@ export component PairTrend inherits VerticalLayout {
                 span: field.width;
                 count: root.positions.length;
                 back: root.cursor;
-                label: root.time-label + " · " + @tr("Up or down to move between runs of the same sign");
+                label: root.time-label + " · " + @tr("Up or down to move between runs of the same sign")
+                    + (root.pair.reversals > 0 ? " · " + @tr("R next sign change, Shift+R previous") : "");
                 locate(x) => { return root.locate(x); }
                 select(position) => { root.select(position); }
                 close => { root.close(); }
