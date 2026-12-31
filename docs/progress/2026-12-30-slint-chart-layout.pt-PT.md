@@ -244,3 +244,9 @@ c4431fc1d672f7c54b10787b8dc324487886cda5 · cargo test --locked --offline --feat
 A vista das variações apresenta a escala simétrica e localiza os dois extremos da maior subida e da maior descida. As lacunas interrompem os pares e os empates favorecem o mais recente. O primeiro teste clicava na subida ao procurar a descida. A captura a 960 × 540 permitiu corrigir o alvo e verificar os quatro saltos.
 
 d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). F22.09 continua pendente.
+
+### Histograma do intervalo · #514 · #531 · F08/F22 · IN_PROGRESS
+
+O botão Histograma e a tecla H alternam a vista manual ou gravada mantendo os extremos. As cinco faixas excluem lacunas e incluem o máximo na última. Valores constantes usam uma só faixa. A vista substitui a curva para caber em 960 × 540. Um teste verifica a visibilidade da contagem acima da coluna selecionada.
+
+c51bc392907a7487c58efa2a4d30847d00455055 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). Windows UI Automation, AT-SPI (sete ecrãs), X11 e Wayland passaram localmente. F22.09 continua pendente.

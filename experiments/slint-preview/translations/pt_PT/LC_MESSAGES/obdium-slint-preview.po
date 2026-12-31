@@ -4658,6 +4658,24 @@ msgstr "Ir para o fim"
 msgid "Go to start"
 msgstr "Ir para o início"
 
+msgid "All readings equal"
+msgstr "Todas as leituras iguais"
+
+msgid "Count by equal range · minimum to maximum"
+msgstr "Leituras por faixa de igual amplitude · mínimo a máximo"
+
+msgid "Cursor in band {}"
+msgstr "Cursor na faixa {}"
+
+msgid "Cursor in gap"
+msgstr "Cursor numa lacuna"
+
+msgid "Band {} · {} readings"
+msgstr "Faixa {} · {} leituras"
+
+msgid "Trend"
+msgstr "Tendência"
+
 msgid "Show changes"
 msgstr "Ver variações"
 

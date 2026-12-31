@@ -244,3 +244,9 @@ c4431fc1d672f7c54b10787b8dc324487886cda5 · cargo test --locked --offline --feat
 The change view shows the symmetric scale and locates both endpoints of the strongest rise and fall. Gaps break pairs and recent ties win. The first test hit the rise while seeking the fall. A 960 × 540 capture identified the target and all four jumps now pass.
 
 d514bdafadbfca1a9f6aec422f2ee185645cb5c4 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). F22.09 remains pending.
+
+### Interval histogram · #514 · #531 · F08/F22 · IN_PROGRESS
+
+The Histogram button and H toggle manual and recorded views without changing endpoints. Equal-width bins exclude gaps and include the maximum. Constant readings use one bin. Switching in place keeps the chart within 960 × 540. A pixel test checks the count above the selected bar.
+
+c51bc392907a7487c58efa2a4d30847d00455055 · cargo test --locked --offline --features test-support · Windows 406 · Linux 411 · Python 459. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). Windows UI Automation, AT-SPI (seven pages), X11 and Wayland passed locally. F22.09 remains pending.

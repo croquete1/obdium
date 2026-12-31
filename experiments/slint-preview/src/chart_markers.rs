@@ -230,13 +230,41 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
         let n = f64::from(result.samples);
         let mean = sum / n;
         result.mean_y = (y_sum / n) as f32;
+        // Position values before rounding. Keep the upper endpoint in the final band.
+        let mut bands = vec![0_i32; if low == high { 1 } else { 5 }];
+        let band_count = bands.len();
+        let band = |value: f32| {
+            if low == high {
+                return 0;
+            }
+            let fraction = (f64::from(value) - f64::from(low)) / (f64::from(high) - f64::from(low));
+            ((fraction * band_count as f64) as usize).min(band_count - 1)
+        };
+        result.cursor_band = model.slots[(current - 1) as usize]
+            .0
+            .map_or(0, |v| band(v) as i32 + 1);
         for value in slice.iter().filter_map(|slot| slot.0) {
+            bands[band(value)] += 1;
             if f64::from(value) > mean {
                 result.above += 1;
             } else if f64::from(value) < mean {
                 result.below += 1;
             }
         }
+        let step = (f64::from(high) - f64::from(low)) / band_count as f64;
+        let edges = (0..=band_count)
+            .map(|index| {
+                let edge = if index == band_count {
+                    f64::from(high)
+                } else {
+                    f64::from(low) + step * index as f64
+                };
+                slint::SharedString::from(crate::diagnostic_view::chart_label(edge, step))
+            })
+            .collect::<Vec<_>>();
+        result.edges = ModelRc::new(VecModel::from(edges));
+        result.peak = bands.iter().copied().max().unwrap_or_default();
+        result.bands = ModelRc::new(VecModel::from(bands));
         result.mean = crate::diagnostic_view::chart_label(mean, 0.).into();
         result.low = crate::recording::recorded_number(low, model.unit).into();
         result.high = crate::recording::recorded_number(high, model.unit).into();

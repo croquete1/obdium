@@ -14,7 +14,7 @@ export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
 export { TrendRange, TrendChanges, GapContext } from "trend-inspection.slint";
-import { TrendControls, TrendRange, TrendChanges, GapContext } from "trend-inspection.slint";
+import { IntervalHistogram, TrendControls, TrendRange, TrendChanges, GapContext } from "trend-inspection.slint";
 import { ChartAreaButton } from "chart-area.slint";
 export { ChartReading, SamplePoint } from "workbench-theme.slint";
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
@@ -3626,7 +3626,12 @@ export component PreviewWindow inherits Window {
                                     text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
                                     wrap: word-wrap;
                                 }
-                                WorkbenchChart {
+                                if manual-controls.show-bands : IntervalHistogram {
+                                    interval: manual-controls.interval;
+                                    compact: root.height < 640px;
+                                    localize(value) => { return root.measurement-text(value, root.language-index); }
+                                }
+                                if !manual-controls.show-bands : WorkbenchChart {
                                     compact: root.height < 640px;
                                     interactive: manual-controls.available;
                                     selected-position: manual-controls.selection;
@@ -4735,7 +4740,12 @@ export component PreviewWindow inherits Window {
                                     accessible-role: text;
                                     accessible-label: self.text;
                                 }
-                                WorkbenchChart {
+                                if file-controls.show-bands : IntervalHistogram {
+                                    interval: file-controls.interval;
+                                    compact: root.height < 640px;
+                                    localize(value) => { return root.measurement-text(value, root.language-index); }
+                                }
+                                if !file-controls.show-bands : WorkbenchChart {
                                     compact: root.height < 640px;
                                     interactive: file-controls.available;
                                     selected-position: file-controls.selection;

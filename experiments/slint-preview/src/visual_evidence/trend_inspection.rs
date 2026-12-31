@@ -315,6 +315,24 @@ fn interval_follows_the_cursor_in_both_directions_and_keeps_real_zero() {
     );
     let forward = ui.invoke_trend_interval(row.marks.clone(), 1, 5);
     assert_eq!(forward.median, data.median);
+    assert_eq!(
+        data.edges
+            .iter()
+            .map(|edge| edge.to_string())
+            .collect::<Vec<_>>(),
+        ["0", "10", "20", "30", "40", "50"]
+    );
+    assert_eq!(data.bands.iter().collect::<Vec<_>>(), [1, 0, 0, 1, 2]);
+    assert_eq!(forward.bands.iter().collect::<Vec<_>>(), [1, 0, 0, 1, 2]);
+    assert_eq!(
+        (data.cursor_band, forward.cursor_band, forward.peak),
+        (1, 5, 2)
+    );
+    let gap = ui.invoke_trend_interval(row.marks.clone(), 1, 3);
+    assert_eq!(gap.cursor_band, 0);
+    assert_eq!(gap.bands.iter().sum::<i32>(), 2);
+    let single = ui.invoke_trend_interval(row.marks.clone(), 1, 1);
+    assert_eq!(single.bands.iter().collect::<Vec<_>>(), [1]);
     assert!(data.q1_y > data.median_y && data.median_y > data.q3_y);
     assert!(ui
         .invoke_trend_interval(row.marks.clone(), 1, 4)
@@ -430,6 +448,43 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
     let full = ui.invoke_trend_interval(row.marks, 1, 8);
     assert_eq!((full.samples, full.gaps), (6, 2));
     assert!(full.elapsed.is_empty());
+    let line = ui.window().take_snapshot().unwrap();
+    press_key(&ui, "h".into());
+    let bars = ui.window().take_snapshot().unwrap();
+    assert!(line.as_bytes() != bars.as_bytes());
+    // Find the tallest selected bar independently of font metrics. Its count
+    // must occupy a separate strip above the fill, inside the card border.
+    let stride = bars.width() as usize * 4;
+    let (top, left) = bars
+        .as_bytes()
+        .chunks_exact(stride)
+        .enumerate()
+        .find_map(|(y, row)| {
+            let pixels = row.as_chunks::<4>().0;
+            let x = pixels.iter().position(|p| *p == [81, 69, 172, 255])?;
+            (pixels[x..]
+                .iter()
+                .take_while(|p| **p == [81, 69, 172, 255])
+                .count()
+                > 100)
+                .then_some((y, x))
+        })
+        .expect("selected histogram column");
+    let ink = bars
+        .as_bytes()
+        .chunks_exact(stride)
+        .skip(top - 20)
+        .take(18)
+        .flat_map(|row| row.as_chunks::<4>().0[left + 42..left + 82].iter())
+        .filter(|p| p[0] < 130 && p[1] < 130 && p[2] < 130)
+        .count();
+    assert!(ink > 5, "selected count is obscured");
+    verify_viewport(&ui).unwrap();
+    press_key(&ui, "h".into());
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (1, 8)
+    );
     verify_viewport(&ui).unwrap();
     ui.hide().unwrap();
 }
