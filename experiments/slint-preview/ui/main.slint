@@ -1311,6 +1311,12 @@ export component PreviewWindow inherits Window {
             root.measurement-text(data.q1, root.language-index),
             root.measurement-text(data.q3, root.language-index)) + " " + root.unit-text(unit);
     }
+    public pure function split-summary(data: TrendRange, unit: string) -> string {
+        let early = data.early-mean == "" ? @tr("No sample") : root.measurement-text(data.early-mean, root.language-index);
+        let late = data.late-mean == "" ? @tr("No sample") : root.measurement-text(data.late-mean, root.language-index);
+        return @tr("Mean · ■ {} → □ {}", early, late) + " " + root.unit-text(unit)
+            + (data.mean-change == "" ? "" : "\nΔ " + root.measurement-text(data.mean-change, root.language-index) + " " + root.unit-text(unit));
+    }
     pure function band-label(data: TrendRange, index: int) -> string {
         if index < 1 || index >= data.edges.length { return ""; }
         let low = root.measurement-text(data.edges[index - 1], root.language-index);
@@ -3645,6 +3651,8 @@ export component PreviewWindow inherits Window {
                                     wrap: word-wrap;
                                 }
                                 if manual-controls.show-bands : IntervalHistogram {
+                                    split: manual-controls.split;
+                                    compare => { manual-controls.toggle-split(); }
                                     highlight(index) => { manual-controls.highlight(index); }
                                     interval: manual-controls.interval;
                                     compact: root.height < 640px;
@@ -3701,6 +3709,7 @@ export component PreviewWindow inherits Window {
                                     changes: root.trend-changes(trend.marks);
                                     rise: root.measurement-text(self.changes.rise, root.language-index) + " " + root.unit-text(trend.unit);
                                     fall: root.measurement-text(self.changes.fall, root.language-index) + " " + root.unit-text(trend.unit);
+                                    split-summary: root.split-summary(self.interval, trend.unit);
                                     summary: root.interval-summary(self.interval, trend.unit);
                                     comparison: root.trend-comparison(trend.marks, self.anchor, self.selection, trend.unit);
                                     pin(position) => { root.live-anchor = position; }
@@ -4767,6 +4776,8 @@ export component PreviewWindow inherits Window {
                                     accessible-label: self.text;
                                 }
                                 if file-controls.show-bands : IntervalHistogram {
+                                    split: file-controls.split;
+                                    compare => { file-controls.toggle-split(); }
                                     highlight(index) => { file-controls.highlight(index); }
                                     interval: file-controls.interval;
                                     compact: root.height < 640px;
@@ -4815,6 +4826,7 @@ export component PreviewWindow inherits Window {
                                     changes: root.trend-changes(trend.marks);
                                     rise: root.measurement-text(self.changes.rise, root.language-index) + " " + root.unit-text(trend.unit);
                                     fall: root.measurement-text(self.changes.fall, root.language-index) + " " + root.unit-text(trend.unit);
+                                    split-summary: root.split-summary(self.interval, trend.unit);
                                     summary: root.interval-summary(self.interval, trend.unit);
                                     comparison: root.trend-comparison(trend.marks, self.anchor, self.selection, trend.unit);
                                     pin(position) => { root.pin-recorded(position); }

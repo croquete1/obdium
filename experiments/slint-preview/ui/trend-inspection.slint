@@ -10,6 +10,8 @@ export struct GapContext {
 }
 export struct BandRun { first: int, last: int }
 export struct TrendRange {
+    early-mean: string, late-mean: string, mean-change: string,
+    first-bands: [int], first-gaps: int, split-peak: int,
     membership: [int], edges: [string], bands: [int], peak: int, cursor-band: int,
     q1: string, median: string, q3: string,
     q1-y: float, median-y: float, q3-y: float,
@@ -34,6 +36,11 @@ export component TrendControls inherits FocusScope {
     in property <int> next-gap;
     private property <bool> has-gaps: root.previous-gap > 0 || root.next-gap > 0;
     private property <bool> histogram;
+    out property <bool> split;
+    public function toggle-split() {
+        if root.show-bands { root.split = !root.split; root.focus(); }
+    }
+    changed show-bands => { if !root.show-bands { root.split = false; } }
     out property <bool> show-bands: root.histogram && root.anchor > 0 && root.interval.samples > 1;
     in property <string> highlighted-range;
     out property <int> highlighted;
@@ -96,6 +103,7 @@ export component TrendControls inherits FocusScope {
         if end < 2 || end > root.count || root.anchor > 0 { return; }
         root.inspect-range(end - 1, end);
     }
+    in property <string> split-summary;
     in property <string> summary;
     function jump(position: int) {
         if position > 0 && position <= root.count { root.select(position); root.focus(); }
@@ -150,6 +158,7 @@ export component TrendControls inherits FocusScope {
         else if (event.text == "h" || event.text == "H") && root.anchor > 0 && root.interval.samples > 1 {
             root.toggle-view();
         }
+        else if root.show-bands && (event.text == "c" || event.text == "C") { root.toggle-split(); }
         else if root.show-bands && event.text.is-float() && event.text.to-float() >= 1 && event.text.to-float() <= 5 {
             root.highlight(round(event.text.to-float()));
         }
@@ -329,7 +338,7 @@ export component TrendControls inherits FocusScope {
                 spacing: 1px;
                 Text {
                     accessible-live-region: polite;
-                    text: root.run.first > 0 ? @tr("Run {} of {}", root.run-index + 1, root.runs.length)
+                    text: root.split ? root.split-summary : root.run.first > 0 ? @tr("Run {} of {}", root.run-index + 1, root.runs.length)
                         + " · ○ " + root.highlighted-range + "\n" + root.match-caption
                         : root.summary + (root.highlighted-range != "" ? "\n○ " + root.highlighted-range
                         : root.interval.samples > 1 ? (root.interval.median == "" ? " · " : "\n") +
@@ -339,7 +348,7 @@ export component TrendControls inherits FocusScope {
                     horizontal-alignment: center;
                     wrap: word-wrap;
                     accessible-role: text;
-                    accessible-label: root.run.first > 0 ? root.source + " · " + root.run-reference + " · " + self.text
+                    accessible-label: root.split ? root.source + " · " + self.text : root.run.first > 0 ? root.source + " · " + root.run-reference + " · " + self.text
                         : @tr("Selected readings compared with their mean") + " · " + self.text;
                 }
                 if root.run.first > 0 : Rectangle {
@@ -352,7 +361,7 @@ export component TrendControls inherits FocusScope {
                         background: i == root.run-index ? WorkbenchTheme.foreground : WorkbenchTheme.chart-violet;
                     }
                 }
-                if root.run.first == 0 && root.interval.samples > 1 : Rectangle {
+                if !root.split && root.run.first == 0 && root.interval.samples > 1 : Rectangle {
                     height: 4px;
                     background: WorkbenchTheme.foreground;
                     Rectangle {
@@ -385,6 +394,8 @@ export component TrendControls inherits FocusScope {
 }
 
 export component IntervalHistogram inherits VerticalLayout {
+    in property <bool> split;
+    callback compare();
     callback highlight(int);
     in property <TrendRange> interval;
     pure callback limits(int) -> string;
@@ -392,20 +403,38 @@ export component IntervalHistogram inherits VerticalLayout {
     height: root.compact ? 150px : 220px;
     alignment: center;
     spacing: WorkbenchTheme.space-1;
-    Text {
-        text: (root.interval.bands.length == 1 ? @tr("All readings equal")
-            : @tr("Count by equal range · minimum to maximum")) + " · " + @tr("Select a bar to locate readings")
-            + (root.interval.cursor-band > 0 ? " · " + @tr("Cursor in band {}", root.interval.cursor-band)
-                : " · " + @tr("Cursor in gap"));
-        color: WorkbenchTheme.foreground;
-        wrap: word-wrap;
-        accessible-role: text;
-        accessible-label: self.text;
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        Text {
+            horizontal-stretch: 1;
+            text: root.split ? @tr("By position · ■ First {} · □ Last {} · Gaps {} / {}",
+                ceil(root.interval.membership.length / 2), floor(root.interval.membership.length / 2),
+                root.interval.first-gaps, root.interval.gaps - root.interval.first-gaps)
+                : (root.interval.bands.length == 1 ? @tr("All readings equal")
+                    : @tr("Count by equal range · minimum to maximum")) + " · " + @tr("Select a bar to locate readings")
+                + (root.interval.cursor-band > 0 ? " · " + @tr("Cursor in band {}", root.interval.cursor-band)
+                    : " · " + @tr("Cursor in gap"));
+            color: WorkbenchTheme.foreground;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            accessible-role: text;
+            accessible-live-region: polite;
+            accessible-label: self.text;
+        }
+        Button {
+            text: root.split ? @tr("Totals") : @tr("Compare halves");
+            accessible-label: self.text + " (C)";
+            height: WorkbenchTheme.control-height;
+            clicked => { root.compare(); }
+        }
     }
     HorizontalLayout {
         height: root.compact ? 110px : 168px;
         spacing: WorkbenchTheme.space-1;
         for count[i] in root.interval.bands : Rectangle {
+            private property <int> early: root.interval.first-bands[i];
+            private property <int> late: count - self.early;
+            private property <string> details: root.split ? " · " + @tr("First half {} · Second half {}", self.early, self.late) : "";
             private property <bool> current-band: i + 1 == root.interval.cursor-band;
             horizontal-stretch: 1;
             background: WorkbenchTheme.plot;
@@ -415,11 +444,11 @@ export component IntervalHistogram inherits VerticalLayout {
             if count == 0 : Text {
                 text: "";
                 accessible-role: text;
-                accessible-label: @tr("Band {} · {} readings", i + 1, count) + " · " + parent.limits;
+                accessible-label: @tr("Band {} · {} readings", i + 1, count) + " · " + parent.limits + parent.details;
             }
             if count > 0 : FocusScope {
                 accessible-role: button;
-                accessible-label: @tr("Locate band {} · {} readings", i + 1, count) + " · " + parent.limits;
+                accessible-label: @tr("Locate band {} · {} readings", i + 1, count) + " · " + parent.limits + parent.details;
                 accessible-action-default => { root.highlight(i + 1); }
                 key-pressed(event) => {
                     if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
@@ -450,12 +479,27 @@ export component IntervalHistogram inherits VerticalLayout {
             Text {
                 y: 2px;
                 height: 22px;
-                text: (parent.current-band ? "● " : "") + count;
+                text: (parent.current-band ? "● " : "") + (root.split ? parent.early + " / " + parent.late : "" + count);
                 color: WorkbenchTheme.foreground;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            if count > 0 : Rectangle {
+            if root.split && self.early > 0 : Rectangle {
+                width: parent.width * 0.34;
+                x: parent.width * 0.14;
+                height: max(2px, (parent.height - 50px) * parent.early / max(1, root.interval.split-peak));
+                y: parent.height - 26px - self.height;
+                background: WorkbenchTheme.observed;
+            }
+            if root.split && self.late > 0 : Rectangle {
+                width: parent.width * 0.34;
+                x: parent.width * 0.52;
+                height: max(2px, (parent.height - 50px) * parent.late / max(1, root.interval.split-peak));
+                y: parent.height - 26px - self.height;
+                border-width: 3px;
+                border-color: WorkbenchTheme.chart-violet;
+            }
+            if !root.split && count > 0 : Rectangle {
                 width: parent.width * 0.72;
                 x: (parent.width - self.width) / 2;
                 height: max(2px, (parent.height - 50px) * count / max(1, root.interval.peak));

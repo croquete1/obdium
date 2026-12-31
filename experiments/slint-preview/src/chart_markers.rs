@@ -277,14 +277,24 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
             .map_or(0, |v| band(v) as i32 + 1);
         // Keep one entry per original position so gaps never shift highlighted marks.
         let mut membership = Vec::with_capacity(slice.len());
-        for slot in slice {
+        // Split the original positions, not the filtered readings. The first
+        // half owns the middle slot, independent of cursor direction.
+        let split = slice.len().div_ceil(2);
+        let mut first = vec![0_i32; band_count];
+        let mut totals = [(0.0_f64, 0_i32); 2];
+        for (position, slot) in slice.iter().enumerate() {
             let Some(value) = slot.0 else {
+                result.first_gaps += i32::from(position < split);
                 membership.push(0);
                 continue;
             };
             let index = band(value);
             membership.push(index as i32 + 1);
             bands[index] += 1;
+            first[index] += i32::from(position < split);
+            let half = &mut totals[usize::from(position >= split)];
+            half.0 += f64::from(value);
+            half.1 += 1;
             if f64::from(value) > mean {
                 result.above += 1;
             } else if f64::from(value) < mean {
@@ -305,6 +315,21 @@ pub(crate) fn interval(marks: ChartMarks, anchor: i32, current: i32) -> crate::T
         result.membership = ModelRc::new(VecModel::from(membership));
         result.edges = ModelRc::new(VecModel::from(edges));
         result.peak = bands.iter().copied().max().unwrap_or_default();
+        result.split_peak = first
+            .iter()
+            .zip(&bands)
+            .map(|(&early, &total)| early.max(total - early))
+            .max()
+            .unwrap_or_default();
+        let [early, late] = totals.map(|(sum, n)| (n > 0).then(|| sum / f64::from(n)));
+        let format =
+            |value: f64| slint::SharedString::from(crate::diagnostic_view::chart_label(value, 0.));
+        result.early_mean = early.map(format).unwrap_or_default();
+        result.late_mean = late.map(format).unwrap_or_default();
+        if let (Some(a), Some(b)) = (early, late) {
+            result.mean_change = format(b - a);
+        }
+        result.first_bands = ModelRc::new(VecModel::from(first));
         result.bands = ModelRc::new(VecModel::from(bands));
         result.mean = crate::diagnostic_view::chart_label(mean, 0.).into();
         result.low = crate::recording::recorded_number(low, model.unit).into();

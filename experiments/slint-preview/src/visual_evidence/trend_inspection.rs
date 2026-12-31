@@ -354,6 +354,16 @@ fn interval_follows_the_cursor_in_both_directions_and_keeps_real_zero() {
             .collect::<Vec<_>>(),
         [(7, 8), (10, 10), (12, 13)]
     );
+    for range in [&data, &forward] {
+        assert_eq!(
+            range.first_bands.iter().collect::<Vec<_>>(),
+            [1, 0, 0, 0, 1]
+        );
+        assert_eq!(range.early_mean, "21");
+        assert_eq!(range.late_mean, "40.5");
+        assert_eq!(range.mean_change, "19.5");
+        assert_eq!((range.first_gaps, range.gaps, range.split_peak), (1, 1, 1));
+    }
     assert_eq!(data.bands.iter().collect::<Vec<_>>(), [1, 0, 0, 1, 2]);
     assert_eq!(forward.bands.iter().collect::<Vec<_>>(), [1, 0, 0, 1, 2]);
     assert_eq!(
@@ -361,6 +371,8 @@ fn interval_follows_the_cursor_in_both_directions_and_keeps_real_zero() {
         (1, 5, 2)
     );
     let gap = ui.invoke_trend_interval(row.marks.clone(), 1, 3);
+    assert_eq!(gap.early_mean, "21");
+    assert!(gap.late_mean.is_empty() && gap.mean_change.is_empty());
     assert_eq!(gap.cursor_band, 0);
     assert_eq!(gap.bands.iter().sum::<i32>(), 2);
     let single = ui.invoke_trend_interval(row.marks.clone(), 1, 1);
@@ -484,6 +496,30 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
     press_key(&ui, "h".into());
     let bars = ui.window().take_snapshot().unwrap();
     assert!(line.as_bytes() != bars.as_bytes());
+    assert_eq!(full.first_bands.iter().collect::<Vec<_>>(), [1, 0, 1, 1, 0]);
+    assert_eq!((full.first_gaps, full.gaps, full.split_peak), (1, 2, 2));
+    press_key(&ui, "c".into());
+    let halves = ui.window().take_snapshot().unwrap();
+    verify_viewport(&ui).unwrap();
+    let filled = |image: &[u8]| {
+        image
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| **p == [81, 69, 172, 255])
+            .count()
+    };
+    // In the last bin two readings become a hollow second-half bar.
+    assert!(filled(halves.as_bytes()) < filled(bars.as_bytes()));
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (1, 8)
+    );
+    press_key(&ui, "c".into());
+    assert_eq!(
+        filled(ui.window().take_snapshot().unwrap().as_bytes()),
+        filled(bars.as_bytes())
+    );
     // Find the tallest selected bar independently of font metrics. Its count
     // must occupy a separate strip above the fill, inside the card border.
     let stride = bars.width() as usize * 4;

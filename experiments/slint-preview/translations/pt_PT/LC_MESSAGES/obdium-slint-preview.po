@@ -4744,3 +4744,18 @@ msgstr "Leitura anterior da faixa"
 
 msgid "Next reading in band"
 msgstr "Leitura seguinte da faixa"
+
+msgid "By position · ■ First {} · □ Last {} · Gaps {} / {}"
+msgstr "Por posição · ■ Primeiras {} · □ Últimas {} · Lacunas {} / {}"
+
+msgid "Compare halves"
+msgstr "Comparar metades"
+
+msgid "Totals"
+msgstr "Totais"
+
+msgid "First half {} · Second half {}"
+msgstr "Primeira metade {} · Segunda metade {}"
+
+msgid "Mean · ■ {} → □ {}"
+msgstr "Média · ■ {} → □ {}"

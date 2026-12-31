@@ -274,3 +274,9 @@ ced752fc1973d7f8a393f7eaacd977d2be2fbbef · cargo test --locked --offline --feat
 Os botões Ponto e Shift+←/→ deslocam o marcador sem mover a referência nem o cursor. A regressão verifica leituras seguidas e o salto de uma lacuna nos dois sentidos. A comparação exclui a barra de deslocamento animada e identifica o quadrado separadamente da etiqueta do eixo. Cinco repetições em Windows passaram.
 
 bb17a8c9d3ab0f0e48deeb7aa7ecbc105e306fb3 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. Uma falha inicial de gravação das unidades em Linux não se repetiu em dez execuções isoladas. Causa por confirmar. F22.09 continua pendente.
+
+### Comparar metades da seleção · #514 · #531 · F08/F22 · IN_PROGRESS
+
+No histograma, C alterna entre totais e comparação. A primeira metade inclui a posição central. Os zeros entram nas médias e as lacunas permanecem nas posições originais. A diferença usa as médias antes do arredondamento e exige dados nas duas metades. As barras sólidas e de contorno têm contraste mínimo calculado de 7,36:1.
+
+74dfdabd757caa973c8ffd1fcdb440fa7ec1ce73 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
