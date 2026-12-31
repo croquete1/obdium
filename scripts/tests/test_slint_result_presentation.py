@@ -42,6 +42,19 @@ class SlintResultPresentationTests(unittest.TestCase):
                 for ink, bg in zip(theme_pair(self.theme, key), theme_pair(self.theme, fill)):
                     self.assertGreaterEqual(contrast(ink, bg), 4.5, (key, fill))
 
+    def test_card_cursor_has_a_contrasting_halo_for_every_change_bar(self):
+        dashboard = UI.with_name("dashboard.slint").read_text(encoding="utf-8")
+        cursor = dashboard.split("if root.interactive : Rectangle {", 1)[1].split(
+            "if root.interactive : TimeInspector", 1
+        )[0]
+        halo, stroke = re.findall(r"border-color: WorkbenchTheme\.([a-z-]+);", cursor)
+        for token in ("accent", "warning", "observed", "error", "chart-violet",
+                      "chart-magenta", "foreground", stroke):
+            for bar, edge in zip(theme_pair(self.theme, token), theme_pair(self.theme, halo)):
+                self.assertGreaterEqual(contrast(bar, edge), 3.0, (token, halo))
+        for ink, plot in zip(theme_pair(self.theme, stroke), theme_pair(self.theme, "plot")):
+            self.assertGreaterEqual(contrast(ink, plot), 4.5)
+
     def test_graph_guides_have_three_to_one_contrast(self):
         for grid, background in zip(theme_pair(self.theme, "chart-grid"), theme_pair(self.theme, "plot")):
             self.assertGreaterEqual(contrast(grid, background), 3.0)

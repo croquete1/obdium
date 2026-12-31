@@ -59,7 +59,23 @@ fn card_bars_use_signed_changes_not_elapsed_rates_and_preserve_unpaired_slots() 
         sample(0., 7),
         sample(0., 8),
     ];
-    let row = card(&lane(at), Some(&points), at, true, None);
+    let row = card(&lane(at), Some(&points), at, true, None, Some(0));
+    assert_eq!((row.peak_back, row.rise_back, row.fall_back), (5, 5, 4));
+    assert_eq!(
+        row.changes.row_data(0).unwrap().detail,
+        "0 → 4 km/h · Δ 4 · 4 s"
+    );
+    assert_eq!(
+        row.changes.row_data(1).unwrap().detail,
+        "4 → 2 km/h · Δ -2 · 1 s"
+    );
+    assert!(row.changes.row_data(2).unwrap().detail.is_empty());
+    assert_eq!(
+        row.changes.row_data(4).unwrap().detail,
+        "0 → 0 km/h · Δ 0 · 1 s"
+    );
+    let running = card(&lane(at), Some(&points), at, true, None, None);
+    assert!(running.changes.iter().all(|bar| bar.detail.is_empty()));
     assert_eq!((row.rises, row.falls, row.unchanged), (1, 1, 1));
     assert_eq!(row.change_scale, "4");
     assert_eq!(
@@ -69,11 +85,18 @@ fn card_bars_use_signed_changes_not_elapsed_rates_and_preserve_unpaired_slots() 
             .collect::<Vec<_>>(),
         [Some(1.), Some(-0.5), None, None, Some(0.)]
     );
-    let flat = card(&lane(at), Some(&points[4..]), at, false, Some(start));
+    let flat = card(
+        &lane(at),
+        Some(&points[4..]),
+        at,
+        false,
+        Some(start),
+        Some(0),
+    );
     assert_eq!(flat.unchanged, 1);
     assert_eq!(flat.change_scale, "0");
     assert_eq!(flat.changes.row_data(0).unwrap().level, 0.);
-    let disconnected = card(&lane(at), Some(&points[2..5]), at, true, None);
+    let disconnected = card(&lane(at), Some(&points[2..5]), at, true, None, None);
     assert_eq!(disconnected.changes.row_count(), 0);
     assert!(disconnected.change_scale.is_empty());
 }

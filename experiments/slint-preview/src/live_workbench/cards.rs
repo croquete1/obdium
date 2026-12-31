@@ -273,6 +273,7 @@ impl LiveCards {
                     now,
                     state == WatchState::Running,
                     None,
+                    hold.map(|_| ui.get_language_index()),
                 )
             },
         );

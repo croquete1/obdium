@@ -503,6 +503,30 @@ function Assert-RecordingCards {
     $null = Get-TestControl 'Return to the chart grid' $button
     $null = Get-TestControl 'Instant 3 of 29' $textRole
     Invoke-MonitorButton 'Return to the chart grid'
+    # Re-open after the recorded gap. Inspecting its bar must not seek the file.
+    foreach ($instant in 4..8) {
+        Invoke-MonitorButton 'Next instant'
+        $null = Get-TestControl "Instant $instant of 29" $textRole
+    }
+    Select-ListItem 'Chart layout' 'Cards'
+    (Get-TestControl "Release · $speed" $button).GetCurrentPattern($toggle).Toggle()
+    (Get-TestControl "Hold · $speed" $button).GetCurrentPattern($toggle).Toggle()
+    (Get-TestControl 'Changes in read order' $button).GetCurrentPattern($toggle).Toggle()
+    $inspector = Get-TestControl "Inspect changes · $speed" ([Windows.Automation.ControlType]::Slider)
+    $range = $inspector.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly -or $range.Current.Minimum -ne 1 -or $range.Current.Maximum -ne 7) {
+        throw 'Expected all seven adjacent slots including the missing response'
+    }
+    if ($range.Current.Value -ne 5) { throw 'Expected the greatest change at pair five' }
+    $null = Get-TestControl '#5   26 → 39 km/h · Δ 13 · 2 s' $textRole
+    $range.SetValue(1)
+    $null = Get-TestControl '#1   0 → 0 km/h · Δ 0 · 2 s' $textRole
+    $range.SetValue(6)
+    $null = Get-TestControl '#6   No adjacent pair' $textRole
+    $range.SetValue(7)
+    $null = Get-TestControl '#7   No adjacent pair' $textRole
+    $null = Get-TestControl 'Instant 8 of 29' $textRole
+    Invoke-MonitorButton 'Back to charts'
     Invoke-MonitorButton 'Start'
     Select-ListItem 'Chart layout' 'Cards'
     $null = Get-TestControl "Hold · $speed" $button

@@ -1990,6 +1990,12 @@ msgstr "Voltar aos gráficos"
 msgid "Each bar compares adjacent readings. Above zero is a rise, below is a fall. Shading marks missing pairs. Each card has its own scale."
 msgstr "Cada barra compara leituras consecutivas. Acima de zero há uma subida e abaixo há uma descida. O sombreado assinala pares em falta. Cada cartão tem a sua escala."
 
+msgid "Hold a card to inspect changes. Drag or use ← →. Shift + ↑ ↓ selects the largest rise or fall. Esc returns to the largest change."
+msgstr "Fixe um cartão para inspecionar as variações. Arraste ou use ← →. Shift + ↑ ↓ seleciona a maior subida ou descida. Esc volta à maior variação."
+
+msgid "Inspect changes"
+msgstr "Inspecionar variações"
+
 msgid "Changes in read order"
 msgstr "Variações por ordem de leitura"
 

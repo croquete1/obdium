@@ -268,7 +268,14 @@ impl Player {
                     let delay = 1_000_000_000 - u64::from(elapsed.subsec_nanos());
                     next = Some(next.map_or(delay, |x: u64| x.min(delay)));
                 }
-                plot::card(lane, points.as_deref(), now, false, Some(self.epoch))
+                plot::card(
+                    lane,
+                    points.as_deref(),
+                    now,
+                    false,
+                    Some(self.epoch),
+                    frozen.map(|_| ui.get_language_index()),
+                )
             },
         );
         self.cards = cards;

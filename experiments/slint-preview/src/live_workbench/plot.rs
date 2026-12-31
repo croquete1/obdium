@@ -188,20 +188,54 @@ fn adjacent_changes(
     })
 }
 
-fn card_changes(card: &mut crate::DashboardCard, points: &[Sample]) {
+fn card_changes(card: &mut crate::DashboardCard, points: &[Sample], held_language: Option<i32>) {
     let peak = adjacent_changes(points)
         .flatten()
         .map(|(delta, _)| delta.abs())
         .fold(0., f64::max);
+    let mut rise = 0.;
+    let mut fall = 0.;
     let bars = adjacent_changes(points)
-        .map(|pair| {
-            let Some((delta, _)) = pair else {
+        .zip(points.windows(2))
+        .enumerate()
+        .map(|(index, (pair, samples))| {
+            let (Some((delta, elapsed)), [Some(before), Some(after)]) = (pair, samples) else {
                 return crate::CardChange::default();
             };
             card.rises += i32::from(delta > 0.);
             card.falls += i32::from(delta < 0.);
             card.unchanged += i32::from(delta == 0.);
+            // The held window is immutable. Use the newest equal peak and
+            // keep the same reverse positions as the chart inspector.
+            let back = (points.len() - 1 - index) as i32;
+            if delta.abs() == peak {
+                card.peak_back = back;
+            }
+            if delta > 0. && delta >= rise {
+                rise = delta;
+                card.rise_back = back;
+            }
+            if delta < 0. && delta <= fall {
+                fall = delta;
+                card.fall_back = back;
+            }
+            // Avoid formatting every interval on a running, unheld card.
+            let detail = held_language
+                .map(|language| {
+                    let label = |value| crate::localize_measurement(number(value).into(), language);
+                    format!(
+                        "{} → {} {} · Δ {} · {} s",
+                        label(f64::from(before.value)),
+                        label(f64::from(after.value)),
+                        card.unit,
+                        label(delta),
+                        label(elapsed.as_secs_f64())
+                    )
+                    .into()
+                })
+                .unwrap_or_default();
             crate::CardChange {
+                detail,
                 paired: true,
                 level: if peak == 0. {
                     0.
@@ -734,6 +768,7 @@ pub(super) fn card<S>(
     now: Instant,
     running: bool,
     file_origin: Option<Instant>,
+    held_language: Option<i32>,
 ) -> crate::DashboardCard {
     let (row, stats) = reading(lane, values, now, running, None);
     let at = lane.at.filter(|at| *at <= now);
@@ -772,7 +807,7 @@ pub(super) fn card<S>(
         pinned: None,
         file_origin,
     };
-    card_changes(&mut card, points);
+    card_changes(&mut card, points, held_language);
     card.span = seconds(duration).into();
     card.commands = overlay(points, stats.measured, start, duration).into();
     card.mean_y = vertical_position(stats.mean, stats.measured) as f32;

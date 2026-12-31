@@ -1,11 +1,13 @@
 import { WorkbenchTheme, ChartGapBand, WorkbenchLineEdit } from "workbench-theme.slint";
+import { TimeInspector } from "chart-interaction.slint";
 import { Button } from "workbench-button.slint";
 import { Cell, ObservationGap, ComparisonLine } from "interval-summary.slint";
 
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 export enum CardAction { open, back, search, priority-only, prioritize, hold, release-all, chart, previous, next }
-export struct CardChange { paired: bool, level: float }
+export struct CardChange { paired: bool, level: float, detail: string }
 export struct DashboardCard {
+    peak-back: int, rise-back: int, fall-back: int,
     changes: [CardChange], rises: int, falls: int, unchanged: int, change-scale: string,
     key: int, title: string, code: string, source: string,
     status: ReadingState, held: bool, priority: bool,
@@ -111,6 +113,9 @@ component CardPlot inherits Rectangle {
 }
 
 component ChangePlot inherits Rectangle {
+    in property <bool> interactive;
+    in property <int> back;
+    callback pick(int);
     in property <DashboardCard> item;
     in property <brush> ink;
     private property <length> mid: self.height / 2;
@@ -139,10 +144,49 @@ component ChangePlot inherits Rectangle {
                 : bar.level > 0 ? root.ink : WorkbenchTheme.warning;
         }
     }
+    // A plot-coloured halo separates the cursor from either sign of
+    // change, even when the bar itself uses the foreground ink.
+    if root.interactive : Rectangle {
+        width: min(parent.width, max(10px, root.step + 4px));
+        x: clamp((root.item.changes.length - root.back + 0.5) * root.step - self.width / 2,
+            0px, parent.width - self.width);
+        border-width: 4px;
+        border-color: WorkbenchTheme.plot;
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-width: 2px;
+            border-color: WorkbenchTheme.foreground;
+        }
+    }
+    if root.interactive : TimeInspector {
+        width: parent.width;
+        height: parent.height;
+        span: self.width;
+        count: root.item.changes.length;
+        back: root.back;
+        positive-peak: root.item.rise-back;
+        negative-peak: root.item.fall-back;
+        label: @tr("Inspect changes") + " · " + CardPanel.identity(root.item);
+        locate(x) => { return clamp(self.count - floor(x * self.count / 100), 1, self.count); }
+        select(value) => { root.pick(value); }
+        close => { root.pick(root.item.peak-back); }
+    }
 }
 
 component ReadingCard inherits Rectangle {
     in property <bool> changes;
+    private property <int> chosen;
+    private property <int> series: root.item.key;
+    private property <bool> inspecting: root.changes && root.item.held && root.item.peak-back > 0;
+    changed series => { root.chosen = 0; }
+    changed inspecting => { root.chosen = 0; }
+    private property <int> back: root.chosen > 0 && root.chosen <= root.item.changes.length
+        ? root.chosen : root.item.peak-back;
+    private property <string> detail: !root.inspecting ? "" : root.item.changes[root.item.changes.length - root.back].paired
+        ? root.item.changes[root.item.changes.length - root.back].detail : @tr("No adjacent pair");
     in property <bool> enabled: true;
     in property <DashboardCard> item;
     in property <bool> timed;
@@ -207,6 +251,9 @@ component ReadingCard inherits Rectangle {
         font-weight: root.warn ? 700 : 500;
     }
     if root.changes && root.item.changes.length > 0 : ChangePlot {
+        interactive: root.inspecting && root.enabled;
+        back: root.back;
+        pick(value) => { root.chosen = value; }
         x: 10px;
         y: 81px;
         width: parent.width - 20px;
@@ -238,7 +285,11 @@ component ReadingCard inherits Rectangle {
         y: parent.height - 66px;
         width: parent.width - 20px;
         height: 18px;
-        text: root.changes ? "↑ " + root.item.rises + "    ↓ " + root.item.falls + "    = " + root.item.unchanged
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: root.inspecting ? polite : off;
+        text: root.inspecting ? "#" + (root.item.changes.length - root.back + 1) + "   " + root.detail
+            : root.changes ? "↑ " + root.item.rises + "    ↓ " + root.item.falls + "    = " + root.item.unchanged
             + "    ·    ±" + root.item.change-scale + " " + root.item.unit
             : root.item.low + " – " + root.item.high
             + (root.narrow && root.item.value != "" ? "" : " " + root.item.unit)
@@ -416,6 +467,14 @@ export component Dashboard inherits VerticalLayout {
     }
     if root.changes : Text {
         text: @tr("Each bar compares adjacent readings. Above zero is a rise, below is a fall. Shading marks missing pairs. Each card has its own scale.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        font-size: 13px;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if root.changes : Text {
+        text: @tr("Hold a card to inspect changes. Drag or use ← →. Shift + ↑ ↓ selects the largest rise or fall. Esc returns to the largest change.");
         color: WorkbenchTheme.foreground;
         wrap: word-wrap;
         font-size: 13px;
