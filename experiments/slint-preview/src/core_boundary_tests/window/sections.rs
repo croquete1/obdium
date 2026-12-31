@@ -2387,3 +2387,22 @@ fn menu_arrows_preview_destinations_until_explicit_activation() {
         assert_eq!(ui.get_current_destination(), page);
     }
 }
+
+#[test]
+fn empty_catalogue_recovery_restores_every_section_and_preserves_input() {
+    use slint::Model;
+    let ui = catalogue_review_window();
+    ui.set_catalogue_original(true);
+    ui.set_catalogue_section(2);
+    ui.set_catalogue_filter_index(1);
+    ui.set_catalogue_query("x".repeat(257).into());
+    assert_eq!(ui.get_catalogue_results().row_count(), 0);
+    ui.invoke_show_all_catalogue_fields();
+    assert_eq!(ui.get_catalogue_results().row_count(), 41);
+    assert_eq!(ui.get_catalogue_filter_index(), 0);
+    assert_eq!(ui.get_catalogue_section(), 6);
+    assert!(ui.get_catalogue_query().is_empty());
+    assert!(ui.get_catalogue_original());
+    assert_eq!(ui.get_offline_vin_input(), "DRAFT");
+    ui.hide().unwrap();
+}

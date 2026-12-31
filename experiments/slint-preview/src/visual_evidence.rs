@@ -541,6 +541,13 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Imported connection controls require horizontal scrolling",
         ));
     }
+    if ui.get_visual_evidence_catalogue_empty()
+        && (ui.get_catalogue_rows().row_count() != 41
+            || ui.get_catalogue_results().row_count() != 0
+            || !ui.get_catalogue_review().searching)
+    {
+        return Err(io::Error::other("Expected filtered empty catalogue"));
+    }
     if ui.get_visual_evidence_catalogue() && !ui.get_catalogue_panel_fits() {
         return Err(io::Error::other(
             "Catalogue controls or synthetic results outside the viewport",
@@ -842,6 +849,7 @@ pub(super) fn run(
                 | "preference-restore"
                 | "catalogue"
                 | "catalogue-install"
+                | "catalogue-empty"
                 | "catalogue-save"
                 | "catalogue-tauri"
         )
@@ -877,6 +885,7 @@ pub(super) fn run(
     }
     if fixture.starts_with("catalogue") {
         ui.set_visual_evidence_catalogue(true);
+        ui.set_visual_evidence_catalogue_empty(fixture == "catalogue-empty");
         super::vin_view::catalogue::synthetic::populate(&ui, fixture == "catalogue-install");
         if fixture == "catalogue-save" || fixture == "catalogue-tauri" {
             let count = ui.get_catalogue_match_count();

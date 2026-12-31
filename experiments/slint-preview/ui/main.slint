@@ -2446,13 +2446,17 @@ export component PreviewWindow inherits Window {
     in-out property <string> catalogue-identity;
     in-out property <string> catalogue-bytes;
     in property <bool> visual-evidence-catalogue;
+    in property <bool> visual-evidence-catalogue-empty;
     private property <length> catalogue-top: catalogue.y + catalogue.results-offset;
     out property <bool> catalogue-panel-fits: vehicle-scroll.content-width <= vehicle-scroll.visible-width
         && (!root.visual-evidence-catalogue || root.catalogue-rows.length == 0
             || (root.catalogue-top + vehicle-scroll.content-y >= -1px
                 && root.catalogue-top + vehicle-scroll.content-y + catalogue.results-height <= vehicle-scroll.visible-height + 1px));
+    public function show-all-catalogue-fields() { catalogue.show-all-fields(); }
     public function show-catalogue-evidence() {
         if (root.visual-evidence-catalogue) {
+            // Profile changes clear filters before the evidence view is positioned.
+            if root.visual-evidence-catalogue-empty { root.catalogue-query = "NoMatchingField"; }
             vehicle-scroll.content-y = root.catalogue-rows.length > 0 ? -vehicle-links.destination(4)
                 : min(0px, vehicle-scroll.visible-height - vehicle-scroll.content-height);
         }
