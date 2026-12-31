@@ -83,7 +83,6 @@ export component SessionRecording inherits WorkbenchResultCard {
         text: root.warning;
         accessible-role: text;
         accessible-live-region: assertive;
-        accessible-label: self.text;
     }
     if root.summary != "" : HorizontalLayout {
         spacing: WorkbenchTheme.space-2;
@@ -118,7 +117,6 @@ export component SessionRecording inherits WorkbenchResultCard {
             wrap: word-wrap;
             text: @tr("Other replies can still contain a VIN or personal data. Record only with permission. Unsaved data is lost if the application stops unexpectedly.");
             accessible-role: text;
-            accessible-label: self.text;
         }
         Text {
             text: @tr("In memory only. Up to 100,000 requests and 16 MiB including conversion to the older format.");

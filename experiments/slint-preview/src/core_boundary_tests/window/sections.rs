@@ -1492,6 +1492,20 @@ fn live_chart_alerts_render_separate_warning_and_error_marks() {
         ui.set_live_chart_conversion_failed(conversion);
         slint::platform::update_timers_and_animations();
         let image = ui.window().take_snapshot().unwrap();
+        // Severity ink belongs to the icon only. Long messages use the stronger body ink.
+        for ink in [[135, 85, 29, 255], [164, 56, 56, 255]] {
+            let columns = image
+                .as_bytes()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+                .filter(|(_, pixel)| **pixel == ink)
+                .map(|(index, _)| index % image.width() as usize);
+            if let (Some(first), Some(last)) = (columns.clone().min(), columns.max()) {
+                assert!(last - first < 16, "severity colour leaked into body text");
+            }
+        }
         // The solid base of each mark spans at least eight pixels.
         let has_mark = |ink: [u8; 4]| {
             image

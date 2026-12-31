@@ -393,3 +393,9 @@ Search can match only the start of a response. Each badge gives the first one-ba
 Up, Down, Home and End move focus across the seven menu entries. The chevron marks the destination and the solid bar marks the open page. Only Enter or Space activates the focused page from the menu keyboard handler.
 
 2e40032fda138569ba570eb86b3d0381e2b42dd3 · cargo test --locked --offline --features test-support · Windows 412 · Linux 417 · Python Linux 461 · F22.09 IN_PROGRESS.
+
+### Shared alerts · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Shared alerts expose the same localized severity and message to sighted and screen reader users. Only the icon uses severity ink. The warning and error screenshot test checks that the message uses independent ink.
+
+b66598631f5343957f6b1891ec09de476565794e · cargo test --locked --offline --features test-support · Windows 413 · Linux 418 · Python Linux 461 · F22.09 IN_PROGRESS.

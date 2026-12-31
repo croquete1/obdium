@@ -5503,7 +5503,6 @@ export component PreviewWindow inherits Window {
                             if root.empty-import == ImportPicker.recording : WorkbenchAlert {
                                 text: root.import-notice;
                                 accessible-role: text;
-                                accessible-label: self.text;
                             }
                             Text {
                                 text: root.recording-safety-note;
@@ -5736,17 +5735,14 @@ export component PreviewWindow inherits Window {
                             if root.recorded-history.anonymous : WorkbenchAlert {
                                 text: @tr("Measurements without a CAN address appear only in the response text.");
                                 accessible-role: text;
-                                accessible-label: self.text;
                             }
                             if root.recorded-history.too-many-sources : WorkbenchAlert {
                                 text: @tr("Too many ECUs for this chart. Use the individual responses.");
                                 accessible-role: text;
-                                accessible-label: self.text;
                             }
                             if root.recorded-history.conversion-failed : WorkbenchAlert {
                                 text: @tr("Some measurements could not be converted to the selected unit.");
                                 accessible-role: text;
-                                accessible-label: self.text;
                             }
                         }
                         recorded-charts := VerticalLayout {
@@ -5770,7 +5766,6 @@ export component PreviewWindow inherits Window {
                             if root.recorded-history.truncated : WorkbenchAlert {
                                 text: @tr("Only the most recent responses are shown.");
                                 accessible-role: text;
-                                accessible-label: self.text;
                             }
                             Text {
                                 text: @tr("Each step represents one response to this request. A break in the line means there is no measurement for that ECU. Spacing does not indicate time.");
@@ -6063,7 +6058,6 @@ export component PreviewWindow inherits Window {
                             if root.empty-import == ImportPicker.profiles : WorkbenchAlert {
                                 text: root.import-notice;
                                 accessible-role: text;
-                                accessible-label: self.text;
                             }
                             Text {
                                 text: root.oem-status-text(root.oem-status-key);
@@ -6354,7 +6348,6 @@ export component PreviewWindow inherits Window {
                         if root.empty-import == ImportPicker.preferences : WorkbenchAlert {
                             text: root.import-notice;
                             accessible-role: text;
-                            accessible-label: self.text;
                         }
                         WorkbenchAlert {
                             text: @tr("Restoring replaces the current preference snapshot.");

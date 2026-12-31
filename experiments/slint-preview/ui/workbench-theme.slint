@@ -195,12 +195,14 @@ export component WorkbenchAlert inherits HorizontalLayout {
     spacing: WorkbenchTheme.space-2;
     vertical-stretch: 0;
     accessible-role: AccessibleRole.text;
-    accessible-label: root.text;
+    private property <string> message: root.text == "" ? ""
+        : root.error ? @tr("Error · {}", root.text) : @tr("Warning · {}", root.text);
+    accessible-label: root.message;
     if root.text != "" : SeverityMark { error: root.error; }
     Text {
-        text: root.text;
+        text: root.message;
         horizontal-stretch: 1;
-        color: root.error ? WorkbenchTheme.error : WorkbenchTheme.warning;
+        color: WorkbenchTheme.foreground;
         font-weight: 600;
         wrap: root.wrap;
         accessible-role: none;

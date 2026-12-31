@@ -1780,6 +1780,12 @@ msgstr "A identificação demorou demasiado e foi cancelada"
 msgid "ECUs reported different VINs. Generic OBD values only."
 msgstr "As ECU comunicaram VIN diferentes. Apenas valores OBD genéricos."
 
+msgid "Warning · {}"
+msgstr "Aviso · {}"
+
+msgid "Error · {}"
+msgstr "Erro · {}"
+
 msgid "Warning lamp on; trouble codes reported"
 msgstr "Luz de avaria ligada; códigos de avaria comunicados"
 

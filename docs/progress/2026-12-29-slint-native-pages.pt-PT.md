@@ -393,3 +393,9 @@ A pesquisa pode restringir a sequência ao início da resposta. O destaque mostr
 As setas verticais, Home e End deslocam o foco entre os sete destinos do menu. A seta indica o destino e a barra assinala a página aberta. Enter ou Espaço confirmam a escolha.
 
 2e40032fda138569ba570eb86b3d0381e2b42dd3 · cargo test --locked --offline --features test-support · Windows 412 · Linux 417 · Python Linux 461 · F22.09 IN_PROGRESS.
+
+### Avisos partilhados · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Os avisos apresentam o mesmo nível de gravidade e texto localizado no ecrã e ao leitor de ecrã. Só o ícone usa a cor de gravidade. O teste visual verifica a separação entre ícone e texto.
+
+b66598631f5343957f6b1891ec09de476565794e · cargo test --locked --offline --features test-support · Windows 413 · Linux 418 · Python Linux 461 · F22.09 IN_PROGRESS.
