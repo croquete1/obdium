@@ -434,15 +434,27 @@ pub(super) fn cursor(entry: &Entry, selected: Selection) -> CustomCursor {
         ..Default::default()
     };
     for (i, frame) in frames.iter().enumerate() {
-        if frame.reading(selected.source).value().is_none()
-            || selected.second.is_some() && frame.reading(selected.second).value().is_none()
-        {
+        let back = (frames.len() - i) as i32;
+        let complete = frame.reading(selected.source).value().is_some()
+            && selected
+                .second
+                .is_none_or(|peer| frame.reading(Some(peer)).value().is_some());
+        if complete {
             if i < index {
-                cursor.previous_gap = (frames.len() - i) as i32;
-            } else if i > index {
-                cursor.next_gap = (frames.len() - i) as i32;
-                break;
+                cursor.previous_reading = back;
+            } else if i > index && cursor.next_reading == 0 {
+                cursor.next_reading = back;
             }
+            continue;
+        }
+        cursor.gaps += 1;
+        cursor.last_gap = back;
+        if i == index {
+            cursor.gap_number = cursor.gaps;
+        } else if i < index {
+            cursor.previous_gap = back;
+        } else if cursor.next_gap == 0 {
+            cursor.next_gap = back;
         }
     }
     cursor

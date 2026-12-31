@@ -920,6 +920,7 @@ pub(super) fn run(
                 | "custom-history"
                 | "custom-difference"
                 | "custom-statistics"
+                | "custom-gaps"
                 | "custom-histogram"
                 | "recording-picker"
                 | "playback-open"
@@ -1021,6 +1022,9 @@ pub(super) fn run(
             panel.invoke_open_histogram(2);
         }
         panel.invoke_control(crate::CustomTrendAction::Inspect, 22, "".into());
+        if fixture == "custom-gaps" {
+            panel.invoke_inspect_gaps();
+        }
         if !panel.get_example() || !panel.get_paired() || panel.get_cursor().back != 22 {
             return Err(io::Error::other("Missing custom PID comparison").into());
         }

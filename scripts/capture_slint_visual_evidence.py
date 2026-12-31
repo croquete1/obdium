@@ -179,6 +179,7 @@ def custom_history_cases():
         yield 2, appearance, language, *size, panels, 1.0, "custom-history"
         yield 2, appearance, language, *size, panels, 1.0, "custom-difference"
         yield 2, appearance, language, *size, panels, 1.0, "custom-statistics"
+        yield 2, appearance, language, *size, panels, 1.0, "custom-gaps"
         yield 2, appearance, language, *size, panels, 1.0, "custom-histogram"
 
 
@@ -305,6 +306,20 @@ def validate_custom_histogram(pixels, width, height, appearance):
                                    for size, count in zip(sizes, (2, 10, 8, 2))):
             return
     raise ValueError(f"misaligned or incorrect custom PID histogram at {width}x{height}")
+
+
+def validate_gap_inspection(pixels, width, height, appearance):
+    """Both per-ECU strips must survive resizing, including the selected tick."""
+    ink = bytes.fromhex("87551d" if appearance == 1 else "f2bf75")
+    # At minimum width the outline of the selected slot leaves six solid pixels.
+    tick = re.compile(b"(?:" + re.escape(ink) + b"){5,}")
+    stride = 3 * width
+    counts = (len(tick.findall(pixels[y * stride:(y + 1) * stride])) for y in range(height))
+    # Chart ticks are three pixels tall. The inspection strips use 20.
+    strips = [(count, rows) for count, group in itertools.groupby(counts)
+              if count and (rows := sum(1 for _ in group)) >= 8]
+    if strips != [(3, 20), (4, 20)]:
+        raise ValueError(f"missing or clipped ECU inspection strips at {width}x{height}: {strips[:5]}")
 
 
 def validate_custom_statistics(pixels, width, height, appearance):
@@ -1220,7 +1235,7 @@ def validate_trend_overview(pixels, width, height, appearance, recorded):
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, side_panel=False,
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
                 lanes=None, overview=None, time_pin=None, interval=None, inspected=None, file_map=None, focused_map=None,
-                cards=None, custom_statistics=None, custom_histogram=None):
+                cards=None, custom_statistics=None, custom_histogram=None, gap_inspection=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -1235,6 +1250,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         pixels = stream.read(stride * height + 1)
     if len(pixels) != stride * height:
         raise ValueError("invalid snapshot byte count")
+    if gap_inspection is not None:
+        validate_gap_inspection(pixels, width, height, gap_inspection)
     if custom_histogram is not None:
         validate_custom_histogram(pixels, width, height, custom_histogram)
     if custom_statistics is not None:
@@ -1341,6 +1358,7 @@ def capture_matrix(binary, directory):
                 "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference", "recorded-chart-distribution",
             ) else None,
             overview=(appearance, page == 5) if fixture in ("chart-zoom", "recorded-chart-zoom") else None,
+            gap_inspection=appearance if fixture == "custom-gaps" else None,
             custom_histogram=appearance if fixture == "custom-histogram" else None,
             custom_statistics=appearance if fixture == "custom-statistics" else None,
             expanded=expanded_checks(fixture, panels, appearance),

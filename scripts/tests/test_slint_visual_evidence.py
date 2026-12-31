@@ -14,6 +14,17 @@ SPEC.loader.exec_module(CAPTURE)
 
 
 class SlintVisualEvidenceTests(unittest.TestCase):
+    def test_gap_inspection_rejects_a_clipped_or_missing_ecu_strip(self):
+        for theme, color in [(1, "87551d"), (2, "f2bf75")]:
+            def strip(count):
+                return ((bytes.fromhex(color) * 6 + bytes(3)) * count).ljust(90, bytes(1))
+
+            first, second = strip(3) * 20, strip(4) * 20
+            CAPTURE.validate_gap_inspection(first + second, 30, 40, theme)
+            for broken in (first + second[:-90] + bytes(90), second + first, first + first):
+                with self.assertRaisesRegex(ValueError, "ECU inspection"):
+                    CAPTURE.validate_gap_inspection(broken, 30, 40, theme)
+
     def test_custom_histogram_checks_both_counts_and_baseline(self):
         for theme, color in [(1, "166675"), (2, "79cad2")]:
             def chart(offset, last):

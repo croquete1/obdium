@@ -121,6 +121,8 @@ fn custom_history_compares_the_same_instant_without_submitting_another_request()
     assert_eq!(curve.high, "42");
     assert_eq!(curve.difference.points.row_data(0).unwrap().value, "-42");
     assert_eq!(curve.peak, 1);
+    panel.invoke_inspect_gaps();
+    assert!(!panel.get_reviewing());
     assert_eq!(curve.primary.mean, "0");
     assert_eq!(curve.peer.mean, "42");
     assert_eq!(curve.difference.mean, "-42");
@@ -158,6 +160,29 @@ fn custom_example_exposes_real_zero_negative_response_and_adapter_gap_without_tr
     assert_eq!(curve.difference.maximum_back, curve.peak);
     assert_eq!(curve.primary.valid, 24);
     assert_eq!(curve.peer.valid, 23);
+    assert_eq!(panel.get_cursor().gaps, 5);
+    panel.invoke_inspect_gaps();
+    assert!(panel.get_reviewing());
+    assert_eq!(panel.get_cursor().back, 6);
+    for (number, back) in [(5, 6), (4, 9), (3, 15), (2, 19), (1, 22)] {
+        let cursor = panel.get_cursor();
+        assert_eq!(cursor.gap_number, number);
+        assert_eq!(cursor.back, back);
+        assert_eq!(cursor.previous_reading, back + 1);
+        assert_eq!(cursor.next_reading, back - 1);
+        if number > 1 {
+            panel.invoke_control(CustomTrendAction::Inspect, cursor.previous_gap, "".into());
+        }
+    }
+    assert_eq!(panel.get_cursor().previous_gap, 0);
+    assert_eq!(panel.get_cursor().next_gap, 19);
+    panel.invoke_control(
+        CustomTrendAction::Inspect,
+        panel.get_cursor().next_reading,
+        "".into(),
+    );
+    assert_eq!(panel.get_cursor().gap_number, 0);
+    assert_eq!(panel.get_cursor().previous_gap, 22);
     assert_eq!(curve.primary.mean, "22.5");
     assert_eq!(curve.peer.mean, "16.87");
     assert_eq!(curve.difference.mean, "5.545");

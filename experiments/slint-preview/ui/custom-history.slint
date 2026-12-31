@@ -26,20 +26,32 @@ export struct CustomCurve {
 }
 export struct CustomCursor {
     back: int, following: bool, expired: bool, previous-gap: int, next-gap: int,
+    previous-reading: int, next-reading: int, gaps: int, gap-number: int, last-gap: int,
 }
 
 export global CustomTrendPanel {
     in-out property <bool> active;
     in-out property <bool> show-delta;
     in-out property <bool> statistics;
+    in-out property <bool> reviewing;
+    public function inspect-gaps() {
+        if self.cursor.last-gap <= 0 { return; }
+        self.statistics = false;
+        self.reviewing = true;
+        if self.cursor.gap-number == 0 || self.cursor.expired {
+            self.control(CustomTrendAction.inspect, self.cursor.last-gap, "");
+        } else {
+            self.control(CustomTrendAction.inspect, self.cursor.back, "");
+        }
+    }
     in-out property <int> distribution;
     public function open-histogram(side: int) {
         if !self.statistics || side < 0 || side > 2 || (side != 0 && !self.paired) { return; }
         self.show-delta = side == 2;
         self.distribution = side + 1;
     }
-    changed statistics => { if !self.statistics { self.distribution = 0; } }
-    changed active => { if !self.active { self.show-delta = false; self.statistics = false; } }
+    changed statistics => { if !self.statistics { self.distribution = 0; } else { self.reviewing = false; } }
+    changed active => { if !self.active { self.reviewing = false; self.show-delta = false; self.statistics = false; } }
     in-out property <bool> example;
     in-out property <bool> reading;
     in-out property <string> age;
@@ -377,6 +389,62 @@ component TrendStatistics inherits Rectangle {
     }
 }
 
+// The inspection strip uses one slot per request, not elapsed time.
+// The chart below retains the original timestamps.
+component AttemptStrip inherits Rectangle {
+    in property <CustomLine> series;
+    in property <bool> peer;
+    callback inspect(int);
+    height: 32px;
+    background: WorkbenchTheme.panel;
+    HorizontalLayout {
+        spacing: 6px;
+        Cell {
+            width: 84px;
+            horizontal-alignment: center;
+            text: root.series.source;
+            font-weight: 600;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        rail := Rectangle {
+            horizontal-stretch: 1;
+            private property <length> slot: self.width / max(1, root.series.points.length);
+            for sample[k] in root.series.points : Rectangle {
+                x: k * rail.slot;
+                width: max(1px, rail.slot - 1px);
+                private property <bool> valid: sample.kind == CustomReadingKind.value;
+                height: self.valid ? 8px : 20px;
+                background: !self.valid ? WorkbenchTheme.warning
+                    : root.peer ? WorkbenchTheme.chart-violet : WorkbenchTheme.accent;
+            }
+            Rectangle {
+                x: CustomTrendPanel.index * rail.slot;
+                width: rail.slot;
+                height: 30px;
+                border-width: 2px;
+                border-color: WorkbenchTheme.foreground;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if rail.slot > 0px {
+                        root.inspect(max(1, min(CustomTrendPanel.count,
+                            CustomTrendPanel.count - floor(self.mouse-x / rail.slot))));
+                    }
+                }
+            }
+        }
+        Cell {
+            width: 58px;
+            horizontal-alignment: center;
+            text: root.series.valid + "/" + CustomTrendPanel.count;
+            accessible-role: text;
+            accessible-label: root.series.source + " · " + @tr("Readings") + " " + self.text;
+        }
+    }
+}
+
 component TrendDistribution inherits Rectangle {
     in property <CustomLine> series;
     in property <string> unit;
@@ -498,9 +566,10 @@ export component CustomHistory inherits Rectangle {
                 selected(name) => { CustomTrendPanel.control(CustomTrendAction.definition, 0, name); }
             }
             TrendButton {
-                text: CustomTrendPanel.statistics ? @tr("Chart") : @tr("Statistics");
+                text: CustomTrendPanel.statistics || CustomTrendPanel.reviewing ? @tr("Chart") : @tr("Statistics");
                 clicked => {
-                    CustomTrendPanel.statistics = !CustomTrendPanel.statistics;
+                    if CustomTrendPanel.reviewing { CustomTrendPanel.reviewing = false; }
+                    else { CustomTrendPanel.statistics = !CustomTrendPanel.statistics; }
                     if !CustomTrendPanel.statistics { chart.focus(); }
                 }
             }
@@ -582,6 +651,15 @@ export component CustomHistory inherits Rectangle {
                 chart.focus();
             }
         }
+        if CustomTrendPanel.reviewing : AttemptStrip {
+            series: root.data.primary;
+            inspect(back) => { CustomTrendPanel.control(CustomTrendAction.inspect, back, ""); chart.focus(); }
+        }
+        if CustomTrendPanel.reviewing && CustomTrendPanel.paired : AttemptStrip {
+            series: root.data.peer;
+            peer: true;
+            inspect(back) => { CustomTrendPanel.control(CustomTrendAction.inspect, back, ""); chart.focus(); }
+        }
         chart := TrendChart {
             visible: root.show-plot;
             max-height: root.show-plot ? root.height : 0px;
@@ -596,7 +674,9 @@ export component CustomHistory inherits Rectangle {
             height: 24px;
             spacing: 8px;
             Cell {
-                text: root.distribution > 0 && root.show-plot ? (root.difference ? root.delta : root.motion)
+                text: CustomTrendPanel.reviewing && !root.cursor.expired && root.cursor.gap-number > 0
+                    ? @tr("Gap") + " " + root.cursor.gap-number + "/" + root.cursor.gaps
+                    : root.distribution > 0 && root.show-plot ? (root.difference ? root.delta : root.motion)
                     : CustomTrendPanel.statistics ? WatchPanel.number(root.data.start) + " – "
                     + WatchPanel.number(root.data.end) + " s"
                     : root.cursor.expired ? root.motion : root.difference ? root.delta : root.motion;
@@ -615,7 +695,21 @@ export component CustomHistory inherits Rectangle {
                 width: min(self.preferred-width + 2px, root.width * 0.58);
             }
         }
-        if !CustomTrendPanel.statistics : HorizontalLayout {
+        if CustomTrendPanel.reviewing : HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 4px;
+            for back[i] in [root.cursor.previous-gap, root.cursor.previous-reading,
+                            root.cursor.next-reading, root.cursor.next-gap] : TrendButton {
+                horizontal-stretch: 1;
+                text: (i < 2 ? "‹ " : "") + (i == 0 || i == 3 ? @tr("Gap") : @tr("Readings"))
+                    + (i >= 2 ? " ›" : "");
+                accessible-label: i == 0 ? @tr("Previous gap") : i == 3 ? @tr("Next gap")
+                    : i == 1 ? @tr("Previous complete reading") : @tr("Next complete reading");
+                enabled: back > 0;
+                clicked => { CustomTrendPanel.control(CustomTrendAction.inspect, back, ""); chart.focus(); }
+            }
+        }
+        if !CustomTrendPanel.statistics && !CustomTrendPanel.reviewing : HorizontalLayout {
             height: WorkbenchTheme.control-height;
             spacing: 6px;
             if root.difference : TrendButton {
@@ -656,7 +750,7 @@ export component CustomHistory inherits Rectangle {
             accessible-label: self.text;
         }
         if CustomTrendPanel.statistics && root.distribution == 0 : HorizontalLayout {
-            height: 22px;
+            height: WorkbenchTheme.control-height;
             spacing: 6px;
             Cell {
                 text: CustomTrendPanel.paired ? "Δ · " + @tr("Primary ECU minus comparison ECU") : "";
@@ -670,11 +764,10 @@ export component CustomHistory inherits Rectangle {
                 height: 8px;
                 background: WorkbenchTheme.warning;
             }
-            Cell {
-                text: @tr("Gaps");
-                width: self.preferred-width + 2px;
-                accessible-role: text;
-                accessible-label: self.text;
+            TrendButton {
+                text: @tr("Gaps") + " · " + root.cursor.gaps;
+                enabled: root.cursor.gaps > 0;
+                clicked => { CustomTrendPanel.inspect-gaps(); chart.focus(); }
             }
         }
         if root.height > 450px && !CustomTrendPanel.statistics : Cell {

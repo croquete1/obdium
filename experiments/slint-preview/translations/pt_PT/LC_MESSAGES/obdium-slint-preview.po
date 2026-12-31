@@ -2149,6 +2149,12 @@ msgstr "Maior diferença"
 msgid "Observed values · Select a count to inspect the latest reading"
 msgstr "Valores observados · Selecione a contagem para ver a última leitura"
 
+msgid "Previous complete reading"
+msgstr "Leitura completa anterior"
+
+msgid "Next complete reading"
+msgstr "Leitura completa seguinte"
+
 msgid "Statistics"
 msgstr "Estatísticas"
 
