@@ -14,6 +14,13 @@ SPEC.loader.exec_module(CAPTURE)
 
 
 class SlintVisualEvidenceTests(unittest.TestCase):
+    def test_recording_picker_covers_both_connected_panels_before_opening_a_file(self):
+        actual = list(CAPTURE.recording_picker_cases())
+        self.assertCountEqual(actual, [
+            (5, appearance, lang, *size, "open", 1.0, "recording-picker")
+            for appearance in (1, 2) for lang in ("en", "pt_PT") for size in CAPTURE.SIZES
+        ])
+
     def test_hidden_connection_form_keeps_the_pending_timeline_control_case(self):
         actual = list(CAPTURE.collapsed_pending_cases())
         expanded = set(CAPTURE.timeline_session_cases())

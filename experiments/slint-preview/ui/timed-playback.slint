@@ -82,7 +82,19 @@ component PlaybackButton inherits Button {
     horizontal-stretch: 0;
 }
 
+component OpenMonitorButton inherits PlaybackButton {
+    horizontal-stretch: 1;
+    text: @tr("Open monitor JSON…");
+    primary: true;
+}
+
 export component PlaybackEntry inherits WorkbenchResultCard {
+    private property <bool> stacked: root.available-width < 650px;
+    private property <bool> can-open: root.available && !root.exporting;
+    function open-file() {
+        root.open(false);
+        PlaybackPanel.request(PlaybackAction.open, 0);
+    }
     in property <length> available-width;
     in property <bool> available;
     in property <bool> exporting;
@@ -95,18 +107,15 @@ export component PlaybackEntry inherits WorkbenchResultCard {
                 + " · " + PlaybackPanel.elapsed + " / " + PlaybackPanel.duration
             : @tr("Monitor exports (JSON, up to 8 MiB) compare parameters over time. For request recordings, use the PID reader below.");
     }
+    if !PlaybackPanel.loaded && root.stacked : OpenMonitorButton {
+        enabled: root.can-open;
+        clicked => { root.open-file(); }
+    }
     HorizontalLayout {
         spacing: WorkbenchTheme.space-2;
-        if !PlaybackPanel.loaded : PlaybackButton {
-            horizontal-stretch: 1;
-            text: root.available-width < 585px ? @tr("Open JSON…") : @tr("Open monitor JSON…");
-            accessible-label: @tr("Open monitor JSON…");
-            primary: true;
-            enabled: root.available && !root.exporting;
-            clicked => {
-                root.open(false);
-                PlaybackPanel.request(PlaybackAction.open, 0);
-            }
+        if !PlaybackPanel.loaded && !root.stacked : OpenMonitorButton {
+            enabled: root.can-open;
+            clicked => { root.open-file(); }
         }
         if PlaybackPanel.loaded : PlaybackButton {
             horizontal-stretch: 1;

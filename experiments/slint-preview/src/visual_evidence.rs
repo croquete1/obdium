@@ -557,6 +557,12 @@ fn verify_viewport(ui: &PreviewWindow) -> io::Result<()> {
             ui.get_chart_overflow()
         )));
     }
+    if ui.get_recording_picker_overflow() > 0.5 {
+        return Err(io::Error::other(format!(
+            "Recording selection requires horizontal scrolling by {} px",
+            ui.get_recording_picker_overflow()
+        )));
+    }
     if ui.get_monitor_actions_overflow() > 0.5 {
         return Err(io::Error::other(format!(
             "Session actions exceed the window by {} px",
@@ -908,6 +914,7 @@ pub(super) fn run(
                 | "monitor-session-pending"
                 | "monitor-session-export"
                 | "recorded-chart"
+                | "recording-picker"
                 | "playback-open"
                 | "playback-panels"
                 | "playback-compare"
@@ -947,7 +954,7 @@ pub(super) fn run(
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || ((fixture == "chart" || fixture.starts_with("monitor-")) && page != 1)
         || (fixture == "frame" && (page != 2 || panels != "closed"))
-        || (fixture.starts_with("playback-") && page != 5)
+        || ((fixture == "recording-picker" || fixture.starts_with("playback-")) && page != 5)
         || (fixture == "recorded-chart" && (page != 5 || panels != "closed"))
         || args.next().is_some()
     {
@@ -991,6 +998,10 @@ pub(super) fn run(
     if matches!(fixture.as_str(), "catalogue" | "catalogue-install") {
         ui.set_visual_evidence_catalogue(true);
         super::vin_view::catalogue::synthetic::populate(&ui, fixture == "catalogue-install");
+    }
+    if fixture == "recording-picker" {
+        ui.set_native_active(true);
+        ui.set_native_status_key(super::UiStatus::NativeConnectedNeedsProbe);
     }
     if fixture.starts_with("capture-") {
         ui.set_visual_evidence_capture(true);

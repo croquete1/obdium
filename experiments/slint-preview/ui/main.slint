@@ -1245,6 +1245,8 @@ export component PreviewWindow inherits Window {
         if !self.chart-area-available && self.wide-chart { root.toggle-chart-area(); }
     }
     out property <length> chart-overflow;
+    out property <length> recording-picker-overflow: recordings-scroll.visible
+        ? max(0px, recordings-scroll.content-width - recordings-scroll.visible-width) : 0px;
     out property <length> monitor-actions-overflow: root.session-monitor
         ? max(0px, session-actions.preferred-width - (root.width - 16px)) : 0px;
     out property <bool> monitor-sidebar-fits: !root.session-readings || !root.workbench-connection-open
