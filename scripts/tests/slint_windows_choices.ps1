@@ -1,7 +1,8 @@
 # Verify the actual Windows accessibility provider without global input.
 param(
     [Parameter(Mandatory)][string]$Executable,
-    [switch]$IncludePreferenceMigration
+    [switch]$IncludePreferenceMigration,
+    [switch]$IncludeVehicleExport
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -199,7 +200,40 @@ function Assert-ProfileContent([string]$Path, [string]$Expected) {
     }
 }
 
-function Close-PreferencePicker([string]$Label, [string]$Title) {
+function Save-TestVehicleFile($Dialog, [string]$FileName) {
+    if ($FileName -cnotin 'obdium-vehicle.json','vin_details.json') { throw 'Unexpected test file' }
+    $folder = Get-Item -LiteralPath $homeDir
+    if ($folder.Name -notlike 'obdium-uia-*' -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Expected an isolated profile'
+    }
+    $target = Join-Path $folder.FullName $FileName
+    if (Test-Path -LiteralPath $target) { throw 'Expected a new file' }
+    # Confine both UIA actions to the verified process-owned modal picker.
+    $scope = [Windows.Automation.TreeScope]::Descendants
+    # The toolbar and file list reuse the numeric IDs of the edit and OK.
+    function Get-DialogControl($Parent, [string]$Id, [Windows.Automation.ControlType]$Type) {
+        $idFilter = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+        $role = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty, $Type)
+        $items = $Parent.FindAll($scope, [Windows.Automation.AndCondition]::new($idFilter, $role))
+        if ($items.Count -ne 1 -or $items[0].Current.ProcessId -ne $child.Id -or
+                !$items[0].Current.IsEnabled -or $items[0].Current.IsOffscreen) {
+            throw "Unexpected native file control $Id"
+        }
+        return $items[0]
+    }
+    $field = Get-DialogControl $Dialog 'FileNameControlHost' ([Windows.Automation.ControlType]::ComboBox)
+    $edit = Get-DialogControl $field '1001' ([Windows.Automation.ControlType]::Edit)
+    $save = Get-DialogControl $Dialog '1' ([Windows.Automation.ControlType]::Button)
+    $name = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    if ($name.Current.Value -cne $FileName) { throw 'Unexpected vehicle file suggestion' }
+    $name.SetValue($target)
+    if ($name.Current.Value -cne $target) { throw 'Unexpected isolated destination' }
+    $save.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Invoke-TestPicker([string]$Label, [string]$Title, [string]$FileName = '') {
     $button = Get-TestControl $Label ([Windows.Automation.ControlType]::Button)
     $pattern = $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
     $owner = [Windows.Automation.PropertyCondition]::new(
@@ -228,10 +262,14 @@ function Close-PreferencePicker([string]$Label, [string]$Title) {
                 Start-Sleep -Milliseconds 50
                 continue
             }
-            $win.Close()
+            if ($FileName) {
+                Save-TestVehicleFile $dialog $FileName
+            } else {
+                $win.Close()
+            }
             do {
                 if ((Get-TestWindow).FindAll($scope, $condition).Count -eq 0) {
-                    Write-Output 'Native picker cancellation verified'
+                    if (!$FileName) { Write-Output 'Native picker cancellation verified' }
                     return
                 }
                 Start-Sleep -Milliseconds 25
@@ -243,6 +281,108 @@ function Close-PreferencePicker([string]$Label, [string]$Title) {
     throw 'The test file picker was not ready'
 }
 
+function Assert-VehicleExport {
+    # Register the bundled Win32 proxies after the Slint provider is live.
+    # Otherwise some PowerShell builds expose Edit and Button as generic panes.
+    Add-Type -AssemblyName UIAutomationClientSideProviders
+    $providers = [UIAutomationClientsideProviders.UIAutomationClientSideProviders]::ClientSideProviderDescriptionTable
+    [Windows.Automation.ClientSettings]::RegisterClientSideProviders($providers)
+    $text = [Windows.Automation.ControlType]::Text
+    $edit = [Windows.Automation.ControlType]::Edit
+    Select-Section 'Vehicle and ECUs'
+    Select-Section 'Go to Local VIN'
+    $entry = Get-TestControl 'Manual VIN (17 characters)' $edit
+    $sample = '1M8' + ('0' * 6) + 'K' + ('0' * 7)
+    $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($sample)
+    $catalogue = Join-Path $homeDir 'com.obdium.app/vpic.sqlite'
+    if ((Test-Path -LiteralPath $catalogue) -or $start.Environment['APPDATA'] -cne $homeDir) {
+        throw 'Expected an empty private profile'
+    }
+    Invoke-WorkspaceButton 'Look up VIN'
+    Invoke-WorkspaceButton 'Confirm installation'
+    # The 1.35 GiB catalogue must be flushed and re-read for verification.
+    # Limit stalled extraction separately from verification on removable media.
+    $started = $clock.Elapsed.TotalSeconds
+    $limit = $started + 180
+    $idle = $started + 30
+    $written = 0
+    $size = 1453146112
+    $staging = "$catalogue.installing"
+    do {
+        $installed = Find-StartupControl (Get-TestWindow) 'Local catalogue installed. Choose Look up VIN to search.' $text
+        if ($installed) {
+            Assert-ControlOwner $child $handle $installed
+            break
+        }
+        $partial = Get-Item -LiteralPath $staging -ErrorAction SilentlyContinue
+        if ($partial) {
+            if ($partial.Length -gt $size -or $partial.Length -lt $written) {
+                throw 'Unexpected catalogue staging size'
+            }
+            if ($partial.Length -gt $written) {
+                $written = $partial.Length
+                $idle = $clock.Elapsed.TotalSeconds + 30
+            }
+        }
+        if ($clock.Elapsed.TotalSeconds -ge $idle -and $written -lt $size) {
+            throw "Catalogue extraction stalled at $written bytes"
+        }
+        if ($clock.Elapsed.TotalSeconds -gt $started + 2 -and
+            !(Find-StartupControl (Get-TestWindow) 'Installing and verifying the local catalogue…' $text)) {
+            $installed = Get-TestControl 'Local catalogue installed. Choose Look up VIN to search.' $text
+            break
+        }
+        Start-Sleep -Milliseconds 200
+    } while ($clock.Elapsed.TotalSeconds -lt $limit)
+    if (!$installed -or !(Test-Path -LiteralPath $catalogue -PathType Leaf) -or
+        (Get-Item -LiteralPath $catalogue).Length -ne $size -or (Test-Path -LiteralPath $staging)) {
+        throw 'Private catalogue did not reach verified publication'
+    }
+    Write-Output ("Verified private catalogue in {0:N1} s" -f ($clock.Elapsed.TotalSeconds - $started))
+    Invoke-WorkspaceButton 'Look up VIN'
+    $null = Get-TestControl 'Partial catalogue results. Check the status of each field.' $text
+    Invoke-WorkspaceButton 'Save vehicle profile'
+    Invoke-TestPicker 'Save without VIN' 'Save vehicle profile'
+    $null = Get-TestControl "No file selected. If the dialog did not open, check your system’s file chooser." $text
+    foreach ($identified in $false,$true) {
+        Invoke-WorkspaceButton 'Save vehicle profile'
+        $null = Get-TestControl 'Vehicle profile without VIN' $text
+        if ($identified) {
+            Invoke-WorkspaceButton 'Include VIN…'
+            Invoke-WorkspaceButton 'Omit VIN'
+            $null = Get-TestControl 'Vehicle profile without VIN' $text
+            Invoke-WorkspaceButton 'Include VIN…'
+            $null = Get-TestControl 'Tauri JSON with the full VIN' $text
+            $file = 'vin_details.json'
+            $label = 'Save with VIN'
+        } else {
+            $file = 'obdium-vehicle.json'
+            $label = 'Save without VIN'
+        }
+        Invoke-TestPicker $label 'Save vehicle profile' $file
+        $null = Get-TestControl 'Vehicle profile saved and verified.' $text
+        $output = Get-Item -LiteralPath (Join-Path $homeDir $file)
+        if ($output.Length -gt 262144 -or ($output.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected vehicle file'
+        }
+        $json = [IO.File]::ReadAllText($output.FullName)
+        $data = $json | ConvertFrom-Json -AsHashtable
+        if ($identified) {
+            if ($data.vin -cne $sample -or $data.Count -lt 2 -or
+                    @($data.Values | Where-Object { $_ -isnot [string] }).Count) {
+                throw 'Expected the original flat Tauri format'
+            }
+        } elseif ($data.Contains('vin') -or $json.Contains($sample) -or
+                $data.fields.Count -ne 41 -or !$data.partial) {
+            throw 'The catalogue export did not preserve all fields or privacy'
+        }
+    }
+    Invoke-WorkspaceButton 'Save vehicle profile'
+    $null = Get-TestControl 'Vehicle profile without VIN' $text
+    Invoke-WorkspaceButton 'Cancel export'
+    Write-Output 'Verified offline installation, lookup, native picker cancellation, both vehicle files and VIN consent reset.'
+}
+
 function Assert-Migration($Fixture) {
     $saved = $Fixture.Saved
     $backup = $Fixture.Backup
@@ -252,7 +392,7 @@ function Assert-Migration($Fixture) {
     $null = Get-TestControl 'Preference snapshot loaded' $text
     $null = Get-TestControl 'Review backup' $button
     $null = Get-TestControl 'Units: speed mph, distance mi, temperature °F, torque ft·lbf, pressure PSI, flow rate US gal/h.' $text
-    Close-PreferencePicker 'Import legacy preferences…' 'Open legacy preferences'
+    Invoke-TestPicker 'Import legacy preferences…' 'Open legacy preferences'
     $null = Get-TestControl "Warning · No file selected. If the dialog did not open, check your system’s file chooser." $text
     $null = Get-TestControl 'Preference snapshot loaded' $text
     $restore = 'Restore previous preference snapshot'
@@ -493,6 +633,9 @@ function Invoke-ChoiceWindow([scriptblock]$Exercise, [switch]$SeedPreferences) {
     }
 }
 
+if ($IncludeVehicleExport) {
+    Invoke-ChoiceWindow -SeedPreferences -Exercise { Assert-VehicleExport }
+}
 if ($IncludePreferenceMigration) {
     Invoke-ChoiceWindow -SeedPreferences -Exercise { Assert-Migration $fixture }
 }

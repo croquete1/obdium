@@ -304,14 +304,6 @@ export component WorkbenchLineEdit inherits Rectangle {
             UnavailableMark { cross-axis-self-alignment: center; }
         }
     }
-    if root.enabled : Rectangle {
-        width: root.width;
-        height: root.height;
-        border-width: editor.has-focus ? 2 * WorkbenchTheme.border-width : WorkbenchTheme.border-width;
-        border-radius: WorkbenchTheme.radius-sm;
-        border-color: editor.has-focus ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
-        accessible-role: none;
-    }
 }
 
 export component WorkbenchFieldLabel inherits Text {

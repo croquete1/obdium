@@ -36,6 +36,8 @@ def cases():
                 yield 6, appearance, language, *size, "open", 1.0, recording
             yield 3, appearance, language, *size, "open", 1.0, "catalogue"
             yield 3, appearance, language, *size, "open", 1.0, "catalogue-install"
+            for export in ("catalogue-save", "catalogue-tauri"):
+                yield 3, appearance, language, *size, "open", 1.0, export
 
 
 def png_chunk(kind, data):

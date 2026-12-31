@@ -842,9 +842,10 @@ pub(super) fn run(
                 | "preference-restore"
                 | "catalogue"
                 | "catalogue-install"
+                | "catalogue-save"
+                | "catalogue-tauri"
         )
-        || (matches!(fixture.as_str(), "catalogue" | "catalogue-install")
-            && (page != 3 || panels != "open"))
+        || (fixture.starts_with("catalogue") && (page != 3 || panels != "open"))
         || (fixture.starts_with("preference-") && (page != 6 || panels != "open"))
         || (fixture.starts_with("capture-") && (page != 6 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
@@ -874,9 +875,20 @@ pub(super) fn run(
     } else if fixture == "frame" {
         populate_frame(&ui)?;
     }
-    if matches!(fixture.as_str(), "catalogue" | "catalogue-install") {
+    if fixture.starts_with("catalogue") {
         ui.set_visual_evidence_catalogue(true);
         super::vin_view::catalogue::synthetic::populate(&ui, fixture == "catalogue-install");
+        if fixture == "catalogue-save" || fixture == "catalogue-tauri" {
+            let count = ui.get_catalogue_match_count();
+            if count != 8 || ui.get_catalogue_rows().row_count() != 41 {
+                return Err(io::Error::other("expected a partial catalogue").into());
+            }
+            ui.set_profile_review(if fixture == "catalogue-save" {
+                super::ProfileReview::WithoutVin
+            } else {
+                super::ProfileReview::Identified
+            });
+        }
     }
     if fixture.starts_with("capture-") {
         ui.set_visual_evidence_capture(true);

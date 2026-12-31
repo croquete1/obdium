@@ -791,6 +791,30 @@ fn catalogue_review_scroll_to_end_marks_results_even_with_room_above_them() {
 }
 
 #[test]
+fn export_consent_keeps_the_results_section_after_cancellation_and_reopening() {
+    use crate::{ProfileReview, ReportStatus};
+    let ui = catalogue_review_window();
+    ui.set_visual_evidence_catalogue(true);
+    let y = section_underline(&ui);
+    for status in [ReportStatus::Idle, ReportStatus::Cancelled] {
+        ui.set_profile_save_status(status);
+        jump(&ui, 680);
+        ui.set_profile_save_status(ReportStatus::Idle);
+        for review in [
+            ProfileReview::WithoutVin,
+            ProfileReview::Identified,
+            ProfileReview::WithoutVin,
+            ProfileReview::Closed,
+        ] {
+            ui.set_profile_review(review);
+            assert_section(&ui, 880, y);
+            assert!(ui.get_catalogue_panel_fits());
+        }
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
 fn catalogue_review_shortcut_focuses_the_local_filter_instead_of_the_vin_draft() {
     let ui = catalogue_review_window();
     let draft = ui.get_offline_vin_input();

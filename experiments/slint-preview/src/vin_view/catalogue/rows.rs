@@ -57,25 +57,25 @@ fn problem(issue: FieldProblem) -> CatalogueProblem {
     }
 }
 
-pub(super) fn project(profile: VehicleProfile) -> (CatalogueStatus, Vec<CatalogueRow>) {
+pub(super) fn project(profile: &VehicleProfile) -> (CatalogueStatus, Vec<CatalogueRow>) {
     let rows: Vec<_> = profile
         .readings
-        .into_iter()
+        .iter()
         .map(|(field, reading)| {
-            let (attribute, section) = attribute(field);
+            let (attribute, section) = attribute(*field);
             let mut row = CatalogueRow {
                 attribute,
                 section,
                 ..Default::default()
             };
             match reading {
-                Ok(CatalogueValue::Text(text)) => row.raw = text.into(),
+                Ok(CatalogueValue::Text(text)) => row.raw = text.as_str().into(),
                 Ok(CatalogueValue::Integer(value)) => row.raw = value.to_string().into(),
                 Ok(CatalogueValue::Decimal(value)) => {
                     row.decimal = true;
                     row.raw = value.to_string().into();
                 }
-                Err(issue) => row.problem = problem(issue),
+                Err(issue) => row.problem = problem(*issue),
             }
             row
         })
@@ -102,7 +102,7 @@ mod tests {
         let missing = VehicleProfile {
             readings: std::array::from_fn(|_| (VehicleField::Seats, Err(FieldProblem::Missing))),
         };
-        assert_eq!(project(missing.clone()).0, CatalogueStatus::NoMatches);
+        assert_eq!(project(&missing).0, CatalogueStatus::NoMatches);
         let mut sample = missing;
         sample.readings[0] = (VehicleField::Seats, Ok(CatalogueValue::Integer(0)));
         sample.readings[1] = (
@@ -111,7 +111,7 @@ mod tests {
         );
         sample.readings[2] = (VehicleField::ModelYear, Err(FieldProblem::Ambiguous));
         sample.readings[3] = (VehicleField::Axles, Err(FieldProblem::Unavailable));
-        let (status, rows) = project(sample);
+        let (status, rows) = project(&sample);
         assert_eq!(status, CatalogueStatus::Partial);
         assert_eq!(rows.len(), 41);
         assert_eq!(rows[0].raw, "0");

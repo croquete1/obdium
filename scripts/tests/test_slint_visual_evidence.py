@@ -43,13 +43,19 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         })
         self.assertEqual({(case[1], case[2]) for case in charts}, {(1, "en"), (1, "pt_PT"), (2, "en"), (2, "pt_PT")})
         self.assertTrue(all(case[0] == 1 for case in charts))
-        self.assertEqual(len(cases), 221)
+        self.assertEqual(len(cases), 245)
         self.assertEqual({case for case in cases if case[-1] not in standard}, {
             (6, appearance, language, *size, "open", 1.0, fixture)
             for appearance in (1, 2)
             for language in ("en", "pt_PT")
             for size in CAPTURE.SIZES
             for fixture in ("preference-import", "preference-restore")
+        } | {
+            (3, appearance, language, *size, "open", 1.0, fixture)
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+            for fixture in ("catalogue-save", "catalogue-tauri")
         })
         imports = {case for case in cases if case[-1] == "imported"}
         self.assertEqual(imports, {
@@ -94,7 +100,7 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for appearance in (1, 2)
             for language in ("en", "pt_PT")
             for size in CAPTURE.SIZES
-            for fixture in ("catalogue", "catalogue-install")
+            for fixture in ("catalogue", "catalogue-install", "catalogue-save", "catalogue-tauri")
         })
 
     def test_render_report_must_confirm_actual_size_and_scale(self):

@@ -5,7 +5,7 @@ use obdium::vin::{CatalogueValue, FieldProblem, VehicleField, VehicleProfile};
 use slint::Model;
 use std::io;
 
-fn sample() -> VehicleProfile {
+pub(super) fn sample() -> VehicleProfile {
     use VehicleField::*;
     let fields = [
         Make,
@@ -75,7 +75,11 @@ pub(crate) fn populate(ui: &PreviewWindow, installation: bool) {
     if installation {
         render(ui, CatalogueStatus::Missing, Vec::new());
     } else {
-        let (status, items) = rows::project(sample());
+        let profile = sample();
+        if ui.get_visual_evidence_catalogue() {
+            ui.set_catalogue_match_count(super::export::matched_fields(&profile));
+        }
+        let (status, items) = rows::project(&profile);
         render(ui, status, items);
         ui.set_catalogue_section(1);
     }

@@ -2867,6 +2867,48 @@ msgstr "Dados da NHTSA vPIC incluídos na aplicação (SHA-256 {}…). A cobertu
 msgid "Synthetic catalogue example"
 msgstr "Exemplo de catálogo com dados simulados"
 
+msgid "Save vehicle profile"
+msgstr "Guardar ficha do veículo"
+
+msgid "Tauri JSON with the full VIN"
+msgstr "JSON do Tauri com o VIN completo"
+
+msgid "Vehicle profile without VIN"
+msgstr "Ficha do veículo sem VIN"
+
+msgid "This file identifies the vehicle. It contains the full VIN and {} available values in the original Tauri format. Missing and ambiguous fields are omitted."
+msgstr "Este ficheiro identifica o veículo. Inclui o VIN completo e os {} valores disponíveis no formato original do Tauri. Omite campos sem dados ou ambíguos."
+
+msgid "All {} fields from the local catalogue are included, even when filtered. {} have a single value. The rest keep their status. The file omits the VIN."
+msgstr "A ficha inclui os {} campos do catálogo local, mesmo com filtros ativos. Há {} com um valor único. Os restantes mantêm o respetivo estado. O VIN fica de fora."
+
+msgid "Use a new file name. Catalogue data does not confirm installed equipment."
+msgstr "Escolha um nome novo. Os dados do catálogo não confirmam o equipamento instalado."
+
+msgid "Cancel export"
+msgstr "Cancelar exportação"
+
+msgid "Omit VIN"
+msgstr "Omitir VIN"
+
+msgid "Include VIN…"
+msgstr "Incluir VIN…"
+
+msgid "Save with VIN"
+msgstr "Guardar com VIN"
+
+msgid "Save without VIN"
+msgstr "Guardar sem VIN"
+
+msgid "Save JSON…"
+msgstr "Guardar JSON…"
+
+msgid "The lookup changed or the selection expired. No vehicle file was saved."
+msgstr "A consulta mudou ou o prazo expirou. A ficha do veículo não foi guardada."
+
+msgid "Vehicle profile saved and verified."
+msgstr "Ficha do veículo guardada e verificada."
+
 msgid "Look up VIN"
 msgstr "Consultar VIN"
 

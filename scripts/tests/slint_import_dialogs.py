@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Exercise all import dialogs on a private X11 desktop with the GTK portal.
+"""Exercise the Slint file dialogs on a private X11 desktop with the GTK portal.
+
+Run a second time with --vehicle to prepare the verified private catalogue,
+cancel a save and round-trip both vehicle formats without opening a serial port.
 
 Use the isolated command in scripts/benchmarks/README.md. Add x11-utils,
 xdg-desktop-portal and xdg-desktop-portal-gtk to the image. Pass
@@ -303,13 +306,86 @@ class ImportDialogs:
         print("Verified cancel, apply, invalid input, backup, explicit consent and restoration", flush=True)
 
 
-def run(digest: str) -> None:
+    def save_vehicle(self, button: str, name: str) -> dict:
+        path = Path("/tmp/user") / name
+        if path.exists():
+            raise RuntimeError("expected a fresh vehicle export")
+        self.activate(button)
+        chooser, window = self.find_chooser("Save vehicle profile")
+        self.smoke.focus_window(window)
+        self.smoke.send_key("alt+Home")
+        for _ in self.wait():
+            if any(
+                node.get_role() in (self.api.Role.ENTRY, self.api.Role.TEXT)
+                and self.api.Text.get_text(node, 0, -1) == name
+                for _, node in self.smoke.named_nodes(chooser)
+            ):
+                break
+        self.smoke.send_key("Return")
+        for _ in self.wait():
+            if self.smoke.window_status(window) == "missing":
+                break
+        self.smoke.focus_window(self.window)
+        self.require("Vehicle profile saved and verified.")
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 256 * 1024:
+            raise RuntimeError("unexpected vehicle file")
+        print("Verified a new local vehicle JSON through the native picker", flush=True)
+        return json.loads(path.read_bytes())
+
+    def export_vehicle(self) -> None:
+        smoke = self.smoke
+        self.navigate(3)
+        smoke.wait_for_visible_name(
+            self.reader.application, self.window, smoke.MANUAL_VIN_NAME,
+            time.monotonic() + 8, down=True, reader=self.reader,
+        )
+        entry = smoke.tab_until_focused(
+            self.reader.application, smoke.MANUAL_VIN_NAME, time.monotonic() + 8,
+            role=self.api.Role.ENTRY, reader=self.reader,
+        )
+        if not isinstance(entry, smoke.ControlSnapshot) or entry.target.get_process_id() != self.child.pid:
+            raise RuntimeError("unexpected manual input owner")
+        # A manufacturer prefix and a zero-filled serial for offline lookup only.
+        sample = "1M8" + "0" * 6 + "K" + "0" * 7
+        for char in sample.lower():
+            smoke.send_key(char)
+        self.activate(smoke.CATALOGUE_NAME)
+        self.require("Partial catalogue results. Check the status of each field.")
+        print("Verified a partial manual lookup from the private catalogue", flush=True)
+        self.activate("Save vehicle profile")
+        self.require("Save without VIN")
+        self.choose("Save without VIN", "Save vehicle profile")
+        self.require("No file selected." + GUIDANCE)
+        self.activate("Save vehicle profile")
+        self.require("Save without VIN")
+        redacted = self.save_vehicle("Save without VIN", "obdium-vehicle.json")
+        fields = redacted["fields"]
+        if (sample in json.dumps(redacted) or "vin" in redacted
+                or len(fields) != 41 or not redacted["partial"]):
+            raise RuntimeError("unverified catalogue fields or privacy")
+        self.activate("Save vehicle profile")
+        self.activate("Include VIN…")
+        self.require("Save with VIN", absent="Save without VIN")
+        self.activate("Omit VIN")
+        self.require("Save without VIN", absent="Save with VIN")
+        self.activate("Include VIN…")
+        identified = self.save_vehicle("Save with VIN", "vin_details.json")
+        if (identified.get("vin") != sample or not all(isinstance(v, str) for v in identified.values())
+                or len(identified) < 2):
+            raise RuntimeError("unexpected Tauri export")
+        self.activate("Save vehicle profile")
+        self.require("Save without VIN", absent="Save with VIN")
+        self.activate("Cancel export")
+        print("Verified vehicle export, cancellation and reset of the VIN choice", flush=True)
+
+
+def run(digest: str, *, vehicle: bool = False) -> None:
     require_container()
     import slint_atspi_smoke as smoke
 
     binary = RELEASE / "obdium-slint-preview"
     checked_file(binary, digest)
-    env, _ = private_profile(prepared=False)
+    env, _ = private_profile(prepared=vehicle)
     home = Path(env["HOME"])
     if Path.home().resolve(strict=True) != Path("/tmp/user"):
         raise RuntimeError("expected the private portal home")
@@ -330,6 +406,13 @@ def run(digest: str) -> None:
     )
     try:
         dialogs = ImportDialogs(smoke, desktop, child)
+        if vehicle:
+            try:
+                dialogs.export_vehicle()
+            except Exception as error:
+                # Desktop errors can include the entered identifier.
+                raise RuntimeError(f"vehicle export failed ({type(error).__name__})") from None
+            return
         dialogs.exercise(fixture)
         if child.poll() is not None or fixture.read_bytes() != payload:
             raise RuntimeError("import modified the fixture or closed the app")
@@ -356,4 +439,6 @@ def run(digest: str) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha256", help="expected SHA-256 of the Slint executable")
-    run(parser.parse_args().sha256)
+    parser.add_argument("--vehicle", action="store_true", help="test manual vehicle export with the verified catalogue")
+    args = parser.parse_args()
+    run(args.sha256, vehicle=args.vehicle)

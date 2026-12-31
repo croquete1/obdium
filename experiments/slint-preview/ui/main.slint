@@ -11,8 +11,8 @@ export { CaptureAction, CapturePhase }
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
 import { PreferenceImpactTable, SavedPreferenceUnits, UnitImpact } from "preference-impact.slint";
 export { UnitImpact }
-import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueReview, CatalogueRow, CatalogueScope, CatalogueStatus } from "vehicle-catalogue.slint";
-export { CatalogueAttribute, CatalogueProblem, CatalogueReview, CatalogueRow, CatalogueScope, CatalogueStatus }
+import { VehicleCatalogue, ProfileCommand, ProfileReview, CatalogueAttribute, CatalogueProblem, CatalogueReview, CatalogueRow, CatalogueScope, CatalogueStatus } from "vehicle-catalogue.slint";
+export { ProfileCommand, ProfileReview, CatalogueAttribute, CatalogueProblem, CatalogueReview, CatalogueRow, CatalogueScope, CatalogueStatus }
 
 struct RecordedTrend {
     source: string,
@@ -1281,13 +1281,18 @@ component SectionLinks inherits HorizontalLayout {
         return clamp(root.offsets[index] - WorkbenchTheme.space-2, 0px, max(0px, root.limit));
     }
 
+    // A subview can own focus (e.g. consent) while still selecting the
+    // section. Track its new destination if layout changes after the click.
+    public function position-at(index: int) -> bool {
+        if !root.active || index < 0 || index >= root.offsets.length { return false; }
+        root.requested-section = root.omitted-section >= 0 && index >= root.omitted-section
+            ? index + 1 : index;
+        root.scroll-y = -root.destination(index);
+        return true;
+    }
+
     public function activate(index: int) {
-        if root.active && index >= 0 && index < root.offsets.length {
-            root.requested-section = root.omitted-section >= 0 && index >= root.omitted-section
-                ? index + 1 : index;
-            root.scroll-y = -root.destination(index);
-            root.jump(index);
-        }
+        if root.position-at(index) { root.jump(index); }
     }
 
     // Two sections near the end can have the same maximum scroll offset.
@@ -2452,6 +2457,22 @@ export component PreviewWindow inherits Window {
     pure callback filter-catalogue([CatalogueRow], string, int, CatalogueScope) -> CatalogueReview;
     out property <string> catalogue-message: catalogue.message;
     callback lookup-catalogue();
+    callback profile-command(ProfileCommand);
+    in property <ProfileReview> profile-review;
+    in property <ReportStatus> profile-save-status;
+    in property <int> catalogue-match-count;
+    in property <bool> profile-export-busy;
+    out property <string> profile-save-title: @tr("Save vehicle profile");
+    out property <string> profile-save-message: root.profile-save-status == ReportStatus.expired
+        ? @tr("The lookup changed or the selection expired. No vehicle file was saved.")
+        : root.profile-save-status == ReportStatus.saved
+        ? @tr("Vehicle profile saved and verified.")
+        : root.report-status-text(root.profile-save-status);
+    changed profile-review => {
+        if root.workbench-page == 3 && root.catalogue-rows.length > 0 {
+            vehicle-links.position-at(4);
+        }
+    }
     callback install-catalogue();
     callback cancel-catalogue();
     public pure function catalogue-value(row: CatalogueRow) -> string {
@@ -5488,6 +5509,12 @@ export component PreviewWindow inherits Window {
                             bytes: root.catalogue-bytes;
                             status: root.catalogue-status;
                             rows: root.catalogue-rows;
+                            profile-review: root.profile-review;
+                            match-count: root.catalogue-match-count;
+                            results-viewport: vehicle-scroll.height - WorkbenchTheme.space-4;
+                            export-busy: root.profile-export-busy;
+                            export-message: root.profile-save-message;
+                            profile-command(action) => { root.profile-command(action); }
                             query <=> root.catalogue-query;
                             compact: root.height < 640px;
                             filter-index <=> root.catalogue-filter-index;

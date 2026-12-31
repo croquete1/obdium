@@ -25,6 +25,7 @@ mod recording;
 mod recording_import;
 mod replay_worker;
 mod report_export;
+mod search;
 mod session_recording;
 mod staged_file;
 mod upgrade_profile;
@@ -56,6 +57,7 @@ use ports::{format_names, prepare_target, selection_number, PortScan, PortScanEr
 use preferences::{PreferencesError, PreferencesStore, UiLanguage};
 use recording::RecordingSummary;
 use replay_worker::{ReplayEvent, ReplaySubmitError, ReplayWorker};
+use search::search_label;
 use session::{Permit, PreviewSession, SampleDisplay};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -568,23 +570,6 @@ fn replay_pattern(query: &str) -> Option<String> {
         }
     }
     (pattern.len() <= 11).then_some(pattern)
-}
-
-// Fold Portuguese labels for search only. Never rewrite a protocol identifier,
-// command draft, measurement or stored profile.
-fn search_label(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'á' | 'à' | 'â' | 'ã' => 'a',
-            'é' | 'ê' => 'e',
-            'í' => 'i',
-            'ó' | 'ô' | 'õ' => 'o',
-            'ú' | 'ü' => 'u',
-            'ç' => 'c',
-            other => other,
-        })
-        .collect()
 }
 
 fn filter_console_options(
@@ -6808,6 +6793,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Instant::now(),
     );
     let report_export = report_export::attach(&ui, Rc::clone(&native_session));
+    catalogue.attach_export(&ui, Rc::clone(&report_export));
     session_recording::attach(&ui, Rc::clone(&native_session), Rc::clone(&report_export));
     let close_export = Rc::clone(&report_export);
     let callback_session = Rc::clone(&native_session);
@@ -7961,6 +7947,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
         polling_catalogue.refresh(&ui);
+        let export_busy = timer_report_export.borrow().busy();
+        if ui.get_profile_export_busy() != export_busy {
+            ui.set_profile_export_busy(export_busy);
+        }
         dtc_lookup.borrow_mut().refresh(&ui, Instant::now());
         let mut scan_changed = false;
         {

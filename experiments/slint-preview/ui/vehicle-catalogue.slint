@@ -89,7 +89,88 @@ export struct CatalogueReview {
     searching: bool, query-rejected: bool,
 }
 
+export enum ProfileCommand { review, include-vin, back, save, save-with-vin, cancel }
+export enum ProfileReview { closed, without-vin, identified }
+
+component ProfilePanel inherits WorkbenchResultCard {
+    in property <bool> active;
+    in property <bool> identified;
+    in property <int> count;
+    in property <int> total;
+    callback command(ProfileCommand);
+    public function focus-cancel() { cancel-button.focus(); }
+    accessible-role: groupbox;
+    accessible-label: @tr("Save vehicle profile");
+    Text {
+        text: root.identified ? @tr("Tauri JSON with the full VIN") : @tr("Vehicle profile without VIN");
+        color: root.identified ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        font-size: WorkbenchTheme.section-title-size;
+        font-weight: WorkbenchTheme.section-title-weight;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
+    Text {
+        text: root.identified
+            ? @tr("This file identifies the vehicle. It contains the full VIN and {} available values in the original Tauri format. Missing and ambiguous fields are omitted.", root.count)
+            : @tr("All {} fields from the local catalogue are included, even when filtered. {} have a single value. The rest keep their status. The file omits the VIN.", root.total, root.count);
+        wrap: word-wrap;
+        color: WorkbenchTheme.foreground;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    Text {
+        text: @tr("Use a new file name. Catalogue data does not confirm installed equipment.");
+        wrap: word-wrap;
+        color: WorkbenchTheme.foreground;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        cancel-button := Button {
+            text: @tr("Cancel export");
+            enabled: root.active;
+            clicked => { root.command(ProfileCommand.cancel); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            text: root.identified ? @tr("Omit VIN") : @tr("Include VIN…");
+            enabled: root.active;
+            clicked => { root.command(root.identified ? ProfileCommand.back : ProfileCommand.include-vin); }
+        }
+    }
+    Button {
+        horizontal-stretch: 1;
+        preferred-height: WorkbenchTheme.control-height;
+        text: root.identified ? @tr("Save with VIN") : @tr("Save without VIN");
+        enabled: root.active;
+        primary: !root.identified;
+        clicked => { root.command(root.identified ? ProfileCommand.save-with-vin : ProfileCommand.save); }
+    }
+}
+
 export component VehicleCatalogue inherits VerticalLayout {
+    in property <ProfileReview> profile-review;
+    in property <int> match-count;
+    in property <length> results-viewport;
+    in property <bool> export-busy;
+    in property <string> export-message;
+    private property <bool> reviewing: root.profile-review != ProfileReview.closed;
+    callback profile-command(ProfileCommand);
+    changed profile-review => {
+        if root.active && !root.synthetic {
+            if root.reviewing {
+                consent.focus-cancel();
+            } else if root.match-count > 0 && !root.export-busy {
+                save-button.focus();
+            }
+        }
+    }
+    changed active => {
+        if !root.active && root.reviewing { root.profile-command(ProfileCommand.cancel); }
+    }
     in property <bool> active;
     in property <bool> has-input;
     in property <bool> synthetic;
@@ -109,7 +190,7 @@ export component VehicleCatalogue inherits VerticalLayout {
     out property <CatalogueReview> review: root.filter(root.rows, root.query, root.section, root.scopes[root.filter-index]);
     private property <bool> searching: root.review.searching || root.review.query-rejected;
     private property <bool> grouped: root.searching || root.section == root.sections.length - 1;
-    private property <bool> can-filter: root.active && root.rows.length > 0;
+    private property <bool> can-filter: root.active && !root.reviewing && root.rows.length > 0;
     private property <[CatalogueRow]> results: root.review.rows;
     private property <string> count-text: @tr("{} of {} fields", root.results.length, root.review.total);
     private property <string> summary: root.review.query-rejected ? @tr("Search too long. Use up to 256 bytes.")
@@ -119,7 +200,8 @@ export component VehicleCatalogue inherits VerticalLayout {
     out property <length> results-offset: results-area.y;
     out property <length> results-height: results-area.height;
     public function focus-search() {
-        if root.can-filter { search.focus(); }
+        if root.reviewing { consent.focus-cancel(); }
+        else if root.can-filter { search.focus(); }
     }
     private property <[string]> sections: [
         @tr("Vehicle and body"), @tr("Engine and fuel"), @tr("Transmission and wheels"),
@@ -432,10 +514,31 @@ export component VehicleCatalogue inherits VerticalLayout {
     }
     results-area := Rectangle {
         visible: root.rows.length > 0;
-        height: self.visible ? panel.preferred-height : 0px;
-        min-width: panel.min-width;
+        // Keep a full scroll destination for short results and the export review.
+        height: !self.visible ? 0px : max(root.results-viewport,
+            root.reviewing ? consent.preferred-height : panel.preferred-height);
+        min-width: root.reviewing ? consent.min-width : panel.min-width;
+        consent := ProfilePanel {
+            visible: root.reviewing;
+            height: self.preferred-height;
+            active: root.active && root.reviewing && !root.export-busy && !root.synthetic;
+            identified: root.profile-review == ProfileReview.identified;
+            count: root.match-count;
+            total: root.rows.length;
+            command(action) => { root.profile-command(action); }
+        }
         panel := WorkbenchResultCard {
+            visible: !root.reviewing;
             compact-rows: root.compact;
+            if root.export-message != "" : Text {
+                text: root.export-message;
+                color: WorkbenchTheme.foreground;
+                font-weight: 600;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+                accessible-live-region: polite;
+            }
             HorizontalLayout {
                 spacing: WorkbenchTheme.space-2;
                 WorkbenchFormField {
@@ -479,7 +582,8 @@ export component VehicleCatalogue inherits VerticalLayout {
                 search := WorkbenchLineEdit {
                     preferred-height: WorkbenchTheme.control-height;
                     label: @tr("Search all catalogue sections");
-                    placeholder-text: self.label;
+                    // Placeholder width contributes to the native edit's minimum width.
+                    placeholder-text: @tr("Search");
                     enabled: root.can-filter;
                     text <=> root.query;
                 }
@@ -489,6 +593,13 @@ export component VehicleCatalogue inherits VerticalLayout {
                     accessible-label: @tr("Clear catalogue search");
                     enabled: root.can-filter && root.query != "";
                     clicked => { root.query = ""; search.focus(); }
+                }
+                save-button := Button {
+                    text: @tr("Save JSON…");
+                    accessible-label: @tr("Save vehicle profile");
+                    enabled: root.can-filter && !root.export-busy && root.match-count > 0 && !root.synthetic;
+                    preferred-height: WorkbenchTheme.control-height;
+                    clicked => { root.profile-command(ProfileCommand.review); }
                 }
             }
             HorizontalLayout {
