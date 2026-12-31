@@ -1588,6 +1588,10 @@ fn replay_filters_preserve_unattributed_responses_and_negative_bytes() {
     ui.set_replay_source_index(2);
     slint::platform::update_timers_and_animations();
     assert_eq!(ui.get_sourced_replay().row_count(), 4);
+    assert_eq!(
+        ui.get_replay_totals().iter().collect::<Vec<_>>(),
+        [1, 1, 0, 1, 0, 1]
+    );
     ui.set_replay_warnings_only(true);
     let warnings = ui.get_visible_replay();
     assert_eq!(warnings.row_count(), 3);
@@ -1605,6 +1609,10 @@ fn replay_filters_preserve_unattributed_responses_and_negative_bytes() {
     );
     ui.set_replay_category(2);
     assert_eq!(ui.get_visible_replay().row_count(), 0);
+    assert_eq!(
+        ui.get_replay_totals().iter().collect::<Vec<_>>(),
+        [1, 1, 0, 1, 0, 1]
+    );
     ui.set_replay_category(5);
     assert_eq!(ui.get_visible_replay().row_data(0).unwrap().payload, "02");
     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(vec![
@@ -1616,6 +1624,10 @@ fn replay_filters_preserve_unattributed_responses_and_negative_bytes() {
     slint::platform::update_timers_and_animations();
     assert_eq!(ui.get_replay_category(), 0);
     assert_eq!(ui.get_visible_replay().row_count(), 4);
+    assert_eq!(
+        ui.get_replay_totals().iter().collect::<Vec<_>>(),
+        [0, 0, 1, 2, 1, 0]
+    );
     ui.set_replay_category(2);
     assert_eq!(
         ui.get_visible_replay().row_data(0).unwrap().payload,

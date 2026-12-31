@@ -1672,6 +1672,24 @@ msgstr "Todas as origens gravadas"
 msgid "Recorded response ECU"
 msgstr "ECU da resposta gravada"
 
+msgid "Sourced readings"
+msgstr "Leituras com origem"
+
+msgid "Negative replies"
+msgstr "Respostas negativas"
+
+msgid "Pending replies"
+msgstr "Respostas pendentes"
+
+msgid "Empty or NO DATA"
+msgstr "Vazias ou NO DATA"
+
+msgid "Scale details"
+msgstr "Detalhes da escala"
+
+msgid "Unsourced readings"
+msgstr "Leituras sem origem"
+
 msgid "Readings with source {} · Warnings {}"
 msgstr "Leituras com origem {} · Avisos {}"
 

@@ -287,6 +287,34 @@ component StatusSummary inherits VerticalLayout {
     }
 }
 
+component ReplayBreakdown inherits VerticalLayout {
+    in property <[int]> counts;
+    in property <int> total;
+    in property <bool> wide;
+    private property <int> columns: root.wide ? 3 : 2;
+    private property <[string]> labels: [
+        @tr("Sourced readings"), @tr("Negative replies"), @tr("Pending replies"),
+        @tr("Empty or NO DATA"), @tr("Scale details"), @tr("Unsourced readings")
+    ];
+    private property <[brush]> inks: [
+        WorkbenchTheme.accent, WorkbenchTheme.error, WorkbenchTheme.warning,
+        WorkbenchTheme.warning, WorkbenchTheme.foreground, WorkbenchTheme.warning
+    ];
+    spacing: WorkbenchTheme.space-2;
+    for row in root.labels.length / root.columns : HorizontalLayout {
+        spacing: WorkbenchTheme.space-3;
+        for column in root.columns : StatusKey {
+            private property <int> slot: row * root.columns + column;
+            label: root.labels[self.slot];
+            count: root.counts[self.slot];
+            total: root.total;
+            ink: root.inks[self.slot];
+            accessible-role: text;
+            accessible-label: self.label + " " + self.count;
+        }
+    }
+}
+
 component VinSummary inherits StatusSummary {
     labels: [@tr("VIN received"), @tr("No reply"), @tr("Support not reported")];
     inks: [WorkbenchTheme.observed, WorkbenchTheme.error, WorkbenchTheme.warning];
@@ -2000,6 +2028,13 @@ export component PreviewWindow inherits Window {
     in-out property <int> replay-category;
     pure callback group-replay([ReplayRow]) -> ReplayIssues;
     private property <ReplayIssues> issues: root.group-replay(root.replay-alerts);
+    // Source-scoped totals precede category and byte filters so hidden
+    // warnings remain discoverable even when the search has no matches.
+    out property <[int]> replay-totals: [
+        root.sourced-replay.length - root.replay-alerts.length,
+        root.issues.negative.length, root.issues.pending.length,
+        root.issues.missing.length, root.issues.scale.length, root.issues.anonymous.length
+    ];
     private property <bool> reviewing: root.replay-alerts.length > 0
         && (root.replay-warnings-only || root.sourced-replay.length == root.replay-alerts.length);
     changed replay-warnings-only => { root.replay-page = 0; root.replay-category = 0; }
@@ -5914,12 +5949,21 @@ export component PreviewWindow inherits Window {
                                     total: root.recording-replay-rows.length;
                                     shown: root.sourced-replay.length;
                                 }
-                                if root.sourced-replay.length > 1 : Text {
-                                    text: @tr("Readings with source {} · Warnings {}", root.sourced-replay.length - root.replay-alerts.length, root.replay-alerts.length);
-                                    color: root.replay-alerts.length > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
-                                    wrap: word-wrap;
-                                    accessible-role: text;
-                                    accessible-label: self.text;
+                                if root.sourced-replay.length > 1 : VerticalLayout {
+                                    spacing: WorkbenchTheme.space-2;
+                                    Text {
+                                        text: @tr("Readings with source {} · Warnings {}", root.replay-totals[0], root.replay-alerts.length);
+                                        color: WorkbenchTheme.foreground;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                    }
+                                    if root.replay-alerts.length > 0 : ReplayBreakdown {
+                                        wide: recordings-scroll.visible-width >= root.summary-breakpoint;
+                                        counts: root.replay-totals;
+                                        total: root.sourced-replay.length;
+                                    }
                                 }
                                 if root.replay-alerts.length > 0 && root.replay-alerts.length < root.sourced-replay.length : WorkbenchCheckBox {
                                     checked <=> root.replay-warnings-only;
