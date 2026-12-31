@@ -1,5 +1,8 @@
 # Verify the actual Windows accessibility provider without global input.
-param([Parameter(Mandatory)][string]$Executable)
+param(
+    [Parameter(Mandatory)][string]$Executable,
+    [switch]$IncludePreferenceMigration
+)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows) { throw 'The selection test requires Windows and PowerShell 7' }
@@ -138,6 +141,134 @@ function Assert-ExpansionEffects {
     Set-Expansion 'Show connection panel' 'Hide connection panel' $button 'List serial ports' $button $true
     Assert-DisabledPort
     Assert-Selection 'Language' 'English'
+}
+
+function New-MigrationFixture([string]$Directory) {
+    # The Windows shell needs these directories before it will enable the
+    # picker. The test only opens and cancels it, never selects a real file.
+    foreach ($subdir in 'Desktop','Documents','Downloads','Music','Pictures','Videos','Favorites','Links') {
+        [void][IO.Directory]::CreateDirectory((Join-Path $Directory $subdir))
+    }
+
+    $folder = [IO.Directory]::CreateDirectory((Join-Path $Directory 'obdium')).FullName
+    $path = Join-Path $folder 'preferences.json'
+    $example = Join-Path $PSScriptRoot '../../frontend/tests/fixtures/legacy-preferences-v1.json'
+    $current = Get-Content -LiteralPath $example -Raw -Encoding utf8 | ConvertFrom-Json
+    $current.settings.connectionConfig.serialPort = 'hidden-fixture-port'
+    $first = $current | ConvertTo-Json -Depth 5 -Compress
+    $current.settings.autoConnect = $false
+    $current.settings.unitPreferences = [ordered]@{
+        speed = 'KilometersPerHour'
+        distance = 'Kilometers'
+        temperature = 'Celsius'
+        torque = 'NewtonMeters'
+        pressure = 'KiloPascal'
+        flowRate = 'LitresPerHour'
+    }
+    $second = $current | ConvertTo-Json -Depth 5 -Compress
+    [IO.File]::WriteAllText($path, $first)
+    [IO.File]::WriteAllText("$path.bak", $second)
+    return @{
+        Saved = $path
+        Backup = "$path.bak"
+        First = $first
+        Second = $second
+        SavedHash = (Get-FileHash -LiteralPath $path).Hash
+        BackupHash = (Get-FileHash -LiteralPath "$path.bak").Hash
+    }
+}
+
+function Assert-ProfileContent([string]$Path, [string]$Expected) {
+    # The Rust serializer may write the same fields in a different order.
+    $actual = [System.Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($Path))
+    if (![System.Text.Json.Nodes.JsonNode]::DeepEquals($actual, [System.Text.Json.Nodes.JsonNode]::Parse($Expected))) {
+        throw 'Unexpected preference profile after confirmation'
+    }
+}
+
+function Close-PreferencePicker([string]$Label, [string]$Title) {
+    $button = Get-TestControl $Label ([Windows.Automation.ControlType]::Button)
+    $pattern = $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    $owner = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ProcessIdProperty, $child.Id)
+    $name = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::NameProperty, $Title)
+    $condition = [Windows.Automation.AndCondition]::new($owner, $name)
+    $root = Get-TestWindow
+    $scope = [Windows.Automation.TreeScope]::Children
+    if ($root.FindAll($scope, $condition).Count -ne 0) { throw 'Unexpected picker before activation' }
+    $pattern.Invoke()
+    $deadline = $clock.Elapsed.TotalSeconds + 8
+    do {
+        $child.Refresh()
+        if ($child.HasExited) { throw 'Slint closed while presenting the picker' }
+        $dialogs = $root.FindAll($scope, $condition)
+        if ($dialogs.Count -gt 1) { throw 'More than one matching file picker' }
+        if ($dialogs.Count -eq 1) {
+            $dialog = $dialogs[0]
+            $win = $dialog.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
+            if ($dialog.Current.ProcessId -ne $child.Id -or $dialog.Current.ClassName -cne '#32770' -or
+                $dialog.Current.NativeWindowHandle -eq $handle -or !$win.Current.IsModal) {
+                throw 'Expected the test application modal dialog'
+            }
+            if (!$dialog.Current.IsEnabled -or $win.Current.WindowInteractionState -ne [Windows.Automation.WindowInteractionState]::ReadyForUserInteraction) {
+                Start-Sleep -Milliseconds 50
+                continue
+            }
+            $win.Close()
+            do {
+                if ((Get-TestWindow).FindAll($scope, $condition).Count -eq 0) {
+                    Write-Output 'Native picker cancellation verified'
+                    return
+                }
+                Start-Sleep -Milliseconds 25
+            } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+            throw 'Test picker did not close'
+        }
+        Start-Sleep -Milliseconds 25
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    throw 'The test file picker was not ready'
+}
+
+function Assert-Migration($Fixture) {
+    $saved = $Fixture.Saved
+    $backup = $Fixture.Backup
+    $text = [Windows.Automation.ControlType]::Text
+    $button = [Windows.Automation.ControlType]::Button
+    Select-Section 'Go to Migration'
+    $null = Get-TestControl 'Preference snapshot loaded' $text
+    $null = Get-TestControl 'Review backup' $button
+    $null = Get-TestControl 'Units: speed mph, distance mi, temperature °F, torque ft·lbf, pressure PSI, flow rate US gal/h.' $text
+    Close-PreferencePicker 'Import legacy preferences…' 'Open legacy preferences'
+    $null = Get-TestControl "Warning · No file selected. If the dialog did not open, check your system’s file chooser." $text
+    $null = Get-TestControl 'Preference snapshot loaded' $text
+    $restore = 'Restore previous preference snapshot'
+    $consent = 'Confirm restore. I understand that restoring replaces the current preference snapshot'
+    Invoke-WorkspaceButton 'Review backup'
+    $null = Get-TestControl 'Cancel preference review' $button
+    $null = Get-DisabledControl $restore $button
+    $check = Get-TestControl $consent ([Windows.Automation.ControlType]::CheckBox)
+    $check.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    $null = Get-TestControl $restore $button
+    Invoke-WorkspaceButton 'Cancel preference review'
+    $null = Get-TestControl 'Preference snapshot loaded' $text
+    if ((Get-FileHash -LiteralPath $saved).Hash -cne $Fixture.SavedHash -or
+        (Get-FileHash -LiteralPath $backup).Hash -cne $Fixture.BackupHash) {
+        throw 'Consent or cancel wrote a profile'
+    }
+    Invoke-WorkspaceButton 'Review backup'
+    $null = Get-TestControl 'Cancel preference review' $button
+    $null = Get-DisabledControl $restore $button
+    $check = Get-TestControl $consent ([Windows.Automation.ControlType]::CheckBox)
+    $toggle = $check.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    if ($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) { throw 'Old consent survived' }
+    $toggle.Toggle()
+    Invoke-WorkspaceButton $restore
+    $null = Get-TestControl 'Previous preferences restored and verified.' $text
+    $null = Get-TestControl 'Units: speed km/h, distance km, temperature °C, torque N·m, pressure kPa, flow rate L/h.' $text
+    Assert-ProfileContent $saved $Fixture.Second
+    Assert-ProfileContent $backup $Fixture.First
+    Write-Output 'Settings, toggle, cancellation, retained profiles, renewed consent and six restored units verified'
 }
 
 function Invoke-WorkspaceButton([string]$Label) {
@@ -312,36 +443,46 @@ foreach ($key in 'PATH','SystemDrive','SystemRoot','windir','ComSpec','PATHEXT',
     $start.Environment[$key] = [Environment]::GetEnvironmentVariable($key)
 }
 $start.Environment['OBDIUM_RESOURCE_DATA_DIR'] = (Resolve-Path (Join-Path $PSScriptRoot '../../backend/data')).Path
-$homeDir = [IO.Directory]::CreateTempSubdirectory('obdium-uia-').FullName
-$languagePath = Join-Path $homeDir 'obdium/ui-language.json'
-$child = $null
-try {
-    $start.WorkingDirectory = $homeDir
-    foreach ($key in 'USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','HOME') {
-        $start.Environment[$key] = $homeDir
-    }
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $child = [Diagnostics.Process]::Start($start)
-    $child.BeginOutputReadLine()
-    $child.BeginErrorReadLine()
-    $null = Measure-Settings $child $clock $false 12
-    $child.Refresh()
-    $handle = $child.MainWindowHandle
-    Assert-ChoiceEffects
-    if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
-        throw 'Slint did not exit cleanly'
-    }
-} finally {
-    if ($child) {
-        if (!$child.HasExited) {
-            $null = $child.CloseMainWindow()
-            if (!$child.WaitForExit(6000)) {
-                $child.Kill()
-                if (!$child.WaitForExit(3000)) { throw 'Unable to stop the test process' }
-            }
+function Invoke-ChoiceWindow([scriptblock]$Exercise, [switch]$SeedPreferences) {
+    $homeDir = [IO.Directory]::CreateTempSubdirectory('obdium-uia-').FullName
+    $languagePath = Join-Path $homeDir 'obdium/ui-language.json'
+    $child = $null
+    try {
+        $start.WorkingDirectory = $homeDir
+        foreach ($key in 'USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','HOME') {
+            $start.Environment[$key] = $homeDir
         }
-        $child.Dispose()
+        $fixture = if ($SeedPreferences) { New-MigrationFixture $homeDir }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $child = [Diagnostics.Process]::Start($start)
+        $child.BeginOutputReadLine()
+        $child.BeginErrorReadLine()
+        $null = Measure-Settings $child $clock $false 12
+        $child.Refresh()
+        $handle = $child.MainWindowHandle
+        & $Exercise
+        if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
+            throw 'Slint did not exit cleanly'
+        }
+    } finally {
+        if ($child) {
+            if (!$child.HasExited) {
+                $null = $child.CloseMainWindow()
+                if (!$child.WaitForExit(6000)) {
+                    $child.Kill()
+                    if (!$child.WaitForExit(3000)) { throw 'Unable to stop the test process' }
+                }
+            }
+            $child.Dispose()
+        }
+        Write-Verbose ('Isolated test data: ' + $homeDir)
     }
-    Write-Verbose ('Isolated test data: ' + $homeDir)
+}
+
+if ($IncludePreferenceMigration) {
+    Invoke-ChoiceWindow -SeedPreferences -Exercise { Assert-Migration $fixture }
+}
+Invoke-ChoiceWindow -Exercise {
+    Assert-ChoiceEffects
 }
 'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units and translated DTC.'

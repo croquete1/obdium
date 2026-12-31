@@ -71,15 +71,52 @@ component ImpactRow inherits Rectangle {
     }
 }
 
+export global ProfileUnits {
+    out property <[string]> labels: [
+        @tr("Vehicle speed"), @tr("Temperature"), @tr("Distance"),
+        @tr("Torque"), @tr("Pressure"), @tr("Fuel flow")
+    ];
+}
+
+component SavedUnitRow inherits HorizontalLayout {
+    in property <[string]> values;
+    in property <int> offset;
+    spacing: WorkbenchTheme.border-width;
+    for i in [0, 1, 2] : Rectangle {
+        min-width: 0px;
+        preferred-width: 0px;
+        horizontal-stretch: 1;
+        min-height: stack.min-height;
+        preferred-height: stack.preferred-height;
+        background: WorkbenchTheme.panel;
+        stack := VerticalLayout {
+            padding: WorkbenchTheme.space-1;
+            spacing: 1px;
+            ImpactCell { text: ProfileUnits.labels[root.offset + i]; }
+            ImpactCell {
+                text: root.values[root.offset + i];
+                font-size: 15px;
+                font-weight: 700;
+            }
+        }
+    }
+}
+
+export component SavedPreferenceUnits inherits VerticalLayout {
+    in property <[string]> values;
+    in property <string> description;
+    spacing: WorkbenchTheme.border-width;
+    accessible-role: text;
+    accessible-label: root.description;
+    SavedUnitRow { values: root.values; }
+    SavedUnitRow { values: root.values; offset: 3; }
+}
+
 export component PreferenceImpactTable inherits VerticalLayout {
     in property <[UnitImpact]> rows;
     in property <length> row-height;
     in property <bool> restore;
     pure callback display-unit(string) -> string;
-    private property <[string]> labels: [
-        @tr("Vehicle speed"), @tr("Temperature"), @tr("Distance"),
-        @tr("Torque"), @tr("Pressure"), @tr("Fuel flow")
-    ];
     spacing: WorkbenchTheme.border-width;
     ImpactRow {
         heading: true;
@@ -92,7 +129,7 @@ export component PreferenceImpactTable inherits VerticalLayout {
     for unit[i] in root.rows : ImpactRow {
         ordinal: i;
         row-height: root.row-height;
-        label: root.labels[i];
+        label: ProfileUnits.labels[i];
         before: root.display-unit(unit.before);
         imported: root.display-unit(unit.imported);
         after: root.display-unit(unit.after);

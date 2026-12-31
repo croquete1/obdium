@@ -108,7 +108,10 @@ impl Controller {
                 ui.set_preference_review(public);
                 ui.invoke_focus_review();
             }
-            Err(error) => self.failure(ui, error),
+            Err(error) => {
+                self.failure(ui, error);
+                ui.invoke_focus_migration();
+            }
         }
     }
 
@@ -431,6 +434,47 @@ mod tests {
         assert!(ui.get_units_dirty());
         ui.invoke_apply_preferences();
         assert_eq!(view.saved().backup_available(), Ok(false));
+    }
+
+    #[test]
+    fn migration_review_shows_the_error_and_saved_profile_without_scrolling_after_bad_input() {
+        let view = Settings::open();
+        let ui = &view.ui;
+        ui.invoke_apply_preferences();
+        let profile = ui.get_preference_summary();
+        assert!(profile.loaded);
+        fs::write(&view.source, b"{").unwrap();
+        for language in [
+            crate::UiLanguage::English,
+            crate::UiLanguage::PortuguesePortugal,
+        ] {
+            crate::apply_ui_language(ui, language).unwrap();
+            for (width, height, open) in [
+                (960., 540., true),
+                (960., 540., false),
+                (1440., 900., false),
+            ] {
+                ui.window().set_size(slint::LogicalSize::new(width, height));
+                ui.set_preference_operation(UiStatus::PreferencesImported);
+                ui.invoke_prepare_visual_evidence(6, 1, open, true, false);
+                slint::platform::update_timers_and_animations();
+                ui.window().take_snapshot().unwrap();
+                ui.invoke_import_preferences();
+                slint::platform::update_timers_and_animations();
+                ui.window().take_snapshot().unwrap();
+                assert_eq!(
+                    ui.get_preference_operation(),
+                    UiStatus::PreferencesMalformed
+                );
+                assert_eq!(ui.get_preference_summary(), profile);
+                assert!(
+                    ui.get_migration_top() >= -1. && ui.get_migration_overflow() <= 1.,
+                    "{language:?} at {width}, top {}, saved profile overflow {}",
+                    ui.get_migration_top(),
+                    ui.get_migration_overflow()
+                );
+            }
+        }
     }
 
     #[test]

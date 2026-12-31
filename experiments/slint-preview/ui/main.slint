@@ -9,7 +9,7 @@ import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard,
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
-import { PreferenceImpactTable, UnitImpact } from "preference-impact.slint";
+import { PreferenceImpactTable, SavedPreferenceUnits, UnitImpact } from "preference-impact.slint";
 export { UnitImpact }
 import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueReview, CatalogueRow, CatalogueScope, CatalogueStatus } from "vehicle-catalogue.slint";
 export { CatalogueAttribute, CatalogueProblem, CatalogueReview, CatalogueRow, CatalogueScope, CatalogueStatus }
@@ -1730,6 +1730,9 @@ export component PreviewWindow inherits Window {
             cancel-review.focus();
         }
     }
+    out property <length> migration-top: import-button.absolute-position.y - settings-scroll.absolute-position.y;
+    out property <length> migration-overflow: saved-profile.absolute-position.y + saved-profile.height
+        - settings-scroll.absolute-position.y - settings-scroll.visible-height;
     public function focus-migration() {
         if root.workbench-page == 6 && !root.review-active {
             settings-scroll.content-y = -min(migration.y, max(0px, settings-scroll.content-height - settings-scroll.visible-height));
@@ -1744,11 +1747,17 @@ export component PreviewWindow inherits Window {
             @tr("Save DTCs: {}. Check codes automatically: {}.", root.preference-answer(profile.save-dtcs), root.preference-answer(profile.auto-check-codes)) + separator +
             @tr("Hide notifications: {}. Show partial VIN: {}. Delete logs on exit: {}.", root.preference-answer(profile.hide-notifications), root.preference-answer(profile.show-partial-vin), root.preference-answer(profile.delete-logs-on-exit));
     }
+    private property <[string]> saved-values: [
+        root.preference-summary.speed, root.preference-summary.temperature, root.preference-summary.distance,
+        root.unit-text(root.preference-summary.torque), root.preference-summary.pressure, root.flow-unit-text(root.preference-summary.flow-rate)
+    ];
+    private property <string> saved-units: @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.",
+        root.saved-values[0], root.saved-values[2], root.saved-values[1], root.saved-values[3], root.saved-values[4], root.saved-values[5]);
+    private property <string> saved-notice: @tr("Local choices take priority over each of the six imported units. Apply the imported baud rate and protocol in Connection. Other settings are for reference only.");
+    private property <string> saved-privacy: @tr("Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden.", root.preference-answer(root.preference-summary.auto-connect));
     out property <string> preferences-detail: !root.preference-summary.loaded ? "" :
         root.reference-settings(root.preference-summary, "\n") + "\n" +
-        @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.", root.preference-summary.speed, root.preference-summary.distance, root.preference-summary.temperature, root.unit-text(root.preference-summary.torque), root.preference-summary.pressure, root.flow-unit-text(root.preference-summary.flow-rate)) + "\n" +
-        @tr("Local choices take priority over each of the six imported units. Apply the imported baud rate and protocol in Connection. Other settings are for reference only.") + "\n" +
-        @tr("Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden.", root.preference-answer(root.preference-summary.auto-connect));
+        root.saved-units + "\n" + root.saved-notice + "\n" + root.saved-privacy;
     private property <string> restore-description: @tr("I understand that restoring replaces the current preference snapshot");
     in-out property <bool> restore-preferences-confirmed: false;
     in property <bool> recording-import-available: false;
@@ -6547,6 +6556,33 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             accessible-live-region: polite;
                         }
+                        saved-profile := VerticalLayout {
+                            if root.preference-summary.loaded : SavedPreferenceUnits {
+                                values: root.saved-values;
+                                description: root.saved-units;
+                            }
+                        }
+                        if root.preference-summary.loaded : VerticalLayout {
+                            spacing: WorkbenchTheme.space-2;
+                            Text {
+                                text: root.reference-settings(root.preference-summary, " ");
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.saved-notice;
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.saved-privacy;
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                            }
+                            Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
+                        }
                         if !root.preferences-backup-available : HorizontalLayout {
                             spacing: WorkbenchTheme.space-2;
                             UnavailableChoice {
@@ -6560,11 +6596,6 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                                 vertical-alignment: center;
                             }
-                        }
-                        Text {
-                            visible: root.preferences-detail != "";
-                            text: root.preferences-detail;
-                            wrap: word-wrap;
                         }
                     }
                 }

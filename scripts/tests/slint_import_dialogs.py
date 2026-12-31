@@ -236,9 +236,19 @@ class ImportDialogs:
         original = saved.read_bytes()
         if json.loads(original) != first or backup.exists():
             raise RuntimeError("wrong first preference snapshot")
-        choose(b"{", "Error · The preference file is not valid JSON")
-        self.require("Preference snapshot loaded")
-        if not any("Save DTCs" in name for name, _ in self.reader.read(time.monotonic() + 3) if name):
+        failure = "Error · The preference file is not valid JSON"
+        choose(b"{", failure)
+        expected = {
+            failure,
+            "Preference snapshot loaded",
+            "Units: speed mph, distance mi, temperature °F, torque ft·lbf, pressure PSI, flow rate US gal/h.",
+        }
+        # The error, saved values and reference settings must be available
+        # together without scrolling or reopening the migration section.
+        names = {label for label, _ in self.reader.read(time.monotonic() + 3) if label}
+        if not expected <= names or not any(
+            name.startswith("Save DTCs: yes. Check codes automatically: no.") for name in names
+        ):
             raise RuntimeError("an invalid selection hid the verified profile")
         if saved.read_bytes() != original or backup.exists():
             raise RuntimeError("an invalid selection changed the profile")
