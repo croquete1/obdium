@@ -292,3 +292,9 @@ Nos histogramas manuais e de ficheiro, P alterna entre contagens e percentagens.
 Na comparação percentual de gravações e leituras manuais, D mostra a diferença por faixa em pontos percentuais. A linha central marca zero. A comparação exige leituras em ambas as metades.
 
 8fd3bc1c54983bd5992da940e7a2cfe583258b2a · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
+
+### Máximos e mínimos locais · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Com o cursor ativo e sem referência, T e Shift+T percorrem extremos locais nos dois sentidos. Um patamar fica marcado na primeira leitura após confirmação da inversão. Uma lacuna interrompe a sequência.
+
+17bd2a789c58b03d68ef8567d0e92a2f6f458cb5 · cargo test --locked --offline --features test-support · Windows 410 · Linux 415 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.

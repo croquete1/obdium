@@ -3,7 +3,7 @@ import { WorkbenchTheme } from "workbench-theme.slint";
 
 // The slider represents observed positions, never interpolated measurements.
 // The value stays available to assistive technology even for a missing reading.
-export struct TrendChanges { first: int, last: int, rise-at: int, fall-at: int, rise: string, fall: string }
+export struct TrendChanges { turns: [int], first: int, last: int, rise-at: int, fall-at: int, rise: string, fall: string }
 export struct GapContext {
     first: int, last: int, before: int, after: int,
     previous: int, next: int, longest: int, longest-count: int,
@@ -101,6 +101,16 @@ export component TrendControls inherits FocusScope {
     }
     in property <TrendRange> interval;
     in property <TrendChanges> changes;
+    in property <int> turn-index;
+    private property <int> turn: root.turn-index < root.changes.turns.length
+        && abs(root.changes.turns[root.turn-index]) == root.selection ? root.changes.turns[root.turn-index] : 0;
+    private property <bool> can-turn: root.inspecting && root.anchor == 0 && root.changes.turns.length > 0;
+    function visit-turn(back: bool) {
+        if !root.can-turn { return; }
+        let count = root.changes.turns.length;
+        let next = back ? root.turn-index - 1 : root.turn-index + (root.turn == 0 ? 0 : 1);
+        root.jump(abs(root.changes.turns[next < 0 ? count - 1 : next >= count ? 0 : next]));
+    }
     in property <string> rise;
     in property <string> fall;
     out property <int> segment-start: root.inspecting && root.observed ? root.previous-gap + 1 : 0;
@@ -168,6 +178,7 @@ export component TrendControls inherits FocusScope {
     key-pressed(event) => {
         if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
         if (event.text == "a" || event.text == "A") && root.inspecting { root.toggle-anchor(); }
+        else if root.can-turn && (event.text == "t" || event.text == "T") { root.visit-turn(event.modifiers.shift); }
         else if (event.text == "h" || event.text == "H") && root.anchor > 0 && root.interval.samples > 1 {
             root.toggle-view();
         }
@@ -229,7 +240,8 @@ export component TrendControls inherits FocusScope {
                     x: 6px;
                     width: parent.width - 12px;
                     height: parent.height;
-                    text: root.reference == "" ? root.caption + (root.at-gap && root.gaps.last > root.gaps.first
+                    text: root.reference == "" ? (root.turn > 0 ? @tr("Local peak") + " · "
+                        : root.turn < 0 ? @tr("Local valley") + " · " : "") + root.caption + (root.at-gap && root.gaps.last > root.gaps.first
                         ? " · " + @tr("Gap #{}–{}", root.gaps.first, root.gaps.last) : "")
                         : "A " + root.reference + "   →   " + root.caption + "   ·   " + root.comparison;
                     horizontal-alignment: center;
@@ -249,6 +261,12 @@ export component TrendControls inherits FocusScope {
                 enabled: root.current < root.count;
                 accessible-label: @tr("Move cursor towards the latest reading") + " · " + root.source;
                 clicked => { root.step(1); root.focus(); }
+            }
+            if root.can-turn : Button {
+                height: WorkbenchTheme.control-height;
+                text: @tr("Turns") + " " + root.changes.turns.length;
+                accessible-label: @tr("Next peak or valley (T), previous (Shift+T)") + " · " + root.source;
+                clicked => { root.visit-turn(false); }
             }
             Button {
                 height: WorkbenchTheme.control-height;

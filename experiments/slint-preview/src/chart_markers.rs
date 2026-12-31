@@ -124,8 +124,26 @@ impl Model for Readings {
     }
 }
 
-// Compare neighbours in response order. An absent reply breaks both
-// adjacent segments. Strict comparisons keep the first equal excursion.
+// Signed one-based slots encode peaks (+) and valleys (-). The first
+// sample of a flat top/bottom owns the turn, confirmed only on exit.
+pub(crate) fn turn_index(turns: ModelRc<i32>, position: i32) -> i32 {
+    let (mut lo, mut hi) = (0, turns.row_count());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if turns
+            .row_data(mid)
+            .is_some_and(|v| v.unsigned_abs() < position.max(0) as u32)
+        {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo as i32
+}
+
+// An absent reply breaks both adjacent segments. Strict comparisons
+// keep the first equal excursion.
 pub(crate) fn changes(marks: ChartMarks) -> crate::TrendChanges {
     let mut result = crate::TrendChanges::default();
     let Some(model) = marks.readings.as_any().downcast_ref::<Readings>() else {
@@ -136,11 +154,23 @@ pub(crate) fn changes(marks: ChartMarks) -> crate::TrendChanges {
         result.last = marks.latest_index + 1;
     }
     let (mut rise, mut fall) = (0., 0.);
+    let mut turns = Vec::new();
+    let mut direction = 0;
+    let mut edge = 0;
     for (i, pair) in model.slots.windows(2).enumerate() {
         let (Some(a), Some(b)) = (pair[0].0, pair[1].0) else {
+            direction = 0;
             continue;
         };
         let delta = f64::from(b) - f64::from(a);
+        if delta != 0. {
+            let next = if delta > 0. { 1 } else { -1 };
+            if direction != 0 && next != direction {
+                turns.push(direction * edge);
+            }
+            direction = next;
+            edge = i as i32 + 2;
+        }
         if delta > rise {
             rise = delta;
             result.rise_at = i as i32 + 2;
@@ -150,6 +180,7 @@ pub(crate) fn changes(marks: ChartMarks) -> crate::TrendChanges {
             result.fall_at = i as i32 + 2;
         }
     }
+    result.turns = ModelRc::new(VecModel::from(turns));
     result.rise = difference(marks.clone(), result.rise_at - 1, result.rise_at);
     result.fall = difference(marks, result.fall_at - 1, result.fall_at);
     result

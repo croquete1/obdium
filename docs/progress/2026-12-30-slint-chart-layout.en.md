@@ -292,3 +292,9 @@ P toggles counts and shares in manual and file histograms. Each half uses its ow
 In split percentage mode D shows the change per band in percentage points around a zero baseline. Both halves must have observations.
 
 8fd3bc1c54983bd5992da940e7a2cfe583258b2a · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Local peaks and valleys · #514 · #531 · F08/F22 · IN_PROGRESS
+
+With a cursor and no pinned reference, T and Shift+T cycle through peaks and valleys. Flat turns use the first equal sample after a reversal is confirmed. Gaps reset the direction.
+
+17bd2a789c58b03d68ef8567d0e92a2f6f458cb5 · cargo test --locked --offline --features test-support · Windows 410 · Linux 415 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

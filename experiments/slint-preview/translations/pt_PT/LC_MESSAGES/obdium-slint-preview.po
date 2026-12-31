@@ -4786,3 +4786,15 @@ msgstr "Segunda − primeira · ±100 pp · {} / {} leituras"
 
 msgid "Comparison needs readings in both halves"
 msgstr "São necessárias leituras nas duas metades"
+
+msgid "Local peak"
+msgstr "Máximo local"
+
+msgid "Local valley"
+msgstr "Mínimo local"
+
+msgid "Turns"
+msgstr "Extremos"
+
+msgid "Next peak or valley (T), previous (Shift+T)"
+msgstr "Extremo seguinte (T), anterior (Shift+T)"

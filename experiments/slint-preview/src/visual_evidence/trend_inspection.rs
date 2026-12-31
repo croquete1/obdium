@@ -746,3 +746,48 @@ fn band_steps_visit_consecutive_readings_then_cross_a_gap_and_return() {
     verify_viewport(&ui).unwrap();
     ui.hide().unwrap();
 }
+
+#[test]
+fn turns_skip_gaps_and_visit_plateaus_once_in_both_directions() {
+    use slint::platform::Key;
+    let ui = trend_fixture(true, |ui| {
+        populate_speed_samples(
+            ui,
+            [
+                (1, Some(0)),
+                (3, Some(50)),
+                (4, Some(50)),
+                (9, Some(10)),
+                (11, Some(40)),
+                (12, None),
+                (14, Some(35)),
+                (17, Some(0)),
+            ],
+        )
+    });
+    click_at(&ui, 557., plot_middle(&ui));
+    let row = ui.get_recorded_history().charts.row_data(0).unwrap();
+    let changes = ui.invoke_trend_changes(row.marks);
+    assert_eq!(changes.turns.iter().collect::<Vec<_>>(), [2, -4]);
+    press_key(&ui, Key::Home.into());
+    for slot in [2, 4, 2] {
+        press_key(&ui, "t".into());
+        assert_eq!(ui.get_recorded_inspection(), slot);
+    }
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    press_key(&ui, "T".into());
+    ui.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
+    assert_eq!(ui.get_recorded_inspection(), 4);
+    press_key(&ui, "a".into());
+    press_key(&ui, "t".into());
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (4, 4)
+    );
+    verify_viewport(&ui).unwrap();
+    ui.hide().unwrap();
+}

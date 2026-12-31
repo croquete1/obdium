@@ -277,6 +277,7 @@ export component WorkbenchChart inherits Rectangle {
     in property <float> q3-y: -1;
     in property <float> mean-y: -1;
     in property <bool> show-latest;
+    in property <[int]> turns;
     in property <int> rise-at;
     in property <int> fall-at;
     private property <bool> anchored: root.trend-selected && root.anchor-position > 0
@@ -490,6 +491,21 @@ export component WorkbenchChart inherits Rectangle {
         stroke-line-cap: round;
         stroke-line-join: round;
         fill: transparent;
+    }
+    // A dense trace keeps keyboard navigation without a wall of symbols.
+    for turn in root.trend-selected && root.anchor-position == 0
+        && root.turns.length * 18px <= root.graph-width ? root.turns : [] : Text {
+        width: 14px;
+        height: 12px;
+        x: root.position-x(abs(turn) - 1) - 7px;
+        y: 8px + root.graph-height * root.marks.readings[abs(turn) - 1].y / 100
+            + (turn > 0 ? -15px : 3px);
+        text: turn > 0 ? "▲" : "▼";
+        font-size: 11px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: WorkbenchTheme.chart-violet;
+        accessible-role: none;
     }
     // Emphasise only the two observed segments, along the original line.
     for end[i] in root.trend-selected && root.anchor-position == 0 ? [root.rise-at, root.fall-at] : [] : Rectangle {
