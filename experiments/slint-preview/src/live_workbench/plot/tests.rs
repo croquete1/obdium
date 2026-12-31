@@ -41,6 +41,61 @@ fn history(start: Instant, values: &[Option<f32>]) -> LiveHistory {
 }
 
 #[test]
+fn coverage_tracks_read_order_in_every_view_even_without_a_numeric_sample() {
+    let start = Instant::now();
+    let at = start + Duration::from_secs(4);
+    for mode in 0..=2 {
+        let view = View {
+            mode,
+            ..View::default()
+        };
+        // Live history coalesces consecutive misses after a real sample.
+        let data = history(start, &[None, Some(0.), None, None, Some(1.)]);
+        let (live, _) = project(
+            &[lane(at)],
+            &data,
+            UnitPreferences::default(),
+            &view,
+            at,
+            true,
+        );
+        assert_eq!(live[0].missing_positions.iter().collect::<Vec<_>>(), [1]);
+        assert_eq!(live[0].count, 2);
+
+        // Recorded windows may retain leading and consecutive gaps.
+        let sample = |value, offset| {
+            Some(LiveHistorySample {
+                observed_at: start + Duration::from_secs(offset),
+                value,
+                unit: Unit::KilometersPerHour,
+            })
+        };
+        for (samples, missing) in [
+            (
+                vec![None, sample(0., 1), None, None, sample(1., 4)],
+                vec![0, 2, 3],
+            ),
+            (vec![None; 5], vec![0, 1, 2, 3, 4]),
+        ] {
+            let (rows, _) = project_windows(
+                &[lane(at)],
+                vec![Some(samples)],
+                &view,
+                at,
+                false,
+                Some(start),
+            );
+            assert_eq!(
+                rows[0].missing_positions.iter().collect::<Vec<_>>(),
+                missing
+            );
+            assert_eq!(rows[0].gaps as usize, missing.len());
+            assert_eq!(rows[0].count + rows[0].gaps, 5);
+        }
+    }
+}
+
+#[test]
 fn histogram_includes_both_extremes_and_omits_gaps_without_rewriting_history() {
     let start = Instant::now();
     let data = history(

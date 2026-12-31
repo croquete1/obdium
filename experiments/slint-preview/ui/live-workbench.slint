@@ -32,6 +32,7 @@ export struct TraceSymbol { x: float, y: float }
 
 export struct WatchTrace {
     export-slots: [bool],
+    missing-positions: [int],
     selection: IntervalStats,
     interval-plot: IntervalPlot,
     symbols: [TraceSymbol],
@@ -242,11 +243,13 @@ export global WatchPanel {
         return isolated ? @tr("Show all traces")
             : @tr("Show only {} from {}", trace.title, trace.source);
     }
-    public pure function range-label(trace: WatchTrace) -> string {
+    public pure function limits(trace: WatchTrace) -> string {
         if trace.status == ReadingState.invalid { return WatchPanel.status-label(trace.status); }
         return (trace.count == 0 ? @tr("No sample")
-            : @tr("Min {} · Max {}", WatchPanel.number(trace.minimum), WatchPanel.number(trace.maximum)) + " " + trace.unit)
-            + (trace.gaps > 0 ? "   ·   " + @tr("Gaps {}", trace.gaps) : "");
+            : @tr("Min {} · Max {}", WatchPanel.number(trace.minimum), WatchPanel.number(trace.maximum)) + " " + trace.unit);
+    }
+    public pure function range-label(trace: WatchTrace) -> string {
+        return WatchPanel.limits(trace) + (trace.gaps > 0 ? "   ·   " + @tr("Gaps {}", trace.gaps) : "");
     }
     public pure function file-label(trace: WatchTrace) -> string {
         if trace.file-time != "" { return @tr("Read at {} s", WatchPanel.number(trace.file-time)); }
@@ -748,6 +751,32 @@ component PairReading inherits VerticalLayout {
 }
 
 // Include sources whose individual graphs are below the viewport.
+// A continuous baseline avoids creating an item for every successful
+// sample. Gap marks are taller, so the distinction survives grayscale.
+component TraceCoverage inherits Rectangle {
+    in property <WatchTrace> trace;
+    in property <bool> condensed;
+    in property <brush> ink;
+    private property <int> slots: root.trace.count + root.trace.gaps;
+    private property <length> step: root.width / max(1, root.slots);
+    height: root.condensed ? 5px : 9px;
+    clip: true;
+    accessible-role: text;
+    accessible-label: root.trace.code + " " + root.trace.source + " · "
+        + @tr("Read order · Tall marks indicate gaps") + " · "
+        + @tr("Readings") + " " + root.trace.count + " · " + @tr("Gaps {}", root.trace.gaps);
+    Rectangle {
+        height: root.condensed ? 1px : 2px;
+        y: root.condensed ? 2px : 4px;
+        background: root.ink;
+    }
+    for position in root.trace.missing-positions : Rectangle {
+        x: min(root.width - self.width, position * root.step);
+        width: max(2px, root.step);
+        background: root.condensed ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
+    }
+}
+
 export component MonitorSummary inherits ScrollView {
     in property <bool> actions-available: true;
     callback control(WatchAction, int);
@@ -822,7 +851,7 @@ export component MonitorSummary inherits ScrollView {
                 if root.keyed { root.control(WatchAction.isolate, root.isolated > 0 ? 0 : i + 1); }
                 else { root.control(WatchAction.detail, i + 1); }
             }
-            spacing: root.tight-rows ? 0px : 2px;
+            spacing: root.tight-rows || (root.short-key && trace.gaps > 0) ? 0px : 2px;
             if !root.keyed : HorizontalLayout {
                 spacing: 6px;
                 TraceKey {
@@ -870,7 +899,7 @@ export component MonitorSummary inherits ScrollView {
                 }
             }
             if root.keyed && (root.fits-both || root.ranges-only) && (root.isolated == 0 || trace.count == 0) : MetricLabel {
-                text: WatchPanel.range-label(trace);
+                text: root.short-key ? WatchPanel.range-label(trace) : WatchPanel.limits(trace);
             }
             if !root.keyed : MetricLabel { text: trace.source + " · " + trace.code; }
             if !root.keyed : HorizontalLayout {
@@ -895,7 +924,27 @@ export component MonitorSummary inherits ScrollView {
                     color: root.has-position ? WorkbenchTheme.foreground : WatchPanel.reading-ink(trace, root.timed);
                 }
             }
-            Rectangle { height: 1px; background: WorkbenchTheme.border; }
+            if trace.gaps > 0 && root.short-key : TraceCoverage {
+                trace: trace;
+                condensed: true;
+                ink: WorkbenchTheme.foreground;
+            }
+            if trace.gaps > 0 && !root.short-key : HorizontalLayout {
+                spacing: 6px;
+                TraceCoverage {
+                    trace: trace;
+                    horizontal-stretch: 1;
+                    cross-axis-self-alignment: center;
+                    ink: WatchPanel.trace-ink(root.isolated > 0 ? root.isolated : i + 1);
+                }
+                MetricLabel {
+                    text: @tr("Gaps {}", trace.gaps);
+                    color: WorkbenchTheme.warning;
+                    font-weight: 600;
+                    accessible-role: none;
+                }
+            }
+            if trace.gaps == 0 : Rectangle { height: 1px; background: WorkbenchTheme.border; }
         }
         // Keep the key with the signals. A footer below a scrolling grid
         // can be outside the viewport even when all four plots fit.

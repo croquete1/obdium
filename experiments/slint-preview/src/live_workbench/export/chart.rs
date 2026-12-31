@@ -4,7 +4,7 @@ use super::{ChartOptions, Snapshot};
 use crate::live_workbench::plot;
 use crate::{localize_measurement, MonitorSheet, ReadingState, WatchPanel};
 use slint::platform::{software_renderer::MinimalSoftwareWindow, Platform, WindowAdapter};
-use slint::{ComponentHandle, ModelRc, PhysicalSize, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, VecModel};
 use std::rc::Rc;
 
 struct ChartSurface;
@@ -44,14 +44,6 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
         .iter()
         .map(|lane| plot::window(&input.history, lane, options.units, view.limit()))
         .collect::<Vec<_>>();
-    let coverage = windows
-        .iter()
-        .map(|points| {
-            points
-                .as_ref()
-                .map(|points| points.iter().map(Option::is_some).collect::<Vec<_>>())
-        })
-        .collect::<Option<Vec<_>>>()?;
     let (mut rows, span) =
         plot::project_windows(&input.lanes, windows, &view, input.now, false, None);
     if (view.mode == 1 && view.cursor != 0 && span.cursor_time.is_empty())
@@ -61,11 +53,14 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     {
         return None;
     }
-    for ((row, (title, source)), slots) in rows.iter_mut().zip(options.labels).zip(coverage) {
+    for (row, (title, source)) in rows.iter_mut().zip(options.labels) {
+        let mut slots = vec![true; (row.count + row.gaps) as usize];
+        for index in row.missing_positions.iter() {
+            *slots.get_mut(index as usize)? = false;
+        }
         if slots.iter().filter(|valid| **valid).count() != row.count as usize {
             return None;
         }
-        row.gaps = slots.iter().filter(|valid| !**valid).count() as i32;
         row.export_slots = ModelRc::new(VecModel::from(slots));
         row.title = title.into();
         row.source = source.into();

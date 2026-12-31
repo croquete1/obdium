@@ -677,7 +677,7 @@ fn reading<S>(
             .unwrap_or_default();
     }
     result.count = stats.count;
-    result.gaps = points.iter().filter(|p| p.is_none()).count() as i32;
+    result.gaps = points.len() as i32 - result.count;
     result.span = seconds(
         last.observed_at
             .saturating_duration_since(first.observed_at),
@@ -768,6 +768,19 @@ fn row<S>(
         inspect_interval,
     } = projection;
     let (mut result, stats) = reading(lane, values, now, running, bounds);
+    // Preserve acquisition order even for a window with no valid samples.
+    // These are positions, never timestamps or inferred request counts.
+    if let Some(points) = values.filter(|_| result.status != ReadingState::Invalid) {
+        let missing: Vec<i32> = points
+            .iter()
+            .enumerate()
+            .filter_map(|(i, point)| point.is_none().then_some(i as i32))
+            .collect();
+        result.gaps = missing.len() as i32;
+        if !missing.is_empty() {
+            result.missing_positions = ModelRc::new(VecModel::from(missing));
+        }
+    }
     let (Some(points), Some(stats)) = (values, stats) else {
         return result;
     };
