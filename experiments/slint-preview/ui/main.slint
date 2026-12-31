@@ -3651,7 +3651,8 @@ export component PreviewWindow inherits Window {
                                     text: manual-controls.show-bands
                                         ? manual-controls.share-deltas ? @tr("Ranges in {} · Difference in percentage points above or below zero.", root.unit-text(trend.unit))
                                         : @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
-                                        : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
+                                        : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit))
+                                            + " " + @tr("Range: Shift+drag or Shift+←/→");
                                     wrap: word-wrap;
                                 }
                                 if manual-controls.show-bands : IntervalHistogram {
@@ -3690,6 +3691,7 @@ export component PreviewWindow inherits Window {
                                     selected-label: self.selected-position > 0 && self.selected-position <= trend.marks.readings.length
                                         ? root.measurement-text(trend.marks.readings[self.selected-position - 1].value, root.language-index) : "";
                                     inspect(back) => { manual-controls.inspect(back); }
+                                    start-range(back) => { manual-controls.start-range(back); }
                                     commands: trend.commands;
                                     marks: trend.marks;
                                     tick-top: root.measurement-text(trend.tick-top, root.language-index);
@@ -4783,7 +4785,8 @@ export component PreviewWindow inherits Window {
                                     text: file-controls.show-bands
                                         ? file-controls.share-deltas ? @tr("Ranges in {} · Difference in percentage points above or below zero.", root.unit-text(trend.unit))
                                         : @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit-text(trend.unit))
-                                        : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
+                                        : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit))
+                                            + " " + @tr("Range: Shift+drag or Shift+←/→");
                                     wrap: word-wrap;
                                     accessible-role: text;
                                     accessible-label: self.text;
@@ -4824,6 +4827,7 @@ export component PreviewWindow inherits Window {
                                     selected-label: self.selected-position > 0 && self.selected-position <= trend.marks.readings.length
                                         ? root.measurement-text(trend.marks.readings[self.selected-position - 1].value, root.language-index) : "";
                                     inspect(back) => { file-controls.inspect(back); }
+                                    start-range(back) => { file-controls.start-range(back); }
                                     commands: trend.commands;
                                     marks: trend.marks;
                                     tick-top: root.measurement-text(trend.tick-top, root.language-index);

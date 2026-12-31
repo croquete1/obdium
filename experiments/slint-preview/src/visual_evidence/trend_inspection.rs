@@ -791,3 +791,49 @@ fn turns_skip_gaps_and_visit_plateaus_once_in_both_directions() {
     verify_viewport(&ui).unwrap();
     ui.hide().unwrap();
 }
+
+#[test]
+fn shift_drag_and_arrows_keep_the_first_observed_slot_across_gaps() {
+    use slint::platform::{Key, PointerEventButton};
+    let ui = trend_window(true);
+    let y = plot_middle(&ui);
+    let drag = |from, to| {
+        let button = PointerEventButton::Left;
+        let position = slint::LogicalPosition::new(from, y);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        let position = slint::LogicalPosition::new(to, y);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    let selected = || (ui.get_recorded_anchor(), ui.get_recorded_inspection());
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    drag(780., 557.);
+    assert_eq!(selected(), (0, 5));
+    drag(557., 103.);
+    assert_eq!(selected(), (5, 1));
+    drag(103., 780.);
+    assert_eq!(selected(), (5, 7));
+    press_key(&ui, Key::RightArrow.into());
+    assert_eq!(selected(), (5, 8));
+    ui.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
+    press_key(&ui, "a".into());
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    press_key(&ui, Key::LeftArrow.into());
+    assert_eq!(selected(), (8, 7));
+    press_key(&ui, Key::LeftArrow.into());
+    assert_eq!(selected(), (8, 6));
+    ui.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
+    verify_viewport(&ui).unwrap();
+    ui.hide().unwrap();
+}

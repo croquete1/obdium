@@ -298,6 +298,7 @@ export component WorkbenchChart inherits Rectangle {
     in property <brush> ink: WorkbenchTheme.accent;
     in property <bool> interactive;
     callback inspect(int);
+    callback start-range(int);
     private property <length> graph-height: max(1px, root.height - 36px);
     out property <length> plot-inset: root.tick-gutter;
     out property <length> plot-span: root.graph-width;
@@ -717,6 +718,15 @@ export component WorkbenchChart inherits Rectangle {
             if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
                 self.previous = -1;
                 self.follow();
+                // Only a real observation can start a range. Existing A
+                // stays fixed when extending it, even across a gap.
+                if event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt
+                    && !event.modifiers.meta && root.anchor-position == 0
+                    && root.positions == root.marks.readings.length && self.previous >= 0
+                    && self.previous < root.positions
+                    && root.marks.readings[root.positions - 1 - self.previous].value != "" {
+                    root.start-range(self.previous);
+                }
             }
         }
         moved => { if self.pressed { self.follow(); } }

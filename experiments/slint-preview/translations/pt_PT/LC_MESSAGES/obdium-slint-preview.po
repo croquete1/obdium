@@ -4798,3 +4798,9 @@ msgstr "Extremos"
 
 msgid "Next peak or valley (T), previous (Shift+T)"
 msgstr "Extremo seguinte (T), anterior (Shift+T)"
+
+msgid "Shift+drag or Shift+arrows to select a range"
+msgstr "Selecionar intervalo com Shift + arrasto ou Shift + setas"
+
+msgid "Range: Shift+drag or Shift+←/→"
+msgstr "Shift+arrasto ou Shift+←/→"

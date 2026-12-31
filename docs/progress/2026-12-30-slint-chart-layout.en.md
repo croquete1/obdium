@@ -298,3 +298,9 @@ In split percentage mode D shows the change per band in percentage points around
 With a cursor and no pinned reference, T and Shift+T cycle through peaks and valleys. Flat turns use the first equal sample after a reversal is confirmed. Gaps reset the direction.
 
 17bd2a789c58b03d68ef8567d0e92a2f6f458cb5 · cargo test --locked --offline --features test-support · Windows 410 · Linux 415 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Direct interval selection · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Shift with drag or horizontal arrows selects a range on manual and recorded traces. A gap cannot start a range. Existing anchors and band navigation retain priority.
+
+f04d01dfdf33f89f470611956378c90d5d79d465 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

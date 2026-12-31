@@ -298,3 +298,9 @@ Na comparação percentual de gravações e leituras manuais, D mostra a diferen
 Com o cursor ativo e sem referência, T e Shift+T percorrem extremos locais nos dois sentidos. Um patamar fica marcado na primeira leitura após confirmação da inversão. Uma lacuna interrompe a sequência.
 
 17bd2a789c58b03d68ef8567d0e92a2f6f458cb5 · cargo test --locked --offline --features test-support · Windows 410 · Linux 415 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
+
+### Seleção direta de intervalos · #514 · #531 · F08/F22 · IN_PROGRESS
+
+Shift com arrasto ou setas horizontais seleciona um intervalo nas curvas manuais e gravadas. Uma lacuna não inicia a seleção. A referência existente mantém-se. A navegação entre ocorrências de uma faixa mantém prioridade.
+
+f04d01dfdf33f89f470611956378c90d5d79d465 · cargo test --locked --offline --features test-support · Windows 411 · Linux 416 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
