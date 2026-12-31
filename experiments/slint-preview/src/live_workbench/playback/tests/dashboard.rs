@@ -101,6 +101,8 @@ fn dashboard_file_replacement_preserves_or_discards_the_correct_snapshot_and_sel
     assert_eq!(card(1).value, "0");
     assert_eq!(card(1).status, ReadingState::Historical);
     assert_eq!(card(1).count, 1);
+    assert_eq!(card(1).readings.row_count(), 1);
+    assert_eq!(card(1).readings.row_data(0).unwrap().reading, "0");
     deck.invoke_file_action(CardAction::Search, 0, "010d".into());
     assert_eq!(deck.get_recorded().matched, 1);
     let bad = dir.0.join("invalid.json");

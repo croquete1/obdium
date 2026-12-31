@@ -801,6 +801,72 @@ fn reading<S>(
 
 // Only project the visible cards. Use the same reading and validity rules
 // as the full trace without calculating its cursors, percentiles or histogram.
+fn held_readings(
+    card: &mut crate::DashboardCard,
+    points: &[Sample],
+    bounds: Bounds,
+    scale: Scale,
+    language: i32,
+) {
+    let origin = bounds.file_origin.unwrap_or(bounds.start);
+    let local = |text| crate::localize_measurement(text, language);
+    let time = |at: Instant| local(axis::label(at.saturating_duration_since(origin)));
+    let mut marks = Vec::with_capacity(points.len());
+    let mut previous = None;
+    let mut missing = false;
+    let mut high = 0;
+    let mut low = 0;
+    let gap = |before, after| {
+        let left = axis::horizontal(before, bounds.start, bounds.duration) as f32;
+        let right = axis::horizontal(after, bounds.start, bounds.duration) as f32;
+        crate::IntervalMark {
+            gap: true,
+            time: time(before),
+            until: time(after),
+            band: ObservationGap {
+                left,
+                right,
+                ..Default::default()
+            },
+            x: (left + right) / 2.,
+            ..Default::default()
+        }
+    };
+    for sample in points {
+        let Some(point) = sample else {
+            missing = true;
+            continue;
+        };
+        if let Some(before) = previous.filter(|_| missing) {
+            marks.push(gap(before, point.observed_at));
+        }
+        let (x, y) = coordinates(point, scale, bounds.start, bounds.duration);
+        let value = f64::from(point.value);
+        if value == scale.high {
+            high = marks.len();
+        }
+        if value == scale.low {
+            low = marks.len();
+        }
+        marks.push(crate::IntervalMark {
+            x: x as f32,
+            y: y as f32,
+            reading: local(number(value).into()),
+            time: time(point.observed_at),
+            ..Default::default()
+        });
+        previous = Some(point.observed_at);
+        missing = false;
+    }
+    // A final unanswered request has a known right boundary, but no value.
+    if let Some(before) = previous.filter(|_| missing || card.status == ReadingState::Missing) {
+        marks.push(gap(before, bounds.start + bounds.duration));
+    }
+    card.high_back = (marks.len() - high) as i32;
+    card.low_back = (marks.len() - low) as i32;
+    card.readings = ModelRc::new(VecModel::from(marks));
+}
+
 pub(super) fn card<S>(
     lane: &Lane<S>,
     values: Option<&[Sample]>,
@@ -846,6 +912,9 @@ pub(super) fn card<S>(
         pinned: None,
         file_origin,
     };
+    if let Some(language) = held_language {
+        held_readings(&mut card, points, bounds, stats.measured, language);
+    }
     card_changes(&mut card, points, held_language);
     card.span = seconds(duration).into();
     card.commands = overlay(points, stats.measured, start, duration).into();

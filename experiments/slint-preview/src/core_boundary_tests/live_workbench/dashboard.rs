@@ -72,7 +72,20 @@ fn dashboard_hold_does_not_pause_other_ecus_or_rewrite_the_history() {
     assert_eq!(card(3).changes.row_count(), card(3).count as usize);
     assert!(card(3).commands.matches("M ").count() >= 2);
     assert_eq!(card(2).value, "41");
+    assert_eq!(card(3).readings.row_count(), 0);
+    select(CardAction::Hold, 3);
+    let held = card(3);
+    let gap = held.readings.iter().find(|m| m.gap).unwrap();
+    assert_eq!((gap.time.as_str(), gap.until.as_str()), ("10", "14"));
+    assert!(gap.reading.is_empty());
+    assert_eq!(
+        panel.invoke_nearest_reading(held.readings.clone(), gap.x),
+        2
+    );
+    assert_eq!(held.high_back, 1);
+    assert_eq!(held.readings.row_data(7).unwrap().reading, "58");
     select(CardAction::ReleaseAll, 0);
+    assert_eq!(card(3).readings.row_count(), 0);
     assert_eq!(card(2).value, "60");
     assert_eq!(card(2).count, 8);
     assert_eq!(card(2).status, ReadingState::Observed);

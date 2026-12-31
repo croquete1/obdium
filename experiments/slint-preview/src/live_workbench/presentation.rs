@@ -106,6 +106,8 @@ pub(crate) fn configure_numbers(ui: &PreviewWindow) {
     ui.global::<WatchPanel>()
         .on_nearest_position(nearest_position);
     ui.global::<WatchPanel>().on_nearest_mark(nearest_mark);
+    ui.global::<crate::CardPanel>()
+        .on_nearest_reading(nearest_mark);
     let weak = ui.as_weak();
     ui.global::<WatchPanel>().on_number(move |value| {
         if let Some(ui) = weak.upgrade() {

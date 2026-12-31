@@ -1,12 +1,13 @@
 import { WorkbenchTheme, ChartGapBand, WorkbenchLineEdit } from "workbench-theme.slint";
 import { TimeInspector } from "chart-interaction.slint";
 import { Button } from "workbench-button.slint";
-import { Cell, ObservationGap, ComparisonLine } from "interval-summary.slint";
+import { Cell, IntervalMark, ObservationGap, ComparisonLine } from "interval-summary.slint";
 
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 export enum CardAction { open, back, search, priority-only, prioritize, hold, release-all, chart, previous, next }
 export struct CardChange { paired: bool, level: float, detail: string }
 export struct DashboardCard {
+    readings: [IntervalMark], high-back: int, low-back: int,
     peak-back: int, rise-back: int, fall-back: int,
     changes: [CardChange], rises: int, falls: int, unchanged: int, change-scale: string,
     key: int, title: string, code: string, source: string,
@@ -27,6 +28,7 @@ export global CardPanel {
     out property <string> layout: @tr("Cards");
     in-out property <bool> restore-live-focus;
     in-out property <bool> restore-file-focus;
+    pure callback nearest-reading([IntervalMark], float) -> int;
     callback live-action(CardAction, int, string);
     callback file-action(CardAction, int, string);
     public function send(timed: bool, action: CardAction, key: int, text: string) {
@@ -110,6 +112,41 @@ component CardPlot inherits Rectangle {
         y: root.height * root.item.last-y / 100 - 4px;
         background: root.item.value == "" ? WorkbenchTheme.plot : root.ink;
     }
+    in property <bool> interactive;
+    in property <int> back;
+    callback pick(int);
+    if root.interactive && root.back > 0 : Rectangle {
+        private property <IntervalMark> mark: root.item.readings[root.item.readings.length - root.back];
+        private property <length> cursor: root.width * self.mark.x / 100;
+        Rectangle {
+            x: parent.cursor - 2px;
+            width: 4px;
+            background: WorkbenchTheme.plot;
+            Rectangle { x: 1px; width: 2px; background: WorkbenchTheme.foreground; }
+        }
+        if !self.mark.gap : Rectangle {
+            x: parent.cursor - 6px;
+            y: parent.height * parent.mark.y / 100 - 6px;
+            width: 12px;
+            height: 12px;
+            border-width: 3px;
+            border-color: WorkbenchTheme.foreground;
+            background: WorkbenchTheme.plot;
+        }
+        TimeInspector {
+            width: parent.width;
+            height: parent.height;
+            span: self.width;
+            count: root.item.readings.length;
+            back: root.back;
+            positive-peak: root.item.high-back;
+            negative-peak: root.item.low-back;
+            label: @tr("Inspect held readings") + " · " + CardPanel.identity(root.item);
+            locate(x) => { return CardPanel.nearest-reading(root.item.readings, x); }
+            select(value) => { root.pick(value); }
+            close => { root.pick(1); }
+        }
+    }
 }
 
 component ChangePlot inherits Rectangle {
@@ -179,9 +216,14 @@ component ChangePlot inherits Rectangle {
 component ReadingCard inherits Rectangle {
     in property <bool> changes;
     private property <int> chosen;
+    private property <int> reading-back: 1;
+    private property <bool> reading-active: !root.changes && root.item.held && root.item.readings.length > 0;
+    private property <int> reading-index: max(0, root.item.readings.length - root.reading-back);
+    private property <IntervalMark> reading: root.item.readings[root.reading-index];
+    changed reading-active => { root.reading-back = 1; }
     private property <int> series: root.item.key;
     private property <bool> inspecting: root.changes && root.item.held && root.item.peak-back > 0;
-    changed series => { root.chosen = 0; }
+    changed series => { root.chosen = 0; root.reading-back = 1; }
     changed inspecting => { root.chosen = 0; }
     private property <int> back: root.chosen > 0 && root.chosen <= root.item.changes.length
         ? root.chosen : root.item.peak-back;
@@ -262,6 +304,9 @@ component ReadingCard inherits Rectangle {
         ink: root.ink;
     }
     if !root.changes && root.item.count > 0 : CardPlot {
+        interactive: root.reading-active && root.enabled;
+        back: root.item.readings.length - root.reading-index;
+        pick(value) => { root.reading-back = value; }
         x: 10px;
         y: 81px;
         width: parent.width - 20px;
@@ -287,8 +332,11 @@ component ReadingCard inherits Rectangle {
         height: 18px;
         accessible-role: text;
         accessible-label: self.text;
-        accessible-live-region: root.inspecting ? polite : off;
-        text: root.inspecting ? "#" + (root.item.changes.length - root.back + 1) + "   " + root.detail
+        accessible-live-region: root.inspecting || root.reading-active ? polite : off;
+        text: root.reading-active ? (root.reading.gap
+            ? @tr("Gap") + " · " + root.reading.time + " – " + root.reading.until + " s"
+            : root.reading.reading + " " + root.item.unit + " · " + (root.timed ? @tr("File time") + " " : "+") + root.reading.time + " s")
+            : root.inspecting ? "#" + (root.item.changes.length - root.back + 1) + "   " + root.detail
             : root.changes ? "↑ " + root.item.rises + "    ↓ " + root.item.falls + "    = " + root.item.unchanged
             + "    ·    ±" + root.item.change-scale + " " + root.item.unit
             : root.item.low + " – " + root.item.high
@@ -507,6 +555,13 @@ export component Dashboard inherits VerticalLayout {
             x: Math.mod(i, max(1, parent.columns)) * (self.width + parent.gutter);
             y: floor(i / max(1, parent.columns)) * (self.height + parent.gutter);
         }
+    }
+    if !root.changes && root.data.held > 0 : Text {
+        text: @tr("Drag a held line or use ← →. Shift + ↑ ↓ goes to the maximum or minimum. Esc returns to the latest position. Live times start at the first displayed reading.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
     }
     if !root.changes : Text {
         text: root.timed
