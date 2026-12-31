@@ -4626,10 +4626,10 @@ export component PreviewWindow inherits Window {
                     }
                 }
                 diagnostics-links := SectionLinks {
-                    visible: root.workbench-page == 2;
+                    visible: diagnostics-scroll.visible;
                     active: self.visible;
-                    x: 0px;
-                    y: 0px;
+                    x: diagnostics-scroll.x;
+                    y: diagnostics-scroll.y - self.height;
                     width: parent.width;
                     height: self.preferred-height;
                     scroll-y <=> diagnostics-scroll.content-y;
@@ -4653,6 +4653,7 @@ export component PreviewWindow inherits Window {
                         padding: WorkbenchTheme.space-4;
                         spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Diagnostics"); }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         WorkbenchActionCard {
                             heading: @tr("Offline DTC lookup");
                             Text {
