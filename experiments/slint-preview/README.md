@@ -73,6 +73,17 @@ The read-only console identifies the last response independently of
 the draft. **Fill in** copies a known response code to the editor.
 It does not send anything. **Run one read** remains a separate action.
 
+Select **Changes in read order** (Δ in compact windows) in **Cards** to
+compare neighbouring readings. Each card scales independently to the
+largest absolute change in its displayed history. The centre mark means
+no change. Shading indicates that at least one observation was missing.
+The bars show differences in the displayed unit. Elapsed time can vary.
+
+For live or recorded freeze frames, select **Show only replies to review**
+to filter multiple warnings by type. When several replies all need review, the
+category selector appears directly. Selecting another ECU resets the
+category and preserves unattributed evidence.
+
 In the monitor sidebar, tall marks locate gaps in read order for each
 series. One mark can represent several missed requests. A valid zero
 remains a reading. The strip uses positions in each series, so marks on
