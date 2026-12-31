@@ -125,6 +125,22 @@ fn card_bars_use_signed_changes_not_elapsed_rates_and_preserve_unpaired_slots() 
         Some(start),
         Some(0),
     );
+    assert!(flat.flat);
+    assert_eq!(
+        (flat.axis_start.as_str(), flat.axis_end.as_str()),
+        ("7", "8")
+    );
+    assert!(!running.flat);
+    assert_eq!(
+        (running.axis_start.as_str(), running.axis_end.as_str()),
+        ("0", "8")
+    );
+    let single = card(&lane(at), Some(&points[5..]), at, false, Some(start), None);
+    assert_eq!(
+        (single.axis_start.as_str(), single.axis_end.as_str()),
+        ("8", "8")
+    );
+    assert!(single.flat);
     assert_eq!(flat.unchanged, 1);
     assert_eq!(flat.change_scale, "0");
     assert_eq!(flat.changes.row_data(0).unwrap().level, 0.);

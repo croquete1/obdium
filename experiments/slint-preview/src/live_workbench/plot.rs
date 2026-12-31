@@ -917,6 +917,12 @@ pub(super) fn card<S>(
     }
     card_changes(&mut card, points, held_language);
     card.span = seconds(duration).into();
+    // Acquisition cards are relative to the first real observation. A
+    // recording keeps its file origin even when the visible history rolls.
+    let origin = file_origin.unwrap_or(start);
+    card.axis_start = axis::label(start.saturating_duration_since(origin));
+    card.axis_end = axis::label(end.saturating_duration_since(origin));
+    card.flat = stats.measured.low == stats.measured.high;
     card.commands = overlay(points, stats.measured, start, duration).into();
     card.mean_y = vertical_position(stats.mean, stats.measured) as f32;
     let (x, y) = coordinates(last, stats.measured, start, duration);

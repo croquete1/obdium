@@ -180,6 +180,8 @@ impl<H> Cards<H> {
             for value in [
                 &mut item.value,
                 &mut item.span,
+                &mut item.axis_start,
+                &mut item.axis_end,
                 &mut item.file_time,
                 &mut item.low,
                 &mut item.high,
