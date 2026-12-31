@@ -129,6 +129,14 @@ The English description is separate from the source and technical note.
 Warnings distinguish absent entries and codes requiring vehicle context
 from catalogue failures.
 
+Line cards label their own range. A constant trace has a single value
+guide. The unheld time axis starts at the first displayed live observation
+or at the actual offset in a recording. The dashed line shows the mean.
+
+The temporary custom PID monitor counts each definition once.
+The attention filter keeps all replies for each incomplete or
+failed definition. It does not change the polling list or start a read.
+
 In the monitor sidebar, tall marks locate gaps in read order for each
 series. One mark can represent several missed requests. A valid zero
 remains a reading. The strip uses positions in each series, so marks on
