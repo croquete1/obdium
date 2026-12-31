@@ -351,3 +351,9 @@ bb17a8c9d3ab0f0e48deeb7aa7ecbc105e306fb3 · cargo test --locked --offline --feat
 Read selection shows the chosen operation and search respects byte order. Portuguese labels support accent-insensitive search in console and OEM results. A duplicate handle reproduced a persistent unit file lock on Linux. Explicit unlock ends the transaction. Nine preference tests passed ten times. Earlier failures may have other causes.
 
 74dfdabd757caa973c8ffd1fcdb440fa7ec1ce73 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Readiness comparison by monitor · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Diagnostics, recordings and console group differing results by monitor across identified ECUs. Full evidence remains available. Unknown states have distinct wording and emphasis.
+
+2e647f62bcb1ffb1306d22488e0faf29a6704bc3 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

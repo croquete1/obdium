@@ -1210,7 +1210,10 @@ component ReadinessList inherits VerticalLayout {
     in property <FrameChoices> sources;
     out property <int> selection: chooser.current-index;
     in property <[ReadinessResultRow]> focused-rows;
-    changed rows => { chooser.current-index = 0; }
+    in property <[ReadinessResultRow]> differences;
+    changed rows => { chooser.current-index = 0; compare.checked = false; }
+    changed selection => { compare.checked = false; }
+    changed reduced => { compare.checked = false; }
     pure callback source-name(string) -> string;
     pure callback describe(ReadinessResultRow) -> string;
     pure callback caution(ReadinessResultRow) -> bool;
@@ -1230,6 +1233,33 @@ component ReadinessList inherits VerticalLayout {
         enabled: self.visible;
         model: root.sources.labels;
         accessible-label: @tr("Show monitor details for ECU");
+    }
+    pure function uncertain(row: ReadinessResultRow) -> bool {
+        return row.kind == ReadinessDisplayKind.no-validated-replies
+            || (row.kind == ReadinessDisplayKind.monitor
+                && (row.availability == ReadinessMonitorAvailability.unknown
+                    || row.completeness == ReadinessMonitorCompleteness.unknown));
+    }
+    compare := WorkbenchCheckBox {
+        visible: root.differences.length > 0 && root.selection == 0 && !root.reduced;
+        enabled: self.visible;
+        text: @tr("Compare monitors with different ECU results");
+        accessible-label: self.text;
+    }
+    if compare.visible && compare.checked : VerticalLayout {
+        spacing: WorkbenchTheme.space-1;
+        Text {
+            text: @tr("Only reported states are compared. Different support can be normal. Full results follow.");
+            color: WorkbenchTheme.foreground;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        for item in root.differences : ResponseRow {
+            text: root.describe(item);
+            caution: root.uncertain(item) || root.caution(item);
+            invalid: root.uncertain(item);
+        }
     }
     if chooser.visible && root.selection > 0 : Text {
         text: @tr("All ECU summaries, incomplete monitors and unresolved replies remain visible.");
@@ -1262,7 +1292,8 @@ component ReadinessList inherits VerticalLayout {
         }
         ResponseRow {
             text: root.describe(row);
-            caution: root.caution(row);
+            caution: root.uncertain(row) || root.caution(row);
+            invalid: root.uncertain(row);
         }
     }
 }
@@ -2360,9 +2391,11 @@ export component PreviewWindow inherits Window {
 
     pure callback readiness-sources([ReadinessResultRow], string, string) -> FrameChoices;
     pure callback focus-readiness([ReadinessResultRow], int, FrameChoices) -> [ReadinessResultRow];
+    pure callback differing-monitors([ReadinessResultRow]) -> [ReadinessResultRow];
     pure callback readiness-attention([ReadinessResultRow]) -> [ReadinessResultRow];
     pure function readiness-caution(row: ReadinessResultRow) -> bool {
         return row.kind == ReadinessDisplayKind.no-reply || row.kind == ReadinessDisplayKind.no-validated-replies
+            || row.kind == ReadinessDisplayKind.pid-unsupported
             || (row.kind == ReadinessDisplayKind.ecu-summary && row.mil-on)
             || (row.kind == ReadinessDisplayKind.monitor && !row.can-hide);
     }
@@ -4471,6 +4504,7 @@ export component PreviewWindow inherits Window {
                                 rows: root.native-readiness-rows;
                                 reduced <=> root.native-readiness-reduced;
                                 attention: root.readiness-attention(self.rows);
+                                differences: root.differing-monitors(self.rows);
                                 sources: root.readiness-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 focused-rows: root.focus-readiness(self.rows, self.selection, self.sources);
                                 source-name(value) => { return root.diagnostic-origin(value); }
@@ -5751,6 +5785,7 @@ export component PreviewWindow inherits Window {
                                 rows: root.recorded-readiness-rows;
                                 reduced <=> root.recorded-readiness-reduced;
                                 attention: root.readiness-attention(self.rows);
+                                differences: root.differing-monitors(self.rows);
                                 sources: root.readiness-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 focused-rows: root.focus-readiness(self.rows, self.selection, self.sources);
                                 source-name(value) => { return root.diagnostic-origin(value); }
@@ -6361,6 +6396,7 @@ export component PreviewWindow inherits Window {
                                 rows: root.native-readiness-rows;
                                 reduced <=> root.native-readiness-reduced;
                                 attention: root.readiness-attention(self.rows);
+                                differences: root.differing-monitors(self.rows);
                                 sources: root.readiness-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
                                 focused-rows: root.focus-readiness(self.rows, self.selection, self.sources);
                                 source-name(value) => { return root.diagnostic-origin(value); }

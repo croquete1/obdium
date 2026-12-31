@@ -351,3 +351,9 @@ bb17a8c9d3ab0f0e48deeb7aa7ecbc105e306fb3 · cargo test --locked --offline --feat
 A consola identifica a leitura escolhida e respeita a ordem dos bytes na pesquisa. Os nomes portugueses admitem pesquisa sem acentos na consola e nos perfis OEM. Em Linux foi reproduzido um bloqueio persistente com um descritor duplicado. A gravação das unidades liberta o bloqueio no fim da transação. Nove testes de preferências passaram em dez repetições, sem atribuir todas as falhas anteriores a esta causa.
 
 74dfdabd757caa973c8ffd1fcdb440fa7ec1ce73 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
+
+### Comparação da prontidão por monitor · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Diagnóstico, gravações e consola permitem comparar resultados diferentes por monitor entre ECUs identificadas. A lista completa mantém-se disponível. Os estados desconhecidos têm texto e destaque próprios.
+
+2e647f62bcb1ffb1306d22488e0faf29a6704bc3 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.

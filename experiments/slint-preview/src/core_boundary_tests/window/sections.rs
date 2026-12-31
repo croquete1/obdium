@@ -445,6 +445,31 @@ fn readiness_focus_keeps_each_ecu_missing_reply_and_incomplete_monitor() {
     assert!(!ui.get_recorded_readiness_reduced());
     let all = ui.get_native_readiness_rows();
     assert_eq!(all.row_count(), 26);
+    let differing = ui.invoke_differing_monitors(all.clone());
+    let pairs = differing.iter().collect::<Vec<_>>();
+    assert!(!pairs.is_empty());
+    assert_eq!(pairs.len() % 2, 0);
+    for pair in pairs.as_chunks::<2>().0 {
+        assert_eq!(pair[0].kind, Kind::Monitor);
+        assert_eq!(pair[0].monitor, pair[1].monitor);
+        assert_ne!(pair[0].source, pair[1].source);
+        assert!(
+            pair[0].availability != pair[1].availability
+                || pair[0].completeness != pair[1].completeness
+        );
+    }
+    let same = |mut other: crate::ReadinessResultRow| {
+        other.source = "7EC".into();
+        slint::ModelRc::new(slint::VecModel::from(vec![pairs[0].clone(), other]))
+    };
+    assert_eq!(
+        ui.invoke_differing_monitors(same(pairs[0].clone()))
+            .row_count(),
+        0
+    );
+    let mut unknown = pairs[1].clone();
+    unknown.monitor = crate::ReadinessMonitorName::Unknown;
+    assert_eq!(ui.invoke_differing_monitors(same(unknown)).row_count(), 0);
     let sources = ui.invoke_readiness_sources(all.clone(), "All".into(), "Legacy".into());
     assert_eq!(sources.keys.row_count(), 3);
     for index in [1, 2] {

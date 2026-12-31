@@ -321,6 +321,43 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
     }
 }
 
+fn differing_monitors(rows: ModelRc<ReadinessResultRow>) -> ModelRc<ReadinessResultRow> {
+    // Use the typed monitor identity. Reserved bits and unidentified replies
+    // are not evidence that two ECUs describe the same monitor.
+    let mut groups: Vec<Vec<ReadinessResultRow>> = Vec::new();
+    for row in rows.iter().filter(|row| {
+        row.kind == ReadinessDisplayKind::Monitor
+            && !row.source.is_empty()
+            && !matches!(
+                row.monitor,
+                ReadinessMonitorName::Unknown | ReadinessMonitorName::Reserved
+            )
+    }) {
+        if let Some(group) = groups.iter_mut().find(|group| {
+            group
+                .first()
+                .is_some_and(|first| first.monitor == row.monitor)
+        }) {
+            group.push(row);
+        } else {
+            groups.push(vec![row]);
+        }
+    }
+    let mut differences = Vec::new();
+    for group in groups {
+        let Some(first) = group.first() else { continue };
+        let distinct = group.iter().any(|row| row.source != first.source);
+        if distinct
+            && group.iter().any(|row| {
+                row.availability != first.availability || row.completeness != first.completeness
+            })
+        {
+            differences.extend(group);
+        }
+    }
+    ModelRc::new(VecModel::from(differences))
+}
+
 fn reporting_sources(
     rows: &ModelRc<DtcResultRow>,
     code: &str,
@@ -920,6 +957,7 @@ fn configure_measurements(ui: &PreviewWindow) {
                 || row.source == source
         }))
     });
+    ui.on_differing_monitors(differing_monitors);
     ui.on_readiness_attention(|rows| {
         use slint::ModelExt;
         ModelRc::new(rows.filter(|row| !row.can_hide))

@@ -1174,6 +1174,12 @@ msgstr "Filtrar perfis offline por ECU"
 msgid "Choose a code below or enter it in the field."
 msgstr "Escolha um código abaixo ou escreva-o no campo."
 
+msgid "Compare monitors with different ECU results"
+msgstr "Comparar monitores com resultados diferentes entre ECU"
+
+msgid "Only reported states are compared. Different support can be normal. Full results follow."
+msgstr "Comparam-se apenas os estados comunicados. As ECU podem suportar monitores diferentes. Seguem-se os resultados completos."
+
 msgid "Selected read: {} · {}"
 msgstr "Leitura selecionada: {} · {}"
 
