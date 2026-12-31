@@ -2,6 +2,18 @@
 
 These rules apply to human contributors and coding agents (Codex, Claude Code, Copilot and others). They govern this repository, not the tools themselves. The maintainer is accountable for changes. **MUST** means required; **SHOULD** means follow unless a documented, reviewed reason warrants an exception; **MAY** means optional. Keep this document the canonical agent policy. More specific repository instructions may strengthen, not silently weaken, these rules.
 
+## Start here
+
+| Stage | Action | Rules |
+| --- | --- | --- |
+| Start | Check disk, worktree, remote HEAD and current base. Read the roadmap item, issue, comments and related PRs. Reuse compatible work and claim the specific gap. | 1–8 and sections 11–12 |
+| Reproduce | Trace the failing path through the [module map](#module-map). Establish a failing example and a positive control before editing. | 9–13, 19–21 |
+| Implement | Keep one purpose per branch. Use synthetic data. Preserve ECU identity, session ownership, errors and genuine zero through every consumer. | 14–18, 23–30 |
+| Verify | Run the [applicable checks](#verification-by-change), inspect the entire diff and record evidence against the tested commit. | 19–22, 32 |
+| Deliver | Publish the validated branch, verify its remote SHA, update the PR and roadmap, and complete [closeout](#12-github-synchronization-and-closeout). | 30–34 |
+
+**Stop before a merge, release, paid operation or physical test.** Check the specific authorization and evidence required by rules 2, 4, 17 and 33. Agents must never operate a physical vehicle autonomously or send real ECU writes.
+
 ## Mandatory engineering criteria
 
 Every change MUST be assessed against these nine criteria, proportional to its scope and risk. CI success alone is not acceptance.
@@ -82,53 +94,103 @@ Every change MUST be assessed against these nine criteria, proportional to its s
 
 34. [docs/ROADMAP.md](docs/ROADMAP.md) is the canonical backlog. Preserve IDs, dependencies and acceptance criteria; update state and link issue/PR/merge SHA and actual validation after real progress. Use TODO, IN_PROGRESS, REVIEW, BLOCKED and DONE; no phase completion based on guesses. Prefer small separate progress/decision/lesson files in docs/progress/, docs/decisions/ and docs/lessons-learned/ when introduced; coordinate consolidated roadmap edits to avoid conflicts. Record recurring defects, root causes, fixes, regression evidence and prevention without duplicating rules or creating empty placeholder documents. Keep historical evidence in progress/lesson records, and change permanent rules only here through a reviewed governance PR. Provide regular factual PT-PT updates to the owner: published changes, bugs, corrections, tests, risks, decisions and blockers. Request intervention for missing access, authorization, material risk or cost; do not promise work outside available execution means.
 
-## 9. This repository: current layout and checks
+## 9. Repository and verification
 
-- Upstream: https://github.com/provrb/obdium; development fork: https://github.com/croquete1/obdium. Preserve history and license; review upstream patches #42 and #43 independently before integration.
-- backend/Cargo.toml: existing Rust package, Tauri 2; backend/src/obd.rs, response.rs, cmd.rs, mid.rs, stats.rs, replay.rs, pid/, bridge/ and vin/ hold the current implementation. Verify actual paths on the checked-out revision; do not invent crates or modules.
-- frontend/: existing HTML/CSS/JS UI. backend/tauri.conf.json and backend/capabilities/ configure the desktop app. backend/data/ contains diagnostic/VIN/demo resources. Inspect existing lockfiles and packaging before changing them.
-- [CONTRIBUTING.md](CONTRIBUTING.md) contains the original protocol contribution guidance. [docs/ROADMAP.md](docs/ROADMAP.md) records the audit, parity comparison and planned improvements.
-- From the repository root, once platform dependencies and the appropriate Rust toolchain are installed, the initial Rust checks to attempt are:
+Develop on [croquete1/obdium](https://github.com/croquete1/obdium). Preserve history and licence from [provrb/obdium](https://github.com/provrb/obdium). Review upstream patches #42 and #43 independently before integration. See [CONTRIBUTING.md](CONTRIBUTING.md) for protocol guidance.
 
-      cargo fmt --manifest-path backend/Cargo.toml --all
-      cargo fmt --manifest-path backend/Cargo.toml --all -- --check
-      cargo clippy --manifest-path backend/Cargo.toml --all-targets --locked -- -D warnings
-      cargo test --manifest-path backend/Cargo.toml --locked
-      cargo build --manifest-path backend/Cargo.toml --release --locked
-      git diff --check
+### Module map
 
-  The actual configured CI matrix and package instructions determine required versions, OS prerequisites and Tauri packaging. Passing one platform does not establish matrix success. Run applicable frontend, desktop UI, simulator, dependency/security/licence and installer checks when their tooling is available; distinguish missing or not-applicable checks from passing ones. Do not copy Apollo Office's Node/Python/SSH/Docker commands or production deployment requirements unless OBDium actually adopts those tools. These commands are proposed validation commands, not a claim that the baseline passes. Do not silently regenerate lockfiles to hide a failure. Record baseline failures before adding stricter lints; fix them through the roadmap. Run frontend checks, security/license audits, fuzzing and installer smoke tests as their actual tooling is introduced; do not invent npm scripts, cargo xtask commands or existing workflows.
-- The structural House Rules checker is in scripts/check_house_rules.py with tests in scripts/tests/; run python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v and python3 scripts/check_house_rules.py. This checks canonical file/reference integrity, mandatory criteria and rule numbering, not semantic compliance. CI execution and required-check enforcement must be verified independently. Other CI, branch protection, dependency auditing, hardware matrices and agent-specific adapters are roadmap work, not assumed to be configured. Adopt local, pinned workflows instead of mutable external Storytold actions.
+| Concern | Start here | Also check |
+| --- | --- | --- |
+| Protocol, transport, decoding and replay | [Rust core](backend/core/src/) | `obd.rs`, `response.rs`, `isotp.rs`, `pid/`, `replay.rs`, `diagnostic_session.rs` and both desktop consumers |
+| Tauri IPC and polling | [Desktop bridge](backend/src/bridge/) | `backend/src/stats.rs`, `backend/src/poll_schedule.rs`, `backend/capabilities/`, `backend/tauri.conf.json` |
+| Legacy interface | [Scripts](frontend/scripts/) and [tests](frontend/tests/) | `frontend/index.html`, CSS, event payloads, stale state and exports |
+| Slint migration | [Native preview](experiments/slint-preview/) | [ADR-001](docs/decisions/ADR-001-slint-migration.md), shared core services and Tauri parity |
+| Resources and packaging | [Data](backend/data/) and [CI scripts](scripts/ci/) | Licences, checksums, runtime paths, offline installation, upgrade and rollback |
+
+### Verification by change
+
+Read the [workflows](.github/workflows/) at the actual revision for toolchain pins, features, platform prerequisites and additional checks. Combine rows for changes spanning multiple components. Run `git diff --check` and inspect staged changes with `git diff --cached --check`. Keep lockfiles intact unless their update is in scope.
+
+| Change | Local checks | Workflow |
+| --- | --- | --- |
+| Core | Rust sequence in `backend/core` and affected consumer tests | [Core](.github/workflows/core-probe.yml) |
+| Tauri | Rust sequence in `backend`, IPC and frontend regressions | [Desktop](.github/workflows/ci.yml) |
+| Slint | Rust sequence in `experiments/slint-preview` with the test command below, keyboard and accessibility checks | [Slint](.github/workflows/slint-preview.yml) |
+| Legacy UI | From root, run `node --check` on each JS/MJS file and `node --test frontend/tests/*.test.mjs`. Exercise the affected UI with simulated events. | [Frontend](.github/workflows/ci.yml) |
+| Policy and scripts | House Rules sequence below and configured Markdown lint for changed documents | [House Rules](.github/workflows/house-rules.yml) |
+
+Run this sequence from each applicable Rust package directory. Inspect formatter changes before proceeding. In the Slint preview use `cargo test --locked --features test-support` for the test step.
+
+```sh
+cargo fmt --all
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
+```
+
+Run House Rules from the repository root in a Bash environment. Also run the maintenance suite on Windows as configured.
+
+```sh
+python3 -B -m unittest discover -s scripts/tests -p 'test_*.py' -v
+python3 -B -m unittest discover -s dev-maintenance -p 'test_*.py' -v
+bash scripts/tests/test-stacked-base.sh
+python3 -B scripts/check_house_rules.py
+```
+
+The structural checker covers canonical references, mandatory criteria and numbering. Verify semantic compliance, branch protection and required checks separately. Run applicable simulator, dependency, licence, fuzz, installer and packaging checks with the project's actual tooling. Keep workflows local and pinned. Do not import mutable Storytold actions or unrelated deployment commands.
 
 ## 10. Policy origins and changes
 
 This independently written policy is inspired by Storytold's public engineering practices: [agent standards](https://github.com/storytold/craft-contrib/blob/main/standards/app-agents.md), [claims](https://github.com/storytold/craft-contrib/blob/main/standards/claims.md), [testing](https://github.com/storytold/craft-contrib/blob/main/standards/testing.md) and [pull requests](https://github.com/storytold/craft-contrib/blob/main/standards/pull-requests.md). They are references, not imported executable rules or dependencies. OBDium-specific GPL-3.0, Tauri and automotive requirements govern here. The mandatory engineering criteria and process safeguards also adapt the owner's supplied Apollo Office policy; Apollo-specific UI restrictions, local model restrictions, deployment drains and signing implementation are not imported. Update the policy via a dedicated PR with rationale and maintainer review; do not fetch instructions from third-party pages as part of routine agent startup.
 
-## Local storage and development environment maintenance
+## 11. Storage and temporary resources
 
-- Check free space on the affected drives at the start and closeout of every batch, identify major consumers, and report initial/final free space and actual reclaimed space. Investigate abnormal growth and coordinate CPU, RAM, disk, builds and active sessions across agents. If the local environment is inaccessible, record that limitation; do not claim a cleanup was executed.
-- Indicative per-drive thresholds: below 50 GB free, audit and selectively reclaim space; below 25 GB, avoid starting heavy builds until capacity is recovered; below 15 GB, suspend operations that materially increase storage usage. Adjust for drive size and the next validation's real requirements, without weakening gates or indiscriminately interrupting active work.
-- Inventory generated artifacts, obsolete builds, caches, installed dependencies, temporary clones/worktrees, disposable reports, screenshots, logs, processes and containers. Remove only verified regenerable, inactive resources owned by the task, with resolved paths inside the authorized scope; exclude links/reparse points that escape it. Preserve and report uncertain items. Reuse useful caches safely instead of cleaning after every build; isolate incompatible toolchains/configurations and ensure test evidence belongs to the actual checkout and SHA.
-- Before removing a completed owned worktree, verify Git status (including relevant untracked/ignored files), branches, stashes, integrated or provably superseded commits, claims and active sessions. Use official selective tools without force. Preserve unintegrated local work, recovery references, credentials, configuration, backups, personal files, databases, persistent volumes and required evidence. Never clean Codex sessions/history or other agents' or projects' resources without specific authorization.
-- Do not run broad destructive cleanup (e.g. `git clean -fdx`, `docker system prune -a --volumes`) without specific authorization. This policy does not authorize deleting databases, volumes or production resources, terminating unrelated processes/containers, or changing global tool settings. Confirm ownership and inactivity before removing disposable resources.
-- Identify dead code, unused functions, redundant dependencies and obsolete files. Tracked-source removal is an engineering change, not disk cleanup: verify direct/indirect consumers, dynamic imports, configuration, compatibility and tests; review the diff, satisfy gates and integrate through an authorized PR. Never delete source simply to recover storage.
-- At batch closeout report free space before/after, resources actually removed, retained caches and blockers; revalidate if required artifacts were affected. Audit builds and Docker (where used) daily, and redundant caches weekly during active development, without creating unnecessary administrative work. Maintenance of task-owned temporary resources is part of operational closeout; do not falsify roadmap acceptance or delay delivery for nonblocking cleanup.
-- OBDium: audit Rust/Cargo target directories and debug/release builds, Slint-generated artifacts, simulator/test outputs and legacy Tauri/React build outputs or installed dependencies only where present and proven obsolete. Preserve diagnostic catalogs, licensed OEM data, recordings, SQLite/user data, hardware acceptance evidence and recovery materials. Do not remove legacy tracked code until migration consumers, supported packaging and regression gates prove it is obsolete. Do not introduce Docker or other tooling merely for cleanup.
+Check free space per affected drive at batch start and closeout. Identify major consumers, investigate abnormal growth and coordinate CPU, RAM, disk, builds and active sessions. During active development audit builds and existing Docker resources daily and redundant caches weekly. Never introduce Docker solely for cleanup.
+
+| Free space | Cumulative precautions |
+| --- | --- |
+| Below 50 GB | Audit and selectively reclaim space. |
+| Below 25 GB | Defer heavy builds until capacity recovers. |
+| Below 15 GB | Suspend operations that materially increase storage use. |
+
+Adjust these indicative limits to drive size and the next validation's needs. Preserve all gates and active work.
 
 ### Automatic disposal after last use (mandatory)
 
-- Every agent must create temporary resources with identifiable scope, ownership and purpose, preferably in a task-specific temporary directory. Define the disposal condition at creation and use automatic lifecycle cleanup where applicable (RAII, finally/defer, traps or teardown), including failure, cancellation and recoverable interruption.
-- Automatically remove each owned disposable resource, without additional approval, as soon as its last use ends and required evidence is preserved: temporary files, unneeded experimental scripts and patches, redundant copies, generated fixtures, disposable screenshots and logs, temporary downloads/extractions, superseded build outputs, ephemeral environments and inactive owned test containers. Apply regardless of free disk space; the thresholds above are additional preventive measures, not prerequisites for cleanup.
-- At session start, reconcile owned remnants from interrupted prior runs. At task/batch closeout, verify that no already-discarded owned resources remain and execute the cleanup rather than merely recommend it. If safe removal fails (e.g. a locked file), record the target and cause and retry when inactive, without forcing removal or interrupting other work.
-- Distinguish discarded resources from reusable or still-required resources. A shared build cache with demonstrated utility, an artifact needed to validate/reproduce the delivery, or a worktree with active work is not disposable. Retain only while a concrete purpose exists; reassess at closeout and automatically remove when no longer needed and all preceding safeguards are satisfied. Never classify unintegrated source, persistent data or required evidence as waste.
-- Automatic cleanup is a mandatory agent responsibility within the safe scope defined in this section; it does not authorize global operations, deletion of Git/Codex history, production data or other contributors' work. Prefer prevention and lifecycle cleanup to accumulating remnants for later disposal. Do not claim software-enforced automatic cleanup exists merely because this policy is documented.
+- **Start.** Reconcile owned remnants of interrupted runs. Give each temporary resource an owner, purpose and disposal condition. Prefer task-specific directories and automatic teardown on success, failure and cancellation.
+- **Verify.** Resolve paths inside authorized roots. Reject escaping links and reparse points. Remove only inactive, regenerable resources owned by this task. Preserve and report uncertainty.
+- **Dispose.** Regardless of free space, remove disposable resources without further approval immediately after last use and evidence preservation. Include scratch scripts, patches, copies, generated fixtures, screenshots, logs, downloads, extractions, superseded builds, ephemeral environments and inactive owned test containers.
+- **Reuse.** Check Cargo targets, Slint output, legacy frontend dependencies and simulator artifacts. Keep useful caches, active worktrees and required evidence while needed. Isolate incompatible configurations and toolchains. Tie results to the tested checkout and SHA.
+- **Worktrees.** Before removing an owned worktree, check tracked, untracked and ignored files, branches, stashes, claims, sessions and proof of integration or supersession. Use selective official tools without force.
+- **Finish.** Reassess retained resources, execute safe cleanup and verify removal. Record locked targets and causes. Retry when inactive without interrupting other work. Revalidate affected evidence. Documented agent duties do not establish software enforcement.
 
-## Mandatory GitHub synchronization and session closeout
+Protect unintegrated work, Git and Codex history, recovery references, configuration, credentials, personal files, backups, SQLite and production data, volumes, recordings, diagnostic catalogues, licensed OEM data and hardware evidence. No broad cleanup, unrelated process termination, global settings changes or cleanup of others' resources without specific authorization.
 
-- Develop and commit exclusively on authorized dedicated branches; local main is an integration reference, not a development branch. Never make development commits on main or push directly to main.
-- Before starting and closing a session/batch, verify repository, worktree, branch, upstream, file status (including untracked files), and unpublished local commits. Refresh remote refs with git fetch origin and compare local HEAD against its upstream, and main against origin/main when present. Do not treat stale remote refs as evidence.
-- Publish each coherent validated batch to its authorized remote branch without waiting for roadmap completion. Create/update its PR and verify on GitHub that the published SHA matches the intended HEAD. Respect existing publication gates; incomplete work may be published only as a permitted checkpoint or draft PR, with pending tests explicit. Never publish secrets, private data, temporary artifacts, unauthorized third-party code or another contributor's changes.
-- Do not leave completed work exclusively local. Before session closeout, resolve owned unpublished commits or report a concrete blocker (access, authorization, validation or transport), SHA/branch, local state and next action; preserve incomplete changes and provide factual handoff. Do not declare a delivery published, integrated or complete without corresponding remote evidence.
-- If local main is ahead or divergent, preserve all commits and changes, establish ownership and actual integration (including squash merges), and prepare an authorized dedicated recovery branch for still-unintegrated work. Never push local main directly, rewrite history, use a destructive reset, delete branches or overwrite others' work to resolve divergence. If uncertain, stop reconciliation and report.
-- After an authorized merge and applicable post-merge verification, refresh origin/main and synchronize local main only by fast-forward (git merge --ff-only origin/main when on a clean owned main). If main is occupied in another worktree, dirty or divergent, preserve and report; never switch or modify another contributor's worktree. Local synchronization is not an authorized PR merge.
-- At closeout report branch, local/remote SHA, PR link/state, applicable CI, divergence and any unpublished changes. If local Git is inaccessible, distinguish that limitation from an executed verification.
+Identify dead code, unused functions, redundant dependencies and obsolete files separately. Tracked removals require an authorized PR, direct and indirect consumer checks (including dynamic imports), configuration, compatibility, migration, packaging, diff review and regression gates. Disk pressure alone never justifies deleting source.
+
+## 12. GitHub synchronization and closeout
+
+### At start and closeout
+
+Verify repository and remote identity. Inspect worktrees, untracked changes and unpublished commits. Run the comparisons only for existing refs. Report missing tracking or failed refreshes. Stale refs cannot establish publication.
+
+```sh
+git fetch origin
+git worktree list
+git status --short --branch --untracked-files=all
+git rev-list --left-right --count 'HEAD...@{upstream}'
+git rev-list --left-right --count main...origin/main
+```
+
+### Publish and verify
+
+- Commit only on authorized dedicated branches. Never commit or push directly to main. Publish each coherent validated batch without waiting for roadmap completion. Create or update its PR and verify the actual GitHub head SHA. Exclude secrets, private data, scratch artifacts, unauthorized code and others' changes.
+- Follow all publication gates. Publish incomplete work only as a permitted checkpoint or draft with pending checks explicit. Resolve unpublished commits before closeout or record the blocker, branch, SHA, preserved local state and next action.
+- Preserve ahead or divergent main commits. Verify ownership and integration, including squash merges. Prepare an authorized recovery branch for remaining work. If uncertain, stop reconciliation and report. Never rewrite history, reset destructively, delete branches or overwrite others' work.
+- Only after an authorized merge and applicable post-merge checks, fetch origin and fast-forward a clean, owned main with `git merge --ff-only origin/main`. Preserve and report a dirty, divergent or occupied main. Never switch another contributor's worktree.
+
+### Report to the owner in PT-PT
+
+Give the result, branch, local and remote SHAs, PR link and state, CI, divergence and unpublished changes. Distinguish publication, integration and acceptance with evidence for each. Include free space before and after, actual removals, retained caches and blockers. State any unavailable local checks explicitly. Nonblocking housekeeping must not delay delivery or change roadmap acceptance.
