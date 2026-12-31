@@ -320,11 +320,47 @@ component VinSummary inherits StatusSummary {
     inks: [WorkbenchTheme.observed, WorkbenchTheme.error, WorkbenchTheme.warning];
 }
 
+export enum DtcLookupStatus { idle, loading, invalid, context, found, missing, unavailable, unverified, expired }
+
+struct CatalogueReply {
+    status: DtcLookupStatus,
+    message: string,
+    description: string,
+    code: string,
+}
+
+component CatalogueResult inherits VerticalLayout {
+    in property <CatalogueReply> reply;
+    private property <bool> found: root.reply.status == DtcLookupStatus.found;
+    private property <bool> failed: root.reply.status == DtcLookupStatus.unverified
+        || root.reply.status == DtcLookupStatus.unavailable || root.reply.status == DtcLookupStatus.expired
+        || root.reply.status == DtcLookupStatus.invalid;
+    spacing: WorkbenchTheme.space-1;
+    accessible-role: groupbox;
+    accessible-label: @tr("Local lookup") + " " + root.reply.code;
+    accessible-live-region: polite;
+    if root.found : ResponseRow {
+        annotation: root.reply.code + " · " + @tr("English description");
+        text: root.reply.description;
+    }
+    if root.found : Text {
+        text: root.reply.message;
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if !root.found : ResponseRow {
+        text: root.reply.message;
+        caution: root.reply.status != DtcLookupStatus.loading;
+        invalid: root.failed;
+    }
+}
+
 component DtcResponses inherits VerticalLayout {
     in property <bool> wide;
     in property <string> query;
-    in property <string> reference;
-    in property <bool> busy;
+    in property <CatalogueReply> reply;
     callback lookup(string);
     in property <string> reporters;
     out property <string> selected-code: root.code;
@@ -398,7 +434,7 @@ component DtcResponses inherits VerticalLayout {
             preferred-height: WorkbenchTheme.control-height;
             text: @tr("Local lookup");
             accessible-label: @tr("Look up {} in the local catalogue", root.code);
-            enabled: root.code != "" && !root.busy;
+            enabled: root.code != "" && root.reply.status != DtcLookupStatus.loading;
             clicked => { root.requested = root.code; root.lookup(root.code); }
         }
     }
@@ -421,13 +457,8 @@ component DtcResponses inherits VerticalLayout {
             }
         }
     }
-    if root.requested != "" && root.requested == root.query && root.requested == root.code && root.reference != "" : Text {
-        text: root.reference;
-        color: WorkbenchTheme.foreground;
-        wrap: word-wrap;
-        accessible-role: text;
-        accessible-label: self.text;
-        accessible-live-region: polite;
+    if root.requested != "" && root.requested == root.query && root.requested == root.code && root.reply.message != "" : CatalogueResult {
+        reply: root.reply;
     }
     focus-code := WorkbenchCheckBox {
         visible: root.code != "" && root.focused-rows.length < root.selected.length;
@@ -873,7 +904,6 @@ export enum CleanupPhase { none, disconnecting, stopping, closed }
 
 export enum UnitStatus { unavailable, loaded, saved, invalid, unreadable, changed, failed }
 
-export enum DtcLookupStatus { idle, loading, invalid, context, found, missing, unavailable, unverified, expired }
 
 export enum ConsoleGate { idle, invalid, disconnected, busy, probe-required, unsupported, protocol, ready }
 
@@ -2359,8 +2389,12 @@ export component PreviewWindow inherits Window {
         root.edit-dtc-search(code);
         root.find-dtc();
     }
-    private property <string> reported-reference: root.dtc-reference-text
-        + (root.dtc-lookup-status == DtcLookupStatus.found ? "\n" + root.dtc-reference-description : "");
+    private property <CatalogueReply> catalogue-reply: {
+        status: root.dtc-lookup-status,
+        message: root.dtc-reference-text,
+        description: root.dtc-lookup-status == DtcLookupStatus.found ? root.dtc-reference-description : "",
+        code: root.dtc-reference-code,
+    };
     in property <bool> native-dtc-result-present: false;
     callback dtc-code-index(string) -> int;
     in-out property <int> dtc-selection;
@@ -4788,20 +4822,8 @@ export component PreviewWindow inherits Window {
                                     }
                                 }
                             }
-                            if root.dtc-reference-text != "" : Text {
-                                text: root.dtc-reference-text;
-                                accessible-live-region: polite;
-                                color: WorkbenchTheme.foreground;
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
-                            }
-                            if root.dtc-lookup-status == DtcLookupStatus.found : Text {
-                                text: root.dtc-reference-description;
-                                color: WorkbenchTheme.foreground;
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
+                            if root.dtc-reference-text != "" : CatalogueResult {
+                                reply: root.catalogue-reply;
                             }
                         }
                         fault-reads := SectionTitle { text: @tr("Diagnostic trouble codes"); }
@@ -4877,9 +4899,8 @@ export component PreviewWindow inherits Window {
                             }
                             DtcResponses {
                                 wide: diagnostics-scroll.visible-width >= root.summary-breakpoint;
-                                busy: root.dtc-lookup-status == DtcLookupStatus.loading;
                                 query: root.dtc-search-input;
-                                reference: root.reported-reference;
+                                reply: root.catalogue-reply;
                                 lookup(code) => { root.lookup-reported(code); }
                                 rows: root.native-dtc-rows;
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
@@ -5819,9 +5840,8 @@ export component PreviewWindow inherits Window {
                             }
                             DtcResponses {
                                 wide: demo-scroll.visible-width >= root.summary-breakpoint;
-                                busy: root.dtc-lookup-status == DtcLookupStatus.loading;
                                 query: root.dtc-search-input;
-                                reference: root.reported-reference;
+                                reply: root.catalogue-reply;
                                 lookup(code) => { root.lookup-reported(code); }
                                 rows: root.dtc-rows;
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
@@ -6300,9 +6320,8 @@ export component PreviewWindow inherits Window {
                             }
                             DtcResponses {
                                 wide: recordings-scroll.visible-width >= root.summary-breakpoint;
-                                busy: root.dtc-lookup-status == DtcLookupStatus.loading;
                                 query: root.dtc-search-input;
-                                reference: root.reported-reference;
+                                reply: root.catalogue-reply;
                                 lookup(code) => { root.lookup-reported(code); }
                                 rows: root.recorded-dtc-rows;
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));
@@ -7190,9 +7209,8 @@ export component PreviewWindow inherits Window {
                             Text { text: root.native-dtc-age-description; wrap: word-wrap; }
                             DtcResponses {
                                 wide: console-scroll.visible-width >= root.summary-breakpoint;
-                                busy: root.dtc-lookup-status == DtcLookupStatus.loading;
                                 query: root.dtc-search-input;
-                                reference: root.reported-reference;
+                                reply: root.catalogue-reply;
                                 lookup(code) => { root.lookup-reported(code); }
                                 rows: root.native-dtc-rows;
                                 sources: root.dtc-sources(self.rows, @tr("All responding ECUs"), @tr("Legacy"));

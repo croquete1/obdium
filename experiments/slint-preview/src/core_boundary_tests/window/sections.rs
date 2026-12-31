@@ -88,6 +88,36 @@ fn click(ui: &PreviewWindow, position: slint::LogicalPosition) {
 }
 
 #[test]
+fn catalogue_status_distinguishes_failure_context_and_recovery() {
+    use crate::DtcLookupStatus;
+    let ui = open(2);
+    ui.set_dtc_reference_code("P0300".into());
+    let count = |status, ink: [u8; 4]| {
+        ui.set_dtc_lookup_status(status);
+        slint::platform::update_timers_and_animations();
+        let image = ui.window().take_snapshot().unwrap();
+        image
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&px| px == ink)
+            .count()
+    };
+    let error = [0xa4, 0x38, 0x38, 255];
+    let warning = [0x87, 0x55, 0x1d, 255];
+    let base = count(DtcLookupStatus::Idle, error);
+    let muted = count(DtcLookupStatus::Idle, warning);
+    assert!(count(DtcLookupStatus::Unverified, error) > base + 50);
+    assert!(count(DtcLookupStatus::Context, warning) > muted + 50);
+    assert_eq!(count(DtcLookupStatus::Loading, error), base);
+    ui.set_dtc_reference_description("Synthetic local entry".into());
+    assert_eq!(count(DtcLookupStatus::Found, warning), muted);
+    assert_eq!(count(DtcLookupStatus::Idle, error), base);
+    ui.hide().unwrap();
+}
+
+#[test]
 fn section_keys_preview_without_activating_or_losing_the_existing_draft() {
     let ui = open(2);
     ui.on_read_custom_pid(|_, _, _, _, _, _, _| panic!("navigation submitted a PID"));

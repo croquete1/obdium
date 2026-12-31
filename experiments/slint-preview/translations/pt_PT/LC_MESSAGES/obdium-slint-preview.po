@@ -2552,6 +2552,9 @@ msgstr "A pesquisa não consulta o veículo. A descrição, por si só, não ide
 msgid "DTC to look up"
 msgstr "DTC a pesquisar"
 
+msgid "English description"
+msgstr "Descrição em inglês"
+
 msgid "Look up DTC"
 msgstr "Pesquisar DTC"
 
