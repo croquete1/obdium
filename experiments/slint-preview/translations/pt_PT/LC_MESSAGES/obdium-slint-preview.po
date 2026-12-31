@@ -1330,6 +1330,27 @@ msgstr "Os totais abrangem toda a seleção. As respostas em falta ou não verif
 msgid "Rows needing review: {} · Invalid or conflicting: {}"
 msgstr "Linhas a rever: {} · Inválidas ou contraditórias: {}"
 
+msgid "Matching ECU alerts: {}. General results remain visible."
+msgstr "Alertas das ECU nesta categoria: {}. Os resultados gerais continuam visíveis."
+
+msgid "No matching ECU alerts. General results remain visible."
+msgstr "Sem alertas das ECU nesta categoria. Os resultados gerais continuam visíveis."
+
+msgid "Missing data or replies ({})"
+msgstr "Sem dados ou sem resposta ({})"
+
+msgid "Codes or warning lamp ({})"
+msgstr "Códigos ou luz de aviso ({})"
+
+msgid "Invalid or conflicting ({})"
+msgstr "Inválidos ou contraditórios ({})"
+
+msgid "All ECU alerts ({})"
+msgstr "Todos os alertas das ECU ({})"
+
+msgid "ECU alert category"
+msgstr "Categoria de alerta da ECU"
+
 msgid "Show alerts and general results only"
 msgstr "Mostrar apenas alertas e resultados gerais"
 

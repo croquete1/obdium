@@ -767,7 +767,7 @@ fn configure_measurements(ui: &PreviewWindow) {
         )
     });
     let scan_ui = ui.as_weak();
-    ui.on_review_scan(move |rows| {
+    ui.on_review_scan(move |rows, category| {
         let Some(window) = scan_ui.upgrade() else {
             return ScanReview::default();
         };
@@ -783,7 +783,42 @@ fn configure_measurements(ui: &PreviewWindow) {
             }
             if window.invoke_scan_alert(row.clone()) {
                 review.alerts += 1;
-                review.conflicts += i32::from(window.invoke_oem_invalid(row.kind));
+                let invalid = window.invoke_oem_invalid(row.kind);
+                review.conflicts += i32::from(invalid);
+                // General results may apply to every ECU. A category only
+                // narrows the rows that follow an explicit source heading.
+                if !general {
+                    use OemRowKind as Kind;
+                    review.ecu_alerts += 1;
+                    let group = match row.kind {
+                        _ if invalid => {
+                            review.invalid += 1;
+                            1
+                        }
+                        Kind::TroubleCodes | Kind::WarningLampOn | Kind::WarningLampOff => {
+                            review.diagnostic += 1;
+                            2
+                        }
+                        Kind::NoValue
+                        | Kind::NoReply
+                        | Kind::VinNoReply
+                        | Kind::ReadinessNoReply
+                        | Kind::DtcNoReply
+                        | Kind::VinNoData
+                        | Kind::ReadinessNoData => {
+                            review.missing += 1;
+                            3
+                        }
+                        _ => {
+                            review.other += 1;
+                            4
+                        }
+                    };
+                    if (1..=4).contains(&category) && group != category {
+                        continue;
+                    }
+                    review.matched += 1;
+                }
                 if let Some(source) = heading.take() {
                     visible.push(source);
                 }

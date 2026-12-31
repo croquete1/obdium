@@ -695,7 +695,10 @@ export struct OemRow {
     label: string,
     value: string,
 }
-export struct ScanReview { rows: [OemRow], alerts: int, conflicts: int }
+export struct ScanReview {
+    rows: [OemRow], alerts: int, conflicts: int,
+    ecu-alerts: int, invalid: int, diagnostic: int, missing: int, other: int, matched: int,
+}
 export struct OemSearch { rows: [OemRow], matches: int, total: int }
 
 export enum MonitorKind { missing, no-data, raw }
@@ -2150,9 +2153,11 @@ export component PreviewWindow inherits Window {
     pure callback select-scan-rows([OemRow], int, FrameChoices) -> [OemRow];
     in-out property <int> scan-source-index;
     in-out property <bool> scan-attention;
-    changed vehicle-scan-rows => { root.scan-source-index = 0; root.scan-attention = false; }
-    changed scan-source-index => { root.scan-attention = false; }
-    pure callback review-scan([OemRow]) -> ScanReview;
+    in-out property <int> scan-category;
+    changed scan-attention => { root.scan-category = 0; }
+    changed vehicle-scan-rows => { root.scan-source-index = 0; root.scan-attention = false; root.scan-category = 0; }
+    changed scan-source-index => { root.scan-attention = false; root.scan-category = 0; }
+    pure callback review-scan([OemRow], int) -> ScanReview;
     public pure function scan-alert(row: OemRow) -> bool {
         return root.oem-caution(row.kind) || row.kind == OemRowKind.readiness-unsupported
             || (row.kind == OemRowKind.trouble-codes && row.value != "")
@@ -2160,7 +2165,7 @@ export component PreviewWindow inherits Window {
     }
     out property <FrameChoices> scan-choices: root.scan-sources(root.vehicle-scan-rows, @tr("All scanned ECUs"), @tr("Legacy"));
     out property <[OemRow]> selected-scan: root.select-scan-rows(root.vehicle-scan-rows, root.scan-source-index, root.scan-choices);
-    out property <ScanReview> scan-review: root.review-scan(root.selected-scan);
+    out property <ScanReview> scan-review: root.review-scan(root.selected-scan, root.scan-attention ? root.scan-category : 0);
     out property <[OemRow]> visible-scan-rows: root.scan-attention ? root.scan-review.rows : root.selected-scan;
     in-out property <bool> remember-capabilities: false;
     in-out property <bool> identify-after-connect: false;
@@ -5322,10 +5327,34 @@ export component PreviewWindow inherits Window {
                             invalid: root.scan-review.conflicts > 0;
                             caution: true;
                         }
-                        if root.scan-review.alerts > 0 && root.scan-review.rows.length < root.selected-scan.length : WorkbenchCheckBox {
+                        if root.scan-review.alerts > 0 && (root.scan-review.ecu-alerts > 1 || root.scan-review.rows.length < root.selected-scan.length) : WorkbenchCheckBox {
                             text: @tr("Show alerts and general results only");
                             checked <=> root.scan-attention;
                             accessible-label: self.text;
+                        }
+                        if root.scan-attention && root.scan-review.ecu-alerts > 1 : VerticalLayout {
+                            spacing: WorkbenchTheme.space-1;
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                accessible-label: @tr("ECU alert category");
+                                current-index <=> root.scan-category;
+                                model: [
+                                    @tr("All ECU alerts ({})", root.scan-review.ecu-alerts),
+                                    @tr("Invalid or conflicting ({})", root.scan-review.invalid),
+                                    @tr("Codes or warning lamp ({})", root.scan-review.diagnostic),
+                                    @tr("Missing data or replies ({})", root.scan-review.missing),
+                                    @tr("Other warnings ({})", root.scan-review.other)
+                                ];
+                            }
+                            Text {
+                                text: root.scan-review.matched == 0 ? @tr("No matching ECU alerts. General results remain visible.")
+                                    : @tr("Matching ECU alerts: {}. General results remain visible.", root.scan-review.matched);
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                                accessible-live-region: polite;
+                            }
                         }
                         for row in root.visible-scan-rows : ResponseRow {
                             text: root.oem-row-text(row);

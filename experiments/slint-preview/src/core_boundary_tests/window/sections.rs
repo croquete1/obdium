@@ -1257,6 +1257,74 @@ fn compact_readings_keep_zero_and_never_hide_negative_or_unattributed_bytes() {
 }
 
 #[test]
+fn scan_categories_retain_general_results_and_only_matching_source_headings() {
+    use crate::{OemRow, OemRowKind as Kind};
+    use slint::{Model, ModelRc, VecModel};
+    let ui = open(3);
+    crate::configure_measurements(&ui);
+    let row = |kind, label: &str| OemRow {
+        kind,
+        label: label.into(),
+        ..Default::default()
+    };
+    ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(vec![
+        row(Kind::ConflictingVin, "general"),
+        row(Kind::EcuHeading, "7E8"),
+        row(Kind::NoValue, "A"),
+        row(Kind::WarningLampOn, "B"),
+        row(Kind::EcuHeading, "7E9"),
+        row(Kind::InvalidMeasurement, "C"),
+        row(Kind::ReadinessUnsupported, "D"),
+        row(Kind::DtcNoReply, "E"),
+    ])));
+    slint::platform::update_timers_and_animations();
+    ui.set_scan_attention(true);
+    slint::platform::update_timers_and_animations();
+    let labels = || {
+        ui.get_visible_scan_rows()
+            .iter()
+            .map(|r| r.label.to_string())
+            .collect::<Vec<_>>()
+    };
+    ui.set_scan_category(3);
+    assert_eq!(labels(), ["general", "7E8", "A", "7E9", "E"]);
+    let review = ui.get_scan_review();
+    assert_eq!(
+        (
+            review.alerts,
+            review.conflicts,
+            review.ecu_alerts,
+            review.matched
+        ),
+        (6, 2, 5, 2)
+    );
+    assert_eq!(
+        (
+            review.invalid,
+            review.diagnostic,
+            review.missing,
+            review.other
+        ),
+        (1, 1, 2, 1)
+    );
+    ui.set_scan_category(2);
+    assert_eq!(labels(), ["general", "7E8", "B"]);
+    ui.set_scan_category(1);
+    assert_eq!(labels(), ["general", "7E9", "C"]);
+    ui.set_scan_category(4);
+    assert_eq!(labels(), ["general", "7E9", "D"]);
+    ui.set_scan_source_index(1);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_scan_category(), 0);
+    ui.set_scan_attention(true);
+    slint::platform::update_timers_and_animations();
+    ui.set_scan_category(1);
+    assert_eq!(labels(), ["general"]);
+    assert_eq!(ui.get_scan_review().matched, 0);
+    ui.hide().unwrap();
+}
+
+#[test]
 fn scan_selection_preserves_general_evidence_and_resets_on_replacement() {
     use crate::{OemRow, OemRowKind as Kind};
     use slint::{Model, ModelRc, VecModel};
