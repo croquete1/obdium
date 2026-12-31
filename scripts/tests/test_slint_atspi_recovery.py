@@ -711,10 +711,34 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
         reader = smoke.TransitionSnapshots(
             workbench.application, _Desktop([]), _Process(), recoveries=0,
         )
-        smoke.tab_until_focused(
-            workbench.application, "Start synthetic demo", time.monotonic() + 2, reader=reader,
-        )
+        with patch.object(smoke, "read_names", wraps=smoke.read_names) as reads:
+            smoke.tab_until_focused(
+                workbench.application, "Start synthetic demo", time.monotonic() + 2, reader=reader,
+            )
         self.assertEqual(workbench.keys, ["Tab", "Tab"])
+        # One initial snapshot and one per settled key, even for large charts.
+        self.assertEqual(reads.call_count, 3)
+
+    def test_tab_preserves_the_focus_role_without_querying_unrelated_labels(self):
+        target = "Inspect samples"
+        workbench = self._use(_FakeWorkbench(["Other", target]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        other = workbench.buttons["Other"]
+        quiet = workbench.heading
+        with (
+            patch.object(quiet, "get_state_set", wraps=quiet.get_state_set) as state,
+            patch.object(quiet, "get_role", wraps=quiet.get_role) as unrelated,
+            patch.object(other, "get_role", wraps=other.get_role) as focused,
+        ):
+            control = smoke.tab_until_focused(
+                workbench.application, target, time.monotonic() + 2, reader=reader,
+            )
+        self.assertEqual(workbench.keys, ["Tab", "Tab"])
+        self.assertEqual(state.call_count, 3)
+        self.assertEqual(control.get_role(), smoke.Atspi.Role.PUSH_BUTTON)
+        self.assertTrue(control.get_state_set().contains(smoke.Atspi.StateType.FOCUSED))
+        focused.assert_called_once_with()
+        unrelated.assert_not_called()
 
     def test_tab_traversal_is_bounded(self):
         workbench = self._use(_FakeWorkbench(["List serial ports", "Connect selected adapter"]))

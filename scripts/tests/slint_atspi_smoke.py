@@ -208,19 +208,23 @@ def accessible_registration_status(
 class ControlSnapshot:
     """Read role and state before the traversal loses the descendant's exact path."""
 
-    def __init__(self, target: object, path: str) -> None:
+    def __init__(self, target: object, path: str, *, focus_only: bool = False) -> None:
         self.target = target
         self.tree_path = path
-        try:
-            self._role = target.get_role()
-        except GLib.Error as error:
-            raise atspi_failure("get_role", path, error) from error
+        self._role = None
         try:
             self._states = target.get_state_set()
         except GLib.Error as error:
             raise atspi_failure("get_state_set", path, error) from error
+        if not focus_only or self._states.contains(Atspi.StateType.FOCUSED):
+            try:
+                self._role = target.get_role()
+            except GLib.Error as error:
+                raise atspi_failure("get_role", path, error) from error
 
     def get_role(self) -> Atspi.Role:
+        if self._role is None:
+            raise RuntimeError("The requested role was not part of this focus observation")
         return self._role
 
     def get_state_set(self) -> Atspi.StateSet:
@@ -231,6 +235,7 @@ def named_nodes(
     application: object,
     *,
     controls: Collection[str] | None = (),
+    focus_target: str | None = None,
 ) -> list[tuple[str, object]]:
     try:
         application.clear_cache()
@@ -250,7 +255,12 @@ def named_nodes(
             raise atspi_failure("get_name", path, error) from error
         # None captures every control (including unlabelled focus targets).
         # An empty collection requests only names and leaves live nodes untouched.
-        value = ControlSnapshot(node, path) if controls is None or name in controls else node
+        if focus_target is not None:
+            # One traversal per key. Keep every state including unlabelled
+            # focus stops, and the role of the focused and target nodes.
+            value = ControlSnapshot(node, path, focus_only=name != focus_target)
+        else:
+            value = ControlSnapshot(node, path) if controls is None or name in controls else node
         named.append((depth, name, value))
         if depth < MAX_TREE_DEPTH:
             for index, child in children_of(node, path):
@@ -279,14 +289,14 @@ class TransitionSnapshots:
         self.remaining = recoveries
 
     def read(
-        self, deadline: float, *, controls: Collection[str] | None = (),
+        self, deadline: float, *, controls: Collection[str] | None = (), focus_target: str | None = None,
     ) -> list[tuple[str, object]]:
         # Bounded: at most `recoveries` fresh traversals of the same live
         # process within the same deadline (#184). No actions, scroll or
         # deadline reset; any other failure propagates unchanged.
         while True:
             try:
-                observed = named_nodes(self.application, controls=controls)
+                observed = named_nodes(self.application, controls=controls, focus_target=focus_target)
                 if self.process.poll() is not None:
                     raise RuntimeError("Slint exited during the AT-SPI observation")
                 if time.monotonic() >= deadline:
@@ -320,10 +330,11 @@ def read_names(
     reader: TransitionSnapshots | None,
     *,
     controls: Collection[str] | None = None,
+    focus_target: str | None = None,
 ) -> list[tuple[str, object]]:
     if reader is None:
         return named_nodes(application)
-    return reader.read(deadline, controls=controls)
+    return reader.read(deadline, controls=controls, focus_target=focus_target)
 
 
 def require_combo_labels(
@@ -914,28 +925,36 @@ def tab_until_focused(
     deadline: float,
     *,
     reader: TransitionSnapshots,
+    backwards: bool = False,
+    role: Atspi.Role | None = None,
 ) -> object:
-    """Move keyboard focus with Tab only (never activation) to one button."""
+    """Move focus to a named control without activating it."""
+    if role is None:
+        role = Atspi.Role.PUSH_BUTTON
+    # The settled snapshot from the previous key is the next baseline.
+    # Only keep the names, never a proxy to an old button.
+    before = focused_names(read_names(application, deadline, reader, focus_target=name))
     for _ in range(TAB_TRAVERSAL_LIMIT):
-        before = focused_names(read_names(application, deadline, reader))
-        send_key("Tab")
+        if time.monotonic() >= deadline:
+            break
+        send_key("shift+Tab" if backwards else "Tab")
         settle = min(deadline, time.monotonic() + TAB_FOCUS_SETTLE_SECONDS)
         while True:
-            named = read_names(application, deadline, reader)
+            named = read_names(application, deadline, reader, focus_target=name)
             matches = [
                 node
                 for current, node in named
-                if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
+                if current == name and node.get_role() == role
             ]
             if len(matches) > 1:
-                raise DuplicateButtonError(f"AT-SPI exposed duplicate buttons named {name!r}")
+                raise DuplicateButtonError(f"AT-SPI exposed duplicate controls named {name!r}")
             if matches and matches[0].get_state_set().contains(Atspi.StateType.FOCUSED):
                 return matches[0]
-            if focused_names(named) != before or time.monotonic() >= settle:
+            after = focused_names(named)
+            if after != before or time.monotonic() >= settle:
+                before = after
                 break
             time.sleep(0.03)
-        if time.monotonic() >= deadline:
-            break
     raise TimeoutError(
         f"keyboard focus did not reach {name!r} within {TAB_TRAVERSAL_LIMIT} Tab presses"
     )
