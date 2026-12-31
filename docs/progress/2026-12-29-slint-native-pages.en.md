@@ -363,3 +363,9 @@ Diagnostics, recordings and console group differing results by monitor across id
 Page Up and Page Down step through choices. Menu height accounts for both margins. Long lists show selection position. Selected text contrast is 10.12:1 in light mode and 8.62:1 in dark mode. Local viewport checks covered seven pages in PT and EN, light and dark, 1024×768 and 1440×880. Physical DPI remains unverified.
 
 8fd3bc1c54983bd5992da940e7a2cfe583258b2a · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### PID support by ECU · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Comparison preserves totals and protocol warnings. It groups differing PID states across distinct identified ECUs. Unverified scales use the same error ink in the summary and detail.
+
+17bd2a789c58b03d68ef8567d0e92a2f6f458cb5 · cargo test --locked --offline --features test-support · Windows 410 · Linux 415 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.

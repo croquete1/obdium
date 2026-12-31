@@ -363,3 +363,9 @@ Diagnóstico, gravações e consola permitem comparar resultados diferentes por 
 Page Up e Page Down percorrem os seletores. A altura inclui ambas as margens. As listas longas mostram a posição selecionada. Contraste calculado do texto selecionado de 10,12:1 em claro e 8,62:1 em escuro. Verificação local de limites nas sete páginas em PT e EN, temas claro e escuro, 1024×768 e 1440×880, sem validação de DPI físico.
 
 8fd3bc1c54983bd5992da940e7a2cfe583258b2a · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.
+
+### Suporte de PID por ECU · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+A comparação mantém os totais globais e avisos de protocolo. Só agrupa diferenças de estado de um PID comunicado por ECU distintas identificadas. As escalas não verificadas usam a mesma cor de erro no resumo e no detalhe.
+
+17bd2a789c58b03d68ef8567d0e92a2f6f458cb5 · cargo test --locked --offline --features test-support · Windows 410 · Linux 415 · Python Linux 460. Validação local em modo de desenvolvimento com Windows UI Automation, AT-SPI e X11. F22.09 continua pendente.

@@ -445,7 +445,11 @@ fn filter_capabilities(rows: ModelRc<CapabilityDetailRow>, selection: i32) -> Ca
     use CapabilitySupportStatus as Status;
     let mut result = CapabilityView::default();
     let mut visible = Vec::new();
-    let filtered = (1..=4).contains(&selection);
+    let compare = selection == 5;
+    let filtered = (1..=4).contains(&selection) || compare;
+    // The closed PID enum bounds the groups. Keep evidence in input
+    // order within each PID and never compare unidentified replies.
+    let mut groups: Vec<Vec<CapabilityDetailRow>> = Vec::new();
     for row in rows.iter() {
         // Keep the source, protocol and any fixture error in every view.
         if row.kind == CapabilityDetailKind::EcuSupport {
@@ -456,12 +460,31 @@ fn filter_capabilities(rows: ModelRc<CapabilityDetailRow>, selection: i32) -> Ca
                 Status::ScaleUnverified => (4, &mut result.unverified),
             };
             *count += 1;
+            if compare && row.pid != CapabilityPidName::None && !row.source.is_empty() {
+                if let Some(group) = groups
+                    .iter_mut()
+                    .find(|group| group.first().is_some_and(|first| first.pid == row.pid))
+                {
+                    group.push(row);
+                } else {
+                    groups.push(vec![row]);
+                }
+                continue;
+            }
             if index != selection {
                 continue;
             }
         }
         if filtered {
             visible.push(row);
+        }
+    }
+    for group in groups {
+        let Some(first) = group.first() else { continue };
+        if group.iter().any(|row| row.source != first.source)
+            && group.iter().any(|row| row.status != first.status)
+        {
+            visible.extend(group);
         }
     }
     result.rows = if filtered {

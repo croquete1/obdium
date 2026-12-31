@@ -781,6 +781,55 @@ fn capability_filter_keeps_protocol_warnings_and_separates_uncertain_scales() {
             .row_count(),
         5
     );
+    let detail = |source: &str, status| CapabilityDetailRow {
+        source: source.into(),
+        kind: Kind::EcuSupport,
+        pid: crate::CapabilityPidName::VehicleSpeed,
+        status,
+        ..Default::default()
+    };
+    let compare = |items: Vec<CapabilityDetailRow>| {
+        ui.invoke_filter_capabilities(ModelRc::new(VecModel::from(items)), 5)
+    };
+    let first = detail("7E8", Status::Supported);
+    let same = detail("7E9", Status::Supported);
+    let unknown = detail("7EA", Status::Unknown);
+    let mut other = detail("7EB", Status::Unsupported);
+    other.pid = crate::CapabilityPidName::EngineSpeed;
+    let input = vec![
+        rows.row_data(0).unwrap(),
+        first.clone(),
+        other,
+        same,
+        unknown,
+    ];
+    let compared = compare(input);
+    assert_eq!(
+        (compared.supported, compared.unsupported, compared.unknown),
+        (2, 1, 1)
+    );
+    assert_eq!(compared.rows.row_count(), 4);
+    assert_eq!(
+        compared.rows.row_data(0).unwrap().kind,
+        Kind::UnsupportedProtocol
+    );
+    assert_eq!(compared.rows.row_data(3).unwrap().source, "7EA");
+    assert_eq!(
+        compare(vec![
+            first.clone(),
+            detail("7E8", Status::Unknown),
+            detail("", Status::Unknown)
+        ])
+        .rows
+        .row_count(),
+        0
+    );
+    assert_eq!(
+        compare(vec![first, detail("7E9", Status::Supported)])
+            .rows
+            .row_count(),
+        0
+    );
     // Each status owns one quarter of the track. Changing the viewport
     // switches between a single stacked strip and four labelled columns.
     ui.set_native_capability_rows(rows);

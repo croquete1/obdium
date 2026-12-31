@@ -1074,10 +1074,21 @@ component CapabilityList inherits VerticalLayout {
     if root.total > 1 : ComboBox {
         preferred-height: WorkbenchTheme.control-height;
         accessible-label: @tr("Filter PID support status");
-        model: [@tr("All PID results"), @tr("Supported"), @tr("Unsupported"), @tr("Unknown"), @tr("Unverified scale")];
+        model: [@tr("All PID results"), @tr("Supported"), @tr("Unsupported"), @tr("Unknown"), @tr("Unverified scale"),
+            @tr("Differences by ECU")];
         current-index <=> root.selection;
     }
-    if root.selection > 0 && root.result.rows.length + root.total == root.rows.length : Text {
+    if root.selection == 5 : Text {
+        text: root.result.rows.length + root.total == root.rows.length
+            ? @tr("No differing PID states reported by distinct ECUs.")
+            : @tr("Grouped by PID. Support may vary by ECU. Counts include all results.");
+        wrap: word-wrap;
+        color: WorkbenchTheme.foreground;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
+    if root.selection > 0 && root.selection < 5 && root.result.rows.length + root.total == root.rows.length : Text {
         text: @tr("No PID matches this status. Choose another filter.");
         color: WorkbenchTheme.foreground;
         wrap: word-wrap;
@@ -1086,10 +1097,10 @@ component CapabilityList inherits VerticalLayout {
     }
     for row in root.result.rows : ResponseRow {
         text: root.describe(row);
-        invalid: row.kind == CapabilityDetailKind.synthetic-fixture-error;
+        invalid: row.kind == CapabilityDetailKind.synthetic-fixture-error
+            || (row.kind == CapabilityDetailKind.ecu-support && row.status == CapabilitySupportStatus.scale-unverified);
         caution: self.invalid || row.kind == CapabilityDetailKind.unsupported-protocol
-            || (row.kind == CapabilityDetailKind.ecu-support && (row.status == CapabilitySupportStatus.unknown
-                || row.status == CapabilitySupportStatus.scale-unverified));
+            || (row.kind == CapabilityDetailKind.ecu-support && row.status == CapabilitySupportStatus.unknown);
     }
 }
 

@@ -1174,6 +1174,15 @@ msgstr "Filtrar perfis offline por ECU"
 msgid "Choose a code below or enter it in the field."
 msgstr "Escolha um código abaixo ou escreva-o no campo."
 
+msgid "Differences by ECU"
+msgstr "Diferenças por ECU"
+
+msgid "No differing PID states reported by distinct ECUs."
+msgstr "Não há estados de PID divergentes comunicados por ECU distintas."
+
+msgid "Grouped by PID. Support may vary by ECU. Counts include all results."
+msgstr "Agrupado por PID. O suporte pode variar entre ECU. As contagens incluem todos os resultados."
+
 msgid "Compare monitors with different ECU results"
 msgstr "Comparar monitores com resultados diferentes entre ECU"
 
