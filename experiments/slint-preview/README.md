@@ -63,6 +63,16 @@ results match, **All fields** clears both the query and the status filter,
 selects all sections and returns focus to search. This leaves the entered
 VIN and the original-value preference unchanged.
 
+In a custom PID histogram, the bar shows the share of valid readings.
+Ticks underneath mark request order, with gaps retaining their slots.
+Use the arrows on a band to step through matching requests without
+leaving the histogram. Select its count to open the latest match on the
+chart. For differences, only requests with both ECU values qualify.
+
+The read-only console identifies the last response independently of
+the draft. **Fill in** copies a known response code to the editor.
+It does not send anything. **Run one read** remains a separate action.
+
 In searchable lists, **Ctrl+Home** and **Ctrl+End** preview the first and
 last matching choices. **Clear** restores the list, **Enter** applies the
 preview and **Esc** leaves the original selection unchanged.
