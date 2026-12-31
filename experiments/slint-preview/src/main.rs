@@ -587,6 +587,26 @@ fn configure_measurements(ui: &PreviewWindow) {
             .unwrap_or_default()
     });
     ui.on_filter_capabilities(filter_capabilities);
+    ui.on_oem_sources(|rows, all, legacy| {
+        frame_sources(
+            rows.iter()
+                .filter(oem_profiles::starts_group)
+                .map(|row| row.label),
+            all,
+            legacy,
+        )
+    });
+    ui.on_review_oem(|rows, index, choices, attention| {
+        let source = usize::try_from(index)
+            .ok()
+            .and_then(|i| choices.keys.row_data(i))
+            .filter(|s| !s.is_empty());
+        ModelRc::new(VecModel::from(oem_profiles::review(
+            rows.iter(),
+            source.as_deref(),
+            attention,
+        )))
+    });
     ui.on_scan_sources(|rows, all, legacy| {
         frame_sources(
             rows.iter()

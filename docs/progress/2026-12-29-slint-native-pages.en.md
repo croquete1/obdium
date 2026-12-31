@@ -327,3 +327,9 @@ c51bc392907a7487c58efa2a4d30847d00455055 · cargo test --locked --offline --feat
 Four labelled counts per source distinguish below, within, above and unavailable. Numerical filtering combines with warnings and resets on source changes. Limits do not imply a test verdict.
 
 86bb206cb56129b9e97ecec475eb5dc6dfead9e1 · cargo test --locked --offline --features test-support · Windows 407 · Linux 412 · Python 459. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). Windows UI Automation, AT-SPI, X11 and Wayland passed locally. F22.09 remains pending.
+
+### Offline OEM review · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+The OEM shortcut in recordings opens per-ECU review. Profile headings delimit sources. Filtering can hide verified-length values while preserving truncation and unreadable record warnings. Missing profiles receive an explicit warning.
+
+565cb9d8ee21cbf4dfa6d43fb8dbbdad6727055f · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 459. Python Windows (#531) 178 failures / 61 errors / 5 skipped. Local optimized packages checked with scripts/ci/slint_package.py (ZIP and private DEB). Windows UI Automation, AT-SPI, X11 and Wayland passed locally. Linux automated matrix of 817 captures. F22.09 remains pending.

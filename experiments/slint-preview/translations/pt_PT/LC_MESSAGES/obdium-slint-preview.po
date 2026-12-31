@@ -1165,6 +1165,21 @@ msgstr "Sem resultados. Limpe o filtro numérico ou o filtro de avisos."
 msgid "Showing {} of {} · To review in this source selection: {}"
 msgstr "A mostrar {} de {} · A rever nas origens selecionadas: {}"
 
+msgid "All OEM sources"
+msgstr "Todas as origens OEM"
+
+msgid "Filter offline profiles by ECU"
+msgstr "Filtrar perfis offline por ECU"
+
+msgid "Hide decoded values with verified length"
+msgstr "Ocultar valores descodificados com comprimento verificado"
+
+msgid "OEM rows shown: {} of {} · Profile headings and general warnings remain visible."
+msgstr "Linhas OEM visíveis: {} de {} · Os cabeçalhos dos perfis e os avisos gerais permanecem visíveis."
+
+msgid "Offline OEM results"
+msgstr "Resultados OEM offline"
+
 msgid "Unknown source"
 msgstr "Origem desconhecida"
 

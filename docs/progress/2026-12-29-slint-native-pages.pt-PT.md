@@ -327,3 +327,9 @@ c51bc392907a7487c58efa2a4d30847d00455055 · cargo test --locked --offline --feat
 Quatro barras com contagens por ECU separam os resultados abaixo, dentro, acima e sem comparação. O filtro numérico combina-se com os avisos e reinicia ao mudar de origem. Limites numéricos não determinam aprovação.
 
 86bb206cb56129b9e97ecec475eb5dc6dfead9e1 · cargo test --locked --offline --features test-support · Windows 407 · Linux 412 · Python 459. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). Windows UI Automation, AT-SPI, X11 e Wayland passaram localmente. F22.09 continua pendente.
+
+### Análise OEM offline · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+O acesso OEM nas gravações abre a análise por ECU. Os cabeçalhos dos perfis delimitam as origens. O filtro pode ocultar valores de comprimento verificado e preserva avisos gerais de truncagem e registos ilegíveis. Perfis em falta recebem um aviso explícito.
+
+565cb9d8ee21cbf4dfa6d43fb8dbbdad6727055f · cargo test --locked --offline --features test-support · Windows 408 · Linux 413 · Python Linux 459. Python Windows (#531) 178 failures / 61 errors / 5 skipped. Pacotes locais otimizados verificados com scripts/ci/slint_package.py (ZIP e DEB privado). Windows UI Automation, AT-SPI, X11 e Wayland passaram localmente. Matriz automática de 817 capturas em Linux. F22.09 continua pendente.

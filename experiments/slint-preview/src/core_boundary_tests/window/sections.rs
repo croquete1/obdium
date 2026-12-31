@@ -1004,6 +1004,71 @@ fn dtc_source_filter_counts_replies_once_and_keeps_missing_sources() {
 }
 
 #[test]
+fn offline_oem_filter_keeps_source_boundaries_and_report_warnings() {
+    use crate::{oem_profiles::row, OemRowKind as Kind};
+    use slint::{Model, ModelRc, VecModel};
+    let ui = open(5);
+    crate::configure_measurements(&ui);
+    ui.set_oem_rows(ModelRc::new(VecModel::from(vec![
+        row(Kind::Selected, "CAN 7E8", "Demo"),
+        row(Kind::Value, "RPM", "0"),
+        row(Kind::UnverifiedValue, "CAN 7E9", "1"),
+        row(Kind::NotFound, "CAN 7E9", ""),
+        row(Kind::NotDecoded, "DID 0101", ""),
+        row(Kind::Unreadable, "", "2"),
+        row(Kind::Truncated, "", ""),
+    ])));
+    slint::platform::update_timers_and_animations();
+    ui.set_recording_replay_available(true);
+    jump(&ui, 848);
+    assert_eq!(ui.get_oem_choices().keys.row_count(), 3);
+    let kinds = || {
+        ui.get_visible_oem()
+            .iter()
+            .map(|r| r.kind)
+            .collect::<Vec<_>>()
+    };
+    ui.set_oem_source_index(1);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(
+        kinds(),
+        [
+            Kind::Selected,
+            Kind::Value,
+            Kind::UnverifiedValue,
+            Kind::Unreadable,
+            Kind::Truncated
+        ]
+    );
+    ui.set_oem_attention(true);
+    assert_eq!(
+        kinds(),
+        [
+            Kind::Selected,
+            Kind::UnverifiedValue,
+            Kind::Unreadable,
+            Kind::Truncated
+        ]
+    );
+    ui.set_oem_source_index(2);
+    slint::platform::update_timers_and_animations();
+    assert!(!ui.get_oem_attention());
+    assert!(ui.invoke_oem_caution(Kind::NotFound));
+    assert_eq!(
+        kinds(),
+        [
+            Kind::NotFound,
+            Kind::NotDecoded,
+            Kind::Unreadable,
+            Kind::Truncated
+        ]
+    );
+    ui.set_oem_source_index(99);
+    assert_eq!(kinds().len(), 7);
+    ui.hide().unwrap();
+}
+
+#[test]
 fn mode06_filters_preserve_repeated_tests_and_uncertain_support() {
     use crate::{LimitPosition as Limit, MonitorKind, MonitorRow, MonitorSupport as Support};
     use slint::{Model, ModelRc, VecModel};

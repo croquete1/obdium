@@ -172,6 +172,39 @@ pub(crate) fn profile_row(source: EcuSource, profile: Result<&str, &RegistryErro
     row(kind, &source_text(source), profile)
 }
 
+// Only profile rows start a source group. A measurement label may itself
+// look like an ECU identifier and must never establish attribution.
+pub(crate) fn starts_group(row: &OemRow) -> bool {
+    matches!(
+        row.kind,
+        OemRowKind::Selected
+            | OemRowKind::NotFound
+            | OemRowKind::IncompleteEvidence
+            | OemRowKind::InvalidSoftware
+            | OemRowKind::ConflictingSoftware
+            | OemRowKind::SoftwareNegativeResponse
+            | OemRowKind::Ambiguous
+            | OemRowKind::DefinitionUnavailable
+    )
+}
+
+pub(crate) fn review(
+    rows: impl Iterator<Item = OemRow>,
+    source: Option<&str>,
+    attention: bool,
+) -> Vec<OemRow> {
+    let mut selected = true;
+    rows.filter(|row| {
+        if starts_group(row) {
+            selected = row.label.is_empty() || source.is_none_or(|key| row.label == key);
+        }
+        // Unreadable records and truncation describe the entire report.
+        matches!(row.kind, OemRowKind::Unreadable | OemRowKind::Truncated)
+            || (selected && !(attention && row.kind == OemRowKind::Value))
+    })
+    .collect()
+}
+
 pub(crate) fn rows(report: &OfflineReport) -> Vec<OemRow> {
     let mut rows = Vec::new();
     let mut truncated = false;

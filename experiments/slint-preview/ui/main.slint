@@ -1795,6 +1795,16 @@ export component PreviewWindow inherits Window {
         root.offline-coverage.empty ? @tr("No ECU supplied usable OEM identification data.") :
         @tr("ECUs with OEM profiles: {} · Without a profile: {} · Unreadable replies: {}", root.offline-coverage.matched, root.offline-coverage.unmatched, root.offline-coverage.unreadable);
     in property <[OemRow]> oem-rows: [];
+    pure callback oem-sources([OemRow], string, string) -> FrameChoices;
+    pure callback review-oem([OemRow], int, FrameChoices, bool) -> [OemRow];
+    in-out property <int> oem-source-index;
+    in-out property <bool> oem-attention;
+    changed oem-rows => { root.oem-source-index = 0; root.oem-attention = false; }
+    changed oem-source-index => { root.oem-attention = false; }
+    out property <FrameChoices> oem-choices: root.oem-sources(root.oem-rows, @tr("All OEM sources"), @tr("Legacy"));
+    out property <[OemRow]> selected-oem: root.review-oem(root.oem-rows, root.oem-source-index, root.oem-choices, false);
+    out property <[OemRow]> review-rows: root.review-oem(root.selected-oem, 0, root.oem-choices, true);
+    out property <[OemRow]> visible-oem: root.oem-attention ? root.review-rows : root.selected-oem;
     in property <VehicleScanStatus> vehicle-scan-status-key: VehicleScanStatus.none;
     in property <bool> vehicle-scan-age-present: false;
     in property <string> vehicle-scan-age-value: "";
@@ -2934,7 +2944,7 @@ export component PreviewWindow inherits Window {
             || kind == OemRowKind.warning-lamp-on || kind == OemRowKind.unreadable
             || kind == OemRowKind.no-validated-readings
             || kind == OemRowKind.unverified-scale || kind == OemRowKind.unverified-value
-            || kind == OemRowKind.incomplete-evidence
+            || kind == OemRowKind.not-found || kind == OemRowKind.incomplete-evidence
             || kind == OemRowKind.truncated || kind == OemRowKind.software-negative-response;
     }
     public pure function oem-row-text(row: OemRow) -> string {
@@ -5091,10 +5101,16 @@ export component PreviewWindow inherits Window {
                     height: self.visible ? self.preferred-height : 0px;
                     position: -recordings-scroll.content-y;
                     limit: recordings-scroll.content-height - recordings-scroll.visible-height;
-                    titles: recorded-charts.visible
+                    titles: oem-results.visible
+                        ? (recorded-charts.visible ? [@tr("File"), "PID", @tr("Charts"), "DTC", @tr("Tests"), "OEM"]
+                            : [@tr("File"), "PID", "DTC", @tr("Tests"), "OEM"])
+                        : recorded-charts.visible
                         ? [@tr("File"), "PID", @tr("Charts"), "DTC", @tr("Tests")]
                         : [@tr("File"), "PID", "DTC", @tr("Tests")];
-                    offsets: recorded-charts.visible
+                    offsets: oem-results.visible
+                        ? (recorded-charts.visible ? [0px, replay-title.y, recorded-charts.y, code-title.y, tests-title.y, oem-results.y]
+                            : [0px, replay-title.y, code-title.y, tests-title.y, oem-results.y])
+                        : recorded-charts.visible
                         ? [0px, replay-title.y, recorded-charts.y, code-title.y, tests-title.y]
                         : [0px, replay-title.y, code-title.y, tests-title.y];
                     jump(index, offset) => { recordings-scroll.content-y = -offset; }
@@ -5846,6 +5862,10 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                         }
+                        oem-results := SectionTitle {
+                            visible: root.oem-rows.length > 0;
+                            text: @tr("Offline OEM results");
+                        }
                         if root.offline-coverage-text != "" : WorkbenchResultCard {
                             Text {
                                 text: root.offline-coverage-text;
@@ -5856,7 +5876,27 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                             }
                         }
-                        for row in root.oem-rows : ResponseRow {
+                        if root.oem-choices.keys.length > 2 : ComboBox {
+                            preferred-height: WorkbenchTheme.control-height;
+                            model: root.oem-choices.labels;
+                            current-index <=> root.oem-source-index;
+                            accessible-label: @tr("Filter offline profiles by ECU");
+                        }
+                        if root.selected-oem.length > root.review-rows.length : WorkbenchCheckBox {
+                            text: @tr("Hide decoded values with verified length");
+                            checked <=> root.oem-attention;
+                            accessible-label: self.text;
+                        }
+                        if root.oem-rows.length > 0 : Text {
+                            text: @tr("OEM rows shown: {} of {} · Profile headings and general warnings remain visible.",
+                                root.visible-oem.length, root.selected-oem.length);
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                            accessible-live-region: polite;
+                        }
+                        for row in root.visible-oem : ResponseRow {
                             text: root.oem-row-text(row);
                             invalid: root.oem-invalid(row.kind);
                             caution: root.oem-caution(row.kind);
