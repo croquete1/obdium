@@ -89,6 +89,10 @@ export component ComboBox inherits FocusScope {
             root.step(-1);
         } else if event.text == Key.DownArrow {
             root.step(1);
+        } else if !event.modifiers.alt && event.text == Key.PageDown {
+            root.step(root.visible-rows);
+        } else if !event.modifiers.alt && event.text == Key.PageUp {
+            root.step(-root.visible-rows);
         } else if event.text == Key.Home {
             root.choose(0, false);
         } else if event.text == Key.End {
@@ -147,7 +151,8 @@ export component ComboBox inherits FocusScope {
 
     menu := PopupWindow {
         width: root.width;
-        height: root.visible-rows * root.row-height + 4px;
+        height: root.visible-rows * root.row-height + 2 * WorkbenchTheme.space-1
+            + (root.model.length > root.visible-rows ? WorkbenchTheme.toolbar-height : 0px);
         y: -2px;
         close-policy: close-on-click-outside;
         forward-focus: keys;
@@ -159,13 +164,31 @@ export component ComboBox inherits FocusScope {
                 background: WorkbenchTheme.plot;
                 VerticalLayout {
                     padding: WorkbenchTheme.space-1;
+                    if root.model.length > root.visible-rows : Rectangle {
+                        height: WorkbenchTheme.toolbar-height;
+                        background: WorkbenchTheme.panel;
+                        Text {
+                            text: root.current-index >= 0 && root.current-index < root.model.length
+                                ? (root.current-index + 1) + " / " + root.model.length
+                                : "— / " + root.model.length;
+                            color: WorkbenchTheme.foreground;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                    }
                     ScrollView {
                         content-y: -max(0, root.current-index + 1 - root.visible-rows) * root.row-height;
                         VerticalLayout {
                             for label[index] in root.model : Rectangle {
                                 height: root.row-height;
                                 property <bool> current: index == root.current-index;
-                                background: self.current || hit.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+                                background: self.current ? WorkbenchTheme.section-fill
+                                    : hit.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+                                border-width: self.current || hit.has-hover ? 1px : 0px;
+                                border-color: WorkbenchTheme.accent;
                                 accessible-role: list-item;
                                 accessible-label: label;
                                 accessible-enabled: root.available;
@@ -174,7 +197,7 @@ export component ComboBox inherits FocusScope {
                                 accessible-item-index: index;
                                 accessible-action-default => { root.choose(index, true); }
                                 Rectangle {
-                                    width: 3px;
+                                    width: 5px;
                                     visible: parent.current;
                                     background: WorkbenchTheme.accent;
                                 }

@@ -120,6 +120,10 @@ fn settings_links_preserve_drafts_and_move_arrows_away_from_inactive_fields() {
     ui.on_import_preferences(|| panic!("navigation must not open the picker"));
     jump(&ui, 477);
     assert_eq!(ui.get_speed_choice(), 0);
+    press(&ui, Key::PageDown.into());
+    assert_eq!(ui.get_speed_choice(), 2);
+    press(&ui, Key::PageUp.into());
+    assert_eq!(ui.get_speed_choice(), 0);
     press(&ui, Key::DownArrow.into());
     assert_eq!(ui.get_speed_choice(), 1);
     assert!(ui.get_units_dirty());
@@ -132,6 +136,8 @@ fn settings_links_preserve_drafts_and_move_arrows_away_from_inactive_fields() {
     assert_eq!(ui.get_speed_choice(), 2);
     ui.set_unit_editable(false);
     jump(&ui, 477);
+    press(&ui, Key::PageUp.into());
+    assert_eq!(ui.get_speed_choice(), 2);
     press(&ui, Key::Home.into());
     assert_eq!(ui.get_speed_choice(), 2);
     assert!(!ui.get_units_save_available());

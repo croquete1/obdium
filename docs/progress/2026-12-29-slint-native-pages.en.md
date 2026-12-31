@@ -357,3 +357,9 @@ Read selection shows the chosen operation and search respects byte order. Portug
 Diagnostics, recordings and console group differing results by monitor across identified ECUs. Full evidence remains available. Unknown states have distinct wording and emphasis.
 
 2e647f62bcb1ffb1306d22488e0faf29a6704bc3 · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
+
+### Selector navigation and contrast · #498 · #530 · F07.01/F22 · IN_PROGRESS
+
+Page Up and Page Down step through choices. Menu height accounts for both margins. Long lists show selection position. Selected text contrast is 10.12:1 in light mode and 8.62:1 in dark mode. Local viewport checks covered seven pages in PT and EN, light and dark, 1024×768 and 1440×880. Physical DPI remains unverified.
+
+8fd3bc1c54983bd5992da940e7a2cfe583258b2a · cargo test --locked --offline --features test-support · Windows 409 · Linux 414 · Python Linux 460. Local debug builds with Windows UI Automation, AT-SPI and X11. F22.09 remains pending.
