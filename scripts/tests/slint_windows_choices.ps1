@@ -1,4 +1,4 @@
-# Verify the actual Windows accessibility provider without global input.
+﻿# Verify the actual Windows accessibility provider without global input.
 param(
     [Parameter(Mandatory)][string]$Executable,
     [switch]$IncludePreferenceMigration,
@@ -6,11 +6,17 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (!$IsWindows) { throw 'The selection test requires Windows and PowerShell 7' }
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'The selection test requires Windows' }
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $extraExercises = @()
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 . (Join-Path $PSScriptRoot '../benchmarks/windows_process.ps1')
 . (Join-Path $PSScriptRoot '../benchmarks/windows_settings.ps1')
+
+function New-ChoiceProfile {
+    $directory = Join-Path ([IO.Path]::GetTempPath()) ('obdium-uia-' + [Guid]::NewGuid().ToString('N'))
+    return (New-Item -Path $directory -ItemType Directory -ErrorAction Stop).FullName
+}
 
 function Assert-PreviewProgram($File) {
     if ($File.PSIsContainer -or $File.Name -cne 'obdium-slint-preview.exe' -or
@@ -166,6 +172,9 @@ function Assert-ExpansionEffects {
 }
 
 $seedPreferences = { param($folder) New-MigrationFixture $folder }
+if (($IncludeVehicleExport -or $IncludePreferenceMigration) -and $PSVersionTable.PSVersion.Major -lt 7) {
+    throw 'The optional preference and export probes require PowerShell 7'
+}
 if ($IncludeVehicleExport) {
     $extraExercises += @{ Test = { Assert-VehicleExport }; Seed = $seedPreferences }
 }
@@ -653,7 +662,7 @@ function Assert-NoUnitFiles([string]$HomeDir) {
 
 function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed, [string]$ReuseProfile, [switch]$Transfer) {
     $homeDir = if ($ReuseProfile) { $ReuseProfile } else {
-        [IO.Directory]::CreateTempSubdirectory('obdium-uia-').FullName
+        New-ChoiceProfile
     }
     $languagePath = Join-Path $homeDir 'obdium/ui-language.json'
     $child = $null
@@ -670,6 +679,13 @@ function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed, [string
         $startup = Measure-Settings $child $clock $false 12
         $child.Refresh()
         $handle = $child.MainWindowHandle
+        if ($packaged -and !$Seed -and !$ReuseProfile) {
+            # The compact and full layouts name the inherited selection differently.
+            $initialSpeed = (Get-ChoiceValue 'Speed unit').Current.Value
+            if ($initialSpeed -cnotin @('Auto', 'Use imported setting or default')) {
+                throw 'Expected an inherited speed unit in the clean profile'
+            }
+        }
         & $Exercise
         if (!$Seed -and !$Transfer) { Assert-NoUnitFiles $homeDir }
         if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
@@ -697,7 +713,7 @@ function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed, [string
         $savedHash = (Get-FileHash -LiteralPath $languagePath).Hash
         Invoke-ChoiceWindow -ReuseProfile $homeDir -Exercise {
             Assert-Selection 'Language' 'English'
-            Assert-Selection 'Speed unit' 'Auto'
+            Assert-Selection 'Speed unit' $initialSpeed
         }
         Assert-NoUnitFiles $homeDir
         if ((Get-FileHash -LiteralPath $languagePath).Hash -cne $savedHash) {
