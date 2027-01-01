@@ -1,7 +1,7 @@
 import { Button, UnavailableChoice } from "workbench-button.slint";
 import { WorkbenchCheckBox } from "choice.slint";
 import { Palette, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
-import { ResponseRow, SectionButton, SectionTitle, WorkbenchActionCard, WorkbenchLineEdit } from "workbench-theme.slint";
+import { OfflineFeedback, ResponseRow, SectionButton, SectionTitle, WorkbenchActionCard, WorkbenchLineEdit } from "workbench-theme.slint";
 import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
@@ -5936,13 +5936,12 @@ export component PreviewWindow inherits Window {
                         }
                         WorkbenchActionCard {
                             heading: root.recording-filter-label;
-                            Text {
-                                text: root.recording-status;
-                                color: WorkbenchTheme.foreground;
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
-                                accessible-live-region: polite;
+                            OfflineFeedback {
+                                message: root.recording-status;
+                                warning: root.recording-status-key == UiStatus.recording-partial;
+                                failed: root.recording-status-key == UiStatus.recording-file-too-large
+                                    || root.recording-status-key == UiStatus.recording-invalid
+                                    || root.recording-status-key == UiStatus.recording-read-failed;
                             }
                             if root.recording-replacement-key == UiStatus.recording-loading : Text {
                                 text: root.recording-replacement;
@@ -6024,11 +6023,15 @@ export component PreviewWindow inherits Window {
                                 }
                             }
                         }
-                        if root.recording-replay-status != "" : Text {
-                            text: root.recording-replay-status;
-                            wrap: word-wrap;
-                            accessible-role: text;
-                            accessible-label: self.text;
+                        if root.recording-replay-status != "" : OfflineFeedback {
+                            message: root.recording-replay-status;
+                            warning: root.recording-replay-status-key == UiStatus.recording-replay-stream-missing
+                                || root.recording-replay-status-key == UiStatus.recording-replay-bus-busy
+                                || root.recording-replay-status-key == UiStatus.recording-replay-stopped;
+                            failed: !self.warning && root.recording-replay-status-key != UiStatus.recording-replay-ready
+                                && root.recording-replay-status-key != UiStatus.recording-replay-reading
+                                && root.recording-replay-status-key != UiStatus.recording-replay-response
+                                && root.recording-replay-status-key != UiStatus.recording-replay-stream-ended;
                         }
                         if !root.recording-replay-available || root.recording-incomplete : Text {
                             text: @tr("VIN comparison (0902) requires a complete request recording.");
@@ -6591,9 +6594,10 @@ export component PreviewWindow inherits Window {
                                 text: root.import-notice;
                                 accessible-role: text;
                             }
-                            Text {
-                                text: root.oem-status-text(root.oem-status-key);
-                                wrap: word-wrap;
+                            if root.oem-status-key != OemStatus.none : OfflineFeedback {
+                                message: root.oem-status-text(root.oem-status-key);
+                                warning: root.oem-status-key == OemStatus.no-vin || root.oem-status-key == OemStatus.conflicting-vin;
+                                failed: root.oem-status-key == OemStatus.folder-unreadable || root.oem-status-key == OemStatus.registry-invalid;
                             }
                         }
                         oem-results := SectionTitle {

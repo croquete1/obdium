@@ -51,11 +51,19 @@ class SlintResultPresentationTests(unittest.TestCase):
 
     def test_replay_error_remains_accessible_without_replay_controls(self):
         notice, controls = self.ui.split("if root.recording-replay-available : VerticalBox {")
-        self.assertIn('if root.recording-replay-status != "" : Text {', notice)
-        alert = notice.split('if root.recording-replay-status != "" : Text {')[1].split("}")[0]
-        self.assertIn("text: root.recording-replay-status;", alert)
-        self.assertIn("accessible-label: self.text;", alert)
-        self.assertNotIn("text: root.recording-replay-status;", controls)
+        self.assertIn('if root.recording-replay-status != "" : OfflineFeedback {', notice)
+        alert = notice.split('if root.recording-replay-status != "" : OfflineFeedback {')[1].split("}")[0]
+        self.assertIn("message: root.recording-replay-status;", alert)
+        self.assertIn("UiStatus.recording-replay-stream-missing", alert)
+        self.assertIn("UiStatus.recording-replay-stream-ended", alert)
+        self.assertNotIn("root.recording-replay-status;", controls)
+        feedback = self.theme.split("export component OfflineFeedback inherits VerticalLayout {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("accessible-label: root.message;", feedback)
+        self.assertIn("accessible-label: self.text;", feedback)
+        self.assertEqual(feedback.count("accessible-live-region: polite;"), 2)
+        self.assertEqual(feedback.count("text: root.message;"), 2)
+        self.assertIn("invalid: root.failed;", feedback)
+        self.assertIn("caution: true;", feedback)
 
     def test_inventory_selector_and_observations_are_accessible(self):
         action, card = self.ui.split("if root.pid-inventory-rows.length > 0 : WorkbenchResultCard {")
@@ -102,7 +110,7 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("if !root.native-active && !root.live-result-present : WorkbenchActionCard {", self.ui)
         for title in ("Work without an adapter", "Offline DTC lookup", "Read codes"):
             self.assertRegex(self.ui, rf'WorkbenchActionCard \{{\s*heading: @tr\("{title}"\);')
-        self.assertRegex(self.ui, r'WorkbenchActionCard \{\s*heading: root\.recording-filter-label;\s*Text \{\s*text: root\.recording-status;')
+        self.assertRegex(self.ui, r'WorkbenchActionCard \{\s*heading: root\.recording-filter-label;\s*OfflineFeedback \{\s*message: root\.recording-status;')
         group = self.theme.split("export component WorkbenchActionCard inherits WorkbenchResultCard {", 1)[1]
         group = group.split("\n}", 1)[0]
         self.assertIn("accessible-role: groupbox;", group)

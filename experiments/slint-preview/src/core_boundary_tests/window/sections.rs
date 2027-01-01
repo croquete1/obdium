@@ -88,6 +88,43 @@ fn click(ui: &PreviewWindow, position: slint::LogicalPosition) {
 }
 
 #[test]
+fn recording_import_distinguishes_partial_invalid_and_recovered_files() {
+    use crate::UiStatus;
+    let ui = open(5);
+    let pixels = |status| {
+        ui.set_recording_status_key(status);
+        slint::platform::update_timers_and_animations();
+        let image = ui.window().take_snapshot().unwrap();
+        let count = |ink: [u8; 4]| {
+            image
+                .as_bytes()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|&&px| px == ink)
+                .count()
+        };
+        (
+            count([0xa4, 0x38, 0x38, 255]),
+            count([0x87, 0x55, 0x1d, 255]),
+        )
+    };
+    let normal = pixels(UiStatus::RecordingNotImported);
+    for failure in [
+        UiStatus::RecordingInvalid,
+        UiStatus::RecordingReadFailed,
+        UiStatus::RecordingFileTooLarge,
+    ] {
+        assert!(pixels(failure).0 > normal.0 + 50);
+    }
+    let partial = pixels(UiStatus::RecordingPartial);
+    assert_eq!(partial.0, normal.0);
+    assert!(partial.1 > normal.1 + 50);
+    assert_eq!(pixels(UiStatus::RecordingImported), normal);
+    ui.hide().unwrap();
+}
+
+#[test]
 fn export_failures_are_distinct_from_cancellation_and_success() {
     use crate::ReportStatus;
     let ui = open(2);

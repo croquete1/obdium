@@ -184,6 +184,30 @@ export component ResponseRow inherits Rectangle {
     }
 }
 
+export component OfflineFeedback inherits VerticalLayout {
+    in property <string> message;
+    in property <bool> failed;
+    in property <bool> warning;
+    vertical-stretch: 0;
+    if root.failed || root.warning : ResponseRow {
+        text: root.message;
+        compact: true;
+        caution: true;
+        invalid: root.failed;
+        accessible-role: groupbox;
+        accessible-label: root.message;
+        accessible-live-region: polite;
+    }
+    if !root.failed && !root.warning : Text {
+        text: root.message;
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
+}
+
 export component SectionTitle inherits Text {
     font-size: WorkbenchTheme.section-title-size;
     font-weight: WorkbenchTheme.section-title-weight;
