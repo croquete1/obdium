@@ -74,7 +74,7 @@ function Get-OwnedPreview($Leader, [IntPtr]$Handle) {
 }
 
 function Measure-Settings {
-    param([Diagnostics.Process]$Leader, [Diagnostics.Stopwatch]$Clock, [bool]$Legacy, [int]$Deadline, [ref]$PreviewHandle = $null)
+    param([Diagnostics.Process]$Leader, [Diagnostics.Stopwatch]$Clock, [bool]$Legacy, [int]$Deadline, [ref]$PreviewHandle)
     $button = [Windows.Automation.ControlType]::Button
     $label = if ($Legacy) { 'EXPORT PREFERENCES FOR SLINT' } else { 'Language' }
     $role = if ($Legacy) { $button } else { [Windows.Automation.ControlType]::ComboBox }

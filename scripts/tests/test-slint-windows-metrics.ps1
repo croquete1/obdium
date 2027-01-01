@@ -27,6 +27,25 @@ function Assert-Rejection([scriptblock]$Operation, [string]$Reason) {
     throw "Expected rejection for $Reason"
 }
 
+# Exercise both callers without inspecting other processes or sending input.
+# A zero deadline must reach the observation guard, never a binding error.
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$leader = [Diagnostics.Process]::GetCurrentProcess()
+try {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($legacy in @($true, $false)) {
+        $reason = "Settings observation timed out (legacy=$legacy, window=False, invoked=False, discovery=no-handle, interactive=$([Environment]::UserInteractive), session=$($leader.SessionId))"
+        Assert-Rejection { Measure-Settings $leader $clock $legacy 0 } $reason
+        if (!$legacy) {
+            $observed = [IntPtr]::Zero
+            Assert-Rejection { Measure-Settings $leader $clock $false 0 ([ref]$observed) } $reason
+            if ($observed -ne [IntPtr]::Zero) { throw 'Timeout published a handle' }
+        }
+    }
+} finally {
+    $leader.Dispose()
+}
+
 function New-StartupCandidate([int]$Owner, [int]$Number, [string]$Caption, [bool]$Hidden = $false) {
     [pscustomobject]@{ Current = [pscustomobject]@{
         ProcessId = $Owner; NativeWindowHandle = $Number; Name = $Caption; IsOffscreen = $Hidden
