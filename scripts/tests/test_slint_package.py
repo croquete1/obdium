@@ -27,6 +27,26 @@ def write_pe(path: Path, subsystem: int) -> None:
     path.write_bytes(image)
 
 class PackageTests(unittest.TestCase):
+    def test_packaged_ui_uses_inbox_windows_shell_for_startup_and_transfer(self):
+        from scripts.ci import slint_windows_payload as payload
+
+        windows = Path("Windows")
+        shell = windows / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        with (patch.dict(os.environ, {"SystemRoot": str(windows), "PATH": ""}),
+              patch.object(payload.shutil, "which", return_value=None),
+              patch.dict(sys.modules, {"slint_package": package}),
+              patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+                  [], 0, stdout=b"observed")) as run):
+            for previous, script in ((None, "choices"), (Path("old.exe"), "transfer")):
+                output = payload.exercise_window(self.root, Path("preview.exe"), previous=previous)
+                self.assertEqual(output, "observed")
+                args = run.call_args.args[0]
+                self.assertEqual(Path(args[0]), shell)
+                self.assertEqual(args[4].name, f"slint_windows_{script}.ps1")
+                self.assertEqual(args[7:], [] if previous is None else ["-PreviousExecutable", previous])
+                self.assertTrue(run.call_args.kwargs["check"])
+                self.assertEqual(run.call_args.kwargs["env"]["OBDIUM_TEST_PACKAGED"], "1")
+
     def test_msi_upgrade_removes_previous_only_inside_transaction(self):
         actions = dict(FindRelatedProducts=25, InstallInitialize=100, RemoveExistingProducts=110,
                        InstallFiles=120, InstallFinalize=130)

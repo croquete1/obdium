@@ -1,4 +1,4 @@
-# A private, temporary profile follows the packaged binary across versions.
+﻿# A private, temporary profile follows the packaged binary across versions.
 param([Parameter(Mandatory)][string]$Executable, [Parameter(Mandatory)][string]$PreviousExecutable)
 . (Join-Path $PSScriptRoot 'slint_windows_choices.ps1') -Executable $Executable
 
@@ -10,7 +10,7 @@ function Test-UnitTransfer {
         (Get-FileHash -LiteralPath $program.FullName).Hash) {
         throw 'Expected distinct versions for the profile transfer'
     }
-    $profileDir = [IO.Directory]::CreateTempSubdirectory('obdium-transfer-').FullName
+    $profileDir = New-ChoiceProfile
     $units = Join-Path $profileDir 'obdium/display-units.json'
     Assert-NoUnitFiles $profileDir
     # The pinned 57447fe combo exposes a readable value but does not commit

@@ -6,6 +6,7 @@ import statistics
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -234,7 +235,11 @@ def exercise_window(work: Path, executable: Path, *, previous: Path | None = Non
 
     script = "slint_windows_choices.ps1" if previous is None else "slint_windows_transfer.ps1"
     choices = portable.ROOT / "scripts/tests" / script
-    command = ["pwsh.exe", "-NoProfile", "-NonInteractive", "-File", choices, "-Executable", executable]
+    # The disposable Windows Server image ships Windows PowerShell, without pwsh on PATH.
+    shell = shutil.which("pwsh.exe") or (
+        Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    command = [shell, "-NoProfile", "-NonInteractive", "-File", choices, "-Executable", executable]
     if previous is not None:
         command.extend(["-PreviousExecutable", previous])
     result = subprocess.run(
