@@ -137,6 +137,17 @@ The temporary custom PID monitor counts each definition once.
 The attention filter keeps all replies for each incomplete or
 failed definition. It does not change the polling list or start a read.
 
+Cards marked ↕ share a value scale with other visible cards for the
+same PID and unit. Time ranges, means and keyboard jumps to extrema
+remain specific to each source. Filtering or changing pages recalculates
+the shared scale from the visible series.
+
+With no imported profile, save at least one local unit choice before
+selecting **Save portable profile…** in Settings. The legacy-compatible
+copy carries the six effective units, requests VIN masking and leaves
+automatic actions disabled and the connection unconfigured. Review
+the file on the destination installation before applying it.
+
 In the monitor sidebar, tall marks locate gaps in read order for each
 series. One mark can represent several missed requests. A valid zero
 remains a reading. The strip uses positions in each series, so marks on
