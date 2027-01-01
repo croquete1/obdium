@@ -119,7 +119,11 @@ function normalizeUnitPreferences(value) {
 function normalizeLegacySettings(rawSettings) {
   if (rawSettings === null) return createDefaultLegacySettings();
   if (typeof rawSettings !== "string") throw new TypeError("Legacy settings must be text");
-  if (encoder.encode(rawSettings).byteLength > MAX_LEGACY_PREFERENCES_BYTES) {
+  // UTF-8 needs at least one byte per UTF-16 code unit, even for
+  // replacement characters. Reject known oversize input without allocating
+  // its encoded bytes; the exact UTF-8 byte limit still applies otherwise.
+  if (rawSettings.length > MAX_LEGACY_PREFERENCES_BYTES ||
+      encoder.encode(rawSettings).byteLength > MAX_LEGACY_PREFERENCES_BYTES) {
     throw new RangeError("Legacy settings exceed the file size limit");
   }
   let parsed;

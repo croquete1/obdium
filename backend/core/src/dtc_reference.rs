@@ -1,6 +1,7 @@
 //! Offline reference for the two-byte DTCs used by the classic CAN services.
 //! A catalogue entry is not a diagnosis or evidence that a code occurred.
 
+use crate::sha256::{hex, Sha256Writer};
 use crate::RuntimePaths;
 use sha2::{Digest, Sha256};
 use sqlite::{Connection, OpenFlags, State};
@@ -115,7 +116,7 @@ impl DtcCatalog {
                 return Err(CatalogError::Unverified);
             }
         }
-        if count != ROW_COUNT || format!("{:x}", digest.finalize()) != ROWS_SHA256 {
+        if count != ROW_COUNT || hex(&digest.finalize()) != ROWS_SHA256 {
             return Err(CatalogError::Unverified);
         }
         Ok(Self(index))
@@ -147,10 +148,10 @@ fn verify_resource(path: &Path) -> Result<(), CatalogError> {
         }
     }
     let file = File::open(path).map_err(|_| CatalogError::Unavailable)?;
-    let mut digest = Sha256::new();
+    let mut digest = Sha256Writer::new();
     let size = std::io::copy(&mut file.take(RESOURCE_BYTES + 1), &mut digest)
         .map_err(|_| CatalogError::Unavailable)?;
-    if size != RESOURCE_BYTES || format!("{:x}", digest.finalize()) != RESOURCE_SHA256 {
+    if size != RESOURCE_BYTES || hex(&digest.finalize()) != RESOURCE_SHA256 {
         return Err(CatalogError::Unverified);
     }
     Ok(())
@@ -225,10 +226,7 @@ mod tests {
             let Reference::English(text) = actual else {
                 panic!("expected local reference for {code}");
             };
-            assert_eq!(
-                format!("{:x}", Sha256::digest(text.as_bytes())),
-                expected_digest
-            );
+            assert_eq!(crate::sha256::sha256_hex(text.as_bytes()), expected_digest);
         }
         assert_eq!(
             catalog.lookup(&DtcKey::parse("P0FFF").unwrap()),

@@ -75,6 +75,52 @@ fn catalogue_read_does_not_require_a_north_american_check_digit_or_modify_the_da
 }
 
 #[test]
+fn repeated_reads_verify_the_pinned_bytes_once_per_on_disk_identity() {
+    use std::sync::atomic::Ordering;
+    let (fixture, expected) = approved_fixture();
+    let destination = fixture.destination();
+    reader::reset_verification_cache();
+
+    let cached_read = || {
+        reader::read_verified_cached(
+            VIN::new_offline(INPUT).unwrap(),
+            &destination,
+            expected,
+            &|| false,
+        )
+    };
+    let hashes = || reader::VERIFICATION_HASHES.load(Ordering::Relaxed);
+
+    // First lookup verifies the full file.
+    let before = hashes();
+    cached_read().unwrap();
+    assert_eq!(hashes(), before + 1);
+
+    // Repeating the lookup of the unchanged catalogue trusts the record and
+    // does not re-hash it, while still returning the profile.
+    assert!(cached_read()
+        .unwrap()
+        .readings
+        .iter()
+        .any(|reading| matches!(
+            reading,
+            (VehicleField::Seats, Ok(CatalogueValue::Integer(5)))
+        )));
+    assert_eq!(hashes(), before + 1);
+
+    // Any change to the file changes its identity, so the next lookup verifies
+    // again and rejects bytes that no longer match the pinned database.
+    let mut bytes = fs::read(&destination).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    fs::write(&destination, &bytes).unwrap();
+    assert_eq!(cached_read(), Err(UnknownDatabase));
+    assert_eq!(hashes(), before + 2);
+    assert_eq!(fs::read(&destination).unwrap(), bytes);
+}
+
+#[test]
 fn catalogue_read_requires_the_pinned_bytes_a_free_lock_and_no_sidecars() {
     let (fixture, expected) = approved_fixture();
     let destination = fixture.destination();
