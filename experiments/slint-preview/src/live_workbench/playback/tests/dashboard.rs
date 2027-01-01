@@ -26,6 +26,9 @@ fn dashboard_rewind_drops_future_holds_even_outside_cards_and_units_use_raw_samp
     assert_eq!(card(2).value, "54");
     assert_eq!(card(3).status, ReadingState::Missing);
     assert_eq!(card(3).file_time, "12");
+    assert!(card(3).shared_scale);
+    assert_eq!(card(3).axis_high, "54");
+    assert_eq!(card(3).high, "39");
     assert!(card(3).value.is_empty());
     select(CardAction::Hold, 3);
     panel.invoke_request(PlaybackAction::Next, 0);

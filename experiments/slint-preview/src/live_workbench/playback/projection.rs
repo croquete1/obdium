@@ -249,10 +249,9 @@ impl Player {
             |id, current, frozen| {
                 let (lane, when) = frozen.map_or((current, position), |(lane, when)| (lane, *when));
                 let Some(now) = now else {
-                    return crate::DashboardCard {
-                        status: crate::ReadingState::Invalid,
-                        ..Default::default()
-                    };
+                    let mut draft = plot::CardDraft::default();
+                    draft.card.status = crate::ReadingState::Invalid;
+                    return draft;
                 };
                 let points = self.file.tracks.get(id).and_then(|track| {
                     self.window(
@@ -268,9 +267,9 @@ impl Player {
                     let delay = 1_000_000_000 - u64::from(elapsed.subsec_nanos());
                     next = Some(next.map_or(delay, |x: u64| x.min(delay)));
                 }
-                plot::card(
+                plot::prepare_card(
                     lane,
-                    points.as_deref(),
+                    points,
                     now,
                     false,
                     Some(self.epoch),

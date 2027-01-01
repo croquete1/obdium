@@ -14,6 +14,7 @@ export struct DashboardCard {
     status: ReadingState, held: bool, priority: bool,
     value: string, unit: string, age: string, file-time: string,
     count: int, gaps: int, span: string,
+    shared-scale: bool, axis-low: string, axis-high: string,
     axis-start: string, axis-end: string, flat: bool,
     commands: string, mean-y: float, last-x: float, last-y: float,
     breaks: [ObservationGap], low: string, high: string, mean: string,
@@ -69,7 +70,8 @@ component CardPlot inherits Rectangle {
     accessible-role: text;
     accessible-label: @tr("Min {} · Mean {} · Max {}", root.item.low, root.item.mean, root.item.high)
         + " " + root.item.unit + " · " + @tr("Samples {} · Gaps {}", root.item.count, root.item.gaps)
-        + " · " + root.item.span + " s";
+        + " · " + root.item.span + " s"
+        + (root.item.shared-scale ? " · " + @tr("Shared scale") + " " + root.item.axis-low + " – " + root.item.axis-high : "");
     // Geometry uses the same 2–98% time and 5–95% value insets as the projector.
     for i in (root.item.flat ? 1 : 3) : Rectangle {
         y: parent.height * (root.item.flat ? 0.5 : 0.05 + i * 0.45);
@@ -278,7 +280,7 @@ component ReadingCard inherits Rectangle {
         width: parent.width * 0.54 - 10px;
         height: 17px;
         horizontal-alignment: left;
-        text: root.item.source + " · " + root.item.code;
+        text: (root.item.shared-scale && !root.changes ? "↕ " : "") + root.item.source + " · " + root.item.code;
         color: WorkbenchTheme.inactive-ink;
         font-size: 12px;
     }
@@ -320,7 +322,7 @@ component ReadingCard inherits Rectangle {
         y: 81px;
         height: parent.height - self.y - 72px;
         width: root.axis-width;
-        for value[i] in (root.item.flat ? [root.item.low] : [root.item.high, root.item.low]) : Cell {
+        for value[i] in (root.item.flat ? [root.item.axis-low] : [root.item.axis-high, root.item.axis-low]) : Cell {
             y: root.item.flat ? (parent.height - self.height) / 2
                 : i == 0 ? 0px : parent.height - self.height;
             height: 16px;
@@ -610,6 +612,14 @@ export component Dashboard inherits VerticalLayout {
             x: Math.mod(i, max(1, parent.columns)) * (self.width + parent.gutter);
             y: floor(i / max(1, parent.columns)) * (self.height + parent.gutter);
         }
+    }
+    if !root.changes && root.data.rows.length > 1 : Text {
+        text: @tr("↕ Same PID and unit on this page: shared value scale. Each card keeps its own time range and mean.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        font-size: 12px;
+        accessible-role: text;
+        accessible-label: self.text;
     }
     if !root.changes && root.data.held > 0 : Text {
         text: @tr("Drag a held line or use ← →. Shift + ↑ ↓ goes to the maximum or minimum. Esc returns to the latest position. Live times start at the first displayed reading.");

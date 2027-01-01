@@ -134,7 +134,7 @@ impl<H> Cards<H> {
         ui: &PreviewWindow,
         lanes: &[Lane<S>],
         source: impl Fn(S) -> SharedString,
-        mut read: impl FnMut(usize, &Lane<S>, Option<&H>) -> DashboardCard,
+        mut read: impl FnMut(usize, &Lane<S>, Option<&H>) -> plot::CardDraft,
     ) -> CardPage {
         if lanes.len() > MAX_LIVE_HISTORY_SERIES {
             self.visible.clear();
@@ -169,17 +169,32 @@ impl<H> Cards<H> {
         let pages = self.matches.div_ceil(PAGE_SIZE).max(1);
         self.page = self.page.min(pages - 1);
         self.visible.clear();
-        let mut rows = Vec::new();
+        let mut drafts = Vec::new();
         for (id, priority, title, code, label) in matches
             .into_iter()
             .skip(self.page * PAGE_SIZE)
             .take(PAGE_SIZE)
         {
             let held = self.held.get(&id);
-            let mut item = read(id, &lanes[id], held);
+            let mut draft = read(id, &lanes[id], held);
+            draft.card.key = (id + 1) as i32;
+            draft.card.title = title;
+            draft.card.code = code.into();
+            draft.card.source = label;
+            draft.card.priority = priority;
+            draft.card.held = held.is_some();
+            self.visible.push(id);
+            drafts.push(draft);
+        }
+        plot::align_cards(&mut drafts);
+        let mut rows = Vec::with_capacity(drafts.len());
+        for draft in drafts {
+            let mut item = draft.card;
             for value in [
                 &mut item.value,
                 &mut item.span,
+                &mut item.axis_low,
+                &mut item.axis_high,
                 &mut item.axis_start,
                 &mut item.axis_end,
                 &mut item.file_time,
@@ -192,13 +207,6 @@ impl<H> Cards<H> {
                     *value = ui.invoke_measurement_text(value.clone(), ui.get_language_index());
                 }
             }
-            item.key = (id + 1) as i32;
-            item.title = title;
-            item.code = code.into();
-            item.source = label;
-            item.priority = priority;
-            item.held = held.is_some();
-            self.visible.push(id);
             rows.push(item);
         }
         // Keep the focused button and the editor alive across acquisition ticks.
@@ -269,9 +277,9 @@ impl LiveCards {
                         plot::window(history, lane, units, MAX_LIVE_HISTORY_SAMPLES_PER_SERIES),
                     ),
                 };
-                plot::card(
+                plot::prepare_card(
                     lane,
-                    samples.as_deref(),
+                    samples,
                     now,
                     state == WatchState::Running,
                     None,

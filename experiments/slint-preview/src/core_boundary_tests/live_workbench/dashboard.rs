@@ -33,6 +33,14 @@ fn dashboard_hold_does_not_pause_other_ecus_or_rewrite_the_history() {
     assert_eq!(card(3).source, "CAN 7E9");
     assert_eq!(card(2).value, "41");
     assert_eq!(card(3).value, "39");
+    assert!(card(2).shared_scale && card(3).shared_scale);
+    assert!(!card(1).shared_scale);
+    assert_eq!(
+        (card(2).axis_high.as_str(), card(3).axis_high.as_str()),
+        ("41", "41")
+    );
+    assert_eq!(card(3).high, "39");
+    assert!(card(3).last_y > card(2).last_y);
     for id in [i32::MIN, -1, 0, 7, 8, i32::MAX] {
         select(CardAction::Hold, id);
         select(CardAction::Prioritize, id);
@@ -67,6 +75,10 @@ fn dashboard_hold_does_not_pause_other_ecus_or_rewrite_the_history() {
     assert_eq!(card(3).gaps, 1);
     tick();
     assert_eq!(card(3).value, "58");
+    assert_eq!(card(2).axis_high, "58");
+    assert_eq!(card(2).high, "41");
+    assert_eq!(card(2).high_back, 1);
+    assert_eq!(card(2).readings.iter().last().unwrap().y, card(2).last_y);
     assert_eq!(card(3).breaks.row_count(), 1);
     assert_eq!(card(3).changes.iter().filter(|bar| !bar.paired).count(), 2);
     assert_eq!(card(3).changes.row_count(), card(3).count as usize);

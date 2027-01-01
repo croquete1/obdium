@@ -806,6 +806,7 @@ fn held_readings(
     points: &[Sample],
     bounds: Bounds,
     scale: Scale,
+    measured: Scale,
     language: i32,
 ) {
     let origin = bounds.file_origin.unwrap_or(bounds.start);
@@ -842,10 +843,10 @@ fn held_readings(
         }
         let (x, y) = coordinates(point, scale, bounds.start, bounds.duration);
         let value = f64::from(point.value);
-        if value == scale.high {
+        if value == measured.high {
             high = marks.len();
         }
-        if value == scale.low {
+        if value == measured.low {
             low = marks.len();
         }
         marks.push(crate::IntervalMark {
@@ -867,17 +868,28 @@ fn held_readings(
     card.readings = ModelRc::new(VecModel::from(marks));
 }
 
-pub(super) fn card<S>(
+#[derive(Default)]
+pub(super) struct CardDraft {
+    pub(super) card: crate::DashboardCard,
+    points: Option<Vec<Sample>>,
+    stats: Option<Stats>,
+    end: Option<Instant>,
+    file_origin: Option<Instant>,
+    held_language: Option<i32>,
+}
+
+pub(super) fn prepare_card<S>(
     lane: &Lane<S>,
-    values: Option<&[Sample]>,
+    values: Option<Vec<Sample>>,
     now: Instant,
     running: bool,
     file_origin: Option<Instant>,
     held_language: Option<i32>,
-) -> crate::DashboardCard {
-    let (row, stats) = reading(lane, values, now, running, None);
+) -> CardDraft {
+    let (row, stats) = reading(lane, values.as_deref(), now, running, None);
     let at = lane.at.filter(|at| *at <= now);
-    let mut card = crate::DashboardCard {
+    let card = crate::DashboardCard {
+        code: row.code,
         value: row.value,
         unit: row.unit,
         status: row.status,
@@ -894,14 +906,79 @@ pub(super) fn card<S>(
             .unwrap_or_default(),
         ..Default::default()
     };
-    let (Some(stats), Some(points), Some(end)) = (stats, values, at) else {
-        return card;
+    CardDraft {
+        card,
+        points: values,
+        stats,
+        end: at,
+        file_origin,
+        held_language,
+    }
+}
+
+// Only six visible cards participate. Never combine unrelated PIDs or
+// convert already formatted labels back into numbers.
+pub(super) fn align_cards(drafts: &mut [CardDraft]) {
+    for index in 0..drafts.len() {
+        let current = &drafts[index];
+        let Some(stats) = &current.stats else {
+            continue;
+        };
+        let mut scale = stats.measured;
+        let mut shared = false;
+        for (other_index, other) in drafts.iter().enumerate() {
+            if index != other_index
+                && current.card.code == other.card.code
+                && current.card.unit == other.card.unit
+            {
+                if let Some(other_stats) = &other.stats {
+                    scale.extend(other_stats.measured);
+                    shared = true;
+                }
+            }
+        }
+        let draft = &mut drafts[index];
+        draft.card.shared_scale = shared;
+        draw_card(draft, scale);
+    }
+}
+
+#[cfg(test)]
+pub(super) fn card<S>(
+    lane: &Lane<S>,
+    values: Option<&[Sample]>,
+    now: Instant,
+    running: bool,
+    file_origin: Option<Instant>,
+    held_language: Option<i32>,
+) -> crate::DashboardCard {
+    let mut draft = prepare_card(
+        lane,
+        values.map(<[_]>::to_vec),
+        now,
+        running,
+        file_origin,
+        held_language,
+    );
+    align_cards(std::slice::from_mut(&mut draft));
+    draft.card
+}
+
+fn draw_card(draft: &mut CardDraft, scale: Scale) {
+    let (Some(stats), Some(points), Some(end)) = (&draft.stats, draft.points.as_deref(), draft.end)
+    else {
+        return;
     };
+    let card = &mut draft.card;
+    let file_origin = draft.file_origin;
+    let held_language = draft.held_language;
+    card.axis_low = scale.label(scale.low).into();
+    card.axis_high = scale.label(scale.high).into();
     let (Some(first), Some(last)) = (
         points.iter().flatten().next(),
         points.iter().rev().flatten().next(),
     ) else {
-        return card;
+        return;
     };
     let start = first.observed_at;
     let duration = end.saturating_duration_since(start);
@@ -913,19 +990,19 @@ pub(super) fn card<S>(
         file_origin,
     };
     if let Some(language) = held_language {
-        held_readings(&mut card, points, bounds, stats.measured, language);
+        held_readings(card, points, bounds, scale, stats.measured, language);
     }
-    card_changes(&mut card, points, held_language);
+    card_changes(card, points, held_language);
     card.span = seconds(duration).into();
     // Acquisition cards are relative to the first real observation. A
     // recording keeps its file origin even when the visible history rolls.
     let origin = file_origin.unwrap_or(start);
     card.axis_start = axis::label(start.saturating_duration_since(origin));
     card.axis_end = axis::label(end.saturating_duration_since(origin));
-    card.flat = stats.measured.low == stats.measured.high;
-    card.commands = overlay(points, stats.measured, start, duration).into();
-    card.mean_y = vertical_position(stats.mean, stats.measured) as f32;
-    let (x, y) = coordinates(last, stats.measured, start, duration);
+    card.flat = scale.low == scale.high;
+    card.commands = overlay(points, scale, start, duration).into();
+    card.mean_y = vertical_position(stats.mean, scale) as f32;
+    let (x, y) = coordinates(last, scale, start, duration);
     card.last_x = x as f32;
     card.last_y = y as f32;
     if card.gaps > 0 && !duration.is_zero() {
@@ -933,7 +1010,6 @@ pub(super) fn card<S>(
         observation_marks(points, bounds, &mut gaps, None);
         card.breaks = gaps.breaks;
     }
-    card
 }
 
 fn row<S>(

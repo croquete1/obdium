@@ -1996,6 +1996,12 @@ msgstr "Arraste sobre a linha fixada ou use ← →. Shift + ↑ ↓ vai ao máx
 msgid "File time"
 msgstr "Tempo no ficheiro"
 
+msgid "↕ Same PID and unit on this page: shared value scale. Each card keeps its own time range and mean."
+msgstr "↕ Mesmo PID e unidade nesta página: escala de valores comum. Cada cartão mantém o seu intervalo de tempo e a sua média."
+
+msgid "Shared scale"
+msgstr "Escala comum"
+
 msgid "Inspect held readings"
 msgstr "Inspecionar leituras fixadas"
 
