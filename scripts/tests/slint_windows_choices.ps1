@@ -610,8 +610,10 @@ if (!$packaged) {
     $start.Environment['OBDIUM_RESOURCE_DATA_DIR'] = (Resolve-Path (Join-Path $PSScriptRoot '../../backend/data')).Path
 }
 
-function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed) {
-    $homeDir = [IO.Directory]::CreateTempSubdirectory('obdium-uia-').FullName
+function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed, [string]$ReuseProfile) {
+    $homeDir = if ($ReuseProfile) { $ReuseProfile } else {
+        [IO.Directory]::CreateTempSubdirectory('obdium-uia-').FullName
+    }
     $languagePath = Join-Path $homeDir 'obdium/ui-language.json'
     $child = $null
     try {
@@ -632,7 +634,8 @@ function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed) {
             throw 'Slint did not exit cleanly'
         }
         if ($packaged) {
-            Write-Output ('Packaged startup ' + ($startup | ConvertTo-Json -Compress))
+            $kind = if ($ReuseProfile) { 'Packaged restart ' } else { 'Packaged startup ' }
+            Write-Output ($kind + ($startup | ConvertTo-Json -Compress))
         }
     } finally {
         if ($child) {
@@ -646,6 +649,19 @@ function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed) {
             $child.Dispose()
         }
         Write-Verbose ('Isolated test data: ' + $homeDir)
+    }
+    if ($packaged -and !$Seed -and !$ReuseProfile) {
+        $savedHash = (Get-FileHash -LiteralPath $languagePath).Hash
+        Invoke-ChoiceWindow -ReuseProfile $homeDir -Exercise {
+            Assert-Selection 'Language' 'English'
+            Assert-Selection 'Speed unit' 'Auto'
+            if (Test-Path -LiteralPath (Join-Path $homeDir 'obdium/preferences.json')) {
+                throw 'An unsaved unit edit survived restart'
+            }
+        }
+        if ((Get-FileHash -LiteralPath $languagePath).Hash -cne $savedHash) {
+            throw 'Restart changed the saved language'
+        }
     }
 }
 
