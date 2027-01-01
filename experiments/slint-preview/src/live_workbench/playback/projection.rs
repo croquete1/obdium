@@ -331,6 +331,7 @@ impl Player {
             row.title = localized_live_pid_name(ui, lane.pid);
             row.source = label(ui, lane.source);
         }
+        presentation::retain_percentiles(&mut rows, previous.traces);
         axis.sync(&mut self.view);
         let sources = std::iter::once(ui.global::<WatchPanel>().get_all_sources())
             .chain(self.file.sources.iter().map(|&id| label(ui, id)))

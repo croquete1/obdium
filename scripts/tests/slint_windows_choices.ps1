@@ -692,6 +692,9 @@ function Assert-OfflineTimeline {
             $null = Get-TestControl 'Cursor at 2 s · 920.25 RPM' $textRole
             $null = Get-TestControl 'Engine speed · CAN 7E8 · Selected reading · 920.25 RPM' $textRole
             $null = Get-TestControl 'Engine speed · CAN 7E8 · Latest · 1120.25 RPM · Read at 28 s' $textRole
+            $medianLabel = 'Engine speed · CAN 7E8 · Go to observed percentile P50 · 1840.25 RPM'
+            $medianButton = Get-TestControl $medianLabel $buttonRole
+            $medianId = $medianButton.GetRuntimeId()
             $intervals.SetValue(1)
             $null = Get-TestControl 'Cursor at 0 s · 810.25 RPM' $textRole
             # The histogram and table share one cursor. Check both projections
@@ -700,7 +703,11 @@ function Assert-OfflineTimeline {
             if ($intervals.Current.Value -ne 1 -or $rows.Current.Value -ne 1) {
                 throw 'Histogram and table disagree before percentile selection'
             }
-            Invoke-MonitorButton 'Engine speed · CAN 7E8 · Go to observed percentile P50 · 1840.25 RPM'
+            $currentMedian = Get-TestControl $medianLabel $buttonRole
+            if (![Windows.Automation.Automation]::Compare($medianId, $currentMedian.GetRuntimeId())) {
+                throw 'Changing histogram intervals replaced the percentile button'
+            }
+            $medianButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             try {
                 $null = Get-TestControl 'Cursor at 18 s · 1840.25 RPM' $textRole
                 $null = Get-TestControl 'Engine speed · CAN 7E8 · Selected reading · 1840.25 RPM' $textRole

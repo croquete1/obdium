@@ -129,6 +129,30 @@ pub(super) fn model<T: Clone + PartialEq + 'static>(
     }
 }
 
+// Slint recreates the percentile buttons when their model changes. Keep
+// outstanding accessible actions valid across cursor-only updates, never
+// across a different source, unit, value, position or observation offset.
+pub(super) fn retain_percentiles(
+    rows: &mut [crate::WatchTrace],
+    previous: ModelRc<crate::WatchTrace>,
+) {
+    for (index, row) in rows.iter_mut().enumerate() {
+        if row.percentiles.row_count() == 0 {
+            continue;
+        }
+        let Some(old) = previous.row_data(index) else {
+            continue;
+        };
+        if row.code == old.code
+            && row.source == old.source
+            && row.unit == old.unit
+            && row.percentiles.iter().eq(old.percentiles.iter())
+        {
+            row.percentiles = old.percentiles;
+        }
+    }
+}
+
 pub(super) fn layouts<S: Copy + PartialEq>(
     ui: &PreviewWindow,
     lanes: &[super::Lane<S>],
@@ -267,6 +291,9 @@ impl Board {
             row.title = localized_live_pid_name(ui, lane.pid);
             row.source = source_text(ui, lane.source);
         }
+        if state != WatchState::Running {
+            retain_percentiles(&mut rows, panel.get_traces());
+        }
         panel.set_stacked(self.view.stacked());
         panel.set_common_ticks(common_ticks(&rows));
         span.sync(&mut self.view);
@@ -305,5 +332,40 @@ impl Board {
         panel.set_cursor(self.view.cursor as i32);
         panel.set_inspecting(self.view.inspecting());
         panel.set_traces(ModelRc::new(VecModel::from(rows)));
+    }
+}
+
+#[test]
+fn percentile_controls_follow_the_same_observation_only() {
+    fn trace(source: &str, code: &str, unit: &str, offset: i32) -> crate::WatchTrace {
+        crate::WatchTrace {
+            source: source.into(),
+            code: code.into(),
+            unit: unit.into(),
+            percentiles: ModelRc::new(VecModel::from(vec![crate::Percentile {
+                value: "54".into(),
+                position: 0.5,
+                offset,
+            }])),
+            ..Default::default()
+        }
+    }
+
+    let old = trace("7E8", "010D", "km/h", 2);
+    let previous = ModelRc::new(VecModel::from(vec![old.clone()]));
+    for (mut next, same) in [
+        (trace("7E8", "010D", "km/h", 2), true),
+        (trace("7E9", "010D", "km/h", 2), false),
+        (trace("7E8", "010C", "km/h", 2), false),
+        (trace("7E8", "010D", "mph", 2), false),
+        (trace("7E8", "010D", "km/h", 1), false),
+    ] {
+        let fresh = next.percentiles.clone();
+        assert_ne!(fresh, old.percentiles);
+        retain_percentiles(std::slice::from_mut(&mut next), previous.clone());
+        assert_eq!(
+            next.percentiles,
+            if same { old.percentiles.clone() } else { fresh }
+        );
     }
 }
