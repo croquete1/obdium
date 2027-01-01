@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from scripts.ci import slint_package as package
 from scripts.ci.slint_windows_payload import (
-    msi_layout, startup_sample, verify_cabinet, verify_registration, verify_upgrade,
+    msi_layout, startup_sample, verify_cabinet, verify_registration, verify_upgrade, verify_upgrade_tables,
 )
 
 
@@ -42,6 +42,42 @@ class PackageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_upgrade(actions, "WIX_UPGRADE_DETECTED", interrupted=True)
 
+    def test_compiled_upgrade_requires_strict_ranges_and_actual_error_action(self):
+        family = "{F5064123-785D-4704-9D87-8E27F96398B6}"
+        older = [family, "", "0.1.0", "", "1", "", "WIX_UPGRADE_DETECTED"]
+        newer = [family, "0.1.0", "", "", "2", "", "WIX_DOWNGRADE_DETECTED"]
+        gate = ["NOT WIX_DOWNGRADE_DETECTED"]
+        abort = [["19", "", "OBDIUM_TEST_UPGRADE_ABORT"]]
+        verify_upgrade_tables("0.1.0", [newer, older], gate, abort, interrupted=True)
+        verify_upgrade_tables("0.1.0", [older, newer], gate, [], interrupted=False)
+        for ranges, conditions, actions in (
+            ([older], gate, abort), ([older, newer], [], abort),
+            ([older, newer], gate, [["51", "", abort[0][2]]]),
+            ([older, newer], gate, []), ([older, newer], gate, abort * 2),
+            ([older, newer[:4] + ["1"] + newer[5:]], gate, abort),
+        ):
+            with self.assertRaises(ValueError):
+                verify_upgrade_tables("0.1.0", ranges, conditions, actions, interrupted=True)
+        with self.assertRaises(ValueError):
+            verify_upgrade_tables("0.1.0", [older, newer], gate, abort, interrupted=False)
+
+    def test_upgrade_abort_requires_an_ordered_action_failure(self):
+        with patch.dict(sys.modules, {"slint_package": package}):
+            from scripts.ci.slint_windows_install import verify_upgrade_abort
+        start = "Action start 12:00:00: SimulateUpgradeFailure.\r\n"
+        marker = "OBDIUM_TEST_UPGRADE_ABORT\r\n"
+        end = "Action ended 12:00:01: SimulateUpgradeFailure. Return value 3.\r\n"
+        log = self.root / "install.log"
+        for encoding in ("ascii", "utf-16-le"):
+            log.write_bytes((start + marker + end).encode(encoding))
+            verify_upgrade_abort(log)
+            for invalid in (marker, start + end, marker + start + end, start + marker,
+                            start + marker + end.replace("3.", "1."),
+                            start + marker + end.replace("SimulateUpgradeFailure", "InstallFiles")):
+                log.write_bytes(invalid.encode(encoding))
+                with self.assertRaises(ValueError):
+                    verify_upgrade_abort(log)
+
     def test_failed_upgrade_checks_registration_before_accepting_the_abort(self):
         from scripts.ci import slint_windows_payload as payload
 
@@ -59,6 +95,11 @@ class PackageTests(unittest.TestCase):
 
                 def fail_upgrade(*args):
                     events.append("abort")
+                    (work / "install.log").write_bytes(
+                        b"Action start 12:00:00: SimulateUpgradeFailure.\n"
+                        b"OBDIUM_TEST_UPGRADE_ABORT\n"
+                        b"Action ended 12:00:01: SimulateUpgradeFailure. Return value 3.\n"
+                    )
                     raise subprocess.CalledProcessError(1, "powershell.exe")
 
                 def observe(mapping, active):
@@ -71,6 +112,12 @@ class PackageTests(unittest.TestCase):
                     with self.assertRaises(subprocess.CalledProcessError):
                         installer.run_msi(work, interrupted, "install")
                     self.assertEqual(events, [previous, "abort", previous])
+
+    def test_failed_registration_probe_is_not_an_installer_abort(self):
+        old = Path("previous")
+        with patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "powershell.exe")):
+            with self.assertRaisesRegex(ValueError, "registration"):
+                verify_registration({old: "A"}, old)
 
     def test_msi_rollback_requires_only_previous_registration(self):
         import json
@@ -97,7 +144,7 @@ class PackageTests(unittest.TestCase):
         both = first + "\n" + second
         self.assertEqual(startup_sample(both), (120, 240))
         self.assertEqual(startup_sample(both, restart=True), (85, 156))
-        for invalid in (first, both + "\n" + second, both.replace("156", "30")):
+        for invalid in (first, second, second + "\n" + first, both + "\n" + second, both.replace("156", "30")):
             with self.assertRaises(ValueError):
                 startup_sample(invalid, restart=True)
 
@@ -108,6 +155,33 @@ class PackageTests(unittest.TestCase):
                     row.replace("120.5", "true"), row.replace("240", "12001")):
             with self.assertRaises(ValueError):
                 startup_sample(bad)
+
+    def test_nsis_checks_files_subdirectories_empty_and_new_destinations(self):
+        with patch.dict(sys.modules, {"slint_package": package}):
+            from scripts.ci import slint_windows_install as installer
+        setup = self.root / "setup.exe"
+        files = self.files
+        visits = []
+
+        def observe(command, **kwargs):
+            destination = Path(command.split(" /D=")[1])
+            exists = destination.exists()
+            occupied = exists and (destination.is_file() or any(destination.iterdir()))
+            visits.append((exists, occupied))
+            if not occupied:
+                destination.mkdir(exist_ok=True)
+                for name, file in files.items():
+                    target = destination / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(file.source.read_bytes())
+            return subprocess.CompletedProcess(command, 2 if occupied else 0)
+
+        with (patch.object(installer, "compile_nsis", return_value=setup),
+              patch.object(subprocess, "run", side_effect=observe)):
+            installer.install_nsis(self.root, self.root / "compiler", files)
+        self.assertEqual(visits, [(True, True)] * 3 + [
+            (False, False), (True, True), (True, False), (True, True),
+        ])
 
     def test_nsis_refusal_checks_original_files_after_exit(self):
         with patch.dict(sys.modules, {"slint_package": package}):

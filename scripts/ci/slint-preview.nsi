@@ -10,9 +10,25 @@ LangString FolderOccupied 2070 "Escolha uma pasta vazia para preservar os fichei
 Page directory
 Page instfiles
 Section
-  IfFileExists "$INSTDIR\*.*" occupied
-  SetOverwrite off
+  ; Establish the directory before enumerating it. A file at the requested
+  ; path or an unreadable directory must never fall through to extraction.
+  ClearErrors
   SetOutPath "$INSTDIR"
+  IfErrors occupied
+  FindFirst $0 $1 "$INSTDIR\*.*"
+  IfErrors occupied
+next_entry:
+  StrCmp $1 "." advance
+  StrCmp $1 ".." advance
+  FindClose $0
+  Goto occupied
+advance:
+  FindNext $0 $1
+  IfErrors empty_directory next_entry
+empty_directory:
+  FindClose $0
+  ClearErrors
+  SetOverwrite off
   File "payload\obdium-slint-preview.exe"
   File "payload\LICENSE"
   SetOutPath "$INSTDIR\data"

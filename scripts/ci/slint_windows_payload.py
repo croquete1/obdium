@@ -91,6 +91,22 @@ def verify_upgrade(sequence: dict[str, int], abort_condition: str | None,
         raise ValueError("Unexpected simulated failure in normal MSI")
 
 
+def verify_upgrade_tables(version: str, upgrades: list[list[str]], conditions: list[str],
+                          failures: list[list[str]], *, interrupted: bool) -> None:
+    """Check WiX MajorUpgrade boundaries and the actual type-19 error action."""
+    # Migrate features from strictly older products. Detect newer products
+    # without removing them. Neither range may include the current version.
+    expected = [
+        [UPGRADE_CODE, "", version, "", "1", "", "WIX_UPGRADE_DETECTED"],
+        [UPGRADE_CODE, version, "", "", "2", "", "WIX_DOWNGRADE_DETECTED"],
+    ]
+    if sorted(upgrades) != expected or "NOT WIX_DOWNGRADE_DETECTED" not in conditions:
+        raise ValueError("Invalid MSI upgrade or downgrade protection")
+    required = [["19", "", "OBDIUM_TEST_UPGRADE_ABORT"]] if interrupted else []
+    if failures != required:
+        raise ValueError("Unexpected MSI failure action")
+
+
 def inspect_upgrade(package: Path, version: str, *, interrupted: bool = False) -> str:
     script = """
         $ErrorActionPreference = 'Stop'
@@ -107,8 +123,33 @@ def inspect_upgrade(package: Path, version: str, *, interrupted: bool = False) -
             $actions[$r.StringData(1)] = $r.IntegerData(3)
             if ($r.StringData(1) -ceq 'SimulateUpgradeFailure') { $condition = $r.StringData(2) }
         }
-        @{ sequence=$actions; abort_condition=$condition; version=$props.ProductVersion
-           family=$props.UpgradeCode; product=$props.ProductCode } | ConvertTo-Json -Compress
+        $ranges = @()
+        $view = $db.OpenView('SELECT UpgradeCode,VersionMin,VersionMax,Language,Attributes,Remove,ActionProperty FROM Upgrade')
+        $view.Execute()
+        while ($r = $view.Fetch()) {
+            $ranges += ,@(1..7 | ForEach-Object { $r.StringData($_) })
+        }
+        $conditions = @()
+        $view = $db.OpenView('SELECT Condition FROM LaunchCondition')
+        $view.Execute()
+        while ($r = $view.Fetch()) { $conditions += $r.StringData(1) }
+        $failures = @()
+        $view = $db.OpenView('SELECT Name FROM _Tables')
+        $view.Execute()
+        while ($r = $view.Fetch()) {
+            if ($r.StringData(1) -ceq 'CustomAction') {
+                $custom = $db.OpenView('SELECT Action,Type,Source,Target FROM CustomAction')
+                $custom.Execute()
+                while ($row = $custom.Fetch()) {
+                    if ($row.StringData(1) -ceq 'SimulateUpgradeFailure') {
+                        $failures += ,@($row.StringData(2), $row.StringData(3), $row.StringData(4))
+                    }
+                }
+            }
+        }
+        @{ upgrades=$ranges; conditions=$conditions; failures=$failures
+           sequence=$actions; abort_condition=$condition; version=$props.ProductVersion
+           family=$props.UpgradeCode; product=$props.ProductCode } | ConvertTo-Json -Depth 4 -Compress
     """
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
@@ -121,6 +162,8 @@ def inspect_upgrade(package: Path, version: str, *, interrupted: bool = False) -
             or not re.fullmatch(r"[{][A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}[}]", data["product"])):
         raise ValueError("Unexpected MSI identity")
     verify_upgrade(data["sequence"], data["abort_condition"], interrupted=interrupted)
+    verify_upgrade_tables(version, data["upgrades"], data["conditions"], data["failures"],
+                          interrupted=interrupted)
     return data["product"]
 
 
@@ -147,11 +190,15 @@ def verify_registration(products: dict[Path, str], installed: Path | None) -> No
         $related = @($installer.RelatedProducts($env:PREVIEW_FAMILY))
         @{ states=$states; related=$related } | ConvertTo-Json -Compress
     """
-    result = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-        env=dict(os.environ, PREVIEW_PRODUCTS=",".join(products.values()), PREVIEW_FAMILY=UPGRADE_CODE),
-        check=True, stdout=subprocess.PIPE, timeout=30,
-    )
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            env=dict(os.environ, PREVIEW_PRODUCTS=",".join(products.values()), PREVIEW_FAMILY=UPGRADE_CODE),
+            check=True, stdout=subprocess.PIPE, timeout=30,
+        )
+    except subprocess.CalledProcessError as error:
+        # A failed check must not look like the expected installer failure.
+        raise ValueError("Cannot verify Windows Installer registration") from error
     report = json.loads(result.stdout)
     # INSTALLSTATE_DEFAULT (5) is installed. Require UNKNOWN (-1) for
     # every other product, including the deliberately interrupted one.
@@ -166,6 +213,9 @@ def startup_sample(output: str, *, restart: bool = False) -> tuple[float, float]
     rows = [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
     if len(rows) != 1:
         raise ValueError("Expected one packaged startup")
+    if restart and (output.count("Packaged startup ") != 1
+                    or output.index("Packaged startup ") > output.index(prefix)):
+        raise ValueError("Restart must follow the first launch")
     data = json.loads(rows[0])
     window, settings = data["visible_ms"], data["settings_ms"]
     if (not all(type(t) in (float, int) and math.isfinite(t) for t in (window, settings))

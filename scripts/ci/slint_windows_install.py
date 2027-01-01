@@ -1,6 +1,7 @@
 """Private Windows installer checks. Only run on disposable CI runners."""
 from collections.abc import Callable
 import os
+import re
 import stat
 from pathlib import Path
 import shutil
@@ -48,6 +49,8 @@ def run_msi(work: Path, package: Path, action: str) -> None:
     except subprocess.CalledProcessError:
         # A failed transaction must leave precisely the same product registered.
         verify_registration(products, prior)
+        if package == interrupted and action == "install":
+            verify_upgrade_abort(work / "install.log")
         raise
     verify_registration(products, package if action == "install" else None)
 
@@ -74,6 +77,28 @@ def invoke_msi(work: Path, package: Path, action: str) -> None:
     """
     subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
                    cwd=work, env=env, check=True, timeout=90)
+
+
+def verify_upgrade_abort(path: Path) -> None:
+    """Require the error inside the intended action on the English runner."""
+    phase = 0
+    with path.open("rb") as log:
+        for raw in log:
+            line = raw.replace(b"\x00", b"").strip()
+            if re.fullmatch(rb"Action start [^ ]+: SimulateUpgradeFailure\.", line):
+                if phase:
+                    raise ValueError("Repeated MSI failure action")
+                phase = 1
+            elif phase == 1 and b"OBDIUM_TEST_UPGRADE_ABORT" in line:
+                phase = 2
+            elif phase in (1, 2) and line.startswith((b"Action ended ", b"Action start ")):
+                if phase != 2 or not re.fullmatch(
+                    rb"Action ended [^ ]+: SimulateUpgradeFailure\. Return value 3\.", line
+                ):
+                    raise ValueError("Unexpected MSI action result")
+                phase = 3
+    if phase != 3:
+        raise ValueError("Missing MSI upgrade interruption")
 
 
 def check_msi(work: Path, files: dict[str, PackageFile], profile: UpgradeProfile,
@@ -111,6 +136,7 @@ def check_msi(work: Path, files: dict[str, PackageFile], profile: UpgradeProfile
         try:
             run_msi(work, interrupted, "install")
         except subprocess.CalledProcessError:
+            # Also reject subprocess failures before Windows Installer ran.
             with (work / "install.log").open("rb") as log:
                 if not any(b"OBDIUM_TEST_UPGRADE_ABORT" in line.replace(b"\x00", b"")
                            for line in log):
@@ -174,12 +200,35 @@ def install_nsis(work: Path, compiler: Path, files: dict[str, PackageFile]) -> P
     (occupied / "preserve.txt").write_bytes(b"unmanaged")
     require_refusal(setup, occupied, verify_marker)
 
-    destination = work / "NSIS installation"
-    # NSIS requires an unquoted /D argument last, even for paths with spaces.
-    subprocess.run(f'"{setup}" /S /D={destination}', executable=setup,
-                   cwd=work, check=True, timeout=90)
-    # A second install must refuse even when every existing file is identical.
-    require_refusal(setup, destination, lambda path: verify(path, files))
+    collision = work / "Existing file"
+    collision.write_bytes(b"unmanaged")
+    original = PackageFile.capture(collision)
+
+    def verify_collision(path: Path) -> None:
+        if PackageFile.capture(path) != original:
+            raise ValueError("NSIS modified the destination file")
+
+    require_refusal(setup, collision, verify_collision)
+
+    nested = work / "Existing folders"
+    nested.mkdir()
+    (nested / "data").mkdir()
+
+    def verify_nested(path: Path) -> None:
+        data = path / "data"
+        if list(path.iterdir()) != [data] or not data.is_dir() or any(data.iterdir()):
+            raise ValueError("NSIS modified the existing folder")
+
+    require_refusal(setup, nested, verify_nested)
+    for name in ("NSIS new directory", "NSIS installation"):
+        destination = work / name
+        if name == "NSIS installation":
+            destination.mkdir()
+        # NSIS requires an unquoted /D argument last, even for paths with spaces.
+        subprocess.run(f'"{setup}" /S /D={destination}', executable=setup,
+                       cwd=work, check=True, timeout=90)
+        # A second install must refuse even when every existing file is identical.
+        require_refusal(setup, destination, lambda path: verify(path, files))
     return destination
 
 
