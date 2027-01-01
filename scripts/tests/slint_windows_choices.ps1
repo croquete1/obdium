@@ -519,8 +519,10 @@ function Assert-RecordingCards {
     }
     if ($range.Current.Value -ne 5) { throw 'Expected the greatest change at pair five' }
     $null = Get-TestControl '#5   26 → 39 km/h · Δ 13 · 2 s' $textRole
+    $null = Get-TestControl 'File time 8–10 s' $textRole
     $range.SetValue(1)
     $null = Get-TestControl '#1   0 → 0 km/h · Δ 0 · 2 s' $textRole
+    $null = Get-TestControl 'File time 0–2 s' $textRole
     $range.SetValue(6)
     $null = Get-TestControl '#6   No adjacent pair' $textRole
     $range.SetValue(7)

@@ -5,11 +5,11 @@ import { Cell, IntervalMark, ObservationGap, ComparisonLine } from "interval-sum
 
 export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
 export enum CardAction { open, back, search, priority-only, prioritize, hold, release-all, chart, previous, next }
-export struct CardChange { paired: bool, level: float, detail: string }
+export struct CardChange { paired: bool, level: float, interval: string, detail: string }
 export struct DashboardCard {
     readings: [IntervalMark], high-back: int, low-back: int,
     peak-back: int, rise-back: int, fall-back: int,
-    changes: [CardChange], rises: int, falls: int, unchanged: int, change-scale: string,
+    changes: [CardChange], rises: int, falls: int, unchanged: int, change-scale: string, peak-delta: string,
     key: int, title: string, code: string, source: string,
     status: ReadingState, held: bool, priority: bool,
     value: string, unit: string, age: string, file-time: string,
@@ -254,6 +254,7 @@ component ReadingCard inherits Rectangle {
     changed inspecting => { root.chosen = 0; }
     private property <int> back: root.chosen > 0 && root.chosen <= root.item.changes.length
         ? root.chosen : root.item.peak-back;
+    private property <string> pair-time: root.inspecting ? root.item.changes[root.item.changes.length - root.back].interval : "";
     private property <string> detail: !root.inspecting ? "" : root.item.changes[root.item.changes.length - root.back].paired
         ? root.item.changes[root.item.changes.length - root.back].detail : @tr("No adjacent pair");
     in property <bool> enabled: true;
@@ -323,14 +324,37 @@ component ReadingCard inherits Rectangle {
         interactive: root.inspecting && root.enabled;
         back: root.back;
         pick(value) => { root.chosen = value; }
-        x: 10px;
+        x: root.axis-width + 10px;
         y: 81px;
-        width: parent.width - 20px;
+        width: parent.width - self.x - 10px;
         height: parent.height - self.y - 72px;
         item: root.item;
         ink: WorkbenchTheme.accent;
     }
+    private property <bool> zero-change: root.item.change-scale == "0";
     private property <length> axis-width: min(80px, max(44px, root.width * 0.17));
+    if root.changes && root.item.changes.length > 0 : Rectangle {
+        x: 6px;
+        y: 81px;
+        height: parent.height - self.y - 72px;
+        width: root.axis-width;
+        for value[i] in (root.zero-change ? ["0"] : ["+" + root.item.change-scale, "−" + root.item.change-scale]) : Cell {
+            y: root.zero-change ? (parent.height - self.height) / 2 : i == 0 ? 0px : parent.height - self.height;
+            height: 16px;
+            width: parent.width;
+            color: root.zero-change ? WorkbenchTheme.foreground : i == 0 ? WorkbenchTheme.accent : WorkbenchTheme.warning;
+            font-size: 12px;
+            font-weight: 600;
+            text: value;
+        }
+        if !root.zero-change && root.height >= 205px : Cell {
+            y: (parent.height - self.height) / 2;
+            height: 16px;
+            width: parent.width;
+            font-size: 12px;
+            text: "0";
+        }
+    }
     if !root.changes && root.item.count > 0 : Rectangle {
         x: 6px;
         y: 81px;
@@ -413,7 +437,7 @@ component ReadingCard inherits Rectangle {
             : root.reading.reading + " " + root.item.unit + " · " + (root.timed ? @tr("File time") + " " : "+") + root.reading.time + " s")
             : root.inspecting ? "#" + (root.item.changes.length - root.back + 1) + "   " + root.detail
             : "↑ " + root.item.rises + "    ↓ " + root.item.falls + "    = " + root.item.unchanged
-            + "    ·    ±" + root.item.change-scale + " " + root.item.unit;
+            + "    ·    " + @tr("Peak") + " Δ " + root.item.peak-delta + " " + root.item.unit;
         horizontal-alignment: left;
         font-size: 12px;
     }
@@ -422,7 +446,11 @@ component ReadingCard inherits Rectangle {
         y: 27px;
         width: parent.width - self.x - 10px;
         height: 17px;
-        text: root.narrow && root.item.count > 0
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: root.inspecting ? polite : off;
+        text: root.pair-time != "" ? (root.timed ? @tr("File time") + " " : "+") + root.pair-time + " s"
+            : root.narrow && root.item.count > 0
             ? root.item.span + " s" + (root.item.gaps > 0 ? " · " + @tr("Gaps {}", root.item.gaps) : "")
             : root.item.gaps > 0 ? @tr("Samples {} · Gaps {}", root.item.count, root.item.gaps)
             : @tr("Samples") + " " + root.item.count;

@@ -112,6 +112,9 @@ fn card_changes_compare_amplitudes_without_sharing_peak_selection_or_filling_gap
     assert!(a.shared_changes && b.shared_changes);
     assert_eq!((a.peak_back, b.peak_back), (2, 1));
     assert_eq!(a.change_scale, "8");
+    assert_eq!(a.peak_delta, "-2");
+    assert_eq!(b.peak_delta, "8");
+    assert!(gap.peak_delta.is_empty());
     assert_eq!(a.changes.row_data(0).unwrap().level, -0.25);
     assert_eq!(b.changes.row_data(1).unwrap().level, 1.);
     assert!(!gap.shared_changes && gap.change_scale.is_empty());
@@ -149,12 +152,26 @@ fn card_bars_use_signed_changes_not_elapsed_rates_and_preserve_unpaired_slots() 
         "4 → 2 km/h · Δ -2 · 1 s"
     );
     assert!(row.changes.row_data(2).unwrap().detail.is_empty());
+    assert_eq!(row.changes.row_data(1).unwrap().interval, "4–5");
+    assert!(row.changes.row_data(2).unwrap().interval.is_empty());
+    let file = card(
+        &lane(at),
+        Some(&points),
+        at,
+        false,
+        Some(start - Duration::from_secs(60)),
+        Some(0),
+    );
+    assert_eq!(file.changes.row_data(1).unwrap().interval, "64–65");
     assert_eq!(
         row.changes.row_data(4).unwrap().detail,
         "0 → 0 km/h · Δ 0 · 1 s"
     );
     let running = card(&lane(at), Some(&points), at, true, None, None);
-    assert!(running.changes.iter().all(|bar| bar.detail.is_empty()));
+    assert!(running
+        .changes
+        .iter()
+        .all(|bar| bar.detail.is_empty() && bar.interval.is_empty()));
     assert_eq!((row.rises, row.falls, row.unchanged), (1, 1, 1));
     assert_eq!(row.change_scale, "4");
     assert_eq!(

@@ -10,7 +10,14 @@ fn trend_fixture(
     recorded: bool,
     populate: impl FnOnce(&PreviewWindow) -> io::Result<()>,
 ) -> PreviewWindow {
-    let ui = headless_window();
+    prepare_trend_window(headless_window(), recorded, populate)
+}
+
+fn prepare_trend_window(
+    ui: PreviewWindow,
+    recorded: bool,
+    populate: impl FnOnce(&PreviewWindow) -> io::Result<()>,
+) -> PreviewWindow {
     crate::configure_measurements(&ui);
     apply_ui_language(&ui, UiLanguage::English).unwrap();
     ui.invoke_prepare_visual_evidence(if recorded { 5 } else { 1 }, 1, false, false, true);
@@ -697,7 +704,11 @@ fn segment_selection_stops_at_gaps_and_only_live_offsets_supply_elapsed_time() {
 #[test]
 fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
     use slint::platform::Key;
-    let ui = trend_window(true);
+    let ui = prepare_trend_window(
+        crate::test_window::fixed_frame_window(),
+        true,
+        populate_recorded_chart,
+    );
     click_at(&ui, 557., plot_middle(&ui));
     press_key(&ui, "s".into());
     assert_eq!(

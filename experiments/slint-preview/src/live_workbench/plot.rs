@@ -233,12 +233,14 @@ fn card_changes(
     card: &mut crate::DashboardCard,
     points: &[Sample],
     held_language: Option<i32>,
+    origin: Instant,
     change: Option<&PeakChange>,
     peak: f64,
 ) {
     let Some(change) = change else {
         return;
     };
+    card.peak_delta = number(change.delta).into();
     card.peak_back = (points.len() - 1 - change.index) as i32;
     let mut rise = 0.;
     let mut fall = 0.;
@@ -264,22 +266,32 @@ fn card_changes(
                 card.fall_back = back;
             }
             // Avoid formatting every interval on a running, unheld card.
-            let detail = held_language
+            let (detail, interval) = held_language
                 .map(|language| {
                     let label = |value| crate::localize_measurement(number(value).into(), language);
-                    format!(
+                    let instant = |point: &LiveHistorySample| {
+                        crate::localize_measurement(
+                            axis::label(point.observed_at.saturating_duration_since(origin)),
+                            language,
+                        )
+                    };
+                    let detail = format!(
                         "{} → {} {} · Δ {} · {} s",
                         label(f64::from(before.value)),
                         label(f64::from(after.value)),
                         card.unit,
                         label(delta),
                         label(elapsed.as_secs_f64())
+                    );
+                    (
+                        detail.into(),
+                        format!("{}–{}", instant(before), instant(after)).into(),
                     )
-                    .into()
                 })
                 .unwrap_or_default();
             crate::CardChange {
                 detail,
+                interval,
                 paired: true,
                 level: if peak == 0. {
                     0.
@@ -1006,7 +1018,14 @@ fn draw_card(draft: &mut CardDraft, scale: Scale, amplitude: f64) {
     if let Some(language) = held_language {
         held_readings(card, points, bounds, scale, stats.measured, language);
     }
-    card_changes(card, points, held_language, draft.peak.as_ref(), amplitude);
+    card_changes(
+        card,
+        points,
+        held_language,
+        file_origin.unwrap_or(start),
+        draft.peak.as_ref(),
+        amplitude,
+    );
     card.span = seconds(duration).into();
     // Acquisition cards are relative to the first real observation. A
     // recording keeps its file origin even when the visible history rolls.

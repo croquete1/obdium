@@ -19,6 +19,23 @@ pub(crate) fn headless_window() -> PreviewWindow {
     PreviewWindow::new().unwrap()
 }
 
+/// Keep unrelated UI animations on the same frame during pixel comparisons.
+/// Input dispatch and rendering still use the regular software window.
+pub(crate) fn fixed_frame_window() -> PreviewWindow {
+    struct FixedFrame;
+    impl Platform for FixedFrame {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+            Headless.create_window_adapter()
+        }
+
+        fn duration_since_start(&self) -> std::time::Duration {
+            std::time::Duration::ZERO
+        }
+    }
+    slint::platform::set_platform(Box::new(FixedFrame)).unwrap();
+    PreviewWindow::new().unwrap()
+}
+
 pub(crate) fn click_at(ui: &PreviewWindow, x: f32, y: f32) {
     use slint::platform::PointerEventButton;
     let position = slint::LogicalPosition::new(x, y);

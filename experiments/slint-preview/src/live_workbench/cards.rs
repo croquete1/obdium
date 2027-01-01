@@ -202,6 +202,7 @@ impl<H> Cards<H> {
                 &mut item.high,
                 &mut item.mean,
                 &mut item.change_scale,
+                &mut item.peak_delta,
             ] {
                 if !value.is_empty() {
                     *value = ui.invoke_measurement_text(value.clone(), ui.get_language_index());
