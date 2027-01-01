@@ -23,7 +23,8 @@ function Assert-PreviewProgram($File) {
 
 function Get-TestWindow {
     $child.Refresh()
-    if ($child.HasExited -or $child.MainWindowHandle -ne $handle) { throw 'Window changed' }
+    if ($child.HasExited) { throw 'Window changed' }
+    if ($child.MainWindowHandle -ne $handle) { return Get-OwnedPreview $child $handle }
     $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
     if ($window.Current.ProcessId -ne $child.Id) { throw 'Window owner changed' }
     return $window
@@ -935,9 +936,8 @@ function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed, [string
         $child = [Diagnostics.Process]::Start($start)
         $child.BeginOutputReadLine()
         $child.BeginErrorReadLine()
-        $startup = Measure-Settings $child $clock $false 12
-        $child.Refresh()
-        $handle = $child.MainWindowHandle
+        $handle = [IntPtr]::Zero
+        $startup = Measure-Settings $child $clock $false 12 ([ref]$handle)
         if ($packaged -and !$Seed -and !$ReuseProfile) {
             # The compact and full layouts name the inherited selection differently.
             $initialSpeed = (Get-ChoiceValue 'Speed unit').Current.Value
@@ -947,7 +947,13 @@ function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed, [string
         }
         & $Exercise
         if (!$Seed -and !$Transfer) { Assert-NoUnitFiles $homeDir }
-        if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
+        $owned = Get-TestWindow
+        if ($child.MainWindowHandle -eq $handle) {
+            if (!$child.CloseMainWindow()) { throw 'Slint refused close' }
+        } else {
+            $owned.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+        }
+        if (!$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
             throw 'Slint did not exit cleanly'
         }
         if ($packaged -and !$Transfer) {
