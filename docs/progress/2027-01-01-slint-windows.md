@@ -461,3 +461,73 @@ GitHub Actions está desativado no repositório. Continuam pendentes o
 ciclo MSI real, a instalação e recusa de destino ocupado NSIS, o ensaio
 formal de arranque Slint/Tauri, a CI completa e a revisão independente.
 Mantém-se a interface anterior. A validação física fica para o fim.
+
+## Lote 61 · Lacunas nas gravações e provas dos instaladores
+
+Composição local Windows x64 de #530 `b3afa33dd9ea92a1ed584b2124b1934a62a00180`,
+PR #531 `900665e61cd5789fa6529c8dbe42ea0a957017a9`, main
+`104253ee4bf739e08e7485df14a1a5cc4af94b55` e #490
+`829e35e682d95e7eda454119911fc4f3772421ff`.
+A árvore `2b53b2f02abc5e24278471bd3ab394a1b06b587a` foi comparada com
+`7308648449f0942f69fe74b5b01c2156fb7e3ae0`. Os SHA-256 dos executáveis
+de referência e candidato foram
+`e7e50355daba0e9a12c99df0c11dc7517eac7ab0dc96369be0f62bbf94f9c3d3`
+e `beebf5de82948bfb0790355eced59e39c4fd81667f14a731c3dbced0a3ab1382`.
+
+### Eixo das observações
+
+A gravação de oito respostas só numerava as posições 1, 5 e 8.
+A verificação das posições sem leitura 3 e 7 falhou na referência em
+960×540, 1024×768 e 1440×880. Na nova escala cada posição recebe um
+rótulo se houver espaço, até 12 posições. As falhas mostram o índice
+e ×, com contraste de 8,10:1 no tema claro e 12,36:1 no escuro.
+Os históricos longos mantêm as divisões principais. As 1425 capturas
+passaram com nomes distintos e SHA-256 conferidos. A verificação de
+gravações mede os dois lados de cada rótulo em cinco ou mais linhas e
+considera a suavização das diagonais. O teste em direto mantém a exigência
+anterior de píxeis opacos.
+
+Uma variante com marcas adicionais demorou 9,902 ms a 1440×810 e foi
+descartada. O candidato reutiliza a escala existente. Repetiram-se
+as 24 execuções de `--chart-benchmark` descritas no início e mais 24
+invertendo as escalas e a ordem A/B. As 2160 atualizações verificaram
+nove traçados por execução e a retenção de 60 leituras. A mediana
+aumentou cerca de 0,047 ms nas duas resoluções.
+
+| Janela | Mediana antes (ms) | Mediana depois (ms) | P95 antes (ms) | P95 depois (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 960×540 | 4,315 | 4,362 | 4,534 | 4,625 |
+| 1440×810 | 8,653 | 8,699 | 8,898 | 9,039 |
+
+Cada valor é a mediana das 12 estatísticas correspondentes, sem
+compilações concorrentes.
+
+### Instaladores e arranque
+
+Repetiu-se `python -B scripts/ci/slint_windows_payload.py --samples 5 --compare-baseline`.
+O verificador anterior aceitou duas cópias de ensaio alteradas, uma sem
+a deteção de versões posteriores e outra com uma ação de erro incorreta.
+O novo rejeitou ambas e aceitou os três MSI originais. Também verifica
+que o erro ocorre durante a ação esperada e distingue falhas na consulta
+do registo. O NSIS verifica o destino antes da extração. O ensaio de
+instalação inclui agora um ficheiro no lugar do diretório, uma pasta só
+com uma subpasta, uma pasta nova e outra já criada mas vazia.
+
+| Conteúdo extraído | Janela inicial | Definições iniciais | Janela ao reabrir | Definições ao reabrir |
+| --- | ---: | ---: | ---: | ---: |
+| MSI | 303,21 | 503,71 | 196,52 | 286,17 |
+| NSIS | 227,35 | 343,22 | 181,44 | 262,48 |
+
+Medianas em ms de cinco perfis isolados por formato. Havia outros testes
+a decorrer. Os tempos comprovam a abertura e a interação com a aplicação.
+Não servem para comparar os formatos. SHA-256 do MSI e do NSIS temporários
+`bd145153fb28bab9154c626a1be26695ceacee00ea653b725deac8524838e6e0`
+e `916b8b4fd596f02098ad67e9f3d51c847b4b1a4c950ff4ca128feed6ddcdd0d1`.
+
+Passaram os mesmos comandos de formatação, Clippy e testes Rust em
+release (516 testes). Em Linux passaram 509 testes de scripts na #531
+e 550 na composição. A consulta elevada do Hyper-V não encontrou VM
+registada localmente. Faltam o ciclo real de instalação, recuperação e
+remoção MSI, a execução do NSIS, o arranque comparativo Slint/Tauri, a
+CI completa e revisão independente. O Tauri continua disponível e a
+validação física fica para o fim.
