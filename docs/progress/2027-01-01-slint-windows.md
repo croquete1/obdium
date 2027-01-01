@@ -104,3 +104,78 @@ with tempfile.TemporaryDirectory(dir=root / 'tmp') as tmp:
 A validação local não inclui instalação MSI ou NSIS, comparação do arranque
 num executor descartável, aprovação independente, assinatura ou ensaio
 físico. A interface anterior mantém-se operacional.
+
+## Grelha e recuperação ZIP entre compilações
+
+Na mesma composição com `main` e #490, comparar o estado anterior
+(#531 `13813ef19bcba0079b74d56516f1dc1fccbc4bbe`,
+PR #530 `400b938068d59e41e8c5378adc867bff8f4fdf93`) com a revisão
+PR #531 `a47a008df36692dfa3674a38dd2466841815c9d3` e #530 `2bea4b1e5463ce4137faa670f4ab0e0eb4176f8c`. Os SHA-256 dos executáveis
+são `7e941d65663f3d4b7f7d188e742ba7022e275ee38f0d455ab85098d00457c753`
+e `f0efa2133b2eb1e1e32dca35cccb5ffc34b301c31a3d1293700709ae4bf90a25`,
+respetivamente.
+
+### Legibilidade e desempenho
+
+O traço fino da grelha ficava repartido por duas filas de píxeis.
+As três guias usam agora a posição das etiquetas, com uma marca curta na
+escala. A 960×540 e escala 1, medir em cada guia a cor dominante entre
+x=110 e x=899 na fila central e nas duas adjacentes. Comparar a de maior
+contraste com o fundo da área de desenho. Nos exemplos PT-PT em direto
+e gravados, obtiveram-se os mesmos resultados.
+
+| Tema | Guia central anterior | Guias exteriores anteriores | Três guias atuais |
+| --- | ---: | ---: | ---: |
+| Claro | 1,68 | 2,30 | 3,18 |
+| Escuro | 1,78 | 2,53 | 3,49 |
+
+O teste de legibilidade rejeitou as oito capturas anteriores a 960×540 e
+1440×880. As 24 capturas atuais passaram em PT-PT e inglês, com ambos os
+temas, as duas origens e uma terceira dimensão de 1024×768. O teste verifica
+a cobertura opaca e o alinhamento das três guias. Em separado, o monitor
+a 1440×880 perdia um cursor no teste quando a linha pontilhada e o valor
+tapavam o fundo. O teste conta também as cores do texto e da moldura na
+área pintada, mantendo a exigência de continuidade vertical do cursor.
+O controlo negativo interrompe a coluna do cursor em ambos os temas.
+
+Repetindo a sequência de 24 execuções descrita acima, as medianas de
+atualização e captura passaram de 4,330 para 4,277 ms a 960×540 e de
+8,722 para 8,659 ms a 1440×810. A diferença é pequena. As 1080 atualizações
+foram verificadas. Estes resultados não medem a apresentação no monitor.
+
+### Repetição em Windows
+
+O ciclo ZIP acima está agora disponível diretamente. Preparar a versão
+anterior compilada numa pasta real `.baseline` na raiz da revisão atual.
+Cada árvore precisa do seu próprio executável gráfico em
+`experiments/slint-preview/target/release/`, da licença e dos dados da
+respetiva revisão. Usar apenas compilações locais de confiança.
+
+- `python -B scripts/ci/slint_package.py` verifica uma extração limpa.
+- `python -B scripts/ci/slint_package.py --compare-baseline` verifica quatro
+  extrações com o mesmo perfil externo. As duas imagens têm de ser gráficas
+  e distintas antes de qualquer arranque. O candidato deve ainda rejeitar
+  uma cópia inconsistente num perfil separado.
+
+Os dois comandos passaram. Passaram também os 515 testes Rust e o Clippy
+com os comandos acima, os testes dos contadores Windows e
+`scripts/tests/slint_windows_choices.ps1 -Executable <executável>`.
+Passaram 532 testes de scripts em Linux na composição conjunta.
+
+A matriz de `scripts/capture_slint_visual_evidence.py` gerou 1425 imagens
+distintas por nome. Conferiram-se os nomes previstos e os SHA-256 dos PNG.
+Foram 714 cenários em PT-PT e 711 em inglês, distribuídos por gravações
+(508), tempo real (445), diagnóstico (231), definições (97), veículo (84),
+consola (36) e demonstração (24). Trata-se de validação automática com
+inspeção manual de uma amostra.
+
+Para repetir, executar
+`python -B scripts/capture_slint_visual_evidence.py <executável> <pasta-nova>`
+sem outras janelas a disputar o foco. Na execução local, o primeiro ensaio
+paralelo perdeu a moldura de foco de `custom-anchor`. As 24 variantes desse
+cenário foram executadas em série e as restantes em quatro grupos, com os
+mesmos validadores. A captura sem foco continua a ser rejeitada.
+
+O ensaio ZIP não instala aplicações no sistema. MSI, NSIS, comparação do
+arranque num executor descartável, revisão independente e validação física
+continuam pendentes.
