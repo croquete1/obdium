@@ -1,5 +1,6 @@
 """Regression tests for the native installation fixtures."""
 from pathlib import Path
+import os
 import struct
 import subprocess
 import sys
@@ -203,6 +204,9 @@ class PackageTests(unittest.TestCase):
         visits = []
 
         def observe(command, **kwargs):
+            if command == [setup, "/S"]:
+                visits.append("missing destination")
+                return subprocess.CompletedProcess(command, 2)
             destination = Path(command.split(" /D=")[1])
             exists = destination.exists()
             occupied = exists and (destination.is_file() or any(destination.iterdir()))
@@ -215,10 +219,11 @@ class PackageTests(unittest.TestCase):
                     target.write_bytes(file.source.read_bytes())
             return subprocess.CompletedProcess(command, 2 if occupied else 0)
 
-        with (patch.object(installer, "compile_nsis", return_value=setup),
+        with (patch.dict(os.environ, {"LOCALAPPDATA": str(self.root)}),
+              patch.object(installer, "compile_nsis", return_value=setup),
               patch.object(subprocess, "run", side_effect=observe)):
             installer.install_nsis(self.root, self.root / "compiler", files)
-        self.assertEqual(visits, [(True, True)] * 3 + [
+        self.assertEqual(visits, ["missing destination"] + [(True, True)] * 3 + [
             (False, False), (True, True), (True, False), (True, True),
         ])
 

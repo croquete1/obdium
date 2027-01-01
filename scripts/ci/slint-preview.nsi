@@ -2,7 +2,19 @@ Unicode true
 Name "OBDium Slint Preview"
 OutFile "preview-setup.exe"
 RequestExecutionLevel user
-InstallDir "$LOCALAPPDATA\OBDium Slint Preview"
+; NSIS substitutes InstallDir before .onInit when /D points to a file.
+; Only the interactive directory picker may supply a default destination.
+InstallDir ""
+Function .onInit
+  StrCmp $INSTDIR "" 0 ready
+  IfSilent refuse
+  StrCpy $INSTDIR "$LOCALAPPDATA\OBDium Slint Preview"
+  Goto ready
+refuse:
+  SetErrorLevel 2
+  Abort
+ready:
+FunctionEnd
 LoadLanguageFile "${NSISDIR}\Contrib\Language files\English.nlf"
 LoadLanguageFile "${NSISDIR}\Contrib\Language files\Portuguese.nlf"
 LangString FolderOccupied 1033 "Choose an empty folder to preserve existing files."

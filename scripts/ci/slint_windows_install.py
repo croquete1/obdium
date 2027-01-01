@@ -192,13 +192,20 @@ def require_refusal(setup: Path, destination: Path, check: Callable[[Path], None
     check(destination)
     retry = subprocess.run(f'"{setup}" /S /D={destination}', executable=setup,
                            cwd=setup.parent, check=False, timeout=90)
-    if retry.returncode != 2:
-        raise ValueError("NSIS did not reject an occupied destination")
     check(destination)
+    if retry.returncode != 2:
+        raise ValueError(f"NSIS returned {retry.returncode} instead of refusing the destination")
 
 
 def install_nsis(work: Path, compiler: Path, files: dict[str, PackageFile]) -> Path:
     setup = compile_nsis(work, compiler)
+    default = Path(os.environ["LOCALAPPDATA"]) / "OBDium Slint Preview"
+    if os.path.lexists(default):
+        raise ValueError("NSIS default directory is not clean")
+    silent = subprocess.run([setup, "/S"], cwd=work, check=False, timeout=90)
+    if silent.returncode != 2 or os.path.lexists(default):
+        raise ValueError("NSIS silently selected a default destination")
+
     occupied = work / "Existing user files"
     occupied.mkdir()
     (occupied / "preserve.txt").write_bytes(b"unmanaged")
@@ -213,6 +220,8 @@ def install_nsis(work: Path, compiler: Path, files: dict[str, PackageFile]) -> P
             raise ValueError("NSIS modified the destination file")
 
     require_refusal(setup, collision, verify_collision)
+    if os.path.lexists(default):
+        raise ValueError("NSIS redirected a file collision to the default directory")
 
     nested = work / "Existing folders"
     nested.mkdir()
