@@ -269,3 +269,98 @@ interrupção, reversão e remoção MSI, a instalação e recusa de destino
 ocupado NSIS e o ensaio formal de arranque. Esta prova local não altera as
 restrições dos instaladores, a configuração da CI ou o estado da revisão.
 A validação física permanece no fim.
+
+## Transação MSI, proteção NSIS e comparação entre ECU
+
+**IN_PROGRESS** · F22.08 · [#26](https://github.com/croquete1/obdium/issues/26)
+· [#498](https://github.com/croquete1/obdium/issues/498)
+· [#514](https://github.com/croquete1/obdium/issues/514)
+
+Composição de #530 `0224ab66cbef3b9affc2c10ef13f31cc085afbd2` com #531
+`2f25c818521af6c45b580ce883695a9b66e714b4`, mantendo as bases de Windows indicadas acima.
+Referência do lote anterior recompilada a partir da árvore
+`64fc2f49d59548b94ec5684d5f137fc158018671`.
+A compilação de referência e a nova produziram, respetivamente, os SHA-256
+`9309732c8dac2fdc938862ecae0ce5d82f614eb444b5cc79eeba69cdcc918bb7`
+e `33f5dcab93bd59cf16681673f7a707e9e0d9b470089b82849b61219ebe955ddd`.
+
+### Verificação local sem executar os instaladores
+
+Com as ferramentas acima e a versão anterior em `.baseline`, executar
+`python -B scripts/ci/slint_windows_payload.py --compare-baseline --samples 5`.
+A comparação exige binários diferentes. O MSI 0.0.9 tem também um marcador
+independente no ficheiro de licença. A verificação abre os três MSI em modo
+de leitura e verifica a família, as versões e os identificadores distintos.
+A remoção da versão anterior deve ficar entre o início da transação e a
+instalação dos ficheiros. A ação de interrupção deve ocorrer após a remoção,
+só durante uma atualização e apenas no pacote de ensaio. Uma tabela válida
+não demonstra a reversão dos ficheiros em execução.
+
+O teste NSIS na máquina descartável passa a verificar dois destinos ocupados.
+O primeiro contém apenas um ficheiro do utilizador. O segundo contém a
+aplicação instalada. Exige o código de recusa e confere o conteúdo antes
+e depois. O ensaio simulado rejeitou uma recusa que alterava o ficheiro.
+A composição com #490 detetou que um ficheiro avulso não pode ser verificado
+como uma aplicação completa. A verificação do ficheiro passou a ser autónoma.
+
+Confirmaram-se os seis ficheiros de cada uma das quatro extrações.
+Os pacotes temporários MSI normal e NSIS tinham os SHA-256
+`74588ca30c63702aaa1ae3250a735f4e057ecd5f875f8a38fed9544c61481784`
+e `6c7b2dc7c55e570d0b43da01f89be9e16b822df13cb6003b56cdc38cb8405b85`.
+Cada linha resume cinco arranques com perfil novo. A segunda medição parte
+da criação do processo e inclui a apresentação da janela.
+
+| Origem | Mediana até à janela (ms) | Mediana até às Definições (ms) |
+| --- | ---: | ---: |
+| MSI extraído | 207,92 | 385,42 |
+| NSIS extraído | 240,22 | 479,23 |
+
+Os dois pacotes contêm o mesmo executável. Foram testados por ordem,
+com compilação e capturas concorrentes. Os tempos verificam a resposta
+da aplicação, sem permitir atribuir diferenças de velocidade ao formato.
+
+### Legibilidade dos gráficos de diferenças
+
+A grelha segue o número real de divisões temporais. A vista ampla dispõe de
+uma escala legendada quando há espaço vertical. O intervalo da maior variação
+tem uma linha própria, separada dos símbolos de amostras sem par e inversões
+de sinal. Na interseção das duas regiões sombreadas, o contraste calculado
+da guia vertical subiu de 2,10 para 3,47 no tema escuro e de 2,20 para 3,05
+no tema claro. O teste de contraste usa a composição das duas cores.
+A captura da gravação de 42 s a 960×540 exige cinco marcas opacas
+equidistantes. As capturas de referência falharam nos dois temas e as novas
+passaram.
+
+Passaram os 516 testes Rust, a formatação, Clippy, os 499 testes de scripts
+da #531 e os 540 da composição em Linux. A primeira execução Rust identificou
+uma terceira linha na vista de cobertura. O teste
+`the_difference_plot_visits_real_unpaired_instants_and_equal_values` exige
+agora a divisória central entre as duas ECU nessa vista e apenas as duas
+bordas na vista das diferenças. A matriz visual passou nos 1425 cenários,
+incluindo 48 de comparação por ECU. Os nomes e hashes foram verificados.
+
+Em Windows, na composição, executar dentro de `experiments/slint-preview`
+
+```powershell
+cargo fmt --all -- --check
+cargo test --release --locked --offline --features test-support -j4
+cargo clippy --locked --offline --all-targets --release --features test-support -j4 -- -D warnings
+```
+
+Repetiu-se o ensaio de atualização e captura descrito acima. Depois das
+24 execuções fez-se uma segunda série invertendo a ordem dos executáveis e
+das escalas. As 48 execuções validaram 45 atualizações cada. Valores em ms,
+medianas de 12 execuções por resolução e versão, sem compilação concorrente.
+
+| Resolução | Anterior | Nova | P95 anterior | P95 novo |
+| --- | ---: | ---: | ---: | ---: |
+| 960×540 | 4,531 | 4,491 | 4,853 | 4,716 |
+| 1440×810 | 8,804 | 8,870 | 9,452 | 9,377 |
+
+A mediana subiu 0,065 ms a 1440×810. Os resultados variam com a escala e
+não demonstram uma melhoria geral. Este ensaio mede o gráfico em tempo
+real e não isola a vista de diferenças entre ECU.
+
+Continuam pendentes o ciclo efetivo dos instaladores em Windows descartável,
+a comparação formal de arranque Slint/Tauri, a CI completa e a revisão.
+A validação física continua reservada para o fim.
