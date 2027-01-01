@@ -297,6 +297,35 @@ function Invoke-TestPicker([string]$Label, [string]$Title, [string]$FileName = '
     throw 'The test file picker was not ready'
 }
 
+. (Join-Path $PSScriptRoot 'catalogue_wait.ps1')
+
+function Assert-CatalogueLookup {
+    $textRole = [Windows.Automation.ControlType]::Text
+    $resultLabel = 'Partial catalogue results. Check the status of each field.'
+    $started = $clock.Elapsed.TotalSeconds
+    $elapsed = Wait-CatalogueResult -Pause { Start-Sleep -Milliseconds 150 } -Observe {
+        $window = Get-TestWindow
+        $search = Find-StartupControl $window 'Verifying the local catalogue and looking up the VIN…' $textRole
+        $result = Find-StartupControl $window $resultLabel $textRole
+        $bytes = $null
+        if ($result) {
+            Assert-ControlOwner $child $handle $result
+        } elseif ($search) {
+            Assert-ControlOwner $child $handle $search
+            $process = Get-CimInstance Win32_Process -Filter "ProcessId=$($child.Id)" -Property ReadTransferCount -OperationTimeoutSec 3
+            if ($child.HasExited -or !$process) { throw 'Catalogue process exited during verification' }
+            $bytes = $process.ReadTransferCount
+        }
+        [pscustomobject]@{
+            Seconds = $clock.Elapsed.TotalSeconds - $started
+            Complete = [bool]$result
+            Searching = [bool]$search
+            Bytes = $bytes
+        }
+    }
+    Write-Output ("Verified catalogue lookup in {0:N2} s" -f $elapsed)
+}
+
 function Assert-VehicleExport {
     # Register the bundled Win32 proxies after the Slint provider is live.
     # Otherwise some PowerShell builds expose Edit and Button as generic panes.
@@ -356,7 +385,7 @@ function Assert-VehicleExport {
     }
     Write-Output ("Verified private catalogue in {0:N1} s" -f ($clock.Elapsed.TotalSeconds - $started))
     Invoke-WorkspaceButton 'Look up VIN'
-    $null = Get-TestControl 'Partial catalogue results. Check the status of each field.' $text
+    Assert-CatalogueLookup
     Invoke-WorkspaceButton 'Save vehicle profile'
     Invoke-TestPicker 'Save without VIN' 'Save vehicle profile'
     $null = Get-TestControl "No file selected. If the dialog did not open, check your system’s file chooser." $text
