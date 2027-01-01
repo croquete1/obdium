@@ -531,3 +531,62 @@ registada localmente. Faltam o ciclo real de instalação, recuperação e
 remoção MSI, a execução do NSIS, o arranque comparativo Slint/Tauri, a
 CI completa e revisão independente. O Tauri continua disponível e a
 validação física fica para o fim.
+
+## Lote 62 · Preferências entre versões em Windows
+
+Composição local x64 `a994d5ae4f1e8e5a59d3e6d145d5fb30bbdb1a9b`,
+com #530 `ee297339984a85d3b02e193332ac38d148eaef94` e
+PR #531 `6cf74219ea31dfcbd5fbbd3d5dd7987287998c20`. Mantiveram-se main e
+PR #490 do lote 61. As alterações incidem na validação. Os binários foram
+compilados em release, com `--offline --locked`. A referência fixada pelo
+fluxo Slint é `57447fe3ad83543dc9c9b4b498ac9ce1ff7db7a3`. Os SHA-256
+da referência e do candidato foram
+`a01a0ad539dd04ae5e035550593e7f473777fc675cdf07a6b82a1ab71ef21873` e
+`bf3f757947908a073bf3f0f2e4d0ee3241760377177b92b5234877b1eee3c8d4`.
+
+### Cobertura do perfil
+
+A verificação de alterações por guardar consultava apenas
+`preferences.json`. O Slint escreve em `display-units.json`.
+Os controlos negativos detetaram cada um destes ficheiros e também
+`preferences.json.bak`. A comparação rejeitou executáveis iguais.
+O teste `test_transfer_requires_its_own_completed_observation` rejeita
+a ausência e duplicação do resultado e alterações em ambos os pacotes.
+
+Na versão histórica, o seletor de velocidade expôs o valor mas não
+aplicou a seleção via UI Automation. A prova começa por isso com um
+perfil sintético de versão 1. O programa histórico leu km/h e °F sem
+alterar o ficheiro. O candidato abriu o mesmo perfil e guardou mph pela
+interface. Confirmaram-se a mensagem de sucesso, o documento de versão 2
+e a temperatura preservada. Depois de reabrir, a edição para km/h sem
+guardar manteve o SHA-256 intacto. A versão histórica voltou a mostrar
+mph e °F. O percurso passou também com a referência do lote 61.
+
+A automação `slint_windows_choices.ps1` com `-IncludePreferenceMigration`
+e `-IncludeVehicleExport` confirmou o restauro de seis unidades, a
+renovação do consentimento, o cancelamento do seletor nativo e as duas
+exportações com dados sintéticos. Passaram 431 testes de scripts na
+PR #530, 510 na #531 e 551 na composição, em Linux.
+
+### Arranque dos conteúdos extraídos
+
+Executou-se `python -B scripts/ci/slint_windows_payload.py --samples 5 --compare-baseline`
+com os mesmos pré-requisitos dos lotes anteriores. As medianas em ms
+correspondem a cinco perfis por formato. Os quatro arranques de cada
+prova de transferência são independentes destas medições.
+
+| Formato | Janela | Definições | Janela ao reabrir | Definições ao reabrir |
+| --- | ---: | ---: | ---: | ---: |
+| MSI | 154,33 | 254,40 | 164,99 | 205,24 |
+| NSIS | 168,70 | 272,88 | 161,62 | 198,79 |
+
+SHA-256 dos pacotes temporários MSI e NSIS
+`dfbe6fcbb9f65647c6571a4a6c7336355d93996d017953ff3518bf74712076dd`
+e `a952e07902fccf8421f08415ebf637f3362d13cbef79c926e5e159ee05ac68f7`.
+
+O Windows Sandbox exigiu reinício para concluir a ativação. Foi reposto
+o estado inicial desativado sem reiniciar. Não se executaram instaladores
+no anfitrião. Continuam pendentes instalação, atualização, recuperação e
+remoção MSI, instalação e recusas NSIS e o ensaio Slint/Tauri em Windows
+descartável. A CI completa, a revisão e a validação física continuam em
+aberto. Não se retirou a interface anterior.
