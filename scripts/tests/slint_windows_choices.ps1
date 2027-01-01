@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows) { throw 'The selection test requires Windows and PowerShell 7' }
+$extraExercises = @()
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 . (Join-Path $PSScriptRoot '../benchmarks/windows_process.ps1')
 . (Join-Path $PSScriptRoot '../benchmarks/windows_settings.ps1')
@@ -155,6 +156,14 @@ function Assert-ExpansionEffects {
     Set-Expansion 'Show connection panel' 'Hide connection panel' $button 'List serial ports' $button $true
     Assert-DisabledPort
     Assert-Selection 'Language' 'English'
+}
+
+$seedPreferences = { param($folder) New-MigrationFixture $folder }
+if ($IncludeVehicleExport) {
+    $extraExercises += @{ Test = { Assert-VehicleExport }; Seed = $seedPreferences }
+}
+if ($IncludePreferenceMigration) {
+    $extraExercises += @{ Test = { Assert-Migration $fixture }; Seed = $seedPreferences }
 }
 
 function New-MigrationFixture([string]$Directory) {
@@ -596,8 +605,12 @@ $start.Environment.Clear()
 foreach ($key in 'PATH','SystemDrive','SystemRoot','windir','ComSpec','PATHEXT','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS') {
     $start.Environment[$key] = [Environment]::GetEnvironmentVariable($key)
 }
-$start.Environment['OBDIUM_RESOURCE_DATA_DIR'] = (Resolve-Path (Join-Path $PSScriptRoot '../../backend/data')).Path
-function Invoke-ChoiceWindow([scriptblock]$Exercise, [switch]$SeedPreferences) {
+$packaged = $env:OBDIUM_TEST_PACKAGED -ceq '1'
+if (!$packaged) {
+    $start.Environment['OBDIUM_RESOURCE_DATA_DIR'] = (Resolve-Path (Join-Path $PSScriptRoot '../../backend/data')).Path
+}
+
+function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed) {
     $homeDir = [IO.Directory]::CreateTempSubdirectory('obdium-uia-').FullName
     $languagePath = Join-Path $homeDir 'obdium/ui-language.json'
     $child = $null
@@ -606,17 +619,20 @@ function Invoke-ChoiceWindow([scriptblock]$Exercise, [switch]$SeedPreferences) {
         foreach ($key in 'USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','HOME') {
             $start.Environment[$key] = $homeDir
         }
-        $fixture = if ($SeedPreferences) { New-MigrationFixture $homeDir }
+        $fixture = if ($Seed) { & $Seed $homeDir }
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $child = [Diagnostics.Process]::Start($start)
         $child.BeginOutputReadLine()
         $child.BeginErrorReadLine()
-        $null = Measure-Settings $child $clock $false 12
+        $startup = Measure-Settings $child $clock $false 12
         $child.Refresh()
         $handle = $child.MainWindowHandle
         & $Exercise
         if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
             throw 'Slint did not exit cleanly'
+        }
+        if ($packaged) {
+            Write-Output ('Packaged startup ' + ($startup | ConvertTo-Json -Compress))
         }
     } finally {
         if ($child) {
@@ -633,13 +649,8 @@ function Invoke-ChoiceWindow([scriptblock]$Exercise, [switch]$SeedPreferences) {
     }
 }
 
-if ($IncludeVehicleExport) {
-    Invoke-ChoiceWindow -SeedPreferences -Exercise { Assert-VehicleExport }
+foreach ($exercise in $extraExercises) {
+    Invoke-ChoiceWindow -Exercise $exercise.Test -Seed $exercise.Seed
 }
-if ($IncludePreferenceMigration) {
-    Invoke-ChoiceWindow -SeedPreferences -Exercise { Assert-Migration $fixture }
-}
-Invoke-ChoiceWindow -Exercise {
-    Assert-ChoiceEffects
-}
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units and translated DTC.'
+Invoke-ChoiceWindow -Exercise { Assert-ChoiceEffects }
+'Windows UI Automation verified control states, navigation and the requested application scenarios.'
