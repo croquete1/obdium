@@ -59,6 +59,10 @@ pub(crate) fn impact(
         })
         .collect::<Vec<_>>();
     PreferenceReview {
+        conflicts: rows
+            .iter()
+            .filter(|row| row.local && row.imported != row.after)
+            .count() as i32,
         changes: rows.iter().filter(|row| row.before != row.after).count() as i32,
         rows: ModelRc::new(VecModel::from(rows)),
         candidate: candidate.summary(),
@@ -352,6 +356,7 @@ mod tests {
         let review = ui.get_preference_review();
         assert_eq!(review.rows.row_count(), 6);
         assert_eq!(review.changes, 4);
+        assert_eq!(review.conflicts, 2);
         for (index, row) in review.rows.iter().enumerate() {
             assert_ne!(row.before, row.imported, "{index}");
             assert_eq!(row.local, index < 2);

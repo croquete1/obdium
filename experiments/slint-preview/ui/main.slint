@@ -735,6 +735,7 @@ export struct PreferenceReview {
     rows: [UnitImpact],
     candidate: PreferenceSummary,
     changes: int,
+    conflicts: int,
     overrides-unreadable: bool,
 }
 
@@ -1811,7 +1812,7 @@ export component PreviewWindow inherits Window {
     out property <string> import-notice: root.empty-import == ImportPicker.none ? ""
         : root.missing-selection(root.empty-import == ImportPicker.profiles);
     public pure function import-title(picker: ImportPicker) -> string {
-        if picker == ImportPicker.preferences { return @tr("Open legacy preferences"); }
+        if picker == ImportPicker.preferences { return @tr("Open preferences profile"); }
         if picker == ImportPicker.recording { return @tr("Open a request recording"); }
         if picker == ImportPicker.profiles { return @tr("Choose an OEM profile folder"); }
         return "";
@@ -6835,14 +6836,14 @@ export component PreviewWindow inherits Window {
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         migration := SectionTitle { text: @tr("Preference migration"); }
                         Text {
-                            text: @tr("Review an export from the previous version or return to your backup. Local display choices take priority.");
+                            text: @tr("Review a portable Slint profile, an export from the previous version or your backup. Local units take priority. To use the file values, choose the imported units after applying.");
                             wrap: word-wrap;
                         }
                         HorizontalLayout {
                             spacing: WorkbenchTheme.space-2;
                             import-button := Button {
                                 preferred-height: WorkbenchTheme.control-height;
-                                text: @tr("Import legacy preferences…");
+                                text: @tr("Import preferences…");
                                 enabled: settings-scroll.visible && root.preferences-import-available;
                                 accessible-role: button;
                                 accessible-label: self.text;
@@ -6962,6 +6963,15 @@ export component PreviewWindow inherits Window {
                                 horizontal-stretch: 1;
                                 accessible-role: text;
                                 accessible-label: self.text;
+                            }
+                            if root.preference-review.conflicts > 0 : Text {
+                                text: @tr("! Local overrides: {}", root.preference-review.conflicts);
+                                color: WorkbenchTheme.warning;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                                accessible-live-region: polite;
                             }
                             Text {
                                 text: @tr("Unit changes: {} of 6", root.preference-review.changes);

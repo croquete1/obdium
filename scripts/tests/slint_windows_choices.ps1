@@ -392,7 +392,7 @@ function Assert-Migration($Fixture) {
     $null = Get-TestControl 'Preference snapshot loaded' $text
     $null = Get-TestControl 'Review backup' $button
     $null = Get-TestControl 'Units: speed mph, distance mi, temperature °F, torque ft·lbf, pressure PSI, flow rate US gal/h.' $text
-    Invoke-TestPicker 'Import legacy preferences…' 'Open legacy preferences'
+    Invoke-TestPicker 'Import preferences…' 'Open preferences profile'
     $null = Get-TestControl "Warning · No file selected. If the dialog did not open, check your system’s file chooser." $text
     $null = Get-TestControl 'Preference snapshot loaded' $text
     $restore = 'Restore previous preference snapshot'

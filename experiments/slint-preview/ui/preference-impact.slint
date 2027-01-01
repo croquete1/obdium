@@ -24,6 +24,7 @@ component ImpactRow inherits Rectangle {
     in property <string> after;
     in property <bool> local;
     in property <int> ordinal;
+    private property <bool> conflict: root.local && root.imported != root.after;
     private property <bool> changed-unit: !root.heading && root.before != root.after;
     private property <string> effective: root.local ? @tr("{} · local", root.after) : root.after;
     min-height: max(root.row-height, cells.min-height);
@@ -57,14 +58,15 @@ component ImpactRow inherits Rectangle {
         }
         ImpactCell {
             width: parent.width * 0.18;
-            text: root.imported;
+            text: (root.conflict ? "! " : "") + root.imported;
+            color: root.conflict ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
             font-weight: root.heading ? 600 : 400;
             horizontal-alignment: right;
         }
         ImpactCell {
             horizontal-stretch: 1;
             color: root.changed-unit ? WorkbenchTheme.accent : WorkbenchTheme.foreground;
-            font-weight: root.heading || root.changed-unit ? 700 : 500;
+            font-weight: root.heading || root.conflict || root.changed-unit ? 700 : 500;
             text: root.effective;
             horizontal-alignment: right;
         }

@@ -218,7 +218,7 @@ class ImportDialogs:
         self.choose("Apply OEM profiles…", "Choose an OEM profile folder")
         self.require(NO_FOLDER, absent=NO_FILE)
         self.navigate(6)
-        self.choose("Import legacy preferences…", "Open legacy preferences")
+        self.choose("Import preferences…", "Open preferences profile")
         self.require(NO_FILE)
 
     def review_preferences(self, source: Path, saved: Path) -> None:
@@ -227,7 +227,7 @@ class ImportDialogs:
         backup = saved.with_suffix(".json.bak")
         first = _legacy_preferences(True)
         second = _legacy_preferences(False)
-        select = "Import legacy preferences…", "Open legacy preferences"
+        select = "Import preferences…", "Open preferences profile"
         restore = "Restore previous preference snapshot"
         consent = "Confirm restore. I understand that restoring replaces the current preference snapshot"
 

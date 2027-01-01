@@ -248,8 +248,8 @@ msgstr "Preferências importadas e verificadas."
 msgid "Previous preferences restored and verified."
 msgstr "Preferências anteriores restauradas e verificadas."
 
-msgid "Review an export from the previous version or return to your backup. Local display choices take priority."
-msgstr "Reveja um ficheiro da versão anterior ou recupere uma cópia. As unidades locais têm prioridade."
+msgid "Review a portable Slint profile, an export from the previous version or your backup. Local units take priority. To use the file values, choose the imported units after applying."
+msgstr "Reveja um perfil portátil do Slint, uma exportação da versão anterior ou uma cópia de segurança. As unidades locais têm prioridade. Para usar os valores do ficheiro, selecione as unidades importadas depois de aplicar."
 
 msgid "Review backup"
 msgstr "Rever cópia"
@@ -259,6 +259,9 @@ msgstr "Rever importação"
 
 msgid "Unit changes: {} of 6"
 msgstr "Unidades a alterar · {} de 6"
+
+msgid "! Local overrides: {}"
+msgstr "! Prioridade local: {}"
 
 msgid "Local units could not be read. The preview uses the units in the snapshot."
 msgstr "Não foi possível ler as unidades locais. A pré-visualização usa as unidades da cópia."
@@ -305,8 +308,8 @@ msgstr "Escolha um novo ficheiro JSON local fora da pasta de definições da apl
 msgid "The saved profile changed or the selection expired. Review the settings before trying again."
 msgstr "O perfil guardado mudou ou a seleção expirou. Reveja as definições antes de tentar novamente."
 
-msgid "Import legacy preferences…"
-msgstr "Importar preferências da versão anterior…"
+msgid "Import preferences…"
+msgstr "Importar preferências…"
 
 msgid "Offline recording summary"
 msgstr "Resumo da gravação offline"
@@ -4097,8 +4100,8 @@ msgstr "Zâmbia"
 msgid "ZIMBABWE"
 msgstr "Zimbabué"
 
-msgid "Open legacy preferences"
-msgstr "Abrir preferências da versão anterior"
+msgid "Open preferences profile"
+msgstr "Abrir perfil de preferências"
 
 msgid "Open a request recording"
 msgstr "Abrir uma gravação de pedidos"
