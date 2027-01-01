@@ -4768,6 +4768,7 @@ export component PreviewWindow inherits Window {
                                     accessible-role: text;
                                     accessible-label: self.text;
                                 }
+                                trend-card: true;
                                 compact-rows: root.height < 640px;
                                 if root.live-gap-text(trend) != "" : Text {
                                     text: root.live-gap-text(trend);
@@ -6298,6 +6299,7 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                             }
                             for trend in root.recorded-history.charts : WorkbenchResultCard {
+                                trend-card: true;
                                 compact-rows: root.height < 640px;
                                 Text {
                                     text: root.recorded-trend-heading(trend);

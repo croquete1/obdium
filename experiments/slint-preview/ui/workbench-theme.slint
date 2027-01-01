@@ -80,10 +80,13 @@ export component WorkbenchColumn inherits VerticalBox {
 // Result content keeps its original observation/source/age conditions.
 export component WorkbenchResultCard inherits Rectangle {
     in property <bool> compact-rows;
+    // Give trends a single opaque surface. The data frame inside the
+    // card already separates the axes from the surrounding controls.
+    in property <bool> trend-card;
     background: WorkbenchTheme.panel;
     border-color: WorkbenchTheme.control-border;
-    border-width: WorkbenchTheme.border-width;
-    border-radius: WorkbenchTheme.radius-md;
+    border-width: root.trend-card ? 0px : WorkbenchTheme.border-width;
+    border-radius: root.trend-card ? 0px : WorkbenchTheme.radius-md;
     vertical-stretch: 0;
     min-height: content-layout.min-height;
     preferred-height: content-layout.preferred-height;
