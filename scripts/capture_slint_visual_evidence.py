@@ -1238,8 +1238,24 @@ def validate_scale_guides(pixels, width, height, appearance):
             guides.append((start, y))
     for (x1, top), (x2, middle), (x3, bottom) in zip(guides, guides[1:], guides[2:]):
         if x1 == x2 == x3 and middle - top >= 24 and abs(top + bottom - 2 * middle) <= 1:
-            return
+            return bottom
     raise ValueError("missing, faint or misaligned scale guides")
+
+
+def validate_gap_label(pixels, width, bottom, appearance):
+    """The middle slot in the live fixture is missing, never a numeric zero."""
+    centre = width // 2 + 21
+    ink = bytes.fromhex("774309" if appearance == 1 else "ffd598")
+    # Start below the base mark of the gap band. Require actual label strokes
+    # on several rows so the band or a single horizontal dash cannot pass.
+    start = bottom + 12
+    hits = 0
+    for y in range(start, start + 23):
+        offset = 3 * (width * y + centre - 22)
+        if pixels[offset:offset + 132].count(ink) >= 2:
+            hits += 1
+    if hits < 4:
+        raise ValueError("Missing or faint gap label")
 
 
 def validate_trend_cursor(pixels, width, height, appearance, recorded, reference=False, distribution=False):
@@ -1361,7 +1377,7 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
                 lanes=None, overview=None, time_pin=None, interval=None, inspected=None, file_map=None, focused_map=None,
                 cards=None, custom_statistics=None, custom_histogram=None, gap_inspection=None,
-                custom_anchor=None, scale_guides=None, custom_scale=None):
+                custom_anchor=None, scale_guides=None, gap_label=False, custom_scale=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -1379,7 +1395,9 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
     if custom_scale is not None:
         validate_custom_scale(pixels, width, height, custom_scale)
     if scale_guides is not None:
-        validate_scale_guides(pixels, width, height, scale_guides)
+        bottom = validate_scale_guides(pixels, width, height, scale_guides)
+        if gap_label:
+            validate_gap_label(pixels, width, bottom, scale_guides)
     if custom_anchor is not None:
         validate_custom_anchor(pixels, width, height, custom_anchor)
     if gap_inspection is not None:
@@ -1491,6 +1509,7 @@ def capture_matrix(binary, directory):
                 "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference", "recorded-chart-distribution",
             ) else None,
             scale_guides=appearance if fixture in ("chart", "recorded-chart") else None,
+            gap_label=fixture == "chart",
             overview=(appearance, page == 5) if fixture in ("chart-zoom", "recorded-chart-zoom") else None,
             custom_scale=appearance if fixture == "custom-history" else None,
             custom_anchor=appearance if fixture == "custom-anchor" else None,

@@ -74,6 +74,13 @@ def contrast_ratio(foreground: str, background: str) -> float:
 
 
 class SlintThemeContrastTests(unittest.TestCase):
+    def test_gap_labels_are_readable_and_distinct_from_the_data_marks(self):
+        colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
+        for index in range(2):
+            label = colors["gap-label"][index]
+            self.assertNotEqual(label, colors["warning"][index])
+            self.assertGreaterEqual(contrast_ratio(label, colors["plot"][index]), 4.5)
+
     def test_pair_guides_remain_visible_through_both_shaded_intervals(self):
         colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
 
