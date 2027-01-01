@@ -179,3 +179,93 @@ mesmos validadores. A captura sem foco continua a ser rejeitada.
 O ensaio ZIP não instala aplicações no sistema. MSI, NSIS, comparação do
 arranque num executor descartável, revisão independente e validação física
 continuam pendentes.
+
+## Pacotes MSI e NSIS e histórico de PID
+
+**IN_PROGRESS** · F22.08 · [#26](https://github.com/croquete1/obdium/issues/26)
+· [#498](https://github.com/croquete1/obdium/issues/498)
+· [#514](https://github.com/croquete1/obdium/issues/514)
+
+Composição Windows x64 com as mesmas revisões de `main` e #490 acima.
+A referência combina #531 `6b0d13bbe0f231252a24a67d296769d9687fee5e`
+e #530 `2bea4b1e5463ce4137faa670f4ab0e0eb4176f8c`.
+O candidato combina #531 `18a72eea7c3c747287232df3ccf545cb85a38692`
+e #530 `0224ab66cbef3b9affc2c10ef13f31cc085afbd2`. Os SHA-256 dos executáveis são
+`85a8ffe1f4a155b46f1446dab0a8452b365e59a7a2ece793613973d23f5c4999`
+e `c255c5369e46602d0239da42d754751714647ea12ab79260f222c95e08e16196`, respetivamente.
+
+### Compilar e observar sem instalar
+
+Usar uma árvore local de confiança com o executável de release e os recursos
+do mesmo código. No PowerShell 7, definir `WIXBIN` com a pasta de Candle e
+Light, `NSIS_COMPILER` com o caminho de makensis e `EXTRACTOR` com o caminho
+de 7z.exe. Os três caminhos devem ser absolutos. Executar na raiz do projeto
+`python -B scripts/ci/slint_windows_payload.py`.
+
+O ensaio local usou as ferramentas temporárias de
+[WiX 3.14.1](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm)
+e [NSIS 3.13](https://github.com/tauri-apps/binary-releases/releases/tag/nsis-3.13).
+Os SHA-256 dos arquivos verificados antes da extração foram
+`6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31`
+e `ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8`.
+Nenhuma ferramenta foi adicionada à aplicação.
+
+- O teste compila ambos os pacotes. A entrada do compilador NSIS é UTF-8
+  explícito para preservar a mensagem em português.
+- O MSI guarda identificadores planos no arquivo interno. O primeiro
+  ensaio falhou ao tratá-los como nomes de destino. A leitura das tabelas
+  em modo só de leitura permite reconstruir os caminhos e rejeitar ficheiros
+  inesperados, repetidos ou em pastas erradas.
+- Cada extração deve reproduzir os seis ficheiros esperados, incluindo o
+  executável gráfico e as quatro bases ou ficheiros de dados. Verificar os
+  hashes antes e depois do arranque. Testar um perfil sintético válido e
+  outro com uma cópia inconsistente.
+- Noutro perfil vazio, iniciar a aplicação sem `OBDIUM_RESOURCE_DATA_DIR`,
+  verificar a janela e abrir as Definições por UI Automation. Os tempos
+  contam desde a criação do processo. O segundo valor já inclui o primeiro.
+
+| Origem do executável | Janela (ms) | Definições (ms) |
+| --- | ---: | ---: |
+| Referência MSI | 143,05 | 262,65 |
+| Referência NSIS | 157,21 | 266,31 |
+| Candidato MSI | 137,24 | 248,85 |
+| Candidato NSIS | 171,52 | 270,73 |
+
+Uma observação por pacote e versão, com compilação concorrente. Estes
+valores demonstram arranque funcional. Não estabelecem uma comparação
+estatística nem substituem o ensaio Slint/Tauri em máquina descartável.
+Os pacotes temporários do candidato tinham SHA-256
+`4dfc1b7148844912ac101cdfc64ea56556e0fa044613efdfe56e518776ea65bb` (MSI)
+e `391f1e135b25c3a791021c482b3513cfe835935978a9cd5682cb94c270c7c1c4` (NSIS). As compilações incluem
+metadados variáveis. Não foram publicados instaladores.
+
+### Escalas e dados em falta
+
+O histórico de PID personalizado usa as divisões do eixo temporal do
+monitor. Na demonstração, a escala de 0 a 64 s passa a 4 a 50 s após
+ampliação. A referência mantém-se relativa à origem da sessão. As etiquetas
+intermédias adaptam-se à largura. As guias opacas mantêm-se alinhadas com os
+valores e as marcas deixam espaço para o sinal e os algarismos.
+A linha de zero da diferença requer pelo menos um par válido. Uma diferença
+real de zero continua visível. As faixas de lacunas continuam disponíveis.
+
+Passaram 516 testes Rust em release, Clippy, os dois ensaios de pacotes
+e a sequência ZIP entre as duas versões. A automação adicional com
+`scripts/tests/slint_windows_choices.ps1 -Executable <executável> -IncludePreferenceMigration -IncludeVehicleExport`
+verificou o catálogo privado, o cancelamento, as unidades e os dois
+ficheiros de exportação com dados sintéticos. Em Linux passaram 535 testes
+de scripts na composição conjunta.
+
+A verificação das cinco guias e cinco marcas temporais rejeitou as duas
+capturas antigas a 960×540. A matriz atual passou nos 1425 cenários,
+incluindo 192 de PID personalizado. A execução usou a mesma divisão em
+grupos descrita acima. Conferiram-se os nomes e os hashes. Os testes
+`zoom_limits_both_ecus_gap_navigation_and_statistics_to_the_same_requests`
+e `difference_baseline_distinguishes_unpaired_history_from_a_real_zero`
+cobrem a origem temporal e a distinção visual entre zero e falta de pares.
+
+Ficam por validar em máquina descartável a instalação, atualização,
+interrupção, reversão e remoção MSI, a instalação e recusa de destino
+ocupado NSIS e o ensaio formal de arranque. Esta prova local não altera as
+restrições dos instaladores, a configuração da CI ou o estado da revisão.
+A validação física permanece no fim.
