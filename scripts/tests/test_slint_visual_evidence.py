@@ -666,7 +666,7 @@ class SlintVisualEvidenceTests(unittest.TestCase):
     def test_interval_table_needs_six_means_and_the_gap_on_the_right_ecu(self):
         width, height = 960, 540
 
-        def validate(omit=0, gap=3, cut=0, overlap=False, ellipsis=0, heading_rows=8):
+        def validate(omit=0, gap=3, cut=0, overlap=False, ellipsis=0, heading_rows=8, focused=False):
             pixels = bytearray(b"\xff" * (width * height * 3))
             colors = ("166675", "87551d", "24613d", "a43838", "5145ac", "92237f")
             for number, ink in enumerate(colors, 1):
@@ -687,9 +687,16 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for y in range(306, 306 + heading_rows):
                 x = (y * width + 652) * 3
                 pixels[x:x + 21] = bytes.fromhex("25323a") * 7
+            if focused:
+                left, right = width * 65 // 100, width * 9 // 10
+                start = (350 * width + left) * 3
+                pixels[start:start + (right - left) * 3] = bytes.fromhex(colors[0]) * (right - left)
             CAPTURE.validate_interval_table(pixels, width, height, 1, "open")
 
         validate()
+        validate(focused=True)
+        with self.assertRaisesRegex(ValueError, "missing interval mean 1"):
+            validate(focused=True, omit=1)
         with self.assertRaisesRegex(ValueError, "missing interval PID 2"):
             validate(ellipsis=2)
         with self.assertRaisesRegex(ValueError, "clipped interval unit heading"):

@@ -978,7 +978,10 @@ def validate_interval_table(pixels, width, height, appearance, panels):
     for index in reversed(range(len(colors))):
         rows = []
         for y in reversed(range(height * 44 // 100, bottom)):
-            if colors[index] in strip(y, width * 65 // 100, width * 9 // 10):
+            line = strip(y, width * 65 // 100, width * 9 // 10)
+            # The focused row's border uses the first series ink across
+            # the entire strip. A numeric reading always leaves margins.
+            if colors[index] in line and line != colors[index] * (len(line) // 3):
                 rows.append(y)
             elif rows and rows[-1] - y > 3:
                 break
