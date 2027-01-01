@@ -164,7 +164,7 @@ def verify_metadata(metadata, paths, plan):
         pkg = matches[0]
         require(pkg["source"] is None and Path(pkg["manifest_path"]).resolve() == paths[name].resolve(),
                 f"Registry fallback or wrong path for {name}")
-    for name, version in {"jiff": "1.1.1", "zbus": "6.9.0", "zbus-lockstep": "0.8.0",
+    for name, version in {"jiff": "1.1.1", "zbus": "6.12.0", "zbus-lockstep": "0.8.0",
                           "zbus-lockstep-macros": "0.8.0", "zbus_xml": "6.2.0"}.items():
         matches = [p for p in packages if p["name"] == name]
         mandatory = name == "jiff" or "atspi-common" in required
@@ -268,7 +268,7 @@ def self_test():
         require((dest / "Cargo.lock").read_text() == (preview / "Cargo.lock").read_text(), "Seed lock changed")
         packages = [{"name": name, "source": None, "manifest_path": str(path)} for name, path in paths.items()]
         packages += [{"name": name, "version": version} for name, version in {
-            "jiff": "1.1.1", "zbus": "6.9.0", "zbus-lockstep": "0.8.0",
+            "jiff": "1.1.1", "zbus": "6.12.0", "zbus-lockstep": "0.8.0",
             "zbus-lockstep-macros": "0.8.0", "zbus_xml": "6.2.0"}.items()]
         packages.append({"name": "slint", "version": SLINT_COMMON_VERSION})
         verify_metadata({"packages": packages}, paths, plan)

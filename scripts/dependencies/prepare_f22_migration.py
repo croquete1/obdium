@@ -77,14 +77,15 @@ PATH_MAP = {
     "atspi-proxies/": "atspi-proxies/",
 }
 TARGETS = {
-    "jiff": "1.1.1", "zbus": "6.9.0",
+    "jiff": "1.1.1", "zbus": "6.12.0",
     "zbus-lockstep": "0.8.0", "zbus-lockstep-macros": "0.8.0",
     "zbus_xml": "6.2.0",
 }
+ZBUS_PIN = "=" + TARGETS["zbus"]
 OBSOLETE = {"chrono", "zbus_names", "zvariant", "zvariant_derive"}
 NEW_CHECKSUMS = {
     "jiff": "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec",
-    "zbus": "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142",
+    "zbus": "fd203c4e2f4b1ab4d0f23aa334d6efccbddb6d2b749602c57cf8a851a8fdc28f",
     "zbus-lockstep": "74b7114716dbdd1f40493049c4efb0079ef17ba659d294051a7c9af3e66fc2f6",
     "zbus-lockstep-macros": "aa9062bd5eb46895500875a571d7859905ea777fddf5aab7da71964228b881fa",
     "zbus_xml": "89703f15daa1b80f58192187b96a0725781b37bda71c448320e92e4b6a561e3e",
@@ -219,7 +220,7 @@ def modify_manifest(name, manifest):
         ]
     elif name == "accesskit_unix":
         require("zbus" in deps, "Missing AccessKit zbus")
-        deps["zbus"] = dependency("=6.9.0", ["proxy", "service", "object-manager"])
+        deps["zbus"] = dependency(ZBUS_PIN, ["proxy", "service", "object-manager"])
         for obsolete in ("async-executor", "async-task"):
             require(obsolete in deps, f"Missing expected dependency {obsolete}")
             del deps[obsolete]
@@ -228,27 +229,27 @@ def modify_manifest(name, manifest):
     elif name == "accesskit_atspi_common":
         require("zvariant" in deps, "Missing AccessKit wire dependency")
         del deps["zvariant"]
-        deps["zbus"] = dependency("=6.9.0")
+        deps["zbus"] = dependency(ZBUS_PIN)
     elif name == "atspi-common":
         for obsolete in ("zbus_names", "zvariant"):
             require(obsolete in deps, f"Missing expected dependency {obsolete}")
             del deps[obsolete]
-        deps["zbus"] = dependency("=6.9.0")
+        deps["zbus"] = dependency(ZBUS_PIN)
         deps["zbus-lockstep"] = {"version": "=0.8.0"}
         deps["zbus-lockstep-macros"] = {"version": "=0.8.0"}
         features["zbus"] = ["zbus/core"]
         if "zbus_xml" in dev:
             dev["zbus_xml"] = {"version": "=6.2.0"}
         if "zbus" in dev:
-            dev["zbus"] = dependency("=6.9.0", ["core", "proxy", "default-rt"])
+            dev["zbus"] = dependency(ZBUS_PIN, ["core", "proxy", "default-rt"])
     elif name == "atspi-proxies":
-        deps["zbus"] = dependency("=6.9.0", ["proxy", "default-rt"])
+        deps["zbus"] = dependency(ZBUS_PIN, ["proxy", "default-rt"])
     elif name == "atspi":
         # The active preview uses proxies, not atspi-connection. Preserve the
         # optional API, but do not claim the inactive connection path is ported.
-        deps["zbus"] = dependency("=6.9.0", optional=True)
+        deps["zbus"] = dependency(ZBUS_PIN, optional=True)
         if "zbus" in dev:
-            dev["zbus"] = dependency("=6.9.0", ["core", "proxy", "default-rt"])
+            dev["zbus"] = dependency(ZBUS_PIN, ["core", "proxy", "default-rt"])
     else:
         raise RuntimeError(f"Unexpected package {name}")
     package = manifest["package"]
@@ -347,7 +348,7 @@ def prepare(cache):
     require(any(
         isinstance(target, dict)
         and isinstance(target.get("dependencies", {}).get("zbus"), dict)
-        and target["dependencies"]["zbus"].get("version") == "=6.9.0"
+        and target["dependencies"]["zbus"].get("version") == ZBUS_PIN
         for target in portal.get("target", {}).values()
     ), "Consolidated XDG zbus patch is absent")
     # Stage on the destination filesystem so publication never falls back to
