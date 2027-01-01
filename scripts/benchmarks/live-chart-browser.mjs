@@ -121,8 +121,22 @@ async function loadCapacityTrace() {
   return parseCapacityTrace(await response.text());
 }
 
-async function verifyCapacityWindow(chart, handlersByName) {
-  const trace = await loadCapacityTrace();
+function browserDelivery() {
+  const handlers = window.__TAURI__?.event?.__benchmarkHandlers?.get("update-graphs");
+  if (!(handlers instanceof Set) || handlers.size !== 1) {
+    throw new Error("Expected one production update-graphs listener");
+  }
+  return (payload) => {
+    for (const listener of handlers) listener({ payload });
+  };
+}
+
+function sample(row) {
+  return { sessionId: "2", name: "RPM", value: row.value, unit: row.unit };
+}
+
+async function verifyCapacityWindow(chart, delivery, capacity) {
+  const trace = capacity ? parseCapacityTrace(capacity) : await loadCapacityTrace();
   const context = chart.canvas.getContext("2d");
   if (!context) throw new Error("The production chart has no Canvas2D context");
   const beforeCapacityDigest = pixelDigest(context.getImageData(0, 0, chart.canvas.width, chart.canvas.height));
@@ -136,17 +150,11 @@ async function verifyCapacityWindow(chart, handlersByName) {
     dtcSession.observe({ connected: true, sessionId: "2" });
     window.connected = true;
     await trackGraph("chart1", "RPM", "RPM");
-    const handlers = handlersByName.get("update-graphs");
-    if (!(handlers instanceof Set) || handlers.size !== 1 || typeof tick !== "function") {
-      throw new Error("Expected one production chart listener and timer callback");
-    }
+    const send = delivery();
+    if (typeof tick !== "function") throw new Error("Missing production timer callback");
     for (const [index, row] of trace.entries()) {
+      await send(sample(row));
       chart.startTime = performance.now() - row.elapsedMs;
-      for (const listener of handlers) {
-        listener({
-          payload: { sessionId: "2", name: "RPM", value: row.value, unit: row.unit },
-        });
-      }
       tick();
       const expected = trace.slice(Math.max(0, index + 1 - MAX_CHART_POINTS), index + 1);
       if (
@@ -180,7 +188,9 @@ async function verifyCapacityWindow(chart, handlersByName) {
   }
 }
 
-export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles = 5 } = {}) {
+export async function runLiveChartBenchmark({
+  warmupCycles = 1, measuredCycles = 5, native,
+} = {}) {
   if (
     !Number.isInteger(warmupCycles)
     || warmupCycles < 0
@@ -192,7 +202,10 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
     throw new Error("Use 0–5 warmup cycles and 3–10 measured cycles");
   }
 
-  const trace = await loadTrace();
+  const trace = native ? parseTrace(native.trace) : await loadTrace();
+  const capacity = native?.capacity;
+  const delivery = native ? native.delivery : browserDelivery;
+  const frames = [];
   const chart = window.charts?.chart1;
   if (
     !window.graphsAvailable
@@ -222,12 +235,6 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
     tick = callback;
     return 2_147_483_647;
   };
-  const handlersByName = window.__TAURI__?.event?.__benchmarkHandlers;
-  if (!(handlersByName instanceof Map)) {
-    window.setInterval = originalSetInterval;
-    throw new Error("The local Tauri event stub is missing");
-  }
-
   const originalUpdate = Chart.prototype.update;
   let pendingUpdate = null;
   let completedUpdateMs = null;
@@ -252,10 +259,8 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
       dtcSession.observe({ connected: true, sessionId: "2" });
       window.connected = true;
       await trackGraph("chart1", "RPM", "RPM");
-      const handlers = handlersByName.get("update-graphs");
-      if (!(handlers instanceof Set) || handlers.size !== 1 || typeof tick !== "function") {
-        throw new Error("Expected one production update-graphs listener");
-      }
+      const send = delivery();
+      if (typeof tick !== "function") throw new Error("Missing production timer callback");
       const context = chart.canvas.getContext("2d");
       if (!context) throw new Error("The production chart has no Canvas2D context");
 
@@ -270,17 +275,9 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
         });
         pendingUpdate = { expected };
         completedUpdateMs = null;
+        await send(sample(row));
         chart.startTime = performance.now() - row.elapsedMs;
-        for (const listener of handlers) {
-          listener({
-            payload: {
-              sessionId: "2",
-              name: "RPM",
-              value: row.value,
-              unit: row.unit,
-            },
-          });
-        }
+        const frameStart = performance.now();
         tick();
         if (pendingUpdate !== null || completedUpdateMs === null) {
           throw new Error(`Production chart update ${row.sequence} did not run`);
@@ -298,6 +295,11 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
           throw new Error(
             `Displayed time labels differ at trace row ${row.sequence}`,
           );
+        }
+        if (native) {
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          if (document.visibilityState !== "visible") throw new Error("Hidden native chart");
+          if (cycle >= warmupCycles) frames.push(performance.now() - frameStart);
         }
         const frame = verifyFrame(chart, expected, window);
         if (cycle >= warmupCycles) {
@@ -320,11 +322,15 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
   if (distinctCanvasDigests !== trace.length) {
     throw new Error("Expected nine distinct measured chart images");
   }
-  const capacityVerification = await verifyCapacityWindow(chart, handlersByName);
+  const capacityVerification = await verifyCapacityWindow(chart, delivery, capacity);
 
   const rectangle = chart.canvas.getBoundingClientRect();
   return {
-    renderer: "Chart.js Canvas2D in a local browser; Tauri IPC was stubbed locally",
+    ...(native ? {
+      nextFramePairMs: { median: percentile(frames, 0.5), p95: percentile(frames, 0.95) },
+    } : {}),
+    renderer: native ? "Tauri native WebView / Chart.js Canvas2D"
+      : "Chart.js Canvas2D in a local browser; Tauri IPC was stubbed locally",
     browser: navigator.userAgent,
     viewport: {
       width: window.innerWidth,
