@@ -253,14 +253,14 @@ component RecordingPosition inherits VerticalLayout {
 
 component Controls inherits HorizontalLayout {
     in property <bool> compact;
-    in property <bool> short-edges;
+    in property <bool> short-steps;
     in property <bool> enabled;
     // Opening a recording removes the focused launcher. Keep keyboard
     // navigation in the transport without starting playback.
     init => {
         if play-button.enabled { play-button.focus(); }
     }
-    spacing: root.short-edges ? 4px : 6px;
+    spacing: root.short-steps ? 4px : 6px;
     if !root.compact : Caption {
         text: PlaybackPanel.state-label;
         min-width: 96px;
@@ -269,14 +269,15 @@ component Controls inherits HorizontalLayout {
         horizontal-stretch: 1;
     }
     PlaybackButton {
-        min-width: root.short-edges ? WorkbenchTheme.control-height : 66px;
-        text: root.short-edges ? "|‹" : @tr("Start");
+        min-width: 66px;
+        text: @tr("Start");
         accessible-label: @tr("Start");
         enabled: root.enabled && !PlaybackPanel.first;
         clicked => { PlaybackPanel.request(PlaybackAction.seek, 0); }
     }
     PlaybackButton {
-        text: @tr("Previous");
+        min-width: root.short-steps ? 44px : 72px;
+        text: root.short-steps ? "‹" : @tr("Previous");
         accessible-label: @tr("Previous instant");
         enabled: root.enabled && !PlaybackPanel.first;
         clicked => { PlaybackPanel.request(PlaybackAction.previous, 0); }
@@ -291,14 +292,15 @@ component Controls inherits HorizontalLayout {
         clicked => { PlaybackPanel.request(PlaybackAction.toggle, 0); }
     }
     PlaybackButton {
-        text: @tr("Next");
+        min-width: root.short-steps ? 44px : 72px;
+        text: root.short-steps ? "›" : @tr("Next");
         accessible-label: @tr("Next instant");
         enabled: root.enabled && !PlaybackPanel.last;
         clicked => { PlaybackPanel.request(PlaybackAction.next, 0); }
     }
     PlaybackButton {
-        min-width: root.short-edges ? WorkbenchTheme.control-height : 66px;
-        text: root.short-edges ? "›|" : @tr("End");
+        min-width: 66px;
+        text: @tr("End");
         accessible-label: @tr("End");
         enabled: root.enabled && !PlaybackPanel.last;
         clicked => { PlaybackPanel.request(PlaybackAction.seek, 10000); }
@@ -470,7 +472,9 @@ component PlaybackPlot inherits VerticalLayout {
             spacing: root.row-gap;
             if PlaybackPanel.loaded && !PlaybackPanel.preparing : Controls {
                 compact: root.transport-width < 740px;
-                short-edges: root.transport-width < 500px;
+                // Preserve the two end labels and the central play target
+                // when the summary takes a column beside the chart.
+                short-steps: root.transport-width < 500px;
                 enabled: !root.busy;
             }
             charts-scroll := ChartViewport {

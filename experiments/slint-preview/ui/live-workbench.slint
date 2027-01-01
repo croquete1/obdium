@@ -738,9 +738,21 @@ component PairReading inherits VerticalLayout {
             : @tr("{} consecutive pairs", root.pair.run-first - root.pair.run-last + 1)
                 + " · " + WatchPanel.number(root.pair.run-seconds) + " s";
     }
-    MetricLabel {
-        text: (root.compact-pair ? "Δ " : "") + root.traces[0].source + " − " + root.traces[1].source;
-        accessible-label: @tr("Difference at cursor") + " · " + @tr("{} minus {}", root.traces[0].source, root.traces[1].source);
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
+        // In the short layout the delta sign replaces the heading. Keep
+        // its meaning available independently of the ordered ECU pair.
+        if root.compact-pair : MetricLabel {
+            text: "Δ";
+            accessible-label: @tr("Difference at cursor");
+            font-weight: 600;
+            horizontal-stretch: 0;
+        }
+        MetricLabel {
+            text: root.traces[0].source + " − " + root.traces[1].source;
+            accessible-label: @tr("Difference at cursor") + " · " + @tr("{} minus {}", root.traces[0].source, root.traces[1].source);
+            horizontal-stretch: 1;
+        }
     }
     MetricLabel {
         text: root.pair.difference == "" ? @tr("No unique pair at this instant")
@@ -2966,6 +2978,8 @@ component Overlay inherits VerticalLayout {
                 wrap: no-wrap;
             }
             time-pin := AxisSelection {
+                // In short stacked plots this badge is the only visible time
+                // readout. The slider also includes the pin action and span.
                 visible: root.inspecting && !root.interval-open;
                 available: parent.width;
                 anchor: canvas.cursor-left;
@@ -2973,6 +2987,11 @@ component Overlay inherits VerticalLayout {
                     + (!canvas.paired ? "" : canvas.has-peak && root.data.cursor == root.data.pair.peak
                         ? " · " + canvas.peak-text : root.data.pair.difference == "" ? " · Δ ×"
                         : " · Δ " + WatchPanel.number(root.data.pair.difference) + " " + WatchPanel.difference-unit(root.data.pair.unit));
+                if root.compact-cursor : Rectangle {
+                    accessible-role: text;
+                    accessible-label: @tr("Cursor · {} s", WatchPanel.number(root.data.cursor-time));
+                    accessible-live-region: polite;
+                }
                 y: 0px;
             }
             pinned-time := AxisSelection {

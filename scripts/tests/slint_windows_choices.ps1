@@ -433,12 +433,20 @@ function Assert-DisabledButton([string]$Label) {
         [Windows.Automation.AutomationElement]::NameProperty, $Label)
     $role = [Windows.Automation.PropertyCondition]::new(
         [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
-    $buttons = (Get-TestWindow).FindAll([Windows.Automation.TreeScope]::Descendants,
-        [Windows.Automation.AndCondition]::new($name, $role))
-    if ($buttons.Count -ne 1 -or $buttons[0].Current.IsEnabled -or $buttons[0].Current.IsOffscreen) {
-        throw "Expected one visible disabled button for $Label"
-    }
-    Assert-ControlOwner $child $handle $buttons[0]
+    $condition = [Windows.Automation.AndCondition]::new($name, $role)
+    # UIA may publish the new cursor text before the associated button
+    # state. Require the complete state within the same bound as Get-TestControl.
+    $deadline = $clock.Elapsed.TotalSeconds + 5
+    do {
+        $buttons = (Get-TestWindow).FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
+        if ($buttons.Count -eq 1) {
+            Assert-ControlOwner $child $handle $buttons[0]
+            $state = $buttons[0].Current
+            if (!$state.IsEnabled -and !$state.IsOffscreen) { return }
+        }
+        Start-Sleep -Milliseconds 25
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    throw "Expected one visible disabled button for $Label (found $($buttons.Count))"
 }
 
 function Set-CardFilter([string]$Query, [string]$Count) {
@@ -672,9 +680,29 @@ function Assert-OfflineTimeline {
             $null = Get-TestControl 'Engine speed · CAN 7E8 · Latest · 1120.25 RPM · Read at 28 s' $textRole
             $intervals.SetValue(1)
             $null = Get-TestControl 'Cursor at 0 s · 810.25 RPM' $textRole
+            # The histogram and table share one cursor. Check both projections
+            # before invoking the percentile on the newly rendered histogram.
+            $null = Get-TestControl 'Engine speed · CAN 7E8 · Selected reading · 810.25 RPM' $textRole
+            if ($intervals.Current.Value -ne 1 -or $rows.Current.Value -ne 1) {
+                throw 'Histogram and table disagree before percentile selection'
+            }
             Invoke-MonitorButton 'Engine speed · CAN 7E8 · Go to observed percentile P50 · 1840.25 RPM'
-            $null = Get-TestControl 'Cursor at 18 s · 1840.25 RPM' $textRole
-            $null = Get-TestControl 'Instant 15 of 29' $textRole
+            try {
+                $null = Get-TestControl 'Cursor at 18 s · 1840.25 RPM' $textRole
+                $null = Get-TestControl 'Engine speed · CAN 7E8 · Selected reading · 1840.25 RPM' $textRole
+                $null = Get-TestControl 'Instant 15 of 29' $textRole
+            } catch {
+                $nodes = (Get-TestWindow).FindAll([Windows.Automation.TreeScope]::Descendants,
+                    [Windows.Automation.Condition]::TrueCondition)
+                foreach ($node in $nodes) {
+                    if ($node.Current.Name -cmatch '^Cursor at [0-9.]+ s · [0-9.]+ RPM$') {
+                        Assert-ControlOwner $child $handle $node
+                        [Console]::Error.WriteLine("Synthetic P50: $($node.Current.Name), offscreen=$($node.Current.IsOffscreen)")
+                    }
+                }
+                [Console]::Error.WriteLine("Synthetic interval: bar=$($intervals.Current.Value) row=$($rows.Current.Value)")
+                throw
+            }
             $rows.SetValue(2)
             $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
             if ($intervals.Current.Value -ne 2) { throw 'Interval selection did not reach the bars' }
