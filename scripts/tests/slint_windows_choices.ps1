@@ -1,4 +1,4 @@
-# Verify the actual Windows accessibility provider without global input.
+﻿# Verify the actual Windows accessibility provider without global input.
 param([Parameter(Mandatory)][string]$Executable)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
