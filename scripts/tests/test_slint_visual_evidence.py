@@ -1223,6 +1223,20 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             mark(581)
             CAPTURE.validate_file_peak(pixels, theme)
 
+    def test_difference_time_ticks_are_even_and_opaque(self):
+        for theme, color in ((1, "25323a"), (2, "e5edf0")):
+            pixels = bytearray(250 * 10 * 3)
+            for x in (20, 70, 170, 220, 136):
+                for y in range(3, 7):
+                    offset = (250 * y + x) * 3
+                    pixels[offset:offset + 9] = bytes.fromhex(color) * 3
+            with self.assertRaisesRegex(ValueError, "uneven"):
+                CAPTURE.validate_pair_ticks(pixels, 250, 0, 0, theme)
+            for y in range(3, 7):
+                offset = (250 * y + 120) * 3
+                pixels[offset:offset + 9] = bytes.fromhex(color) * 3
+            CAPTURE.validate_pair_ticks(pixels, 250, 0, 0, theme)
+
     def test_difference_plot_leaves_room_for_the_jump_controls_in_both_themes(self):
         for theme, border in ((1, "82939b"), (2, "61747d")):
             width, height = 960, 540

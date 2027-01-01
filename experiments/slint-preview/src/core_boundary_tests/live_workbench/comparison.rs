@@ -1078,7 +1078,7 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
         ui.window().take_snapshot().unwrap()
     };
     // Font metrics change the header height across platforms.
-    let plot_bounds = |image: &slint::SharedPixelBuffer<slint::Rgba8Pixel>| {
+    let plot_bounds = |image: &slint::SharedPixelBuffer<slint::Rgba8Pixel>, coverage: bool| {
         let rows: Vec<_> = image
             .as_bytes()
             .chunks_exact(image.width() as usize * 4)
@@ -1095,8 +1095,14 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
                     .then_some(i)
             })
             .collect();
-        let [top, bottom] = borders[..] else {
-            panic!("Expected an entire difference plot in the readings pane: {borders:?}");
+        let (top, bottom) = match (coverage, borders.as_slice()) {
+            (false, &[top, bottom]) => (top, bottom),
+            (true, &[top, divider, bottom]) => {
+                // Coverage has one equally sized lane per ECU.
+                assert_eq!(divider, (top + bottom).div_ceil(2));
+                (top, bottom)
+            }
+            _ => panic!("Unexpected paired plot borders (coverage={coverage}): {borders:?}"),
         };
         // Preserve the time labels, 36 px jump targets and the pane inset,
         // including fonts with a taller line box on Windows.
@@ -1109,7 +1115,7 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
     };
     snapshot();
     let initial = snapshot();
-    let (top, _) = plot_bounds(&initial);
+    let (top, _) = plot_bounds(&initial, false);
     // The mean labels can wrap. Locate the ECU button's bottom border above them.
     let toggle_y = initial
         .as_bytes()
@@ -1135,7 +1141,7 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
     assert_eq!(panel.get_cursor_time(), "44");
     assert!(panel.get_pair().difference.is_empty());
     // Second ECU markers in the coverage chart are violet, even across a gap.
-    let (top, bottom) = plot_bounds(&coverage);
+    let (top, bottom) = plot_bounds(&coverage, true);
     assert!(coverage
         .as_bytes()
         .as_chunks::<{ 960 * 4 }>()
@@ -1173,7 +1179,7 @@ fn the_difference_plot_visits_real_unpaired_instants_and_equal_values() {
         slint::platform::update_timers_and_animations();
         ui.window().take_snapshot().unwrap();
         let image = ui.window().take_snapshot().unwrap();
-        let (_, bottom) = plot_bounds(&image);
+        let (_, bottom) = plot_bounds(&image, false);
         let rows: Vec<_> = image
             .as_bytes()
             .chunks_exact(image.width() as usize * 4)

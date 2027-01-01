@@ -449,7 +449,28 @@ def validate_file_peak(pixels, appearance):
     raise ValueError("missing peak at the first maximum difference")
 
 
-def validate_pair_viewport(pixels, width, height, appearance):
+def validate_pair_ticks(pixels, width, left, top, appearance):
+    """The recording spans 42 s. Check five evenly spaced, opaque time ticks."""
+    ink = bytes.fromhex("25323a" if appearance == 1 else "e5edf0")
+    # Ignore rounded corners and the value ruler. A vertical cursor by itself
+    # is only two pixels wide. Require a solid three-by-four mark.
+    def opaque(x, y):
+        start = (width * y + x) * 3
+        return pixels[start:start + 9] == ink * 3
+
+    marks = [x for x in range(left + 14, left + 240)
+             if all(opaque(x, y) for y in range(top + 3, top + 7))]
+    for first in marks:
+        for last in reversed(marks):
+            if last - first < 160:
+                break
+            if all(any(abs(x - (first + (last - first) * i / 4)) <= 1 for x in marks)
+                   for i in range(1, 4)):
+                return
+    raise ValueError("Missing or uneven difference time ticks")
+
+
+def validate_pair_viewport(pixels, width, height, appearance, *, recorded_peak=False):
     """Keep the difference plot, time labels and both jump controls in view."""
     if len(pixels) != width * height * 3:
         raise ValueError("invalid paired image size")
@@ -464,6 +485,8 @@ def validate_pair_viewport(pixels, width, height, appearance):
             rows.append((x // 3, y))
     if len(rows) != 2 or rows[0][0] != rows[1][0] or rows[1][1] - rows[0][1] < 82:
         raise ValueError(f"missing difference plot at {width}x{height}: {rows[:3]}")
+    if recorded_peak:
+        validate_pair_ticks(pixels, width, *rows[0], appearance)
     # Reserve the tick row, 36px jump buttons, spacing and viewport inset.
     if height - rows[1][1] < 76:
         raise ValueError(f"clipped unpaired controls at {width}x{height}: {rows}")
@@ -1390,7 +1413,7 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
     if expanded is not None:
         validate_expanded_viewport(pixels, width, height, *expanded)
     if pair_theme is not None:
-        validate_pair_viewport(pixels, width, height, pair_theme)
+        validate_pair_viewport(pixels, width, height, pair_theme, recorded_peak=file_peak)
         if file_peak:
             validate_file_peak(pixels, pair_theme)
     if trend is not None:

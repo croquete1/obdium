@@ -717,8 +717,8 @@ component DifferencePlot inherits PairTrend {
     negative-label: WatchPanel.number(root.pair.negative-value) + " " + WatchPanel.difference-unit(root.pair.unit);
     peak-label: WatchPanel.number(root.pair.peak-value) + " " + WatchPanel.difference-unit(root.pair.unit);
     selected-value: root.pair.difference == "" ? "" : WatchPanel.number(root.pair.difference) + " " + WatchPanel.difference-unit(root.pair.unit);
-    first: root.data.time-ticks.length > 0 ? WatchPanel.number(root.data.time-ticks[0]) + " s" : "";
-    last: root.data.time-ticks.length > 1 ? WatchPanel.number(root.data.time-ticks[root.data.time-ticks.length - 1]) + " s" : "";
+    ticks: root.data.time-ticks;
+    format-time(value) => { return WatchPanel.number(value) + " s"; }
     time-label: @tr("Difference at cursor") + " · " + WatchPanel.number(root.data.cursor-time) + " s";
     locate(x) => { return WatchPanel.nearest-position(root.positions, x); }
 }
