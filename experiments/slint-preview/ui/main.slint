@@ -1180,6 +1180,10 @@ export component PreviewWindow inherits Window {
         if (!root.timeline-session) { PlaybackPanel.connection-details = false; }
     }
     public function toggle-connection-panel() {
+        if root.wide-chart && root.trend-area-available {
+            root.toggle-chart-area();
+            if root.workbench-connection-open { return; }
+        }
         if (root.timeline-session) {
             PlaybackPanel.connection-details = !PlaybackPanel.connection-details;
         } else if (root.local-page) {
@@ -1220,7 +1224,8 @@ export component PreviewWindow inherits Window {
     out property <bool> show-monitor-summary: (root.offline-monitor && WatchPanel.has-run && WatchPanel.synthetic)
         || (root.session-readings && !root.monitor-connection-details);
     out property <bool> offline-selection: root.offline-monitor && WatchPanel.synthetic && !WatchPanel.has-run;
-    out property <bool> workbench-connection-open: root.timeline-session
+    out property <bool> workbench-connection-open: root.wide-chart && root.trend-area-available
+        ? false : root.timeline-session
         ? PlaybackPanel.connection-details
         : root.local-page ? root.local-connection-requested
         : root.connection-requested && !root.monitor-selecting && !root.offline-recordings;
@@ -1232,8 +1237,15 @@ export component PreviewWindow inherits Window {
     private property <bool> file-area-available: (root.offline-playback || root.timeline-session)
         && PlaybackPanel.loaded && !PlaybackPanel.preparing && !PlaybackPanel.loading
         && !CardPanel.recorded.active && (PlaybackPanel.mode == 1 || PlaybackPanel.isolated > 0);
+    // Keep connection intent intact while a selected trend uses both side columns.
+    // Busy sessions, cleanup and file operations must retain their normal controls.
+    private property <bool> trend-area-available: !root.monitor-visible && !root.timeline-visible
+        && !root.cancel-available && root.cleanup-phase == CleanupPhase.none
+        && root.capture-phase == CapturePhase.idle && root.capture-save-status == ReportStatus.idle
+        && ((root.workbench-page == 1 && live-charts.visible && root.live-inspection > 0)
+            || (root.workbench-page == 5 && recorded-charts.visible && root.recorded-inspection > 0));
     out property <bool> chart-area-available: !root.exporting
-        && (root.live-area-available || root.file-area-available);
+        && (root.live-area-available || root.file-area-available || root.trend-area-available);
     out property <bool> wide-chart: false;
     private property <bool> prior-navigation;
     public function toggle-chart-area() {
@@ -1241,6 +1253,11 @@ export component PreviewWindow inherits Window {
             root.wide-chart = false;
             root.workbench-navigation-open = root.prior-navigation;
         } else if root.chart-area-available {
+            // A hidden sidebar cannot receive F11 again. Multiple file
+            // traces share the cursor, so do not focus an arbitrary ECU.
+            if root.trend-area-available && root.workbench-page == 5 && root.recorded-history.charts.length > 1 {
+                navigation-toggle.focus();
+            }
             root.prior-navigation = root.workbench-navigation-open;
             root.workbench-navigation-open = false;
             root.wide-chart = true;
@@ -3754,7 +3771,8 @@ export component PreviewWindow inherits Window {
                                     height: self.visible ? self.preferred-height : 0px;
                                 }
                                 manual-controls := TrendControls {
-                                    focus-for-capture: root.visual-evidence-chart && root.focus-evidence-cursor;
+                                    focus-requested: (root.visual-evidence-chart && root.focus-evidence-cursor)
+                                        || (root.wide-chart && root.trend-area-available && root.workbench-page == 1);
                                     unit: root.unit-text(trend.unit);
                                     runs: root.band-runs(self.interval.membership, self.highlighted, min(self.anchor, self.selection));
                                     highlighted-range: root.band-label(self.interval, self.highlighted);
@@ -4937,7 +4955,9 @@ export component PreviewWindow inherits Window {
                                     start-range(back) => { file-controls.start-range(back); }
                                 }
                                 file-controls := TrendControls {
-                                    focus-for-capture: root.visual-evidence-chart && root.focus-evidence-cursor;
+                                    focus-requested: (root.visual-evidence-chart && root.focus-evidence-cursor)
+                                        || (root.wide-chart && root.trend-area-available && root.workbench-page == 5
+                                            && root.recorded-history.charts.length == 1);
                                     unit: root.unit-text(trend.unit);
                                     runs: root.band-runs(self.interval.membership, self.highlighted, min(self.anchor, self.selection));
                                     highlighted-range: root.band-label(self.interval, self.highlighted);

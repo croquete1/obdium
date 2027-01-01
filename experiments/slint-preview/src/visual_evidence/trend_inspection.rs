@@ -1109,3 +1109,77 @@ fn short_screen_fits_the_cursor_controls_and_the_last_chart_reading_after_layout
     }
     ui.hide().unwrap();
 }
+
+#[test]
+fn short_screen_expands_the_live_trend_and_restores_the_side_panels() {
+    verify_wide_trend(false);
+}
+
+#[test]
+fn short_screen_expands_the_recorded_trend_and_restores_the_side_panels() {
+    verify_wide_trend(true);
+}
+
+fn verify_wide_trend(recorded: bool) {
+    use slint::platform::Key;
+    let ui = trend_window(recorded);
+    ui.invoke_prepare_visual_evidence(if recorded { 5 } else { 1 }, 1, true, true, true);
+    let connection = ui.get_workbench_connection_open();
+    if recorded {
+        ui.invoke_inspect_recorded(5);
+    } else {
+        ui.invoke_inspect_live(ui.get_live_trends().row_data(0).unwrap().source, 3);
+    }
+    apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    assert!(ui.get_chart_area_available());
+    press_key(&ui, Key::F11.into());
+    assert!(ui.get_wide_chart());
+    assert!(!ui.get_workbench_connection_open());
+    ui.window().take_snapshot().unwrap();
+    position_evidence(&ui, if recorded { "recorded-chart" } else { "chart" });
+    ui.window().take_snapshot().unwrap();
+    verify_viewport(&ui).unwrap();
+    press_key(&ui, Key::F11.into());
+    assert!(!ui.get_wide_chart());
+    assert_eq!(ui.get_workbench_connection_open(), connection);
+    press_key(&ui, Key::F11.into());
+    assert!(ui.get_wide_chart());
+    ui.set_cancel_available(true);
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    assert!(!ui.get_wide_chart());
+    assert!(!ui.get_chart_area_available());
+    // A cancellable operation leaves offline playback. Its requested
+    // connection controls must be visible until the session is idle.
+    assert!(ui.get_workbench_connection_open());
+    ui.set_cancel_available(false);
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    assert!(!ui.get_wide_chart());
+    assert_eq!(ui.get_workbench_connection_open(), connection);
+    if recorded {
+        assert_eq!(ui.get_recorded_inspection(), 5);
+    } else {
+        assert_eq!(ui.get_live_inspection(), 3);
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
+fn held_trend_actions_preserve_the_anchor_but_arrows_still_repeat() {
+    use slint::platform::Key;
+    let ui = trend_window(false);
+    click_at(&ui, 108., plot_middle(&ui));
+    press_key(&ui, "a".into());
+    assert_eq!(ui.get_live_anchor(), 1);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: "a".into() });
+    assert_eq!(ui.get_live_anchor(), 1);
+    ui.window().dispatch_event(WindowEvent::KeyPressRepeated {
+        text: Key::RightArrow.into(),
+    });
+    assert_eq!(ui.get_live_inspection(), 2);
+    ui.hide().unwrap();
+}

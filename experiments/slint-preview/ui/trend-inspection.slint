@@ -181,9 +181,9 @@ export component TrendPlot inherits WorkbenchChart {
 
 export component TrendControls inherits FocusScope {
     in property <TrendSlice> detail;
-    in property <bool> focus-for-capture;
-    changed focus-for-capture => {
-        if root.focus-for-capture && root.inspecting { root.focus(); }
+    in property <bool> focus-requested;
+    changed focus-requested => {
+        if root.focus-requested && root.inspecting { root.focus(); }
     }
     in property <string> unit;
     out property <string> scale-label: root.show-bands
@@ -400,6 +400,12 @@ export component TrendControls inherits FocusScope {
     }
     key-pressed(event) => {
         if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
+        // Repeating movement is useful. A held toggle must not undo the
+        // selection, switch views repeatedly or dismiss the restored cursor.
+        if event.repeat && (event.text == "a" || event.text == "A" || event.text == "z" || event.text == "Z"
+            || event.text == "h" || event.text == "H" || event.text == "d" || event.text == "D"
+            || event.text == "p" || event.text == "P" || event.text == "c" || event.text == "C"
+            || event.text == Key.Escape || event.text == " " || event.text == Key.Return) { return accept; }
         if !root.show-bands && (root.zoomed || root.can-zoom) && (event.text == "z" || event.text == "Z") {
             root.toggle-zoom();
         }
