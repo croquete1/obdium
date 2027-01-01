@@ -364,3 +364,100 @@ real e não isola a vista de diferenças entre ECU.
 Continuam pendentes o ciclo efetivo dos instaladores em Windows descartável,
 a comparação formal de arranque Slint/Tauri, a CI completa e a revisão.
 A validação física continua reservada para o fim.
+
+## Gráficos a 1440×810 e segundo arranque do preview
+
+**IN_PROGRESS** · F22.08 · [#26](https://github.com/croquete1/obdium/issues/26)
+· [#498](https://github.com/croquete1/obdium/issues/498)
+· [#514](https://github.com/croquete1/obdium/issues/514)
+
+Composição Windows x64 de #530 `b3afa33dd9ea92a1ed584b2124b1934a62a00180` e #531 `fc3a1d4e7a23b3148eb0d82d7869fa0ff2053b98`.
+Mantiveram-se as bases anteriores. A árvore de referência foi
+`a19700b3ec7e6dd0fb76598695cddcf7f38c9de1`. Os SHA-256 de referência e
+candidato foram, respetivamente,
+`99ca27b4a7c84532030b51e4654237c1ed4fb61a3eb9bd5dbb94560607734634`
+e `9c9f98bd55511537bebc66ecf43839c2e71ddf26afa5b6887440d234db17bb76`.
+
+### Desempenho e contraste das tendências
+
+A comparação com a versão anterior mede a atualização do modelo e a captura
+da janela inteira. Em 1440×810 uma variante com fundo transparente e
+separador levou cerca de 9,91 ms, contra 8,73 ms na referência. Foi
+descartada. A superfície opaca com uma única moldura interior ficou em
+9,463 ms contra 8,707 ms. Com os mesmos ecrãs e uma unidade de geração
+de código para o renderizador por software, o tempo voltou ao nível da
+referência. A configuração afeta apenas a compilação de release dessa
+dependência e pode reduzir o paralelismo da compilação. As versões das
+dependências e o ficheiro de bloqueio mantiveram-se.
+
+Repetir o protocolo de `--chart-benchmark` descrito acima, primeiro com
+escala 1,5 e depois 1. Inverter as escalas e trocar A por B na segunda
+série. A primeira comparação usou a opção temporária de Cargo
+`--config 'profile.release.package.i-slint-renderer-software.codegen-units=1'`.
+A compilação normal com o perfil no manifesto deu o mesmo SHA-256.
+Repetiram-se as duas séries. As 96 execuções confirmaram 45 atualizações,
+nove traçados e a retenção de 60 leituras. Cada célula indica a mediana
+de 24 execuções em ms, por versão e dimensão.
+
+| Resolução | Anterior | Nova | P95 anterior | P95 novo |
+| --- | ---: | ---: | ---: | ---: |
+| 960×540 | 4,2952 | 4,2756 | 4,5049 | 4,5070 |
+| 1440×810 | 8,6352 | 8,6368 | 8,9317 | 8,8776 |
+
+Em 1440×810 a diferença de +0,0016 ms na mediana ficou abaixo da variação
+entre séries. A diferença anterior de +0,065 ms não se reproduziu nesta
+dimensão. O P95 desceu 0,0541 ms. Não é uma medição de apresentação do
+compositor nem um ensaio comparativo com o Tauri.
+
+Uma marca do eixo que coincide com uma lacuna passa a mostrar × e a expor
+a descrição localizada. A primeira tentativa reutilizou a cor do marcador
+de ausência e o ensaio detetou três marcas em vez de uma. A legenda tem
+agora cor própria com contraste mínimo testado de 4,5:1. O verificador
+do traçado permanece inalterado. A verificação visual rejeitou as duas
+capturas de referência a 960×540 e aceitou as duas novas.
+
+### Windows Installer e persistência de preferências
+
+O ensaio em máquina descartável confere os produtos registados na família
+MSI antes e depois de cada operação. Uma interrupção deve preservar a
+versão anterior sem registar o candidato. Os testes simulados rejeitam
+produtos adicionais, códigos ausentes e estados divergentes. A leitura
+local do Windows Installer verificou o estado vazio antes e depois da
+extração. Não houve uma instalação real neste computador.
+
+O teste de janela após a extração e o teste de instalação partilham a
+mesma sequência de UI Automation. A aplicação fecha, reabre o perfil
+isolado e volta às Definições. A língua gravada tem de permanecer intacta
+e a alteração de unidades não guardada não pode passar para o disco.
+
+Com os caminhos de ferramentas indicados acima, executar
+`python -B scripts/ci/slint_windows_payload.py --compare-baseline --samples 5`.
+O ensaio local verificou os seis ficheiros em cada uma das quatro extrações,
+cinco perfis por formato e dois arranques por perfil. Os vinte arranques
+chegaram às Definições e terminaram normalmente. Os tempos contam desde a
+criação do processo. As compilações e capturas concorrentes impedem uma
+comparação de velocidade entre formatos.
+
+| Executável extraído | Janela (ms) | Definições (ms) | Nova janela (ms) | Novas Definições (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| MSI | 233,35 | 359,94 | 202,90 | 268,04 |
+| NSIS | 212,43 | 369,84 | 188,70 | 231,91 |
+
+Os pacotes temporários MSI e NSIS do candidato tiveram os SHA-256
+`11e1a1225ffee31c90c39489645d963dad503e3e2a0a8479e2c0c09102bf3dd6`
+e `072d869236a1ba4e819f490bc5f0c98fe9158433256173994a6fd1d1f68e6c49`.
+
+Repetiram-se os comandos Rust indicados acima. Passaram os 516 testes,
+Clippy e a formatação na composição conjunta. Passaram 431 testes de
+scripts na #530, 504 na #531 e 545 na composição em Linux. A matriz
+visual passou nos 1425 cenários. Conferiram-se os nomes e os hashes.
+Os testes incluem `test_msi_rollback_requires_only_previous_registration`,
+`test_failed_upgrade_checks_registration_before_accepting_the_abort`,
+`test_reopening_requires_a_separate_observation` e
+`test_missing_slot_requires_label_below_the_gap_band`.
+
+O ambiente local não autoriza acesso à máquina virtual Hyper-V e o
+GitHub Actions está desativado no repositório. Continuam pendentes o
+ciclo MSI real, a instalação e recusa de destino ocupado NSIS, o ensaio
+formal de arranque Slint/Tauri, a CI completa e a revisão independente.
+Mantém-se a interface anterior. A validação física fica para o fim.
