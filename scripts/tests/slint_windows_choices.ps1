@@ -12,6 +12,13 @@ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 . (Join-Path $PSScriptRoot '../benchmarks/windows_process.ps1')
 . (Join-Path $PSScriptRoot '../benchmarks/windows_settings.ps1')
 
+function Assert-PreviewProgram($File) {
+    if ($File.PSIsContainer -or $File.Name -cne 'obdium-slint-preview.exe' -or
+        ($File.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Expected a local Slint preview binary'
+    }
+}
+
 function Get-TestWindow {
     $child.Refresh()
     if ($child.HasExited -or $child.MainWindowHandle -ne $handle) { throw 'Window changed' }
@@ -592,10 +599,7 @@ function Assert-ChoiceEffects {
 }
 
 $program = Get-Item -LiteralPath $Executable
-if ($program.PSIsContainer -or $program.Name -cne 'obdium-slint-preview.exe' -or
-    ($program.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    throw 'Expected a local Slint preview binary'
-}
+Assert-PreviewProgram $program
 $start = [Diagnostics.ProcessStartInfo]::new($program.FullName)
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
@@ -610,7 +614,15 @@ if (!$packaged) {
     $start.Environment['OBDIUM_RESOURCE_DATA_DIR'] = (Resolve-Path (Join-Path $PSScriptRoot '../../backend/data')).Path
 }
 
-function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed, [string]$ReuseProfile) {
+function Assert-NoUnitFiles([string]$HomeDir) {
+    foreach ($name in 'display-units.json', 'preferences.json', 'preferences.json.bak') {
+        if (Test-Path -LiteralPath (Join-Path $HomeDir "obdium/$name")) {
+            throw "An unsaved unit edit touched $name"
+        }
+    }
+}
+
+function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed, [string]$ReuseProfile, [switch]$Transfer) {
     $homeDir = if ($ReuseProfile) { $ReuseProfile } else {
         [IO.Directory]::CreateTempSubdirectory('obdium-uia-').FullName
     }
@@ -630,10 +642,11 @@ function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed, [string
         $child.Refresh()
         $handle = $child.MainWindowHandle
         & $Exercise
+        if (!$Seed -and !$Transfer) { Assert-NoUnitFiles $homeDir }
         if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
             throw 'Slint did not exit cleanly'
         }
-        if ($packaged) {
+        if ($packaged -and !$Transfer) {
             $kind = if ($ReuseProfile) { 'Packaged restart ' } else { 'Packaged startup ' }
             Write-Output ($kind + ($startup | ConvertTo-Json -Compress))
         }
@@ -651,19 +664,21 @@ function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed, [string
         Write-Verbose ('Isolated test data: ' + $homeDir)
     }
     if ($packaged -and !$Seed -and !$ReuseProfile) {
+        Assert-NoUnitFiles $homeDir
         $savedHash = (Get-FileHash -LiteralPath $languagePath).Hash
         Invoke-ChoiceWindow -ReuseProfile $homeDir -Exercise {
             Assert-Selection 'Language' 'English'
             Assert-Selection 'Speed unit' 'Auto'
-            if (Test-Path -LiteralPath (Join-Path $homeDir 'obdium/preferences.json')) {
-                throw 'An unsaved unit edit survived restart'
-            }
         }
+        Assert-NoUnitFiles $homeDir
         if ((Get-FileHash -LiteralPath $languagePath).Hash -cne $savedHash) {
             throw 'Restart changed the saved language'
         }
     }
 }
+
+# The transfer harness imports these UIA helpers and supplies its own profile.
+if ($MyInvocation.InvocationName -eq '.') { return }
 
 foreach ($exercise in $extraExercises) {
     Invoke-ChoiceWindow -Exercise $exercise.Test -Seed $exercise.Seed
