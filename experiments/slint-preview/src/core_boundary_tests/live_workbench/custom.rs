@@ -153,6 +153,15 @@ fn zoom_limits_both_ecus_gap_navigation_and_statistics_to_the_same_requests() {
     panel.invoke_control(CustomTrendAction::Example, 0, "".into());
     let act = |action, back| panel.invoke_control(action, back, "".into());
     use CustomTrendAction::*;
+    let scale = || {
+        panel
+            .get_curve()
+            .ticks
+            .iter()
+            .map(|t| t.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scale(), ["0", "16", "32", "48", "64"]);
     act(Inspect, 25);
     act(Reference, 0);
     act(Zoom, 0);
@@ -160,6 +169,9 @@ fn zoom_limits_both_ecus_gap_navigation_and_statistics_to_the_same_requests() {
     act(Inspect, 7);
     act(Zoom, 0);
     assert_eq!(panel.get_curve().positions.row_count(), 19);
+    // Requests 3 and 21 occurred at 4 and 50 seconds. Tick time
+    // stays relative to the session, even after zooming into the range.
+    assert_eq!(scale(), ["4", "15.5", "27", "38.5", "50"]);
     let chart = panel.get_curve();
     for (line, expected) in [
         (&chart.primary, ["18", "31", "44"]),
@@ -196,6 +208,61 @@ fn zoom_limits_both_ecus_gap_navigation_and_statistics_to_the_same_requests() {
     act(Follow, 0);
     assert_eq!(panel.get_curve().difference.valid, 22);
     assert!(panel.get_cursor().following);
+}
+
+#[test]
+fn difference_baseline_distinguishes_unpaired_history_from_a_real_zero() {
+    let ui = headless_window();
+    configure_measurements(&ui);
+    ui.invoke_prepare_visual_evidence(2, 1, true, true, false);
+    crate::live_workbench::configure_numbers(&ui);
+    let monitor = Rc::new(RefCell::new(CustomPidMonitor::default()));
+    custom_pid_monitor::attach(&ui, &monitor);
+    let panel = ui.global::<CustomTrendPanel>();
+    panel.invoke_control(CustomTrendAction::Example, 0, "".into());
+    panel.set_show_delta(true);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    let baseline = || {
+        slint::platform::update_timers_and_animations();
+        let image = ui.window().take_snapshot().unwrap();
+        image
+            .as_bytes()
+            .chunks_exact(image.width() as usize * 4)
+            .any(|line| {
+                line.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .skip(520)
+                    .filter(|&&px| px == [0x25, 0x32, 0x3a, 255])
+                    .count()
+                    > 200
+            })
+    };
+    assert!(baseline());
+    // Supply two otherwise identical projections. Only a paired zero
+    // should restore the baseline when there are no other paired values.
+    let mut chart = panel.get_curve();
+    let mut points = chart.difference.points.iter().collect::<Vec<_>>();
+    for point in &mut points {
+        point.kind = CustomReadingKind::Missing;
+        point.value = Default::default();
+    }
+    chart.limit = "0".into();
+    for paired in [false, true] {
+        chart.peak = i32::from(paired);
+        chart.difference.valid = chart.peak;
+        if paired {
+            let last = points.last_mut().unwrap();
+            last.kind = CustomReadingKind::Value;
+            last.y = 50.;
+            last.value = "0".into();
+        }
+        chart.difference.points = slint::ModelRc::new(slint::VecModel::from(points.clone()));
+        panel.set_curve(chart.clone());
+        assert_eq!(baseline(), paired);
+    }
+    ui.hide().unwrap();
 }
 
 #[test]

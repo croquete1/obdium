@@ -326,6 +326,37 @@ def validate_band_attempts(pixels, width, height, appearance, geometry):
             raise ValueError(f"incorrect histogram attempts at {width}x{height}: {expected} expected")
 
 
+def validate_custom_scale(pixels, width, height, appearance):
+    """The 64 s example has five value guides and five equidistant time ticks."""
+    stride = width * 3
+    if len(pixels) != stride * height:
+        raise ValueError("invalid custom scale image")
+    grid, tick = {
+        1: (bytes.fromhex("82939b"), bytes.fromhex("25323a")),
+        2: (bytes.fromhex("61747d"), bytes.fromhex("e5edf0")),
+    }[appearance]
+    guides = []
+    for y in range(height):
+        row = pixels[y * stride:(y + 1) * stride]
+        if row.count(grid) >= width // 5:
+            guides.append(y)
+            continue
+        if len(guides) != 5 or y - guides[-1] > height // 10:
+            continue
+        if any(abs(4 * (line - guides[0]) - i * (guides[-1] - guides[0])) > 4
+               for i, line in enumerate(guides)):
+            raise ValueError("misaligned custom scale")
+        marks = [m.start() // 3 for m in re.finditer(re.escape(tick * 3), row) if m.start() % 3 == 0]
+        for i in range(len(marks) - 4):
+            group = marks[i:i + 5]
+            span = group[-1] - group[0]
+            if span >= width // 3 and all(
+                abs(4 * (x - group[0]) - j * span) <= 4 for j, x in enumerate(group)
+            ):
+                return
+    raise ValueError("missing custom scale or time ticks")
+
+
 def validate_custom_anchor(pixels, width, height, appearance):
     """Check that the 4 s reference and 12 s cursor occupy the same 64 s time axis."""
     def verticals(color):
@@ -1307,7 +1338,7 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
                 lanes=None, overview=None, time_pin=None, interval=None, inspected=None, file_map=None, focused_map=None,
                 cards=None, custom_statistics=None, custom_histogram=None, gap_inspection=None,
-                custom_anchor=None, scale_guides=None):
+                custom_anchor=None, scale_guides=None, custom_scale=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -1322,6 +1353,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         pixels = stream.read(stride * height + 1)
     if len(pixels) != stride * height:
         raise ValueError("invalid snapshot byte count")
+    if custom_scale is not None:
+        validate_custom_scale(pixels, width, height, custom_scale)
     if scale_guides is not None:
         validate_scale_guides(pixels, width, height, scale_guides)
     if custom_anchor is not None:
@@ -1436,6 +1469,7 @@ def capture_matrix(binary, directory):
             ) else None,
             scale_guides=appearance if fixture in ("chart", "recorded-chart") else None,
             overview=(appearance, page == 5) if fixture in ("chart-zoom", "recorded-chart-zoom") else None,
+            custom_scale=appearance if fixture == "custom-history" else None,
             custom_anchor=appearance if fixture == "custom-anchor" else None,
             gap_inspection=appearance if fixture == "custom-gaps" else None,
             custom_histogram=appearance if fixture == "custom-histogram" else None,

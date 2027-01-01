@@ -1,7 +1,7 @@
 use super::super::history::{Frame, Reading};
 use super::{CustomPidMonitor, Entry, Selection};
 use crate::diagnostic_view::{custom_equivalent, source_text};
-use crate::trace_geometry::{fraction, label, line, ordinate, position};
+use crate::trace_geometry::{fraction, label, line, ordinate, position, ticks};
 use crate::{
     CustomBucket, CustomCursor, CustomCurve, CustomLine, CustomPoint, CustomReadingKind,
     ObservationGap,
@@ -426,6 +426,7 @@ pub(super) fn curve(monitor: &CustomPidMonitor, entry: &Entry, selected: Selecti
         positions: model(frames.iter().map(|frame| axis.x(frame) as f32).collect()),
         start: axis.time(first.at),
         end: axis.time(last.at),
+        ticks: ticks(first.at.saturating_duration_since(axis.origin), axis.span),
         low: axis
             .scale
             .map(|scale| number(scale.low))

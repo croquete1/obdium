@@ -1,27 +1,10 @@
 //! Index an overlay by observation time. Each trace retains its own units,
 //! gaps and polling rate.
 use super::{seconds, Bounds, Sample, TimeAxis, View};
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{ModelRc, VecModel};
 use std::time::{Duration, Instant};
 
-pub(in crate::live_workbench) use crate::trace_geometry::{label, position};
-
-pub(in crate::live_workbench) fn ticks(offset: Duration, span: Duration) -> ModelRc<SharedString> {
-    let parts = match span.as_nanos() {
-        0 => 0,
-        1..=3 => 1,
-        _ => 4,
-    };
-    let mut labels = (0..=parts)
-        .map(|i| label(offset + span.mul_f64(f64::from(i) / f64::from(parts.max(1)))))
-        .collect::<Vec<_>>();
-    // Leave room for precise labels on narrow screens.
-    if labels.len() > 2 && labels.iter().any(|label| label.len() > 10) {
-        labels.remove(3);
-        labels.remove(1);
-    }
-    ModelRc::new(VecModel::from(labels))
-}
+pub(in crate::live_workbench) use crate::trace_geometry::{label, position, ticks};
 
 pub(super) fn horizontal(at: Instant, start: Instant, span: Duration) -> f64 {
     position(at.saturating_duration_since(start), span)

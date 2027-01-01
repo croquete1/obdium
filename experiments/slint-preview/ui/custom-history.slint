@@ -24,7 +24,7 @@ export struct CustomCurve {
     sources: [string], source-index: int, alternatives: [string], second-index: int,
     identifier: string, unit: string, primary: CustomLine, peer: CustomLine,
     difference: CustomLine, limit: string, peak: int,
-    positions: [float], start: string, end: string, low: string, high: string,
+    positions: [float], start: string, end: string, ticks: [string], low: string, high: string,
 }
 export struct CustomCursor {
     back: int, following: bool, expired: bool, previous-gap: int, next-gap: int,
@@ -174,7 +174,7 @@ component TrendTrace inherits Rectangle {
 
 component DifferencePlot inherits Rectangle {
     in property <CustomLine> series;
-    Rectangle {
+    if root.series.valid > 0 : Rectangle {
         height: 2px;
         y: parent.height / 2 - 1px;
         background: WorkbenchTheme.foreground;
@@ -212,22 +212,47 @@ component TrendChart inherits Rectangle {
     forward-focus: slider;
     border-radius: WorkbenchTheme.radius-md;
     background: WorkbenchTheme.plot;
-    border-color: WorkbenchTheme.border;
+    border-color: WorkbenchTheme.control-border;
     border-width: 1px;
+    private property <bool> has-values: root.difference ? root.curve.peak > 0 : root.curve.low != "";
+    private property <bool> single-level: root.difference ? root.curve.limit == "0" : root.curve.low == root.curve.high;
+    private property <int> divisions: max(0, root.curve.ticks.length - 1);
+    // Keep ticks at their true time positions. Only thin the labels.
+    private property <bool> sparse: root.divisions == 4 && root.span < 560px;
+    private property <bool> endpoints-only: root.span < 300px || root.divisions < 2;
+    pure function tick-x(index: int) -> length {
+        return root.span * (root.divisions == 0 ? 0.5 : 0.02 + 0.96 * index / max(1, root.divisions));
+    }
     Rectangle {
         x: root.inset;
         y: 12px;
         width: root.span;
         height: max(1px, root.height - 44px);
         for i in 5 : Rectangle {
+            visible: root.has-values && (!root.single-level || i == 2);
             height: 1px;
-            y: parent.height * (0.05 + i * 0.225);
-            background: WorkbenchTheme.chart-grid.transparentize(0.65);
+            y: round(parent.height * (0.05 + i * 0.225) / 1px) * 1px;
+            background: WorkbenchTheme.chart-grid;
+            if i == 0 || i == 4 || (i == 2 && (root.difference || root.single-level)) : Rectangle {
+                // Keep the four-pixel gap after the right-aligned value.
+                x: 0px;
+                y: -1px;
+                width: 4px;
+                height: 3px;
+                background: WorkbenchTheme.foreground;
+            }
         }
-        for i in 5 : Rectangle {
+        for tick[i] in root.curve.ticks : Rectangle {
             width: 1px;
-            x: parent.width * (0.02 + i * 0.24);
-            background: WorkbenchTheme.chart-grid.transparentize(0.78);
+            x: root.tick-x(i);
+            background: WorkbenchTheme.chart-grid;
+            Rectangle {
+                x: -1px;
+                y: parent.height;
+                width: 3px;
+                height: 4px;
+                background: WorkbenchTheme.foreground;
+            }
         }
         if root.cursor.reference-back > 0 && !root.cursor.expired : Rectangle {
             private property <length> anchor: root.span * root.curve.positions[CustomTrendPanel.count - root.cursor.reference-back] / 100;
@@ -259,7 +284,7 @@ component TrendChart inherits Rectangle {
         }
         if !root.difference : TrendTrace { series: root.curve.primary; }
         if CustomTrendPanel.paired && !root.difference : TrendTrace { series: root.curve.peer; peer: true; }
-        if (root.difference ? root.curve.peak == 0 : root.curve.low == "") : Cell {
+        if !root.has-values : Cell {
             text: root.difference ? @tr("No paired readings") : @tr("No numeric readings");
             horizontal-alignment: center;
             color: WorkbenchTheme.warning;
@@ -269,21 +294,28 @@ component TrendChart inherits Rectangle {
         x: 4px;
         width: root.inset - 8px;
         height: 18px;
-        visible: root.difference ? root.curve.peak > 0 && root.curve.limit != "0" : i == 0 || root.curve.low != root.curve.high;
-        y: 3px + (root.height - 44px) * (!root.difference && root.curve.low == root.curve.high ? 0.5 : i == 0 ? 0.05 : 0.95);
+        visible: root.has-values && (!root.single-level || (!root.difference && i == 0));
+        y: 3px + (root.height - 44px) * (root.single-level ? 0.5 : i == 0 ? 0.05 : 0.95);
         text: root.difference ? (i == 0 ? "+" : "−") + WatchPanel.number(root.curve.limit)
             : WatchPanel.number(i == 0 ? root.curve.high : root.curve.low);
     }
-    for i in 2 : Cell {
-        visible: i == 0 || CustomTrendPanel.count > 1;
-        width: root.span / 2;
-        x: root.inset + i * self.width;
+    for tick[i] in root.curve.ticks : Cell {
+        private property <bool> first: i == 0 && root.divisions > 0;
+        private property <bool> last: i == root.divisions && root.divisions > 0;
+        visible: root.divisions == 0 || self.first || self.last
+            || (!root.endpoints-only && (!root.sparse || i == 2));
+        width: root.span / (root.divisions == 0 ? 1 : root.endpoints-only ? 2
+            : root.sparse || root.divisions == 2 ? 3 : self.first || self.last ? 7 : 5);
+        x: root.inset + (self.first ? 0px : self.last ? root.span - self.width
+            : root.tick-x(i) - self.width / 2);
         y: root.height - 28px;
         height: 20px;
-        text: WatchPanel.number(i == 0 ? root.curve.start : root.curve.end) + " s";
-        horizontal-alignment: i == 0 ? left : right;
+        text: WatchPanel.number(tick) + " s";
+        horizontal-alignment: self.first ? left : self.last ? right : center;
+        accessible-role: text;
+        accessible-label: self.text;
     }
-    if root.difference : Cell {
+    if root.difference && root.has-values : Cell {
         x: 4px;
         width: root.inset - 8px;
         y: (root.height - 44px) / 2 + 3px;

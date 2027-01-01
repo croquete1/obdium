@@ -1,11 +1,28 @@
 //! Coordinates shared by standard PID plots and user-defined f64 readings.
-use slint::SharedString;
+use slint::{ModelRc, SharedString, VecModel};
 use std::fmt::Write;
 use std::time::Duration;
 
 pub(crate) fn label(elapsed: Duration) -> SharedString {
     let text = format!("{}.{:09}", elapsed.as_secs(), elapsed.subsec_nanos());
     text.trim_end_matches('0').trim_end_matches('.').into()
+}
+
+pub(crate) fn ticks(offset: Duration, span: Duration) -> ModelRc<SharedString> {
+    let parts = match span.as_nanos() {
+        0 => 0,
+        1..=3 => 1,
+        _ => 4,
+    };
+    let mut labels = (0..=parts)
+        .map(|i| label(offset + span.mul_f64(f64::from(i) / f64::from(parts.max(1)))))
+        .collect::<Vec<_>>();
+    // Leave room for precise labels on narrow screens.
+    if labels.len() > 2 && labels.iter().any(|label| label.len() > 10) {
+        labels.remove(3);
+        labels.remove(1);
+    }
+    ModelRc::new(VecModel::from(labels))
 }
 
 pub(crate) fn position(elapsed: Duration, span: Duration) -> f64 {

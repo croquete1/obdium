@@ -30,6 +30,23 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "scale guides"):
                     CAPTURE.validate_scale_guides(image, 960, 540, theme)
 
+    def test_custom_scale_needs_five_guides_and_even_elapsed_ticks(self):
+        for theme, grid, tick in ((1, "82939b", "25323a"), (2, "61747d", "e5edf0")):
+            def fixture(rows=5, shift=0):
+                pixels = bytearray(300 * 200 * 3)
+                for i in range(rows):
+                    start = ((40 + 20 * i) * 300 + 50) * 3
+                    pixels[start:start + 600] = bytes.fromhex(grid) * 200
+                for i in range(5):
+                    start = (130 * 300 + 54 + 48 * i + (shift if i == 2 else 0)) * 3
+                    pixels[start:start + 9] = bytes.fromhex(tick) * 3
+                return pixels
+
+            CAPTURE.validate_custom_scale(fixture(), 300, 200, theme)
+            for broken in (fixture(rows=4), fixture(shift=8)):
+                with self.assertRaisesRegex(ValueError, "custom scale"):
+                    CAPTURE.validate_custom_scale(broken, 300, 200, theme)
+
     def test_custom_anchor_requires_two_distinct_time_markers(self):
         for theme, accent, cursor in [(1, "166675", "25323a"), (2, "79cad2", "e5edf0")]:
             def chart(position):
