@@ -1226,8 +1226,8 @@ def validate_scale_guides(pixels, width, height, appearance):
     if width < 960 or height < 540 or len(pixels) != stride * height:
         raise ValueError("invalid scale image size")
     grid, tick = {
-        1: (bytes.fromhex("82939b"), bytes.fromhex("25323a")),
-        2: (bytes.fromhex("61747d"), bytes.fromhex("e5edf0")),
+        1: (bytes.fromhex("59717c"), bytes.fromhex("25323a")),
+        2: (bytes.fromhex("8ea3ae"), bytes.fromhex("e5edf0")),
     }[appearance]
     guides = []
     for y in range(height):

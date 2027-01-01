@@ -15,7 +15,7 @@ SPEC.loader.exec_module(CAPTURE)
 
 class SlintVisualEvidenceTests(unittest.TestCase):
     def test_three_scale_guides_require_visible_ticks_and_even_spacing(self):
-        for theme, tick, grid in ((1, "25323a", "82939b"), (2, "e5edf0", "61747d")):
+        for theme, tick, grid in ((1, "25323a", "59717c"), (2, "e5edf0", "8ea3ae")):
             def fixture(middle=250, length=750, offset=0):
                 pixels = bytearray(960 * 540 * 3)
                 for y in (200, middle, 300):

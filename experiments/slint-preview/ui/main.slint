@@ -22,7 +22,7 @@ export { CaptureAction, CapturePhase }
 export { BandRun, TrendRange, TrendChanges, GapContext, TrendSlice } from "trend-inspection.slint";
 import { BandRun, IntervalHistogram, TrendContext, TrendControls, TrendPlot, TrendRange, TrendChanges, GapContext, TrendSlice } from "trend-inspection.slint";
 import { ChartAreaButton } from "chart-area.slint";
-export { ChartReading, SamplePoint } from "workbench-theme.slint";
+export { AxisSample, ChartReading, SamplePoint } from "workbench-theme.slint";
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
 import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus } from "vehicle-catalogue.slint";
 export { CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus }
@@ -3726,6 +3726,7 @@ export component PreviewWindow inherits Window {
                                     limits(index) => { return root.band-label(self.interval, index); }
                                 }
                                 if !manual-controls.show-bands : TrendPlot {
+                                    axis-unit: root.unit-text(trend.unit);
                                     compact: root.height < 640px;
                                     state: manual-controls.plot;
                                     full-commands: trend.commands;
@@ -4917,6 +4918,8 @@ export component PreviewWindow inherits Window {
                                     limits(index) => { return root.band-label(self.interval, index); }
                                 }
                                 if !file-controls.show-bands : TrendPlot {
+                                    axis-unit: root.unit-text(trend.unit);
+                                    entry-axis: true;
                                     compact: root.height < 640px;
                                     state: file-controls.plot;
                                     full-commands: trend.commands;

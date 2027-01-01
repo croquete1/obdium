@@ -58,12 +58,19 @@ class SlintResultPresentationTests(unittest.TestCase):
     def test_graph_guides_have_three_to_one_contrast(self):
         for grid, background in zip(theme_pair(self.theme, "chart-grid"), theme_pair(self.theme, "plot")):
             self.assertGreaterEqual(contrast(grid, background), 3.0)
+        for guide, background in zip(theme_pair(self.theme, "scale-guide"), theme_pair(self.theme, "plot")):
+            self.assertGreaterEqual(contrast(guide, background), 3.0)
+        chart = self.theme.split("export component WorkbenchChart ", 1)[1]
+        border = re.search(r"border-color: WorkbenchTheme\.([a-z-]+);", chart)
+        self.assertIsNotNone(border)
+        for edge, background in zip(theme_pair(self.theme, border[1]), theme_pair(self.theme, "plot")):
+            self.assertGreaterEqual(contrast(edge, background), 3.0)
         guides = self.theme.split("for centre in [", 1)[1].split("    Path {", 1)[0]
         for label in ("top-label", "middle-label", "bottom-label"):
             self.assertIn(f"{label}.y + {label}.height / 2", guides)
         self.assertIn("y: round(centre / 1px) * 1px;", guides)
         self.assertIn("height: 1px;", guides)
-        self.assertIn("background: WorkbenchTheme.chart-grid;", guides)
+        self.assertIn("background: WorkbenchTheme.scale-guide;", guides)
         self.assertIn("background: WorkbenchTheme.foreground;", guides)
         self.assertIn("commands: trend.commands;", self.ui)
         self.assertIn("stroke-width: 2.4px;", self.theme)

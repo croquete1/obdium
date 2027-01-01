@@ -1047,7 +1047,7 @@ fn draw_card(draft: &mut CardDraft, scale: Scale, amplitude: f64) {
 
 fn row<S>(
     lane: &Lane<S>,
-    values: Option<&[Sample]>,
+    window: Option<Vec<Sample>>,
     view: &View,
     now: Instant,
     running: bool,
@@ -1062,6 +1062,7 @@ fn row<S>(
         single_trace,
         inspect_interval,
     } = projection;
+    let values = window.as_deref();
     let (mut result, stats) = reading(lane, values, now, running, bounds);
     // Preserve acquisition order even for a window with no valid samples.
     // These are positions, never timestamps or inferred request counts.
@@ -1214,6 +1215,27 @@ fn row<S>(
         };
         result.older_gap = gap_offset(false);
         result.newer_gap = gap_offset(true);
+        // Keep the accepted window in the model and format only visible
+        // ticks. File time stays absolute even when the window scrolls.
+        let origin = bounds
+            .and_then(|scale| scale.file_origin)
+            .or_else(|| points.iter().flatten().map(|p| p.observed_at).min());
+        if let (Some(origin), Some(samples)) = (origin, window) {
+            use slint::ModelExt;
+            result.axis_samples = ModelRc::new(VecModel::from(samples).map(move |sample| {
+                let Some(point) = sample else {
+                    return crate::AxisSample::default();
+                };
+                crate::AxisSample {
+                    value: measured.label(f64::from(point.value)).into(),
+                    reference: point
+                        .observed_at
+                        .checked_duration_since(origin)
+                        .map(axis::label)
+                        .unwrap_or_default(),
+                }
+            }));
+        }
         result.ticks = ModelRc::new(VecModel::from(
             plot.ticks.map(slint::SharedString::from).to_vec(),
         ));
@@ -1422,7 +1444,7 @@ pub(super) fn project_windows<S: PartialEq>(
                 marker_slot: target,
                 pair_lane: (lanes.len() == 2 && !single_trace).then_some(i),
             };
-            let mut trace = row(lane, values.as_deref(), view, now, running, projection);
+            let mut trace = row(lane, values, view, now, running, projection);
             if trace.has_marker {
                 // Coincident single observations cannot carry two legible keys.
                 // Each remains individually selectable from the named legend.

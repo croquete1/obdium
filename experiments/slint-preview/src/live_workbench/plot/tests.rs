@@ -2144,3 +2144,51 @@ fn interval_statistics_never_display_an_invalid_series_or_guess_at_dangling_gaps
     axis.sync(&mut view);
     assert!(!view.interval_table && view.pinned_at.is_none());
 }
+
+#[test]
+fn panel_axis_preserves_file_origin_zero_and_untimed_gaps() {
+    let epoch = Instant::now();
+    let sample = |millis, value| {
+        Some(LiveHistorySample {
+            observed_at: epoch + Duration::from_millis(millis),
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    let end = epoch + Duration::from_secs(8);
+    let inputs = vec![Some(vec![
+        None,
+        sample(2250, 0.),
+        None,
+        sample(8000, 48.),
+        None,
+    ])];
+    let project_axis = |origin| {
+        let (rows, _) = project_windows(
+            &[lane(end)],
+            inputs.clone(),
+            &View::default(),
+            end,
+            false,
+            origin,
+        );
+        rows[0]
+            .axis_samples
+            .iter()
+            .map(|point| (point.value.to_string(), point.reference.to_string()))
+            .collect::<Vec<_>>()
+    };
+    for (origin, first, last) in [(None, "0", "5.75"), (Some(epoch), "2.25", "8")] {
+        assert_eq!(
+            project_axis(origin),
+            [
+                Default::default(),
+                ("0".into(), first.into()),
+                Default::default(),
+                ("48".into(), last.into()),
+                Default::default(),
+            ]
+        );
+    }
+    assert!(project_axis(Some(end)).is_empty());
+}

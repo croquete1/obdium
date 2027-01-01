@@ -73,6 +73,14 @@ def contrast_ratio(foreground: str, background: str) -> float:
     return (lighter + 0.05) / (darker + 0.05)
 
 
+def composite(background, foreground, alpha):
+    def channel(index):
+        low = int(background[index:index + 2], 16)
+        high = int(foreground[index:index + 2], 16)
+        return round(low * (1 - alpha) + high * alpha)
+    return "#" + "".join(f"{channel(index):02x}" for index in (1, 3, 5))
+
+
 class SlintThemeContrastTests(unittest.TestCase):
     def test_gap_labels_are_readable_and_distinct_from_the_data_marks(self):
         colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
@@ -84,19 +92,28 @@ class SlintThemeContrastTests(unittest.TestCase):
     def test_pair_guides_remain_visible_through_both_shaded_intervals(self):
         colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
 
-        def composite(background, foreground, alpha):
-            def channel(index):
-                low = int(background[index:index + 2], 16)
-                high = int(foreground[index:index + 2], 16)
-                return round(low * (1 - alpha) + high * alpha)
-            return "#" + "".join(f"{channel(index):02x}" for index in (1, 3, 5))
-
         for index in range(2):
             run = composite(colors["plot"][index], colors["accent"][index], 0.12)
             shaded = composite(run, colors["chart-violet"][index], 0.13)
             for ink in ("control-border", "foreground", "accent", "warning", "observed"):
                 with self.subTest(index=index, ink=ink):
                     self.assertGreaterEqual(contrast_ratio(colors[ink][index], shaded), 3.0)
+
+    def test_scale_guides_survive_tinted_quartiles_and_missing_data(self):
+        colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
+        for index in range(2):
+            for overlay in ((), (("accent", 0.09),), (("observed", 0.08),), (("warning", 0.08),)):
+                for gap in ((), (("warning", 0.13),)):
+                    layers = overlay + (("chart-violet", 0.16),) + gap
+
+                    def painted(token):
+                        result = colors[token][index]
+                        for name, alpha in layers:
+                            result = composite(result, colors[name][index], alpha)
+                        return result
+
+                    with self.subTest(index=index, layers=layers):
+                        self.assertGreaterEqual(contrast_ratio(painted("scale-guide"), painted("plot")), 3.0)
 
     def test_explicit_text_pairs_meet_wcag_normal_text_threshold(self):
         colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))

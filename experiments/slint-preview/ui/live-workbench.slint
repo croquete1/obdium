@@ -9,7 +9,7 @@ import { TimeInspector, TraceLink, IntervalPicker, IntervalNavigation } from "ch
 import { PanelLegend } from "chart-legend.slint";
 import { PairStatus, PairPoint, ChartPair, PairTrend, PairMarks } from "paired-trend.slint";
 export { PairStatus, PairPoint, ChartPair }
-import { ChartGapBand, AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
+import { ChartGapBand, AxisSelection, ChartMarks, WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart, AxisSample } from "workbench-theme.slint";
 
 export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
 export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate, cursor-at, detail, sample-at, compare-sources, bin-at, percentile-at, deviation-at, run-at, history-at, stack, pin-time, interval-table, interval-row }
@@ -31,6 +31,7 @@ export struct Percentile { value: string, position: float, offset: int }
 export struct TraceSymbol { x: float, y: float }
 
 export struct WatchTrace {
+    axis-samples: [AxisSample],
     export-slots: [bool],
     export-levels: [float],
     export-pair: int, export-delta: string, export-elapsed: string,
@@ -1241,6 +1242,15 @@ component MetricsPlot inherits Rectangle {
                     - (plot.mean-y >= 0 ? WorkbenchTheme.control-height + contents.spacing : 0px)
                 : max(108px, 82px + root.extra-plot-height);
             plot := WorkbenchChart {
+                axis-sample(slot) => {
+                    let point = root.trace.axis-samples[slot];
+                    return {
+                        value: point.value == "" ? "" : WatchPanel.number(point.value) + " " + root.trace.unit,
+                        reference: point.reference == "" ? "" : root.timed
+                            ? WatchPanel.number(point.reference) + " s"
+                            : @tr("+{} s", WatchPanel.number(point.reference)),
+                    };
+                }
                 width: parent.width;
                 height: parent.height;
                 compact: true;

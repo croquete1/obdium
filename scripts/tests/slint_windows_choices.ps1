@@ -632,6 +632,7 @@ function Assert-OfflineTimeline {
     $null = Get-TestControl 'Engine speed · CAN 7E8 · Cursor · #14 of 15' $textRole
     Invoke-MonitorButton 'Expand Engine speed from CAN 7E8'
     $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+    $null = Get-TestControl '#1 · 0 s · 810.25 RPM' $textRole
     Set-Expansion 'Enlarge the chart area' 'Restore chart controls' $buttonRole `
         'Chart layout' ([Windows.Automation.ControlType]::ComboBox) $true -HideChildOnExpansion
     $null = Get-TestControl 'Play' $buttonRole

@@ -133,6 +133,16 @@ export component TrendContext inherits HorizontalLayout {
 }
 
 export component TrendPlot inherits WorkbenchChart {
+    in property <string> axis-unit;
+    in property <bool> entry-axis;
+    axis-sample(slot) => {
+        let point = root.marks.readings[slot];
+        return {
+            value: point.value == "" ? "" : root.localize(point.value) + " " + root.axis-unit,
+            reference: point.reference == "" ? "" : root.entry-axis
+                ? @tr("Entry {}", point.reference) : @tr("+{} s", root.localize(point.reference)),
+        };
+    }
     in property <TrendPlotState> state;
     in property <ChartMarks> full-marks;
     in property <string> full-commands;

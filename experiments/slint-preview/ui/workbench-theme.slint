@@ -46,6 +46,8 @@ export global WorkbenchTheme {
     out property <brush> gap-label: known-scheme ? (dark ? #FFD598 : #774309) : Palette.foreground;
     out property <brush> chart-magenta: known-scheme ? (dark ? #f1a2e8 : #92237f) : Palette.foreground;
     // Data guides need stronger contrast than decorative panel separators.
+    // Scale lines sit below the selection, interquartile band and gaps.
+    out property <brush> scale-guide: known-scheme ? (dark ? #8EA3AE : #59717C) : Palette.foreground;
     out property <brush> chart-grid: known-scheme ? (dark ? #61747D : #82939B) : Palette.foreground;
 }
 
@@ -252,6 +254,11 @@ export component WorkbenchShortcutScope inherits FocusScope {
 
 // The heights and indices refer to the same bounded window as the path.
 // A missing position has no value and is never drawn as a point on the axis.
+export struct AxisSample {
+    value: string,
+    reference: string,
+}
+
 export struct ChartReading {
     numeric: float,
     value: string,
@@ -349,6 +356,7 @@ export component WorkbenchChart inherits Rectangle {
     in property <string> commands;
     in property <string> tick-top;
     in property <ChartMarks> marks;
+    pure callback axis-sample(int) -> AxisSample;
     // Manual readings and ordered replay can inspect the newest point too.
     // The monitor continues to pass a backwards offset, where zero is live.
     in property <int> selected-position;
@@ -470,7 +478,7 @@ export component WorkbenchChart inherits Rectangle {
         y: round(centre / 1px) * 1px;
         width: parent.width - root.tick-gutter - 8px;
         height: 1px;
-        background: WorkbenchTheme.chart-grid;
+        background: WorkbenchTheme.scale-guide;
         accessible-role: none;
         Rectangle {
             x: -4px;
@@ -482,8 +490,18 @@ export component WorkbenchChart inherits Rectangle {
     }
     for i in root.positions > 0 ? root.intervals + 1 : 0 : Rectangle {
         private property <int> slot: round((root.positions - 1) * i / max(1, root.intervals));
-        private property <bool> absent: root.marks.readings.length == root.positions
-            && root.marks.readings[self.slot].value == "";
+        private property <AxisSample> sample: root.axis-sample(self.slot);
+        private property <bool> absent: self.sample.value == "";
+        private property <string> ordinal: "#" + (root.marks.offset + self.slot + 1);
+        // Keep the horizontal scale ordinal, including uneven polling and
+        // missing replies. Only annotate real instants or file entries.
+        private property <length> pitch: root.graph-width * 0.96
+            * floor((root.positions - 1) / max(1, root.intervals)) / max(1, root.positions - 1);
+        measure := Text {
+            visible: false;
+            text: parent.ordinal + " · " + parent.sample.reference;
+            font-size: 12px;
+        }
         x: root.position-x(self.slot);
         y: 8px;
         width: 1px;
@@ -492,10 +510,16 @@ export component WorkbenchChart inherits Rectangle {
         Text {
             visible: pin.clear-of(parent.x + self.x, self.width)
                 && (!root.anchored || abs(parent.x + self.x + self.width / 2 - root.anchor-x) > self.width / 2 + 12px);
-            text: "#" + (root.marks.offset + parent.slot + 1) + (parent.absent ? " ×" : "");
+            text: parent.absent ? parent.ordinal + " ×"
+                : parent.sample.reference != "" && measure.preferred-width + 8px <= parent.pitch
+                    && parent.x >= measure.preferred-width / 2 + 3px
+                    && (parent.x + measure.preferred-width / 2 < root.width - 3px
+                        || measure.preferred-width + 8px <= parent.pitch / 2)
+                    ? measure.text : parent.ordinal;
             accessible-role: text;
-            accessible-label: "#" + (root.marks.offset + parent.slot + 1)
-                + (parent.absent ? " · " + @tr("No sample") : "");
+            accessible-label: parent.ordinal
+                + (parent.sample.reference == "" ? "" : " · " + parent.sample.reference)
+                + " · " + (parent.absent ? @tr("No sample") : parent.sample.value);
             x: min(-self.width / 2, root.width - parent.x - self.width - 3px);
             y: parent.height + 2px;
             width: self.preferred-width;
@@ -717,7 +741,8 @@ export component WorkbenchChart inherits Rectangle {
         visible: root.inspecting;
         available: root.width;
         anchor: root.position-x(root.positions - root.cursor - 1);
-        label: "#" + (root.marks.offset + root.positions - root.cursor);
+        label: "#" + (root.marks.offset + root.positions - root.cursor)
+            + (root.selected-observed ? "" : " ×");
         y: root.graph-height + 10px;
     }
     if root.positions > 0 && root.latest-visible : ChartLatestPoint {
