@@ -144,6 +144,20 @@ class SlintThemeContrastTests(unittest.TestCase):
                 for fill in ("plot", "surface", "panel"):
                     self.assertGreaterEqual(contrast_ratio(colors[edge][scheme], colors[fill][scheme]), 3)
 
+    def test_chart_frame_and_committed_choice_have_contrast_on_both_sides(self):
+        source = THEME_PATH.read_text(encoding="utf-8")
+        colors = theme_colors(source)
+        chart = source.split("export component WorkbenchChart", 1)[1].split("top-label :=", 1)[0]
+        self.assertIn("border-color: WorkbenchTheme.control-border;", chart)
+        self.assertIn("clip: true;", chart)
+        self.assertNotIn("border-radius:", chart)
+        for index in range(2):
+            for fill in ("plot", "panel", "surface"):
+                self.assertGreaterEqual(contrast_ratio(colors["control-border"][index], colors[fill][index]), 3)
+            for fill in ("plot", "panel", "section-fill"):
+                self.assertGreaterEqual(contrast_ratio(colors["accent"][index], colors[fill][index]), 3)
+            self.assertGreaterEqual(contrast_ratio(colors["plot"][index], colors["accent"][index]), 4.5)
+
     def test_choice_preview_and_keyboard_focus_remain_legible_on_both_fills(self):
         colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
         for index, scheme in enumerate(("dark", "light")):

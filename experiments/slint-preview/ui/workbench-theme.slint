@@ -538,9 +538,10 @@ export component WorkbenchChart inherits Rectangle {
     width: 100%;
     height: min(root.compact ? 176px : 220px, max(144px, self.width * 0.4));
     background: WorkbenchTheme.plot;
-    border-color: WorkbenchTheme.chart-grid;
+    // The frame touches both the plot and its surrounding panel. Keep
+    // clipping rectangular so the software renderer can use a simple scissor.
+    border-color: WorkbenchTheme.control-border;
     border-width: WorkbenchTheme.border-width;
-    border-radius: WorkbenchTheme.radius-sm;
     clip: true;
     top-label := Text {
         text: root.tick-top;

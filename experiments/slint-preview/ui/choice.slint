@@ -270,7 +270,7 @@ export component ComboBox inherits FocusScope {
                     y: (parent.height - self.height) / 2;
                     stroke: WorkbenchTheme.accent;
                     stroke-width: 1.5px;
-                    commands: "M 0 0 L 5 5 L 10 0";
+                    commands: root.expanded ? "M 0 5 L 5 0 L 10 5" : "M 0 0 L 5 5 L 10 0";
                 }
             }
         }
@@ -446,16 +446,27 @@ export component ComboBox inherits FocusScope {
                                     overflow: elide;
                                     accessible-role: none;
                                 }
-                                if self.current : Path {
-                                    x: parent.width - 29px;
-                                    y: (parent.height - 12px) / 2;
-                                    width: 15px;
-                                    height: 12px;
-                                    commands: "M 1 6 L 6 11 L 14 1";
-                                    stroke: WorkbenchTheme.accent;
-                                    stroke-width: 2px;
-                                    stroke-line-join: round;
-                                    stroke-line-cap: round;
+                                // The filled check follows the committed value, even
+                                // while keyboard focus previews a different result.
+                                if self.current : Rectangle {
+                                    x: parent.width - 34px;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: WorkbenchTheme.radius-sm;
+                                    background: WorkbenchTheme.accent;
+                                    accessible-role: none;
+                                    Path {
+                                        x: 4px;
+                                        y: 5px;
+                                        width: 14px;
+                                        height: 12px;
+                                        commands: "M 1 6 L 6 11 L 13 1";
+                                        stroke: WorkbenchTheme.plot;
+                                        stroke-width: 2px;
+                                        stroke-line-join: round;
+                                        stroke-line-cap: round;
+                                    }
                                 }
                                 hit := TouchArea {
                                     enabled: root.available;
