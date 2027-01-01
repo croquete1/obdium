@@ -80,7 +80,14 @@ function createChart(graphId) {
       },
       elements: {
         point: {
-          radius: 0,
+          backgroundColor: "#f7f3ff",
+          borderWidth: 0,
+          // A single observation between gaps has no line segment.
+          radius: ({ chart, dataset }) => {
+            const intervals = dataset.data.length - 1;
+            if (intervals <= 0) return 3;
+            return Math.max(1.5, Math.min(3, chart.chartArea.width / intervals / 3));
+          },
         },
       },
     },

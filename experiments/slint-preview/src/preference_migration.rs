@@ -310,6 +310,11 @@ mod tests {
                     ui.get_review_notice_overflow()
                 );
                 assert!(
+                    ui.invoke_review_width_overflow() <= 1.,
+                    "{language:?} restore={restore}, horizontal overflow {} px",
+                    ui.invoke_review_width_overflow()
+                );
+                assert!(
                     ui.get_preference_review_fits(),
                     "{language:?}, restore={restore}, table overflow {} px, reference overflow {} px",
                     ui.get_review_table_overflow(),ui.get_review_reference_overflow()

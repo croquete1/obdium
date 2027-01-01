@@ -1,3 +1,4 @@
+import { verifyFrame } from "./live-chart-frame.mjs";
 import { trackGraph, stopGraphTracking } from "/scripts/features.js";
 import { dtcSession } from "/scripts/dtc-session.mjs";
 
@@ -94,8 +95,7 @@ function percentile(samples, ratio) {
   return ordered[Math.ceil(ordered.length * ratio) - 1];
 }
 
-function pixelDigest(context, canvas) {
-  const image = context.getImageData(0, 0, canvas.width, canvas.height);
+function pixelDigest(image) {
   const data = new Uint32Array(image.data.buffer, image.data.byteOffset, image.data.byteLength / 4);
   const stride = Math.max(1, Math.floor(data.length / 16_384));
   let digest = 2_166_136_261;
@@ -125,7 +125,7 @@ async function verifyCapacityWindow(chart, handlersByName) {
   const trace = await loadCapacityTrace();
   const context = chart.canvas.getContext("2d");
   if (!context) throw new Error("The production chart has no Canvas2D context");
-  const beforeCapacityDigest = pixelDigest(context, chart.canvas);
+  const beforeCapacityDigest = pixelDigest(context.getImageData(0, 0, chart.canvas.width, chart.canvas.height));
   const originalSetInterval = window.setInterval;
   let tick;
   window.setInterval = (callback) => {
@@ -162,7 +162,8 @@ async function verifyCapacityWindow(chart, handlersByName) {
         throw new Error(`Production chart capacity labels differ at row ${row.sequence}`);
       }
     }
-    const visibleCanvasChanged = beforeCapacityDigest !== pixelDigest(context, chart.canvas);
+    const retained = trace.slice(-MAX_CHART_POINTS).map((sample) => sample.value);
+    const visibleCanvasChanged = beforeCapacityDigest !== pixelDigest(verifyFrame(chart, retained, window));
     if (!visibleCanvasChanged) {
       throw new Error("Production chart did not visibly render the retained capacity window");
     }
@@ -214,7 +215,7 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
   }
 
   const updates = [];
-  const pixelDigests = new Set();
+  const pixelDigests = [];
   const originalSetInterval = window.setInterval;
   let tick;
   window.setInterval = (callback) => {
@@ -257,7 +258,6 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
       }
       const context = chart.canvas.getContext("2d");
       if (!context) throw new Error("The production chart has no Canvas2D context");
-      if (cycle === warmupCycles) pixelDigests.add(pixelDigest(context, chart.canvas));
 
       const cycleUpdates = [];
       for (let index = 0; index < trace.length; index += 1) {
@@ -299,17 +299,26 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
             `Displayed time labels differ at trace row ${row.sequence}`,
           );
         }
+        const frame = verifyFrame(chart, expected, window);
         if (cycle >= warmupCycles) {
+          const digest = pixelDigest(frame);
+          if (cycle === warmupCycles) pixelDigests.push(digest);
+          else if (pixelDigests[index] !== digest) {
+            throw new Error(`Inconsistent chart image at trace row ${row.sequence}`);
+          }
           updates.push(cycleUpdates.at(-1));
         }
       }
-      if (cycle === warmupCycles) pixelDigests.add(pixelDigest(context, chart.canvas));
     }
   } finally {
     pendingUpdate = null;
     Chart.prototype.update = originalUpdate;
     window.setInterval = originalSetInterval;
     stopGraphTracking();
+  }
+  const distinctCanvasDigests = new Set(pixelDigests).size;
+  if (distinctCanvasDigests !== trace.length) {
+    throw new Error("Expected nine distinct measured chart images");
   }
   const capacityVerification = await verifyCapacityWindow(chart, handlersByName);
 
@@ -333,6 +342,6 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
     updates: updates.length,
     capacityVerification,
     chartUpdateMs: { median: percentile(updates, 0.5), p95: percentile(updates, 0.95) },
-    distinctCanvasDigests: pixelDigests.size,
+    distinctCanvasDigests,
   };
 }

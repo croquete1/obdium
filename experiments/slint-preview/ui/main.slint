@@ -1838,11 +1838,14 @@ export component PreviewWindow inherits Window {
     out property <length> review-reference-overflow: review-reference.absolute-position.y + review-reference.height - decision-bar.absolute-position.y;
     out property <length> review-notice-overflow: review-notice.absolute-position.y + review-notice.height - decision-bar.absolute-position.y;
     out property <length> review-table-overflow: impact.absolute-position.y + impact.height - decision-bar.absolute-position.y;
+    public pure function review-width-overflow() -> length {
+        return review-scroll.content-width - review-scroll.visible-width;
+    }
     out property <bool> preference-review-fits: root.review-active
         && root.preference-review.rows.length == 6
         && root.review-table-overflow <= 1px && root.review-notice-overflow <= 1px
         && root.review-reference-overflow <= 1px
-        && review-scroll.content-width <= review-scroll.visible-width + 1px
+        && root.review-width-overflow() <= 1px
         && cancel-review.absolute-position.x >= decision-bar.absolute-position.x
         && apply-review.absolute-position.x + apply-review.width <= decision-bar.absolute-position.x + decision-bar.width + 1px
         && apply-review.absolute-position.y + apply-review.height <= decision-bar.absolute-position.y + decision-bar.height + 1px
@@ -6972,6 +6975,7 @@ export component PreviewWindow inherits Window {
                             }
                             if root.preference-review.conflicts > 0 : Text {
                                 text: @tr("! Local overrides: {}", root.preference-review.conflicts);
+                                wrap: word-wrap;
                                 color: WorkbenchTheme.warning;
                                 font-weight: 700;
                                 vertical-alignment: center;
@@ -6981,6 +6985,7 @@ export component PreviewWindow inherits Window {
                             }
                             Text {
                                 text: @tr("Unit changes: {} of 6", root.preference-review.changes);
+                                wrap: word-wrap;
                                 font-weight: 600;
                                 vertical-alignment: center;
                                 color: WorkbenchTheme.foreground;

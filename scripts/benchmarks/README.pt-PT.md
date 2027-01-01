@@ -116,6 +116,8 @@ Estes valores são medições separadas, não uma comparação direta de desempe
 
 Identificadores de reprodução: SHA-256 do executável Slint de distribuição `42e49df81c0dbb89068ae1437ec809dc230e176597fa7c6935e67ea851699bba`; sequência de nove linhas `4666769e089dbab59fe5cb5c88b46c485d658c756f224566b3d0a74b69ca45c8`; sequência de capacidade com 61 linhas `d5b2ffd8a84a0a7d82f31dcdd19578f4dbd2d2c1a2e2f0845b7ca6f8010cbc39`; frontend `features.js` `2bef3334b2e315cb832a11764010dfdcdfad3775ac7130a7c3798ed0a796e413`; harness do navegador `live-chart-browser.mjs` `ebff36cdf75443e528c9816de9cdb2fdda08cbcfa5dc777285df2591772396ca`.
 
+A tabela anterior precede a verificação de cada imagem. Após cada atualização cronometrada, o navegador verifica a visibilidade do gráfico, as lacunas, as coordenadas e os píxeis de cada leitura, incluindo zeros isolados. Cada ciclo medido tem de reproduzir as mesmas nove imagens distintas por amostragem. O ensaio de capacidade também verifica os pontos retidos. Estas provas cobrem o Canvas2D e excluem a latência do compositor e o IPC nativo.
+
 ### Repetir as medições locais
 
 Iniciar o ensaio do navegador, limitado ao endereço local, com `node scripts/benchmarks/serve-live-chart-browser.mjs` e abrir `http://127.0.0.1:4173/?benchmark=1` no Edge ou Chrome. A página injeta um stub Tauri exclusivo do ensaio e regista uma linha JSON `OBDIUM_CHART_BENCHMARK` após cinco ciclos medidos, seguida da verificação de capacidade separada. Não envia comandos ao adaptador nem liga a um veículo.

@@ -116,6 +116,8 @@ These values are separate observations, not a head-to-head performance compariso
 
 Reproducibility identifiers: release Slint executable SHA-256 `42e49df81c0dbb89068ae1437ec809dc230e176597fa7c6935e67ea851699bba`; nine-row trace `4666769e089dbab59fe5cb5c88b46c485d658c756f224566b3d0a74b69ca45c8`; 61-row capacity trace `d5b2ffd8a84a0a7d82f31dcdd19578f4dbd2d2c1a2e2f0845b7ca6f8010cbc39`; production frontend `features.js` `2bef3334b2e315cb832a11764010dfdcdfad3775ac7130a7c3798ed0a796e413`; browser harness `live-chart-browser.mjs` `ebff36cdf75443e528c9816de9cdb2fdda08cbcfa5dc777285df2591772396ca`.
 
+The table above predates the per-frame checks. After each timed update the browser checks canvas visibility, gap flags, pixel coordinates and stroke coverage at every observation, including isolated zeros. Each measured cycle must reproduce the same nine distinct sampled images. The separate capacity check also verifies the retained points. These checks cover Canvas2D, excluding compositor latency and native IPC.
+
 ### Reproduce the local probes
 
 Start the loopback-only browser harness with `node scripts/benchmarks/serve-live-chart-browser.mjs`, then open `http://127.0.0.1:4173/?benchmark=1` in Edge or Chrome. It injects a test-only Tauri stub and logs one `OBDIUM_CHART_BENCHMARK` JSON result after five measured cycles, followed by the separate capacity check. It sends no adapter commands and does not connect to a vehicle.
