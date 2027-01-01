@@ -37,3 +37,8 @@ accesskit_atspi_common = { path = "vendor/accesskit_atspi_common" }
 atspi = { path = "vendor/atspi" }
 atspi-common = { path = "vendor/atspi-common" }
 atspi-proxies = { path = "vendor/atspi-proxies" }
+
+# Keep the software renderer's drawing routines in one optimization unit.
+# Only this crate trades parallel compilation for steadier full-window redraws.
+[profile.release.package.i-slint-renderer-software]
+codegen-units = 1
