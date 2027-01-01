@@ -536,6 +536,10 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, side_panel=F
         2: (bytes.fromhex("161d21"), bytes.fromhex("f2bf75"), bytes.fromhex("79cad2")),
     }[appearance]
     grid = bytes.fromhex("82939b" if appearance == 1 else "61747d")
+    # The dashed crosshair and the selected value replace plot pixels.
+    # Neither may contribute to the vertical cursor span itself.
+    foreground = bytes.fromhex("25323a" if appearance == 1 else "e5edf0")
+    frame = bytes.fromhex("637c87" if appearance == 1 else "829aa4")
     # A one-pixel centre guide between scanlines covers half of each
     # adjoining pixel. Only accept that exact blend on the chart surface.
     # The software renderer premultiplies both channels before adding.
@@ -584,7 +588,7 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, side_panel=F
             painted = row.count(plot)
             if narrow_cards:
                 painted += sum(
-                    row.count(color) for color in (caption, grid, half_grid, cursor, green, red, gap)
+                    row.count(color) for color in (caption, grid, half_grid, cursor, green, red, gap, foreground, frame)
                 )
             if painted < width // 4:
                 continue
@@ -1159,6 +1163,31 @@ def validate_comparison_viewport(pixels, width, height, appearance, fixture, men
             raise ValueError(f"clipped comparison time scale: {fixture}, column {left}")
 
 
+def validate_scale_guides(pixels, width, height, appearance):
+    """At 1x the plain full-width chart must show three opaque scale guides."""
+    stride = width * 3
+    if width < 960 or height < 540 or len(pixels) != stride * height:
+        raise ValueError("invalid scale image size")
+    grid, tick = {
+        1: (bytes.fromhex("82939b"), bytes.fromhex("25323a")),
+        2: (bytes.fromhex("61747d"), bytes.fromhex("e5edf0")),
+    }[appearance]
+    guides = []
+    for y in range(height):
+        row = pixels[y * stride:(y + 1) * stride]
+        # Allow crossings with the trace, gaps and vertical guides. A
+        # translucent stroke split over two rows cannot satisfy this check.
+        if row.count(grid) < width // 2:
+            continue
+        start = row.find(tick * 6 + grid)
+        if start >= 0 and start % 3 == 0:
+            guides.append((start, y))
+    for (x1, top), (x2, middle), (x3, bottom) in zip(guides, guides[1:], guides[2:]):
+        if x1 == x2 == x3 and middle - top >= 24 and abs(top + bottom - 2 * middle) <= 1:
+            return
+    raise ValueError("missing, faint or misaligned scale guides")
+
+
 def validate_trend_cursor(pixels, width, height, appearance, recorded, reference=False, distribution=False):
     """Check the real 1× plot, including the distinction between a gap and a point."""
     stride = width * 3
@@ -1278,7 +1307,7 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
                 lanes=None, overview=None, time_pin=None, interval=None, inspected=None, file_map=None, focused_map=None,
                 cards=None, custom_statistics=None, custom_histogram=None, gap_inspection=None,
-                custom_anchor=None):
+                custom_anchor=None, scale_guides=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -1293,6 +1322,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         pixels = stream.read(stride * height + 1)
     if len(pixels) != stride * height:
         raise ValueError("invalid snapshot byte count")
+    if scale_guides is not None:
+        validate_scale_guides(pixels, width, height, scale_guides)
     if custom_anchor is not None:
         validate_custom_anchor(pixels, width, height, custom_anchor)
     if gap_inspection is not None:
@@ -1403,6 +1434,7 @@ def capture_matrix(binary, directory):
                    fixture == "recorded-chart-distribution") if fixture in (
                 "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference", "recorded-chart-distribution",
             ) else None,
+            scale_guides=appearance if fixture in ("chart", "recorded-chart") else None,
             overview=(appearance, page == 5) if fixture in ("chart-zoom", "recorded-chart-zoom") else None,
             custom_anchor=appearance if fixture == "custom-anchor" else None,
             gap_inspection=appearance if fixture == "custom-gaps" else None,

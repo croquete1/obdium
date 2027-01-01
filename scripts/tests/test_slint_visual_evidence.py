@@ -14,6 +14,22 @@ SPEC.loader.exec_module(CAPTURE)
 
 
 class SlintVisualEvidenceTests(unittest.TestCase):
+    def test_three_scale_guides_require_visible_ticks_and_even_spacing(self):
+        for theme, tick, grid in ((1, "25323a", "82939b"), (2, "e5edf0", "61747d")):
+            def fixture(middle=250, length=750, offset=0):
+                pixels = bytearray(960 * 540 * 3)
+                for y in (200, middle, 300):
+                    x = 90 + (offset if y == middle else 0)
+                    start = (y * 960 + x) * 3
+                    line = bytes.fromhex(tick) * 6 + bytes.fromhex(grid) * (length if y == middle else 750)
+                    pixels[start:start + len(line)] = line
+                return pixels
+
+            CAPTURE.validate_scale_guides(fixture(), 960, 540, theme)
+            for image in (fixture(260), fixture(length=16), fixture(offset=5)):
+                with self.assertRaisesRegex(ValueError, "scale guides"):
+                    CAPTURE.validate_scale_guides(image, 960, 540, theme)
+
     def test_custom_anchor_requires_two_distinct_time_markers(self):
         for theme, accent, cursor in [(1, "166675", "25323a"), (2, "79cad2", "e5edf0")]:
             def chart(position):
@@ -1026,6 +1042,34 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             paint(916, y, 2, "ffffff")
         with self.assertRaisesRegex(ValueError, "missing monitor chart"):
             CAPTURE.validate_monitor_viewport(pixels, width, height, 1, side_panel=True)
+
+    def test_cursor_survives_crosshair_and_value_but_not_a_broken_stroke(self):
+        for theme, plot, cursor, tick, caption in (
+            (1, "ffffff", "87551d", "25323a", "166675"),
+            (2, "161d21", "f2bf75", "e5edf0", "79cad2"),
+        ):
+            pixels = bytearray(1440 * 880 * 3)
+
+            def paint(x, y, length, color):
+                start = (y * 1440 + x) * 3
+                pixels[start:start + length * 3] = bytes.fromhex(color) * length
+
+            for top in (314, 566):
+                for left in (554, 992):
+                    for y in range(top, top + 72):
+                        paint(left, y, 412, plot)
+                        paint(left + 362, y, 2, cursor)
+                    for y in range(top + 108, top + 117):
+                        paint(left, y, 12, caption)
+            for y in range(348, 352):
+                paint(560, y, 36, tick)
+                for x in range(618, 910, 12):
+                    paint(x, y, 2, tick)
+            CAPTURE.validate_monitor_viewport(pixels, 1440, 880, theme, side_panel=True)
+            for y in range(348, 352):
+                paint(916, y, 2, plot)
+            with self.assertRaisesRegex(ValueError, "missing monitor chart"):
+                CAPTURE.validate_monitor_viewport(pixels, 1440, 880, theme, side_panel=True)
 
     def test_connected_playback_requires_a_cursor_across_the_antialiased_grid(self):
         # A horizontal temperature segment touching the half-pixel centre

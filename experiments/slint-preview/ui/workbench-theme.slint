@@ -455,6 +455,25 @@ export component WorkbenchChart inherits Rectangle {
         horizontal-alignment: right;
         vertical-alignment: center;
     }
+    // A one-pixel path straddles two rows at fractional coordinates.
+    // Snap the guides to the same centres as the scale labels.
+    for centre in [top-label.y + top-label.height / 2,
+                   middle-label.y + middle-label.height / 2,
+                   bottom-label.y + bottom-label.height / 2] : Rectangle {
+        x: root.tick-gutter;
+        y: round(centre / 1px) * 1px;
+        width: parent.width - root.tick-gutter - 8px;
+        height: 1px;
+        background: WorkbenchTheme.chart-grid;
+        accessible-role: none;
+        Rectangle {
+            x: -4px;
+            y: -1px;
+            width: 6px;
+            height: 3px;
+            background: WorkbenchTheme.foreground;
+        }
+    }
     for i in root.positions > 0 ? root.intervals + 1 : 0 : Rectangle {
         private property <int> slot: round((root.positions - 1) * i / max(1, root.intervals));
         x: root.position-x(self.slot);
@@ -555,20 +574,6 @@ export component WorkbenchChart inherits Rectangle {
         x: root.position-x(index) - self.width / 2;
         y: 8px;
         height: root.graph-height;
-    }
-    Path {
-        x: root.tick-gutter;
-        y: 8px;
-        width: parent.width - root.tick-gutter - 8px;
-        height: root.graph-height;
-        fit: fill;
-        viewbox-width: 100;
-        viewbox-height: 100;
-        clip: true;
-        commands: "M 0 8.18 L 100 8.18 M 0 50 L 100 50 M 0 91.82 L 100 91.82";
-        stroke: WorkbenchTheme.chart-grid;
-        stroke-width: 1px;
-        fill: transparent;
     }
     Path {
         x: root.tick-gutter;
