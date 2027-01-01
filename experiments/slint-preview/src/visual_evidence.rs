@@ -550,7 +550,25 @@ fn number(args: &mut impl Iterator<Item = OsString>) -> io::Result<i32> {
         .map_err(|_| io::Error::other("invalid visual evidence number"))
 }
 
+#[test]
+fn session_evidence_ignores_back_only_during_synthetic_capture() {
+    let ui = crate::test_window::headless_window();
+    ui.invoke_prepare_visual_evidence(1, 1, false, false, false);
+    super::live_workbench::visual_fixture(&ui, "monitor-session-lanes").unwrap();
+    assert!(ui.get_monitor_visible());
+    ui.invoke_leave_monitor();
+    assert!(ui.get_monitor_visible());
+    ui.set_visual_evidence_monitor(false);
+    ui.invoke_leave_monitor();
+    assert!(!ui.get_monitor_visible());
+}
+
 fn verify_viewport(ui: &PreviewWindow) -> io::Result<()> {
+    if ui.get_visual_evidence_monitor() && !ui.get_monitor_visible() {
+        return Err(io::Error::other(
+            "Session monitor closed before visual capture",
+        ));
+    }
     if (ui.get_monitor_visible() || ui.get_timeline_visible()) && ui.get_chart_overflow() > 0.5 {
         return Err(io::Error::other(format!(
             "Chart controls require horizontal scrolling by {} px",

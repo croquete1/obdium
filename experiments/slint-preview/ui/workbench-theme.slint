@@ -286,10 +286,8 @@ export struct ChartMarks {
 // Use the very same shapes in the chart and its key. A gap carries no
 // value. It has a band and a short base mark, never a point on the axis.
 export component ChartGapBand inherits Rectangle {
-    Rectangle {
-        background: WorkbenchTheme.warning;
-        opacity: 0.13;
-    }
+    // Tint the fill only. The marker stays opaque without a second layer.
+    background: WorkbenchTheme.warning.transparentize(0.87);
     Rectangle {
         width: min(8px, parent.width);
         height: 3px;
@@ -416,6 +414,9 @@ export component WorkbenchChart inherits Rectangle {
         && root.graph-width * 0.96 >= (root.positions - 1) * (root.marks.offset + root.positions < 100 ? 48px : 72px)
         ? root.positions - 1 : root.positions >= 9 && root.graph-width >= 290px ? 4
         : root.positions >= 3 && root.graph-width >= 156px ? 2 : min(1, max(0, root.positions - 1));
+    // The tightest pair of ticks bounds every annotation in the window.
+    private property <length> axis-pitch: root.graph-width * 0.96
+        * floor((root.positions - 1) / max(1, root.intervals)) / max(1, root.positions - 1);
     // Chart slots are indexed by observation order, never by elapsed time.
     pure function position-x(slot: int) -> length {
         return root.tick-gutter + root.graph-width * (root.positions <= 1 ? 0.5
@@ -495,8 +496,6 @@ export component WorkbenchChart inherits Rectangle {
         private property <string> ordinal: "#" + (root.marks.offset + self.slot + 1);
         // Keep the horizontal scale ordinal, including uneven polling and
         // missing replies. Only annotate real instants or file entries.
-        private property <length> pitch: root.graph-width * 0.96
-            * floor((root.positions - 1) / max(1, root.intervals)) / max(1, root.positions - 1);
         measure := Text {
             visible: false;
             text: parent.ordinal + " · " + parent.sample.reference;
@@ -511,10 +510,11 @@ export component WorkbenchChart inherits Rectangle {
             visible: pin.clear-of(parent.x + self.x, self.width)
                 && (!root.anchored || abs(parent.x + self.x + self.width / 2 - root.anchor-x) > self.width / 2 + 12px);
             text: parent.absent ? parent.ordinal + " ×"
-                : parent.sample.reference != "" && measure.preferred-width + 8px <= parent.pitch
+                : root.axis-pitch >= 56px && parent.sample.reference != ""
+                    && measure.preferred-width + 8px <= root.axis-pitch
                     && parent.x >= measure.preferred-width / 2 + 3px
                     && (parent.x + measure.preferred-width / 2 < root.width - 3px
-                        || measure.preferred-width + 8px <= parent.pitch / 2)
+                        || measure.preferred-width + 8px <= root.axis-pitch / 2)
                     ? measure.text : parent.ordinal;
             accessible-role: text;
             accessible-label: parent.ordinal
@@ -537,7 +537,7 @@ export component WorkbenchChart inherits Rectangle {
         width: root.position-x(self.first + size - 1) - self.x + 3px;
         y: 3px;
         height: root.graph-height + 10px;
-        Rectangle { background: parent.ink; opacity: 0.08; }
+        background: self.ink.transparentize(0.92);
         Rectangle {
             y: i == 0 ? 0px : parent.height - self.height;
             height: 3px;
@@ -578,8 +578,7 @@ export component WorkbenchChart inherits Rectangle {
         y: 8px;
         width: abs(root.cursor-x - root.anchor-x);
         height: root.graph-height;
-        background: WorkbenchTheme.accent;
-        opacity: 0.09;
+        background: WorkbenchTheme.accent.transparentize(0.91);
     }
     if (root.full-quartiles || root.anchored) && root.median-y >= 0 && root.median-y <= 100 : Rectangle {
         x: root.full-quartiles ? root.tick-gutter : min(root.anchor-x, root.cursor-x);
@@ -589,8 +588,7 @@ export component WorkbenchChart inherits Rectangle {
         Rectangle {
             y: parent.height * min(root.q1-y, root.q3-y) / 100;
             height: parent.height * abs(root.q1-y - root.q3-y) / 100;
-            background: WorkbenchTheme.chart-violet;
-            opacity: 0.16;
+            background: WorkbenchTheme.chart-violet.transparentize(0.84);
         }
         Rectangle {
             y: parent.height * root.median-y / 100 - 1px;
