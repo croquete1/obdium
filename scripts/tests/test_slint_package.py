@@ -1,5 +1,6 @@
 """Regression tests for the native installation fixtures."""
 from pathlib import Path
+import subprocess
 import struct
 import sys
 import tempfile
@@ -8,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.ci import slint_package as package
-from scripts.ci.slint_windows_payload import msi_layout, verify_cabinet
+from scripts.ci.slint_windows_payload import msi_layout, startup_sample, verify_cabinet, verify_upgrade
 
 
 def write_pe(path: Path, subsystem: int) -> None:
@@ -23,6 +24,53 @@ def write_pe(path: Path, subsystem: int) -> None:
     path.write_bytes(image)
 
 class PackageTests(unittest.TestCase):
+    def test_msi_upgrade_removes_previous_only_inside_transaction(self):
+        actions = dict(FindRelatedProducts=25, InstallInitialize=100, RemoveExistingProducts=110,
+                       InstallFiles=120, InstallFinalize=130)
+        verify_upgrade(actions, None, interrupted=False)
+        interrupted = dict(actions, SimulateUpgradeFailure=115)
+        verify_upgrade(interrupted, "WIX_UPGRADE_DETECTED", interrupted=True)
+        for removal in (99, 100, 120, 131):
+            with self.assertRaises(ValueError):
+                verify_upgrade(dict(actions, RemoveExistingProducts=removal), None, interrupted=False)
+        with self.assertRaises(ValueError):
+            verify_upgrade(interrupted, None, interrupted=False)
+        with self.assertRaises(ValueError):
+            verify_upgrade(interrupted, "1", interrupted=True)
+        with self.assertRaises(ValueError):
+            verify_upgrade(actions, "WIX_UPGRADE_DETECTED", interrupted=True)
+
+    def test_packaged_startup_requires_one_ordered_observation(self):
+        row = 'Packaged startup {"visible_ms":120.5,"settings_ms":240}'
+        self.assertEqual(startup_sample(row + "\nSuccess"), (120.5, 240))
+        for bad in ("", row + "\n" + row, row.replace("240", "90"), row.replace("240", "NaN"),
+                    row.replace("120.5", "true"), row.replace("240", "12001")):
+            with self.assertRaises(ValueError):
+                startup_sample(bad)
+
+    def test_nsis_refusal_checks_original_files_after_exit(self):
+        with patch.dict(sys.modules, {"slint_package": package}):
+            from scripts.ci.slint_windows_install import require_refusal, verify_marker
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            marker = folder / "preserve.txt"
+            marker.write_bytes(b"unmanaged")
+            setup = folder.parent / "setup.exe"
+            with patch.object(subprocess, "run") as run:
+                run.return_value.returncode = 2
+                require_refusal(setup, folder, verify_marker)
+                run.return_value.returncode = 0
+                with self.assertRaises(ValueError):
+                    require_refusal(setup, folder, verify_marker)
+
+                def changed(*args, **kwargs):
+                    marker.write_bytes(b"changed")
+                    return subprocess.CompletedProcess(args, 2)
+
+                run.side_effect = changed
+                with self.assertRaisesRegex(ValueError, "modified user files"):
+                    require_refusal(setup, folder, verify_marker)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

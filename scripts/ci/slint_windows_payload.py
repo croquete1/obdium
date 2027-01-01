@@ -1,5 +1,8 @@
 """Build and inspect Windows payloads locally. Never execute either installer."""
+import argparse
 import json
+import math
+import statistics
 import os
 from pathlib import Path
 import re
@@ -68,6 +71,69 @@ def read_layout(package: Path, expected: set[str]) -> dict[str, str]:
     return msi_layout(json.loads(result.stdout), expected)
 
 
+def verify_upgrade(sequence: dict[str, int], abort_condition: str | None,
+                   *, interrupted: bool) -> None:
+    """Removal must be rollback protected and precede the new installation."""
+    steps = ["FindRelatedProducts", "InstallInitialize", "RemoveExistingProducts"]
+    if interrupted:
+        steps.append("SimulateUpgradeFailure")
+    steps.extend(["InstallFiles", "InstallFinalize"])
+    numbers = [sequence.get(step, 0) for step in steps]
+    if numbers[0] <= 0 or any(a >= b for a, b in zip(numbers, numbers[1:])):
+        raise ValueError("Invalid MSI upgrade sequence")
+    if interrupted:
+        if abort_condition != "WIX_UPGRADE_DETECTED":
+            raise ValueError("Invalid simulated failure condition")
+    elif "SimulateUpgradeFailure" in sequence or abort_condition is not None:
+        raise ValueError("Unexpected simulated failure in normal MSI")
+
+
+def inspect_upgrade(package: Path, version: str, *, interrupted: bool = False) -> str:
+    script = """
+        $ErrorActionPreference = 'Stop'
+        $db = (New-Object -ComObject WindowsInstaller.Installer).OpenDatabase($env:PREVIEW_MSI, 0)
+        $props = @{}
+        $view = $db.OpenView('SELECT Property,Value FROM Property')
+        $view.Execute()
+        while ($r = $view.Fetch()) { $props[$r.StringData(1)] = $r.StringData(2) }
+        $actions = @{}
+        $condition = $null
+        $view = $db.OpenView('SELECT Action,Condition,Sequence FROM InstallExecuteSequence')
+        $view.Execute()
+        while ($r = $view.Fetch()) {
+            $actions[$r.StringData(1)] = $r.IntegerData(3)
+            if ($r.StringData(1) -ceq 'SimulateUpgradeFailure') { $condition = $r.StringData(2) }
+        }
+        @{ sequence=$actions; abort_condition=$condition; version=$props.ProductVersion
+           family=$props.UpgradeCode; product=$props.ProductCode } | ConvertTo-Json -Compress
+    """
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        env=dict(os.environ, PREVIEW_MSI=str(package)), stdout=subprocess.PIPE,
+        check=True, timeout=30,
+    )
+    data = json.loads(result.stdout)
+    if (data["version"] != version
+            or data["family"] != "{F5064123-785D-4704-9D87-8E27F96398B6}"
+            or not re.fullmatch(r"[{][A-F0-9-]{36}[}]", data["product"])):
+        raise ValueError("Unexpected MSI identity")
+    verify_upgrade(data["sequence"], data["abort_condition"], interrupted=interrupted)
+    return data["product"]
+
+
+def startup_sample(output: str) -> tuple[float, float]:
+    prefix = "Packaged startup "
+    rows = [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
+    if len(rows) != 1:
+        raise ValueError("Expected one packaged startup")
+    data = json.loads(rows[0])
+    window, settings = data["visible_ms"], data["settings_ms"]
+    if (not all(type(t) in (float, int) and math.isfinite(t) for t in (window, settings))
+            or not 0 < window <= settings <= 12000):
+        raise ValueError("Invalid startup observation")
+    return window, settings
+
+
 def main() -> None:
     if os.name != "nt":
         raise SystemExit("Requires Windows")
@@ -80,6 +146,10 @@ def main() -> None:
             raise ValueError(f"{name} must be absolute")
         return path.resolve(strict=True)
 
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--samples", type=int, choices=range(1, 11), default=1)
+    parser.add_argument("--compare-baseline", action="store_true")
+    args = parser.parse_args()
     binary = builders.BINARY
     files = portable.inventory(portable.ROOT, binary)
     portable.verify_windows_gui_subsystem(files[binary].source)
@@ -88,33 +158,56 @@ def main() -> None:
         work = Path(directory).resolve(strict=True)
         profile = portable.UpgradeProfile.create(work)
         portable.stage_payload(work / "payload", files, binary)
-        msi = builders.compile_msi(work, tool("WIXBIN"), "0.1.0")
+        wix = tool("WIXBIN")
+        earlier = work / "previous"
+        baseline = portable.ROOT / ".baseline" if args.compare_baseline else None
+        previous_files = portable.previous_inventory(work, files, binary, baseline)
+        portable.stage_payload(earlier / "payload", previous_files, binary)
+        previous = builders.compile_msi(earlier, wix, "0.0.9")
+        aborted = builders.compile_msi(work, wix, "0.1.0", fail_upgrade=True)
+        msi = builders.compile_msi(work, wix, "0.1.0")
+        products = {inspect_upgrade(previous, "0.0.9"),
+                    inspect_upgrade(aborted, "0.1.0", interrupted=True),
+                    inspect_upgrade(msi, "0.1.0")}
+        if len(products) != 3:
+            raise ValueError("Reused MSI product identity")
         nsis = builders.compile_nsis(work, tool("NSIS_COMPILER"))
-        layout = read_layout(msi, set(files))
-        for package in (msi, nsis):
+        for package in (previous, aborted, msi, nsis):
+            expected = previous_files if package == previous else files
             extracted = work / package.stem
             subprocess.run([extractor, "x", "-y", "-o" + str(extracted), package],
                            cwd=work, check=True, timeout=120)
-            if package == msi:
+            if package.suffix == ".msi":
+                layout = read_layout(package, set(expected))
                 verify_cabinet(extracted, set(layout))
-                payload = work / "MSI payload"
+                payload = work / (package.stem + " payload")
                 portable.stage_payload(payload, {
                     name: portable.PackageFile.capture(extracted / key)
                     for key, name in layout.items()
                 }, binary)
             else:
                 payload = extracted
-            portable.verify(payload, files)
+            portable.verify(payload, expected)
+            if package in (previous, aborted):
+                print(f"Verified upgrade fixture {package.name}: {portable.digest(package).hex()}")
+                continue
             portable.smoke(work, payload, files, profile, negative_control=True)
             # Observe the real window and Settings control in a separate,
             # empty profile with no checkout resource override.
             choices = portable.ROOT / "scripts/tests/slint_windows_choices.ps1"
-            subprocess.run(
-                ["pwsh.exe", "-NoProfile", "-NonInteractive", "-File", choices,
-                 "-Executable", payload / binary],
-                env=dict(os.environ, TEMP=str(work), TMP=str(work), OBDIUM_TEST_PACKAGED="1"),
-                check=True, timeout=180,
-            )
+            samples = []
+            for _ in range(args.samples):
+                result = subprocess.run(
+                    ["pwsh.exe", "-NoProfile", "-NonInteractive", "-File", choices,
+                     "-Executable", payload / binary],
+                    env=dict(os.environ, TEMP=str(work), TMP=str(work), OBDIUM_TEST_PACKAGED="1"),
+                    stdout=subprocess.PIPE, check=True, timeout=180,
+                )
+                observation = startup_sample(result.stdout.decode("utf-8"))
+                samples.append(observation)
+                print(f"{package.name} window/settings ms: {observation}", flush=True)
+            print(f"{package.name} median window/settings ms: "
+                  f"{[statistics.median(column) for column in zip(*samples)]}")
             portable.verify(payload, files)
             profile.verify()
             print(f"Verified extracted {package.name}: {portable.digest(package).hex()}")

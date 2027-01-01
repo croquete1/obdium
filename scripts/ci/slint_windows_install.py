@@ -1,5 +1,7 @@
 """Private Windows installer checks. Only run on disposable CI runners."""
+from collections.abc import Callable
 import os
+import stat
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,7 +9,7 @@ import sys
 import tempfile
 
 from slint_package import (
-    NAME, ROOT, PackageFile, UpgradeProfile, inventory, previous_inventory, smoke, stage_payload,
+    NAME, ROOT, PackageFile, UpgradeProfile, inventory, previous_inventory, smoke, stage_payload, verify,
 )
 
 BINARY = NAME + ".exe"
@@ -112,17 +114,44 @@ def compile_nsis(work: Path, compiler: Path) -> Path:
     return work / "preview-setup.exe"
 
 
-def install_nsis(work: Path, compiler: Path) -> Path:
+def verify_marker(destination: Path) -> None:
+    marker = destination / "preserve.txt"
+
+    def plain(path: Path, mode: int) -> bool:
+        info = path.lstat()
+        return (stat.S_IFMT(info.st_mode) == mode
+                and not (getattr(info, "st_file_attributes", 0) & 0x400))
+
+    if (not plain(destination, stat.S_IFDIR)
+            or list(destination.iterdir()) != [marker]
+            or not plain(marker, stat.S_IFREG)
+            or marker.stat().st_size != len(b"unmanaged")
+            or marker.read_bytes() != b"unmanaged"):
+        raise ValueError("NSIS modified user files")
+
+
+def require_refusal(setup: Path, destination: Path, check: Callable[[Path], None]) -> None:
+    check(destination)
+    retry = subprocess.run(f'"{setup}" /S /D={destination}', executable=setup,
+                           cwd=setup.parent, check=False, timeout=90)
+    if retry.returncode != 2:
+        raise ValueError("NSIS did not reject an occupied destination")
+    check(destination)
+
+
+def install_nsis(work: Path, compiler: Path, files: dict[str, PackageFile]) -> Path:
     setup = compile_nsis(work, compiler)
+    occupied = work / "Existing user files"
+    occupied.mkdir()
+    (occupied / "preserve.txt").write_bytes(b"unmanaged")
+    require_refusal(setup, occupied, verify_marker)
+
     destination = work / "NSIS installation"
     # NSIS requires an unquoted /D argument last, even for paths with spaces.
     subprocess.run(f'"{setup}" /S /D={destination}', executable=setup,
                    cwd=work, check=True, timeout=90)
     # A second install must refuse even when every existing file is identical.
-    retry = subprocess.run(f'"{setup}" /S /D={destination}', executable=setup,
-                           cwd=work, check=False, timeout=90)
-    if retry.returncode != 2:
-        raise ValueError("NSIS did not reject an occupied destination")
+    require_refusal(setup, destination, lambda path: verify(path, files))
     return destination
 
 
@@ -138,7 +167,7 @@ def main() -> None:
             check_msi(work, files, profile, baseline=baseline)
         elif sys.argv[1:] == ["nsis"]:
             stage_payload(work / "payload", files, BINARY)
-            smoke(work, install_nsis(work, Path(os.environ["NSIS_COMPILER"])), files, profile)
+            smoke(work, install_nsis(work, Path(os.environ["NSIS_COMPILER"]), files), files, profile)
         else:
             raise SystemExit("Expected msi [--compare-baseline] or nsis")
 
