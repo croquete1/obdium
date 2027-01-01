@@ -590,3 +590,207 @@ no anfitrião. Continuam pendentes instalação, atualização, recuperação e
 remoção MSI, instalação e recusas NSIS e o ensaio Slint/Tauri em Windows
 descartável. A CI completa, a revisão e a validação física continuam em
 aberto. Não se retirou a interface anterior.
+
+## Lote 63 · Instalação e arranque em Windows descartável
+
+A validação manual combinou #530 `ee297339`, #531 `d565faca`,
+main `104253ee` e #490 `829e35e6`, com as correções abaixo nas
+execuções seguintes. Executores standard Windows 2025, sem publicação
+de pacotes, cache de compilação ou dados reais. O fluxo temporário só
+aceitou pedidos manuais na branch de validação. Os resultados dizem
+respeito às composições testadas e não substituem a CI de cada PR.
+
+### Primeiro ensaio
+
+[Arranque](https://github.com/croquete1/obdium/actions/runs/53135604313/job/164541622014)
+em `daaf684955e5c540857e9977c379a90399f47093`. Os testes de contadores
+e o ensaio comparativo passaram. Medianas de cinco perfis preparados
+por aplicação, com os processos descendentes incluídos.
+
+| Medida | Slint | Tauri |
+| --- | ---: | ---: |
+| Janela inicial (ms) | 92,16 | 39,00 |
+| Definições utilizáveis (ms) | 136,24 | 855,79 |
+| Memória residente (bytes) | 53 481 472 | 351 117 312 |
+| Memória privada (bytes) | 21 053 440 | 118 071 296 |
+| Processos | 1 | 7 |
+| CPU nos primeiros 15 s (s) | 0,1406 | 3,2188 |
+
+O primeiro perfil demorou 459,22 ms no Slint e 7 835,79 ms no Tauri
+até às Definições. O Tauri preparou o catálogo vPIC e o Slint abriu sem
+ele. Esta diferença de trabalho impede atribuir a distância ao motor
+gráfico. A janela inicial surgiu primeiro no Tauri nos dois cenários.
+
+O [NSIS](https://github.com/croquete1/obdium/actions/runs/53135604313/job/164541621780)
+aceitou um caminho ocupado por um ficheiro. O NSIS podia substituir o
+destino antes de `.onInit`. O instalador interativo continua a sugerir
+a pasta do utilizador. Em modo silencioso é necessário indicar um
+destino válido com `preview-setup.exe /S /D=C:\Pasta vazia` e manter
+`/D=` no fim. O teste verifica a recusa com código 2 e a ausência de
+instalação alternativa na pasta predefinida.
+
+O [MSI](https://github.com/croquete1/obdium/actions/runs/53135604313/job/164541621906)
+instalou, mas o ensaio do histograma não encontrou a leitura do P50.
+A [segunda execução](https://github.com/croquete1/obdium/actions/runs/53137657116)
+em `a8110d2c44b33a7c471cfd5c6c73b5c0e7bf909c` verificou também a
+seleção na tabela e nas barras antes do salto e a leitura após o salto.
+
+A [sequência MSI](https://github.com/croquete1/obdium/actions/runs/53137657116/job/164548056817)
+passou, incluindo a falha provocada durante a atualização, a reposição da
+versão anterior, a atualização seguinte, a remoção e as unidades guardadas
+entre versões nos dois sentidos. No [NSIS](https://github.com/croquete1/obdium/actions/runs/53137657116/job/164548057106)
+passaram as recusas, instalação e primeiro arranque. Falhou a verificação
+imediata do botão de máximo aos 46 s. A leitura do cursor, por si só, não
+garante que o estado do botão já esteja publicado. A automação exige
+um único botão visível, pertencente à janela e desativado dentro dos
+mesmos cinco segundos dos restantes controlos.
+
+### Reprodução compacta e contraste
+
+Na vista curta, o símbolo Δ e a ordem das duas ECU tinham um só nome
+acessível. Na vista por faixas, o tempo do cursor só era anunciado
+em conjunto com a ação de fixar a referência. A composição
+`077887fe4f5279f9747b605ded4df9346091ce4e` expõe separadamente o título
+da diferença e o tempo na etiqueta do eixo. Passaram o
+[NSIS](https://github.com/croquete1/obdium/actions/runs/53139481161/job/164553739330)
+e o [arranque](https://github.com/croquete1/obdium/actions/runs/53139481161/job/164553739562).
+Com os perfis preparados, as medianas até às Definições foram 138,80 ms
+no Slint e 760,73 ms no Tauri.
+
+A redução da janela com UI Automation revelou ainda botões de 36 px
+no início e no fim da gravação, com 179 px reservados à reprodução.
+A barra agora reserva 66 px para cada extremo e usa setas para mudar
+de instante abaixo de 500 px disponíveis, mantendo os nomes completos
+na árvore de acessibilidade. A sequência de reprodução falhou antes e
+passou depois a 1440×810 (150%) e 1002×672 (100%). Conservou o mínimo
+de 60 px no teste e a seleção do P50 aos 18 s, 1840,25 RPM, sem deslocar
+a reprodução do instante 15 de 29.
+
+### Medições e regressões locais
+
+A árvore `b6a7d81e1ca0b4ae9b50bfa7bc144478689709e0` inclui
+a PR #531 `43bc740c19aab25821af4cfc53e2420e7547ede2`. Executável local
+`7dd48330f88e4a67db6a4f2d68198f398af147c56541109dac56b389e08cb82a`
+(SHA-256). No ensaio `--chart-benchmark`, alternaram-se as versões
+antes e depois das alterações visuais em séries ABBA e BAAB, três
+repetições de cada ordem por escala. Cada processo verificou as 45
+atualizações, nove máscaras e a captura de capacidade. Medianas da
+atualização com captura, 12 processos por célula.
+
+| Píxeis | Antes (ms) | Depois (ms) |
+| --- | ---: | ---: |
+| 960×540 | 4,284 | 4,338 |
+| 1440×810 | 8,633 | 8,623 |
+
+Os intervalos sobrepõem-se. Não há evidência de aceleração. Estes valores
+medem o renderizador por software local, sem veículo.
+
+- Windows, em `experiments/slint-preview`, passaram `cargo fmt --all -- --check`,
+  `cargo test --release --locked --offline --features test-support` (516)
+  e `cargo clippy --locked --offline --all-targets --release --features test-support -- -D warnings`.
+- Passaram os 1 425 cenários de `scripts/capture_slint_visual_evidence.py`.
+  Com janelas concorrentes faltou a moldura de foco na primeira captura
+  de `custom-anchor`. As 24 variantes isoladas passaram. Na imagem de
+  960×540, referência e cursor ficaram em x=582 e x=629 em ambos os
+  casos. Só a captura isolada mostrou as duas bordas em x=503 e x=947.
+- Passou `scripts/tests/slint_windows_choices.ps1` com o binário portátil,
+  `-IncludePreferenceMigration -IncludeVehicleExport` e perfis sintéticos.
+- Em Linux, sem rede, passaram `python3 scripts/check_house_rules.py` e
+  `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` com
+  510 testes na #531 e 551 na composição, incluindo os limites de
+  contraste para seis séries, grelha, seleção e estados inativos nos
+  temas claro e escuro. F07.01 continua aberto.
+
+### Segunda passagem do MSI
+
+Na [terceira execução](https://github.com/croquete1/obdium/actions/runs/53139481161/job/164553739683),
+a primeira sequência MSI passou. A segunda parou durante a leitura de um
+padrão UI Automation, antes de testar a transferência. A exceção não
+identificou o controlo. A automação reutilizava referências inglesas
+após navegar e mudar o idioma. Não foi possível confirmar se esta era
+a origem da exceção. O pedido [53141008604](https://github.com/croquete1/obdium/actions/runs/53141008604)
+da versão com a barra corrigida ficou sem trabalhos atribuídos quando
+se preparou a correção de automação.
+
+A composição `7fd31de00794dcdcc900c116fbc7352558be436a` inclui
+a PR #531 `9be54e58e7fa18c13192c287255cf7c0dac8806a`. A única diferença
+face à árvore medida é `scripts/tests/slint_windows_choices.ps1`.
+A pesquisa P0407 exige agora os controlos em português e as operações
+de navegação aguardam a ação necessária antes de a invocar uma só vez.
+As duas dimensões locais e o ensaio com migração e exportação passaram
+de novo. No controlo negativo, pedir um padrão de intervalo no seletor
+de idioma falhou com indicação do padrão e do campo. O idioma ficou
+inalterado.
+
+### Continuidade dos botões do histograma
+
+Na [execução 53142390925](https://github.com/croquete1/obdium/actions/runs/53142390925)
+passaram NSIS, arranque e a primeira sequência MSI. Na segunda, o
+registo confirmou que o cursor ficou nos 0 s, com barra e tabela no
+intervalo 1, apesar da ativação do P50. Localmente, mudar de intervalo
+substituiu o botão por outro com o mesmo nome mas outro identificador
+UI Automation. O teste passou a comparar os identificadores e a invocar
+o botão guardado antes da mudança de intervalo. Falhou no binário
+`7dd48330` e passou nas duas dimensões após a correção.
+
+Uma primeira solução mantinha três botões indexados pela posição na
+lista. Os [três trabalhos Windows](https://github.com/croquete1/obdium/actions/runs/53145251972)
+passaram em `056bb56ff521771c2751bb922e04e1f94e77a171`, mas a mediana
+a 1440×810 subiu de 8,675 para 9,898 ms. A consulta direta por índice
+ainda levou 9,289 ms contra 8,539 ms. Não se adotaram essas variantes.
+
+A versão final conserva o modelo dos percentis no Rust apenas quando
+coincidem código, origem, unidade e todas as marcas, incluindo o
+deslocamento da observação. Não há comparação adicional durante a
+aquisição em direto. O teste
+`percentile_controls_follow_the_same_observation_only` cobre a mudança
+de ECU, PID, unidade e deslocamento. A validação visual também passou
+a excluir linhas contínuas da contagem de algarismos. Em 1440×880,
+uma borda de foco com a cor da primeira série preenchia os 360 píxeis
+da faixa em y=456. Os algarismos estavam em y=417–425. A regressão em
+`test_interval_table_needs_six_means_and_the_gap_on_the_right_ecu`
+falhou antes da correção, passou depois e continua a rejeitar uma média
+ausente mesmo com a borda visível.
+
+No binário local final, SHA-256
+`b4d029cfa531fb3039235c2ab5295350e649b1368e2075f23046eea983eb37c9`,
+repetiu-se o mesmo protocolo de 48 medições, com os mesmos controlos.
+
+| Píxeis | Referência (ms) | Final (ms) | Intervalo final (ms) |
+| --- | ---: | ---: | ---: |
+| 960×540 | 4,274 | 4,253 | 4,175–4,356 |
+| 1440×810 | 8,597 | 8,560 | 8,463–8,635 |
+
+A regressão de 1440×810 não se reproduziu nesta versão.
+
+### Resultado Windows do lote 63
+
+[Execução manual 53148646592](https://github.com/croquete1/obdium/actions/runs/53148646592),
+SHA `f3b3435ea5996ff85980611fe6a0ec916fb38492`. Apenas o fluxo manual
+difere da árvore `7aa7ac20e9798bb56693ed46e4bea2a47221a977`, que inclui
+a PR #531 `e0e650aa86015536660656eaefd42b23e4e65feb`. A versão local
+recebeu apenas mais um teste Rust após a medição do executável. No
+conjunto final passaram 517 testes Rust, formatação, Clippy, os 1 425
+cenários visuais e os ensaios locais anteriores, incluindo as duas
+dimensões da reprodução e as duas baterias de scripts.
+
+| Trabalho | Resultado observado |
+| --- | --- |
+| [MSI](https://github.com/croquete1/obdium/actions/runs/53148646592/job/164582573659) | Instalação limpa, arranque, falha provocada, reversão, atualização, remoção, preservação do ficheiro externo e das unidades guardadas com a versão `57447fe3` |
+| [NSIS](https://github.com/croquete1/obdium/actions/runs/53148646592/job/164582574074) | Recusas, instalação, integridade, perfil, navegação e reabertura |
+| [Arranque](https://github.com/croquete1/obdium/actions/runs/53148646592/job/164582573879) | Contadores e 12 observações, seis por aplicação |
+
+Nos cinco perfis preparados de cada aplicação, a janela surgiu em
+99,14 ms no Slint e 53,79 ms no Tauri (medianas). As Definições ficaram
+utilizáveis em 141,44 ms e 773,95 ms. Memória residente em repouso
+de 53 174 272 e 351 932 416 bytes, respetivamente. Mantém-se a ressalva
+do catálogo no primeiro perfil.
+
+O Actions voltou a ficar desativado no repositório, com CI e Slint preview
+desativados manualmente. O pedido 53141008604 continuava em fila sem
+trabalhos atribuídos. O GitHub recusou o cancelamento com HTTP 409.
+Não se conta como validação. Não houve reinício, instalação no anfitrião,
+publicação de pacotes nem teste em veículo. A CI completa das PRs,
+a revisão e a aceitação de paridade continuam em aberto. Mantém-se a
+interface anterior até à aceitação de F22.09. A validação física fica
+para a última fase com operador autorizado.
