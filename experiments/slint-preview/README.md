@@ -78,7 +78,12 @@ compare neighbouring readings. Visible cards with matching PID and unit share th
 absolute change across their paired readings. A diamond marks each
 card’s own largest nonzero change, using the latest tie. The centre mark means
 no change. Shading indicates that at least one observation was missing.
-The bars show differences in the displayed unit. Elapsed time can vary.
+The signed axis shows the range across matching cards. **Peak** is the
+signed change of greatest magnitude on that card. Hold a card and select
+a bar to read the two observation times, relative to the first visible
+observation in Live or to the file origin in playback. Missing pairs
+have no invented time range. The bars show differences in the displayed
+unit. Elapsed time can vary.
 
 For live or recorded freeze frames, select **Show only replies to review**
 to filter multiple warnings by type. When several replies all need review, the
