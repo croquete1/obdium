@@ -34,11 +34,11 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.theme = THEME.read_text(encoding="utf-8")
 
     def test_graph_guides_have_three_to_one_contrast(self):
+        self.assertIn("border-width: 1px;", self.theme)
         for grid, background in zip(theme_pair(self.theme, "chart-grid"), theme_pair(self.theme, "plot")):
             self.assertGreaterEqual(contrast(grid, background), 3.0)
         self.assertIn("stroke: WorkbenchTheme.chart-grid;", self.theme)
-        self.assertIn("border-width: 1px;", self.theme)
-        self.assertIn("stroke-width: WorkbenchTheme.border-width;", self.theme)
+        self.assertIn("stroke-width: 1px;", self.theme)
         self.assertIn("commands: trend.commands;", self.ui)
         self.assertIn("stroke-width: 2px;", self.theme)
 

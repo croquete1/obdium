@@ -144,6 +144,19 @@ class SlintThemeContrastTests(unittest.TestCase):
                 for fill in ("plot", "surface", "panel"):
                     self.assertGreaterEqual(contrast_ratio(colors[edge][scheme], colors[fill][scheme]), 3)
 
+    def test_button_focus_has_two_edges_and_pressed_feedback_on_all_fills(self):
+        colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
+        button = THEME_PATH.with_name("workbench-button.slint").read_text(encoding="utf-8")
+        focus = button.split("if root.has-focus : Rectangle {", 1)[1].split("}", 1)[0]
+        self.assertIn("border-width: 2px;", focus)
+        self.assertIn("border-color: WorkbenchTheme.plot;", focus)
+        self.assertIn("hit.pressed || (root.primary && hit.has-hover)", button)
+        self.assertIn("background: root.ink;", button)
+        for index in range(2):
+            for outer, inner in (("foreground", "plot"), ("section-fill", "foreground"),
+                                 ("accent", "plot")):
+                self.assertGreaterEqual(contrast_ratio(colors[outer][index], colors[inner][index]), 4.5)
+
     def test_chart_frame_and_committed_choice_have_contrast_on_both_sides(self):
         source = THEME_PATH.read_text(encoding="utf-8")
         colors = theme_colors(source)
