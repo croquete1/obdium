@@ -29,6 +29,30 @@ def compile_msi(work: Path, wix: Path, version: str, *, fail_upgrade: bool = Fal
 
 
 def run_msi(work: Path, package: Path, action: str) -> None:
+    """Verify Windows registration around the real installer operation."""
+    from slint_windows_payload import inspect_products, verify_registration
+
+    previous = work / "previous" / "preview-0.0.9.msi"
+    interrupted = work / "aborted.msi"
+    candidate = work / "preview-0.1.0.msi"
+    products = inspect_products(previous, interrupted, candidate)
+    if package not in products:
+        raise ValueError("Unknown installation package")
+    # The upgrade scenarios preserve this user-owned file. An unrelated
+    # installation on the runner must never be treated as our baseline.
+    upgrading = (work / "MSI installation" / "preserve.txt").exists()
+    prior = package if action == "remove" else previous if action == "install" and upgrading else None
+    verify_registration(products, prior)
+    try:
+        invoke_msi(work, package, action)
+    except subprocess.CalledProcessError:
+        # A failed transaction must leave precisely the same product registered.
+        verify_registration(products, prior)
+        raise
+    verify_registration(products, package if action == "install" else None)
+
+
+def invoke_msi(work: Path, package: Path, action: str) -> None:
     """Use Windows Installer automation with no interactive UI or restart."""
     properties = {
         "install": 'INSTALLDIR="{}"'.format(work / "MSI installation"),
@@ -53,7 +77,8 @@ def run_msi(work: Path, package: Path, action: str) -> None:
 
 
 def check_msi(work: Path, files: dict[str, PackageFile], profile: UpgradeProfile,
-              *, baseline: Path | None) -> None:
+              *, baseline: Path | None,
+              startup: Callable[[Path, Path], None] | None = None) -> None:
     wix = Path(os.environ["WIX"]) / "bin"
     previous_files = previous_inventory(work, files, BINARY, baseline)
     earlier = work / "previous"
@@ -70,6 +95,9 @@ def check_msi(work: Path, files: dict[str, PackageFile], profile: UpgradeProfile
     run_msi(work, package, "install")
     try:
         smoke(work, installed, files, profile)
+        if startup is not None:
+            startup(work, installed / BINARY)
+            verify(installed, files)
     finally:
         run_msi(work, package, "remove")
     profile.verify()
@@ -158,16 +186,25 @@ def install_nsis(work: Path, compiler: Path, files: dict[str, PackageFile]) -> P
 def main() -> None:
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("Requires a disposable Windows Actions runner")
+    from slint_windows_payload import measure_startup
+
+    def installed_startup(work: Path, executable: Path) -> None:
+        measure_startup(work, executable, sys.argv[1], 1)
+
     files = inventory(ROOT, BINARY)
     with tempfile.TemporaryDirectory(prefix="slint-install-") as directory:
         work = Path(directory)
         profile = UpgradeProfile.create(work)
         if sys.argv[1:] in (["msi"], ["msi", "--compare-baseline"]):
             baseline = ROOT / ".baseline" if len(sys.argv) == 3 else None
-            check_msi(work, files, profile, baseline=baseline)
+            check_msi(work, files, profile, baseline=baseline, startup=installed_startup)
         elif sys.argv[1:] == ["nsis"]:
             stage_payload(work / "payload", files, BINARY)
-            smoke(work, install_nsis(work, Path(os.environ["NSIS_COMPILER"]), files), files, profile)
+            installed = install_nsis(work, Path(os.environ["NSIS_COMPILER"]), files)
+            smoke(work, installed, files, profile)
+            installed_startup(work, installed / BINARY)
+            verify(installed, files)
+            profile.verify()
         else:
             raise SystemExit("Expected msi [--compare-baseline] or nsis")
 

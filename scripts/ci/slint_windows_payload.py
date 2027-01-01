@@ -11,6 +11,9 @@ import subprocess
 import tempfile
 
 
+UPGRADE_CODE = "{F5064123-785D-4704-9D87-8E27F96398B6}"
+
+
 def msi_layout(records: list[list[str]], expected: set[str]) -> dict[str, str]:
     """Resolve cabinet IDs through the MSI File and Component tables."""
     layout = {}
@@ -114,15 +117,52 @@ def inspect_upgrade(package: Path, version: str, *, interrupted: bool = False) -
     )
     data = json.loads(result.stdout)
     if (data["version"] != version
-            or data["family"] != "{F5064123-785D-4704-9D87-8E27F96398B6}"
-            or not re.fullmatch(r"[{][A-F0-9-]{36}[}]", data["product"])):
+            or data["family"] != UPGRADE_CODE
+            or not re.fullmatch(r"[{][A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}[}]", data["product"])):
         raise ValueError("Unexpected MSI identity")
     verify_upgrade(data["sequence"], data["abort_condition"], interrupted=interrupted)
     return data["product"]
 
 
-def startup_sample(output: str) -> tuple[float, float]:
-    prefix = "Packaged startup "
+def inspect_products(previous: Path, aborted: Path, candidate: Path) -> dict[Path, str]:
+    products = {
+        previous: inspect_upgrade(previous, "0.0.9"),
+        aborted: inspect_upgrade(aborted, "0.1.0", interrupted=True),
+        candidate: inspect_upgrade(candidate, "0.1.0"),
+    }
+    if len(set(products.values())) != 3:
+        raise ValueError("Reused MSI product identity")
+    return products
+
+
+def verify_registration(products: dict[Path, str], installed: Path | None) -> None:
+    """Check MSI product state independently of the files left on disk."""
+    script = """
+        $ErrorActionPreference = 'Stop'
+        $installer = New-Object -ComObject WindowsInstaller.Installer
+        $states = @{}
+        foreach ($code in $env:PREVIEW_PRODUCTS.Split(',')) {
+            $states[$code] = $installer.ProductState($code)
+        }
+        $related = @($installer.RelatedProducts($env:PREVIEW_FAMILY))
+        @{ states=$states; related=$related } | ConvertTo-Json -Compress
+    """
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        env=dict(os.environ, PREVIEW_PRODUCTS=",".join(products.values()), PREVIEW_FAMILY=UPGRADE_CODE),
+        check=True, stdout=subprocess.PIPE, timeout=30,
+    )
+    report = json.loads(result.stdout)
+    # INSTALLSTATE_DEFAULT (5) is installed. Require UNKNOWN (-1) for
+    # every other product, including the deliberately interrupted one.
+    expected = {code: 5 if package == installed else -1 for package, code in products.items()}
+    related = [] if installed is None else [products[installed]]
+    if report != {"states": expected, "related": related}:
+        raise ValueError("Unexpected Windows Installer registration")
+
+
+def startup_sample(output: str, *, restart: bool = False) -> tuple[float, float]:
+    prefix = "Packaged restart " if restart else "Packaged startup "
     rows = [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
     if len(rows) != 1:
         raise ValueError("Expected one packaged startup")
@@ -132,6 +172,30 @@ def startup_sample(output: str) -> tuple[float, float]:
             or not 0 < window <= settings <= 12000):
         raise ValueError("Invalid startup observation")
     return window, settings
+
+
+def measure_startup(work: Path, executable: Path, label: str, count: int) -> None:
+    import slint_package as portable
+
+    # Observe the real window and Settings control in a separate,
+    # empty profile with no checkout resource override.
+    choices = portable.ROOT / "scripts/tests/slint_windows_choices.ps1"
+    samples = []
+    restarts = []
+    for _ in range(count):
+        result = subprocess.run(
+            ["pwsh.exe", "-NoProfile", "-NonInteractive", "-File", choices,
+             "-Executable", executable],
+            env=dict(os.environ, TEMP=str(work), TMP=str(work), OBDIUM_TEST_PACKAGED="1"),
+            stdout=subprocess.PIPE, check=True, timeout=180,
+        )
+        output = result.stdout.decode("utf-8")
+        samples.append(startup_sample(output))
+        restarts.append(startup_sample(output, restart=True))
+        print(f"{label} window/settings ms: {samples[-1]} restart {restarts[-1]}", flush=True)
+    for phase, rows in (("initial", samples), ("restart", restarts)):
+        print(f"{label} {phase} median window/settings ms: "
+              f"{[statistics.median(column) for column in zip(*rows)]}")
 
 
 def main() -> None:
@@ -166,11 +230,8 @@ def main() -> None:
         previous = builders.compile_msi(earlier, wix, "0.0.9")
         aborted = builders.compile_msi(work, wix, "0.1.0", fail_upgrade=True)
         msi = builders.compile_msi(work, wix, "0.1.0")
-        products = {inspect_upgrade(previous, "0.0.9"),
-                    inspect_upgrade(aborted, "0.1.0", interrupted=True),
-                    inspect_upgrade(msi, "0.1.0")}
-        if len(products) != 3:
-            raise ValueError("Reused MSI product identity")
+        products = inspect_products(previous, aborted, msi)
+        verify_registration(products, None)
         nsis = builders.compile_nsis(work, tool("NSIS_COMPILER"))
         for package in (previous, aborted, msi, nsis):
             expected = previous_files if package == previous else files
@@ -192,25 +253,11 @@ def main() -> None:
                 print(f"Verified upgrade fixture {package.name}: {portable.digest(package).hex()}")
                 continue
             portable.smoke(work, payload, files, profile, negative_control=True)
-            # Observe the real window and Settings control in a separate,
-            # empty profile with no checkout resource override.
-            choices = portable.ROOT / "scripts/tests/slint_windows_choices.ps1"
-            samples = []
-            for _ in range(args.samples):
-                result = subprocess.run(
-                    ["pwsh.exe", "-NoProfile", "-NonInteractive", "-File", choices,
-                     "-Executable", payload / binary],
-                    env=dict(os.environ, TEMP=str(work), TMP=str(work), OBDIUM_TEST_PACKAGED="1"),
-                    stdout=subprocess.PIPE, check=True, timeout=180,
-                )
-                observation = startup_sample(result.stdout.decode("utf-8"))
-                samples.append(observation)
-                print(f"{package.name} window/settings ms: {observation}", flush=True)
-            print(f"{package.name} median window/settings ms: "
-                  f"{[statistics.median(column) for column in zip(*samples)]}")
+            measure_startup(work, payload / binary, package.name, args.samples)
             portable.verify(payload, files)
             profile.verify()
             print(f"Verified extracted {package.name}: {portable.digest(package).hex()}")
+        verify_registration(products, None)
 
 
 if __name__ == "__main__":

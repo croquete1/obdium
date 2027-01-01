@@ -1,7 +1,7 @@
 """Regression tests for the native installation fixtures."""
 from pathlib import Path
-import subprocess
 import struct
+import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -9,7 +9,9 @@ import unittest
 from unittest.mock import patch
 
 from scripts.ci import slint_package as package
-from scripts.ci.slint_windows_payload import msi_layout, startup_sample, verify_cabinet, verify_upgrade
+from scripts.ci.slint_windows_payload import (
+    msi_layout, startup_sample, verify_cabinet, verify_registration, verify_upgrade,
+)
 
 
 def write_pe(path: Path, subsystem: int) -> None:
@@ -39,6 +41,65 @@ class PackageTests(unittest.TestCase):
             verify_upgrade(interrupted, "1", interrupted=True)
         with self.assertRaises(ValueError):
             verify_upgrade(actions, "WIX_UPGRADE_DETECTED", interrupted=True)
+
+    def test_failed_upgrade_checks_registration_before_accepting_the_abort(self):
+        from scripts.ci import slint_windows_payload as payload
+
+        with patch.dict(sys.modules, {"slint_package": package, "slint_windows_payload": payload}):
+            from scripts.ci import slint_windows_install as installer
+            with tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                destination = work / "MSI installation"
+                destination.mkdir()
+                (destination / "preserve.txt").write_bytes(b"unmanaged")
+                previous = work / "previous" / "preview-0.0.9.msi"
+                interrupted = work / "aborted.msi"
+                products = {previous: "A", interrupted: "B", work / "preview-0.1.0.msi": "C"}
+                events = []
+
+                def fail_upgrade(*args):
+                    events.append("abort")
+                    raise subprocess.CalledProcessError(1, "powershell.exe")
+
+                def observe(mapping, active):
+                    self.assertEqual(mapping, products)
+                    events.append(active)
+
+                with (patch.object(payload, "inspect_products", return_value=products),
+                      patch.object(payload, "verify_registration", side_effect=observe),
+                      patch.object(installer, "invoke_msi", side_effect=fail_upgrade)):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        installer.run_msi(work, interrupted, "install")
+                    self.assertEqual(events, [previous, "abort", previous])
+
+    def test_msi_rollback_requires_only_previous_registration(self):
+        import json
+
+        old, failed, new = map(Path, ("previous", "interrupted", "current"))
+        products = {old: "A", failed: "B", new: "C"}
+        restored = {"A": 5, "B": -1, "C": -1}
+        with patch.object(subprocess, "run") as run:
+            def observe(states, related):
+                run.return_value.stdout = json.dumps({"states": states, "related": related})
+                verify_registration(products, old)
+
+            observe(restored, ["A"])
+            for states, related in ((dict(restored, A=-1), []), (dict(restored, B=5), ["A"]),
+                                    (restored, ["A", "B"]), (restored, ["C"]), ({"A": 5}, ["A"])):
+                with self.assertRaises(ValueError):
+                    observe(states, related)
+            run.return_value.stdout = json.dumps({"states": dict(restored, A=-1), "related": []})
+            verify_registration(products, None)
+
+    def test_reopening_requires_a_separate_observation(self):
+        first = 'Packaged startup {"visible_ms":120,"settings_ms":240}'
+        second = 'Packaged restart {"visible_ms":85,"settings_ms":156}'
+        both = first + "\n" + second
+        self.assertEqual(startup_sample(both), (120, 240))
+        self.assertEqual(startup_sample(both, restart=True), (85, 156))
+        for invalid in (first, both + "\n" + second, both.replace("156", "30")):
+            with self.assertRaises(ValueError):
+                startup_sample(invalid, restart=True)
 
     def test_packaged_startup_requires_one_ordered_observation(self):
         row = 'Packaged startup {"visible_ms":120.5,"settings_ms":240}'
