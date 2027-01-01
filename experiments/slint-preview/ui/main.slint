@@ -337,6 +337,17 @@ struct CatalogueReply {
     code: string,
 }
 
+component ExportFeedback inherits ResponseRow {
+    in property <ReportStatus> status;
+    in property <bool> dirty;
+    invalid: !root.dirty && (root.status == ReportStatus.failed || root.status == ReportStatus.unverified);
+    caution: root.dirty || root.invalid || root.status == ReportStatus.invalid
+        || root.status == ReportStatus.expired || root.status == ReportStatus.occupied;
+    accessible-role: groupbox;
+    accessible-label: root.text;
+    accessible-live-region: polite;
+}
+
 component CatalogueResult inherits VerticalLayout {
     in property <CatalogueReply> reply;
     private property <bool> found: root.reply.status == DtcLookupStatus.found;
@@ -4048,6 +4059,7 @@ export component PreviewWindow inherits Window {
     callback toggle-demo();
     callback request-sample();
     callback import-preferences();
+    in property <bool> portable-available;
     callback save-portable-profile();
     in property <ReportStatus> portable-save-status;
     out property <string> portable-save-message: root.portable-save-status == ReportStatus.expired
@@ -4893,12 +4905,9 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.export-report(false); }
                         }
-                        if root.dtc-export-feedback != "" : Text {
+                        if root.dtc-export-feedback != "" : ExportFeedback {
+                            status: root.report-status;
                             text: root.dtc-export-feedback;
-                            wrap: word-wrap;
-                            color: WorkbenchTheme.foreground;
-                            accessible-role: text;
-                            accessible-label: self.text;
                         }
                         if !root.native-dtc-result-present : WorkbenchEmptyState {
                             text: @tr("No DTC results in this session.");
@@ -4953,12 +4962,9 @@ export component PreviewWindow inherits Window {
                                 clicked => { root.export-report(true); }
                             }
                         }
-                        if root.readiness-export-feedback != "" : Text {
+                        if root.readiness-export-feedback != "" : ExportFeedback {
+                            status: root.report-status;
                             text: root.readiness-export-feedback;
-                            wrap: word-wrap;
-                            color: WorkbenchTheme.foreground;
-                            accessible-role: text;
-                            accessible-label: self.text;
                         }
                         if root.native-readiness-status-key == ReadinessDisplayStatus.none : WorkbenchEmptyState {
                             text: @tr("No readiness results in this session.");
@@ -6893,8 +6899,12 @@ export component PreviewWindow inherits Window {
                                 color: WorkbenchTheme.foreground;
                                 wrap: word-wrap;
                             }
+                        }
+                        if root.portable-available : VerticalLayout {
+                            spacing: WorkbenchTheme.space-2;
                             Text {
-                                text: @tr("The portable copy includes the imported settings and six saved display units. It excludes the serial port and turns off auto-connect. Import it on another installation to review it.");
+                                text: !root.preference-summary.loaded ? @tr("Save your six display units for another installation. The copy has no serial port, uses unconfigured connection defaults, masks the VIN and disables automatic actions.")
+                                    : @tr("The portable copy includes the imported settings and six saved display units. It excludes the serial port and turns off auto-connect. Import it on another installation to review it.");
                                 color: WorkbenchTheme.foreground;
                                 wrap: word-wrap;
                                 accessible-role: text;
@@ -6907,14 +6917,10 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                                 clicked => { root.save-portable-profile(); }
                             }
-                            if root.units-dirty || root.portable-save-message != "" : Text {
+                            if root.units-dirty || root.portable-save-message != "" : ExportFeedback {
+                                status: root.portable-save-status;
+                                dirty: root.units-dirty;
                                 text: root.units-dirty ? @tr("Save or discard your unit changes before exporting.") : root.portable-save-message;
-                                color: root.units-dirty ? WorkbenchTheme.warning : root.portable-save-status == ReportStatus.saved
-                                    ? WorkbenchTheme.observed : WorkbenchTheme.foreground;
-                                wrap: word-wrap;
-                                accessible-role: text;
-                                accessible-label: self.text;
-                                accessible-live-region: polite;
                             }
                             Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         }

@@ -88,6 +88,34 @@ fn click(ui: &PreviewWindow, position: slint::LogicalPosition) {
 }
 
 #[test]
+fn export_failures_are_distinct_from_cancellation_and_success() {
+    use crate::ReportStatus;
+    let ui = open(2);
+    jump(&ui, 270);
+    let count = |status| {
+        ui.set_report_status(status);
+        slint::platform::update_timers_and_animations();
+        let image = ui.window().take_snapshot().unwrap();
+        image
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&px| px == [0xa4, 0x38, 0x38, 255])
+            .count()
+    };
+    let base = count(ReportStatus::Idle);
+    for status in [ReportStatus::Failed, ReportStatus::Unverified] {
+        assert!(count(status) > base + 50);
+        assert!(ui.get_readiness_export_feedback().is_empty());
+    }
+    for status in [ReportStatus::Cancelled, ReportStatus::Saved] {
+        assert_eq!(count(status), base);
+    }
+    ui.hide().unwrap();
+}
+
+#[test]
 fn catalogue_status_distinguishes_failure_context_and_recovery() {
     use crate::DtcLookupStatus;
     let ui = open(2);

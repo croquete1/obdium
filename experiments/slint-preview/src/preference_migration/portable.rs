@@ -25,9 +25,10 @@ fn save(
             && store
                 .load()
                 .ok()
-                .flatten()
                 .zip(store.load_display_units().ok())
-                .is_some_and(|(saved, units)| units.portable(saved) == *profile)
+                .and_then(|(saved, units)| units.transfer(saved))
+                .as_ref()
+                == Some(profile)
     };
     if !current() {
         return Err(ReportStatus::Expired);
@@ -268,6 +269,58 @@ mod tests {
             Err(ReportStatus::Occupied)
         );
         assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn native_units_transfer_without_a_legacy_snapshot_and_fail_closed_on_corruption() {
+        let temp = TestDirectory::new();
+        let store = PreferencesStore::new(temp.0.join("native"));
+        let ui = crate::core_boundary_tests::headless_window();
+        let state = display_preferences::State::default();
+        crate::render_preferences(&ui, Some(&store), true, &state);
+        assert!(!ui.get_portable_available());
+        let units = DisplayUnits::from_form(UnitIndices {
+            speed: 2,
+            temperature: 0,
+            distance: 0,
+            torque: 0,
+            pressure: 0,
+            flow_rate: 0,
+        })
+        .unwrap();
+        store
+            .save_display_units(DisplayUnits::default(), units)
+            .unwrap();
+        crate::render_preferences(&ui, Some(&store), true, &state);
+        assert!(ui.get_portable_available());
+        let profile = state.portable().unwrap();
+        let path = temp.0.join("native.json");
+        save(&store, &profile, Instant::now(), || Some(path.clone())).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["settings"]["connectionConfig"]["serialPort"], "");
+        assert_eq!(json["settings"]["autoConnect"], false);
+        assert_eq!(json["settings"]["showPartialVin"], true);
+        let target = PreferencesStore::new(temp.0.join("target"));
+        let imported = target
+            .apply_review(target.review_file(&path).unwrap())
+            .unwrap();
+        assert_eq!(
+            imported.native_unit_preferences(),
+            units.apply(Default::default())
+        );
+        assert!(store.load().unwrap().is_none());
+        let rejected = temp.0.join("rejected.json");
+        assert_eq!(
+            save(&store, &profile, Instant::now(), || {
+                fs::write(temp.0.join("native/display-units.json"), b"broken").unwrap();
+                Some(rejected.clone())
+            }),
+            Err(ReportStatus::Expired)
+        );
+        assert!(!rejected.exists());
+        crate::render_preferences(&ui, Some(&store), true, &state);
+        assert!(!ui.get_portable_available());
+        assert!(state.portable().is_none());
     }
 
     #[test]

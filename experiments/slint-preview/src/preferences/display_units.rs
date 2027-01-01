@@ -164,6 +164,48 @@ impl DisplayUnits {
         })
     }
 
+    pub(crate) fn transfer(
+        self,
+        imported: Option<super::ExportedPreferences>,
+    ) -> Option<super::ExportedPreferences> {
+        if let Some(profile) = imported {
+            return Some(self.portable(profile));
+        }
+        if self == Self::default() {
+            return None;
+        }
+        // The v1 envelope requires connection fields. Use the legacy
+        // unconfigured protocol and baud sentinels, never an active port.
+        let profile = super::ExportedPreferences {
+            format: super::EXPORT_FORMAT.to_owned(),
+            version: super::EXPORT_VERSION,
+            settings: super::LegacyPreferences {
+                save_dtcs: false,
+                auto_check_codes: false,
+                auto_connect: false,
+                hide_notifications: false,
+                show_partial_vin: true,
+                delete_logs_on_exit: false,
+                connection_config: super::LegacyConnectionConfig {
+                    protocol: 0,
+                    baud_rate: "0".to_owned(),
+                    serial_port: String::new(),
+                },
+                unit_preferences: super::LegacyUnitPreferences {
+                    speed: LegacySpeedUnit::KilometersPerHour,
+                    distance: LegacyDistanceUnit::Kilometers,
+                    temperature: LegacyTemperatureUnit::Celsius,
+                    torque: LegacyTorqueUnit::NewtonMeters,
+                    pressure: LegacyPressureUnit::KiloPascal,
+                    flow_rate: LegacyFlowRateUnit::LitresPerHour,
+                },
+            },
+        };
+        let copy = self.portable(profile);
+        // Do not export a different system of units if core defaults change.
+        (copy.native_unit_preferences() == self.apply(UnitPreferences::default())).then_some(copy)
+    }
+
     /// Materialize inherited choices only in the transferable copy.
     pub(crate) fn portable(
         self,

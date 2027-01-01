@@ -293,6 +293,9 @@ msgstr "Guarde ou descarte as alterações às unidades antes de exportar."
 msgid "Save portable profile…"
 msgstr "Guardar perfil portátil…"
 
+msgid "Save your six display units for another installation. The copy has no serial port, uses unconfigured connection defaults, masks the VIN and disables automatic actions."
+msgstr "Guarde as seis unidades de apresentação para outra instalação. A cópia não tem porta série, mantém a ligação por configurar, oculta parte do VIN e desativa as ações automáticas."
+
 msgid "The portable copy includes the imported settings and six saved display units. It excludes the serial port and turns off auto-connect. Import it on another installation to review it."
 msgstr "A cópia portátil inclui as definições importadas e as seis unidades guardadas. Exclui a porta série e desativa a ligação automática. Importe a cópia noutra instalação para a rever."
 

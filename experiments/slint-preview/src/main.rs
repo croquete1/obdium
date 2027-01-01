@@ -4951,7 +4951,7 @@ fn render_preferences(
     ui.set_preferences_status_key(status);
     ui.set_preference_summary(detail);
     unit_preferences.load(ui, store, inherited);
-    unit_preferences.remember_profile(snapshot.ok().flatten());
+    ui.set_portable_available(unit_preferences.remember_profile(snapshot));
     if ui.get_portable_save_status() != ReportStatus::Choosing {
         ui.set_portable_save_status(ReportStatus::Idle);
     }

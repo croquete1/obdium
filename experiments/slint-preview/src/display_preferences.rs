@@ -34,13 +34,18 @@ impl State {
 
     pub(super) fn remember_profile(
         &self,
-        profile: Option<crate::preferences::ExportedPreferences>,
-    ) {
-        self.portable.replace(
-            profile
-                .zip(self.saved.get())
-                .map(|(profile, units)| units.portable(profile)),
-        );
+        snapshot: Result<
+            Option<crate::preferences::ExportedPreferences>,
+            crate::preferences::PreferencesError,
+        >,
+    ) -> bool {
+        let copy = snapshot
+            .ok()
+            .zip(self.saved.get())
+            .and_then(|(profile, units)| units.transfer(profile));
+        let available = copy.is_some();
+        self.portable.replace(copy);
+        available
     }
 
     pub(super) fn portable(&self) -> Option<crate::preferences::ExportedPreferences> {
