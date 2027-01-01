@@ -106,12 +106,16 @@ def check_msi(work: Path, files: dict[str, PackageFile], profile: UpgradeProfile
     smoke(work, binaries[0].parent, files, profile)
 
 
-def install_nsis(work: Path, compiler: Path) -> Path:
+def compile_nsis(work: Path, compiler: Path) -> Path:
     source = Path(__file__).with_name("slint-preview.nsi").resolve()
-    subprocess.run([compiler, "/NOCD", source], cwd=work, check=True, timeout=120)
+    subprocess.run([compiler, "/INPUTCHARSET", "UTF8", "/NOCD", source], cwd=work, check=True, timeout=120)
+    return work / "preview-setup.exe"
+
+
+def install_nsis(work: Path, compiler: Path) -> Path:
+    setup = compile_nsis(work, compiler)
     destination = work / "NSIS installation"
     # NSIS requires an unquoted /D argument last, even for paths with spaces.
-    setup = work / "preview-setup.exe"
     subprocess.run(f'"{setup}" /S /D={destination}', executable=setup,
                    cwd=work, check=True, timeout=90)
     # A second install must refuse even when every existing file is identical.

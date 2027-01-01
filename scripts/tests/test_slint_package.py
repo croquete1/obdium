@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.ci import slint_package as package
+from scripts.ci.slint_windows_payload import msi_layout, verify_cabinet
 
 
 def write_pe(path: Path, subsystem: int) -> None:
@@ -144,6 +145,40 @@ class PackageTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(item.source.read_bytes())
         return baseline, baseline / self.files[self.binary].source.relative_to(self.root)
+
+    def test_cabinet_ids_resolve_to_exact_package_destinations(self):
+        rows = [
+            ["preview.exe", "short.exe|obdium-slint-preview.exe", "INSTALLDIR"],
+            ["data_json", "requests.json", "DataDir"],
+        ]
+        expected = {self.binary, "data/requests.json"}
+        self.assertEqual(msi_layout(rows, expected), {
+            "preview.exe": self.binary, "data_json": "data/requests.json",
+        })
+        for changed in (
+            ["data_json", "requests.json", "INSTALLDIR"],
+            ["data_json", "requests.json", "Other"],
+            ["data_json", "data/requests.json", "INSTALLDIR"],
+            ["preview.exe", "requests.json", "DataDir"],
+            ["../bad", "requests.json", "DataDir"],
+        ):
+            with self.subTest(row=changed), self.assertRaises(ValueError):
+                msi_layout([rows[0], changed], expected)
+        for malformed in (rows[:1], rows + [["extra", "requests.json", "DataDir"]]):
+            with self.assertRaises(ValueError):
+                msi_layout(malformed, expected)
+
+    def test_extracted_cabinet_must_be_flat_and_complete(self):
+        cabinet = self.root / "cabinet"
+        cabinet.mkdir()
+        (cabinet / "file").write_bytes(b"fixture")
+        verify_cabinet(cabinet, {"file"})
+        with self.assertRaises(ValueError):
+            verify_cabinet(cabinet, {"file", "missing"})
+        (cabinet / "extra").mkdir()
+        for keys in ({"file"}, {"file", "extra"}):
+            with self.assertRaises(ValueError):
+                verify_cabinet(cabinet, keys)
 
     def test_windows_zip_reopens_both_versions_with_one_profile(self):
         write_pe(self.files[self.binary].source, 2)

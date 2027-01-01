@@ -3,6 +3,7 @@ param([Parameter(Mandatory)][string]$Executable)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows) { throw 'The selection test requires Windows and PowerShell 7' }
+$extraExercises = @()
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 . (Join-Path $PSScriptRoot '../benchmarks/windows_process.ps1')
 . (Join-Path $PSScriptRoot '../benchmarks/windows_settings.ps1')
@@ -845,37 +846,52 @@ $start.Environment.Clear()
 foreach ($key in 'PATH','SystemDrive','SystemRoot','windir','ComSpec','PATHEXT','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS') {
     $start.Environment[$key] = [Environment]::GetEnvironmentVariable($key)
 }
-$start.Environment['OBDIUM_RESOURCE_DATA_DIR'] = (Resolve-Path (Join-Path $PSScriptRoot '../../backend/data')).Path
-$homeDir = [IO.Directory]::CreateTempSubdirectory('obdium-uia-').FullName
-$languagePath = Join-Path $homeDir 'obdium/ui-language.json'
-$child = $null
-try {
-    $start.WorkingDirectory = $homeDir
-    foreach ($key in 'USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','HOME') {
-        $start.Environment[$key] = $homeDir
-    }
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $child = [Diagnostics.Process]::Start($start)
-    $child.BeginOutputReadLine()
-    $child.BeginErrorReadLine()
-    $null = Measure-Settings $child $clock $false 12
-    $child.Refresh()
-    $handle = $child.MainWindowHandle
-    Assert-ChoiceEffects
-    if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
-        throw 'Slint did not exit cleanly'
-    }
-} finally {
-    if ($child) {
-        if (!$child.HasExited) {
-            $null = $child.CloseMainWindow()
-            if (!$child.WaitForExit(6000)) {
-                $child.Kill()
-                if (!$child.WaitForExit(3000)) { throw 'Unable to stop the test process' }
-            }
-        }
-        $child.Dispose()
-    }
-    Write-Verbose ('Isolated test data: ' + $homeDir)
+$packaged = $env:OBDIUM_TEST_PACKAGED -ceq '1'
+if (!$packaged) {
+    $start.Environment['OBDIUM_RESOURCE_DATA_DIR'] = (Resolve-Path (Join-Path $PSScriptRoot '../../backend/data')).Path
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, bar and table navigation in expanded histograms, wide chart and timeline controls, cursor retention across grid changes, live and recorded comparison lanes, live comparison stepping, same-PID differences and unpaired instants, recording observation times, timed playback, comparison at distinct observation times, interval statistics, series inspection with a missing response and copy confirmation.'
+
+function Invoke-ChoiceWindow([scriptblock]$Exercise, [scriptblock]$Seed) {
+    $homeDir = [IO.Directory]::CreateTempSubdirectory('obdium-uia-').FullName
+    $languagePath = Join-Path $homeDir 'obdium/ui-language.json'
+    $child = $null
+    try {
+        $start.WorkingDirectory = $homeDir
+        foreach ($key in 'USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','HOME') {
+            $start.Environment[$key] = $homeDir
+        }
+        $fixture = if ($Seed) { & $Seed $homeDir }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $child = [Diagnostics.Process]::Start($start)
+        $child.BeginOutputReadLine()
+        $child.BeginErrorReadLine()
+        $startup = Measure-Settings $child $clock $false 12
+        $child.Refresh()
+        $handle = $child.MainWindowHandle
+        & $Exercise
+        if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
+            throw 'Slint did not exit cleanly'
+        }
+        if ($packaged) {
+            Write-Output ('Packaged startup ' + ($startup | ConvertTo-Json -Compress))
+        }
+    } finally {
+        if ($child) {
+            if (!$child.HasExited) {
+                $null = $child.CloseMainWindow()
+                if (!$child.WaitForExit(6000)) {
+                    $child.Kill()
+                    if (!$child.WaitForExit(3000)) { throw 'Unable to stop the test process' }
+                }
+            }
+            $child.Dispose()
+        }
+        Write-Verbose ('Isolated test data: ' + $homeDir)
+    }
+}
+
+foreach ($exercise in $extraExercises) {
+    Invoke-ChoiceWindow -Exercise $exercise.Test -Seed $exercise.Seed
+}
+Invoke-ChoiceWindow -Exercise { Assert-ChoiceEffects }
+'Windows UI Automation verified control states, navigation and the requested application scenarios.'
