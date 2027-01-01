@@ -138,6 +138,45 @@ class PackageTests(unittest.TestCase):
             run.return_value.stdout = json.dumps({"states": dict(restored, A=-1), "related": []})
             verify_registration(products, None)
 
+    def test_transfer_requires_its_own_completed_observation(self):
+        from scripts.ci import slint_windows_payload as payload
+
+        old = self.root / "old"
+        candidate = self.root / "new"
+        earlier = self.root / "earlier.exe"
+        earlier.write_bytes(b"earlier")
+        old_files = {**self.files, self.binary: package.PackageFile.capture(earlier)}
+        package.stage_payload(old, old_files, self.binary)
+        package.stage_payload(candidate, self.files, self.binary)
+        marker = "Verified packaged unit transfer and return\n"
+
+        def transfer():
+            payload.verify_profile_transfer(self.root, old, candidate, old_files, self.files)
+
+        with (patch.dict(sys.modules, {"slint_package": package}),
+              patch.object(payload, "exercise_window", return_value=marker) as observe):
+            with self.assertRaisesRegex(ValueError, "distinct"):
+                payload.verify_profile_transfer(self.root, old, old, old_files, old_files)
+            observe.assert_not_called()
+            transfer()
+            observe.assert_called_once_with(self.root, candidate / self.binary, previous=old / self.binary)
+            for invalid in ("", "Packaged restart {}\n", marker * 2, "Unverified " + marker):
+                observe.return_value = invalid
+                with self.assertRaisesRegex(ValueError, "transfer"):
+                    transfer()
+            for directory in (old, candidate):
+                licence = directory / "LICENSE"
+                original = licence.read_bytes()
+
+                def alter(*args, **kwargs):
+                    licence.write_bytes(b"changed")
+                    return marker
+
+                observe.side_effect = alter
+                with self.assertRaises(ValueError):
+                    transfer()
+                licence.write_bytes(original)
+
     def test_reopening_requires_a_separate_observation(self):
         first = 'Packaged startup {"visible_ms":120,"settings_ms":240}'
         second = 'Packaged restart {"visible_ms":85,"settings_ms":156}'

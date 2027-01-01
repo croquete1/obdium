@@ -123,6 +123,10 @@ def check_msi(work: Path, files: dict[str, PackageFile], profile: UpgradeProfile
         if startup is not None:
             startup(work, installed / BINARY)
             verify(installed, files)
+            if baseline is not None:
+                from slint_windows_payload import verify_profile_transfer
+
+                verify_profile_transfer(work, earlier / "payload", installed, previous_files, files)
     finally:
         run_msi(work, package, "remove")
     profile.verify()

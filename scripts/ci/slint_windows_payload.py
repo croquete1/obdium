@@ -9,6 +9,10 @@ import re
 import stat
 import subprocess
 import tempfile
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from slint_package import PackageFile
 
 
 UPGRADE_CODE = "{F5064123-785D-4704-9D87-8E27F96398B6}"
@@ -224,22 +228,44 @@ def startup_sample(output: str, *, restart: bool = False) -> tuple[float, float]
     return window, settings
 
 
-def measure_startup(work: Path, executable: Path, label: str, count: int) -> None:
+def exercise_window(work: Path, executable: Path, *, previous: Path | None = None) -> str:
+    """Observe UI Automation in an isolated profile using bundled resources."""
     import slint_package as portable
 
-    # Observe the real window and Settings control in a separate,
-    # empty profile with no checkout resource override.
-    choices = portable.ROOT / "scripts/tests/slint_windows_choices.ps1"
+    script = "slint_windows_choices.ps1" if previous is None else "slint_windows_transfer.ps1"
+    choices = portable.ROOT / "scripts/tests" / script
+    command = ["pwsh.exe", "-NoProfile", "-NonInteractive", "-File", choices, "-Executable", executable]
+    if previous is not None:
+        command.extend(["-PreviousExecutable", previous])
+    result = subprocess.run(
+        command, env=dict(os.environ, TEMP=str(work), TMP=str(work), OBDIUM_TEST_PACKAGED="1"),
+        stdout=subprocess.PIPE, check=True, timeout=180,
+    )
+    return result.stdout.decode("utf-8")
+
+
+def verify_profile_transfer(work: Path, previous: Path, candidate: Path,
+                            old_files: dict[str, "PackageFile"], new_files: dict[str, "PackageFile"]) -> None:
+    from slint_package import NAME, verify
+
+    binary = NAME + ".exe"
+    if old_files[binary].sha256 == new_files[binary].sha256:
+        raise ValueError("Profile transfer requires distinct executables")
+    verify(previous, old_files)
+    verify(candidate, new_files)
+    output = exercise_window(work, candidate / binary, previous=previous / binary)
+    if output.splitlines().count("Verified packaged unit transfer and return") != 1:
+        raise ValueError("Missing or repeated profile transfer observation")
+    verify(previous, old_files)
+    verify(candidate, new_files)
+    print(f"Verified saved units across versions and back: {candidate.name}", flush=True)
+
+
+def measure_startup(work: Path, executable: Path, label: str, count: int) -> None:
     samples = []
     restarts = []
     for _ in range(count):
-        result = subprocess.run(
-            ["pwsh.exe", "-NoProfile", "-NonInteractive", "-File", choices,
-             "-Executable", executable],
-            env=dict(os.environ, TEMP=str(work), TMP=str(work), OBDIUM_TEST_PACKAGED="1"),
-            stdout=subprocess.PIPE, check=True, timeout=180,
-        )
-        output = result.stdout.decode("utf-8")
+        output = exercise_window(work, executable)
         samples.append(startup_sample(output))
         restarts.append(startup_sample(output, restart=True))
         print(f"{label} window/settings ms: {samples[-1]} restart {restarts[-1]}", flush=True)
@@ -283,6 +309,7 @@ def main() -> None:
         products = inspect_products(previous, aborted, msi)
         verify_registration(products, None)
         nsis = builders.compile_nsis(work, tool("NSIS_COMPILER"))
+        previous_payload = None
         for package in (previous, aborted, msi, nsis):
             expected = previous_files if package == previous else files
             extracted = work / package.stem
@@ -299,10 +326,18 @@ def main() -> None:
             else:
                 payload = extracted
             portable.verify(payload, expected)
+            if package == previous and args.compare_baseline:
+                previous_payload = payload
+                portable.smoke(work, payload, previous_files, profile)
+                portable.verify(payload, previous_files)
             if package in (previous, aborted):
                 print(f"Verified upgrade fixture {package.name}: {portable.digest(package).hex()}")
                 continue
             portable.smoke(work, payload, files, profile, negative_control=True)
+            if args.compare_baseline:
+                if previous_payload is None:
+                    raise ValueError("Previous MSI payload was not verified")
+                verify_profile_transfer(work, previous_payload, payload, previous_files, files)
             measure_startup(work, payload / binary, package.name, args.samples)
             portable.verify(payload, files)
             profile.verify()
