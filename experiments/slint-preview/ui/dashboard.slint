@@ -14,7 +14,7 @@ export struct DashboardCard {
     status: ReadingState, held: bool, priority: bool,
     value: string, unit: string, age: string, file-time: string,
     count: int, gaps: int, span: string,
-    shared-scale: bool, axis-low: string, axis-high: string,
+    shared-changes: bool, shared-scale: bool, axis-low: string, axis-high: string,
     axis-start: string, axis-end: string, flat: bool,
     commands: string, mean-y: float, last-x: float, last-y: float,
     breaks: [ObservationGap], low: string, high: string, mean: string,
@@ -25,6 +25,7 @@ export struct CardPage {
     rows: [DashboardCard],
 }
 export global CardPanel {
+    in property <bool> preview-changes;
     in-out property <CardPage> live;
     in-out property <CardPage> recorded;
     out property <string> layout: @tr("Cards");
@@ -175,6 +176,7 @@ component ChangePlot inherits Rectangle {
     accessible-label: @tr("Changes in read order") + " · " + @tr("Rises") + " " + root.item.rises
         + " · " + @tr("Falls") + " " + root.item.falls + " · " + @tr("Unchanged") + " " + root.item.unchanged
         + " · " + @tr("Unpaired") + " " + (root.item.changes.length - root.item.rises - root.item.falls - root.item.unchanged)
+        + (root.item.shared-changes ? " · " + @tr("Shared scale") : "")
         + " · ±" + root.item.change-scale + " " + root.item.unit;
     for i in 3 : Rectangle {
         y: i == 1 ? root.mid : i == 0 ? 1px : root.height - 2px;
@@ -193,6 +195,18 @@ component ChangePlot inherits Rectangle {
             background: bar.level == 0 ? WorkbenchTheme.foreground
                 : bar.level > 0 ? root.ink : WorkbenchTheme.warning;
         }
+    }
+    if root.item.peak-back > 0 && root.item.rises + root.item.falls > 0 : Path {
+        width: 7px;
+        height: 7px;
+        x: clamp((root.item.changes.length - root.item.peak-back + 0.5) * root.step - self.width / 2,
+            2px, parent.width - self.width - 2px);
+        y: clamp(root.mid - root.item.changes[root.item.changes.length - root.item.peak-back].level * (root.mid - 2px) - self.height / 2,
+            2px, parent.height - self.height - 2px);
+        commands: "M 3.5 0 L 7 3.5 L 3.5 7 L 0 3.5 Z";
+        fill: WorkbenchTheme.foreground;
+        stroke: WorkbenchTheme.plot;
+        stroke-width: 1px;
     }
     // A plot-coloured halo separates the cursor from either sign of
     // change, even when the bar itself uses the foreground ink.
@@ -280,7 +294,7 @@ component ReadingCard inherits Rectangle {
         width: parent.width * 0.54 - 10px;
         height: 17px;
         horizontal-alignment: left;
-        text: (root.item.shared-scale && !root.changes ? "↕ " : "") + root.item.source + " · " + root.item.code;
+        text: ((root.changes ? root.item.shared-changes : root.item.shared-scale) ? "↕ " : "") + root.item.source + " · " + root.item.code;
         color: WorkbenchTheme.inactive-ink;
         font-size: 12px;
     }
@@ -314,7 +328,7 @@ component ReadingCard inherits Rectangle {
         width: parent.width - 20px;
         height: parent.height - self.y - 72px;
         item: root.item;
-        ink: root.ink;
+        ink: WorkbenchTheme.accent;
     }
     private property <length> axis-width: min(80px, max(44px, root.width * 0.17));
     if !root.changes && root.item.count > 0 : Rectangle {
@@ -453,7 +467,7 @@ component ReadingCard inherits Rectangle {
 }
 
 export component Dashboard inherits VerticalLayout {
-    private property <bool> changes;
+    private property <bool> changes: CardPanel.preview-changes;
     in property <bool> enabled: true;
     in property <bool> timed;
     in property <length> viewport-width;
@@ -571,15 +585,7 @@ export component Dashboard inherits VerticalLayout {
         }
     }
     if root.changes : Text {
-        text: @tr("Each bar compares adjacent readings. Above zero is a rise, below is a fall. Shading marks missing pairs. Each card has its own scale.");
-        color: WorkbenchTheme.foreground;
-        wrap: word-wrap;
-        font-size: 13px;
-        accessible-role: text;
-        accessible-label: self.text;
-    }
-    if root.changes : Text {
-        text: @tr("Hold a card to inspect changes. Drag or use ← →. Shift + ↑ ↓ selects the largest rise or fall. Esc returns to the largest change.");
+        text: @tr("Adjacent readings · ↑ Rise · ↓ Fall · Shading = missing pair · Diamond = largest change · ↕ Shared scale for matching PID and unit");
         color: WorkbenchTheme.foreground;
         wrap: word-wrap;
         font-size: 13px;
@@ -600,7 +606,7 @@ export component Dashboard inherits VerticalLayout {
         private property <int> columns: min(root.data.rows.length, root.viewport-width >= 938px ? 3 : root.viewport-width >= 610px ? 2 : 1);
         private property <int> lines: ceil(root.data.rows.length / max(1, self.columns));
         private property <length> gutter: 8px;
-        private property <length> card-height: clamp((root.viewport-height - 111px) / max(1, self.lines) - self.gutter, root.short ? 190px : 208px, 282px);
+        private property <length> card-height: clamp((root.viewport-height - (root.changes ? 128px : 111px)) / max(1, self.lines) - self.gutter, root.short ? 190px : 208px, 282px);
         height: self.lines * (self.card-height + self.gutter) - self.gutter;
         for row[i] in root.data.rows : ReadingCard {
             changes: root.changes;
@@ -612,6 +618,14 @@ export component Dashboard inherits VerticalLayout {
             x: Math.mod(i, max(1, parent.columns)) * (self.width + parent.gutter);
             y: floor(i / max(1, parent.columns)) * (self.height + parent.gutter);
         }
+    }
+    if root.changes : Text {
+        text: @tr("Hold a card to inspect changes. Drag or use ← →. Shift + ↑ ↓ selects the largest rise or fall. Esc returns to the largest change.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        font-size: 13px;
+        accessible-role: text;
+        accessible-label: self.text;
     }
     if !root.changes && root.data.rows.length > 1 : Text {
         text: @tr("↕ Same PID and unit on this page: shared value scale. Each card keeps its own time range and mean.");

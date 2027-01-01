@@ -910,6 +910,7 @@ pub(super) fn run(
                 | "monitor-session-interval"
                 | "monitor-session-inspect"
                 | "monitor-session-cards"
+                | "monitor-session-changes"
                 | "monitor-histogram"
                 | "monitor-export"
                 | "monitor-session-selection"
@@ -944,6 +945,7 @@ pub(super) fn run(
                 | "playback-session-inspect"
                 | "playback-cards"
                 | "playback-session-cards"
+                | "playback-session-changes"
                 | "playback-connected-cards"
                 | "playback-map"
                 | "playback-session-map"
@@ -985,11 +987,18 @@ pub(super) fn run(
     if automatic {
         ui.set_local_connection_requested(false);
     }
+    let cards_fixture = match fixture.as_str() {
+        "monitor-session-changes" => "monitor-session-cards",
+        "playback-session-changes" => "playback-session-cards",
+        other => other,
+    };
+    ui.global::<crate::CardPanel>()
+        .set_preview_changes(cards_fixture != fixture);
     if fixture.starts_with("monitor-") {
-        super::live_workbench::visual_fixture(&ui, &fixture)?;
+        super::live_workbench::visual_fixture(&ui, cards_fixture)?;
     }
     if fixture.starts_with("playback-") {
-        super::live_workbench::playback::visual_fixture(&ui, &fixture, open)?;
+        super::live_workbench::playback::visual_fixture(&ui, cards_fixture, open)?;
     }
     if page == 4 {
         ui.set_demo_status_key(super::UiStatus::None);

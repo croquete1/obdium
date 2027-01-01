@@ -73,6 +73,53 @@ fn export_peak_keeps_signed_latest_tie_and_never_crosses_missing_readings() {
 }
 
 #[test]
+fn card_changes_compare_amplitudes_without_sharing_peak_selection_or_filling_gaps() {
+    let start = Instant::now();
+    let end = start + Duration::from_secs(2);
+    let series = |ecu, unit, values: [Option<f32>; 3]| {
+        let points = values
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| {
+                v.map(|value| LiveHistorySample {
+                    observed_at: start + Duration::from_secs(i as u64),
+                    unit,
+                    value,
+                })
+            })
+            .collect();
+        prepare_card(
+            &Lane {
+                source: EcuSource::Can11(ecu),
+                ..lane(end)
+            },
+            Some(points),
+            end,
+            true,
+            None,
+            Some(0),
+        )
+    };
+    let km = Unit::KilometersPerHour;
+    let mut drafts = [
+        series(0x7E8, km, [Some(8.), Some(6.), Some(7.)]),
+        series(0x7E9, km, [Some(2.), Some(2.), Some(10.)]),
+        series(0x7EA, km, [Some(0.), None, Some(120.)]),
+        series(0x7EB, Unit::MilesPerHour, [Some(0.), Some(50.), None]),
+    ];
+    align_cards(&mut drafts);
+    let [a, b, gap, miles] = drafts.map(|draft| draft.card);
+    assert!(a.shared_changes && b.shared_changes);
+    assert_eq!((a.peak_back, b.peak_back), (2, 1));
+    assert_eq!(a.change_scale, "8");
+    assert_eq!(a.changes.row_data(0).unwrap().level, -0.25);
+    assert_eq!(b.changes.row_data(1).unwrap().level, 1.);
+    assert!(!gap.shared_changes && gap.change_scale.is_empty());
+    assert!(!miles.shared_changes);
+    assert_eq!(miles.change_scale, "50");
+}
+
+#[test]
 fn card_bars_use_signed_changes_not_elapsed_rates_and_preserve_unpaired_slots() {
     let start = Instant::now();
     let at = start + Duration::from_secs(8);

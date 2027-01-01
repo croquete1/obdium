@@ -229,11 +229,16 @@ pub(super) fn export_peak(row: &mut WatchTrace, peak: PeakChange) {
     row.export_elapsed = seconds(peak.elapsed).into();
 }
 
-fn card_changes(card: &mut crate::DashboardCard, points: &[Sample], held_language: Option<i32>) {
-    let Some(change) = peak_change(points) else {
+fn card_changes(
+    card: &mut crate::DashboardCard,
+    points: &[Sample],
+    held_language: Option<i32>,
+    change: Option<&PeakChange>,
+    peak: f64,
+) {
+    let Some(change) = change else {
         return;
     };
-    let peak = change.delta.abs();
     card.peak_back = (points.len() - 1 - change.index) as i32;
     let mut rise = 0.;
     let mut fall = 0.;
@@ -871,6 +876,7 @@ fn held_readings(
 #[derive(Default)]
 pub(super) struct CardDraft {
     pub(super) card: crate::DashboardCard,
+    peak: Option<PeakChange>,
     points: Option<Vec<Sample>>,
     stats: Option<Stats>,
     end: Option<Instant>,
@@ -908,6 +914,7 @@ pub(super) fn prepare_card<S>(
     };
     CardDraft {
         card,
+        peak: values.as_deref().and_then(peak_change),
         points: values,
         stats,
         end: at,
@@ -926,12 +933,18 @@ pub(super) fn align_cards(drafts: &mut [CardDraft]) {
         };
         let mut scale = stats.measured;
         let mut shared = false;
+        let mut amplitude = current.peak.as_ref().map(|p| p.delta.abs());
+        let mut shared_changes = false;
         for (other_index, other) in drafts.iter().enumerate() {
             if index != other_index
                 && current.card.code == other.card.code
                 && current.card.unit == other.card.unit
             {
                 if let Some(other_stats) = &other.stats {
+                    if let (Some(limit), Some(peer)) = (&mut amplitude, &other.peak) {
+                        *limit = limit.max(peer.delta.abs());
+                        shared_changes = true;
+                    }
                     scale.extend(other_stats.measured);
                     shared = true;
                 }
@@ -939,7 +952,8 @@ pub(super) fn align_cards(drafts: &mut [CardDraft]) {
         }
         let draft = &mut drafts[index];
         draft.card.shared_scale = shared;
-        draw_card(draft, scale);
+        draft.card.shared_changes = shared_changes;
+        draw_card(draft, scale, amplitude.unwrap_or_default());
     }
 }
 
@@ -964,7 +978,7 @@ pub(super) fn card<S>(
     draft.card
 }
 
-fn draw_card(draft: &mut CardDraft, scale: Scale) {
+fn draw_card(draft: &mut CardDraft, scale: Scale, amplitude: f64) {
     let (Some(stats), Some(points), Some(end)) = (&draft.stats, draft.points.as_deref(), draft.end)
     else {
         return;
@@ -992,7 +1006,7 @@ fn draw_card(draft: &mut CardDraft, scale: Scale) {
     if let Some(language) = held_language {
         held_readings(card, points, bounds, scale, stats.measured, language);
     }
-    card_changes(card, points, held_language);
+    card_changes(card, points, held_language, draft.peak.as_ref(), amplitude);
     card.span = seconds(duration).into();
     // Acquisition cards are relative to the first real observation. A
     // recording keeps its file origin even when the visible history rolls.

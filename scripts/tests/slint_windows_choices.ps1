@@ -449,7 +449,7 @@ function Assert-CardChanges {
         throw 'Card changes should be opt-in'
     }
     $control.Toggle()
-    $guide = 'Each bar compares adjacent readings. Above zero is a rise, below is a fall. Shading marks missing pairs. Each card has its own scale.'
+    $guide = 'Adjacent readings · ↑ Rise · ↓ Fall · Shading = missing pair · Diamond = largest change · ↕ Shared scale for matching PID and unit'
     $null = Get-TestControl $guide ([Windows.Automation.ControlType]::Text)
     $control = (Get-TestControl $label $button).GetCurrentPattern($toggle)
     if ($control.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {

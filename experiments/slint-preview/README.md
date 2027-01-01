@@ -74,8 +74,9 @@ the draft. **Fill in** copies a known response code to the editor.
 It does not send anything. **Run one read** remains a separate action.
 
 Select **Changes in read order** (Δ in compact windows) in **Cards** to
-compare neighbouring readings. Each card scales independently to the
-largest absolute change in its displayed history. The centre mark means
+compare neighbouring readings. Visible cards with matching PID and unit share the largest
+absolute change across their paired readings. A diamond marks each
+card’s own largest nonzero change, using the latest tie. The centre mark means
 no change. Shading indicates that at least one observation was missing.
 The bars show differences in the displayed unit. Elapsed time can vary.
 
