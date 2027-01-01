@@ -402,7 +402,11 @@ export component WorkbenchChart inherits Rectangle {
     private property <bool> inspecting: root.trend-selected || root.show-latest || (root.cursor > 0 && root.cursor < root.positions);
     private property <bool> selected-observed: root.trend-selected
         ? root.marks.readings[root.selected-position - 1].value != "" : root.marks.cursor-present;
-    private property <int> intervals: root.positions >= 9 && root.graph-width >= 290px ? 4
+    // Give each observation a label when a full number and gap mark fit.
+    // Keep dense histories bounded, including zoomed, offset windows.
+    private property <int> intervals: root.positions >= 2 && root.positions <= 12
+        && root.graph-width * 0.96 >= (root.positions - 1) * (root.marks.offset + root.positions < 100 ? 48px : 72px)
+        ? root.positions - 1 : root.positions >= 9 && root.graph-width >= 290px ? 4
         : root.positions >= 3 && root.graph-width >= 156px ? 2 : min(1, max(0, root.positions - 1));
     // Chart slots are indexed by observation order, never by elapsed time.
     pure function position-x(slot: int) -> length {

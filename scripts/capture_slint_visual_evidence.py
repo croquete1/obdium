@@ -1242,8 +1242,34 @@ def validate_scale_guides(pixels, width, height, appearance):
     raise ValueError("missing, faint or misaligned scale guides")
 
 
-def validate_gap_label(pixels, width, bottom, appearance):
-    """The middle slot in the live fixture is missing, never a numeric zero."""
+def require_recorded_gap(pixels, width, bottom, appearance, centre):
+    # The diagonals of 7 and × are antialiased. Even at the lightest
+    # allowed edge in light mode the ink must contrast against white.
+    ink = bytes.fromhex("774309" if appearance == 1 else "ffd598")
+    columns = set()
+    rows = 0
+    for y in range(bottom + 12, bottom + 35):
+        hits = 0
+        for dx in range(-18, 19):
+            start = 3 * (width * y + centre + dx)
+            pixel = pixels[start:start + 3]
+            if len(pixel) == 3 and all(abs(a - b) <= 22 for a, b in zip(pixel, ink)):
+                columns.add(dx)
+                hits += 1
+        rows += hits >= 2
+    if rows < 5 or not any(x <= -6 for x in columns) or not any(x >= 6 for x in columns):
+        raise ValueError("Missing or faint recorded gap label")
+
+
+def validate_gap_label(pixels, width, bottom, appearance, *, recorded=False):
+    """Live has one central gap. Replay lacks both observations 3 and 7."""
+    if recorded:
+        # Full-width replay at 1x. The plot has 92/50 px outer insets
+        # and a two percent margin at each end of the observation axis.
+        for slot in (2, 6):
+            centre = round(92 + (width - 142) * (0.02 + 0.96 * slot / 7))
+            require_recorded_gap(pixels, width, bottom, appearance, centre)
+        return
     centre = width // 2 + 21
     ink = bytes.fromhex("774309" if appearance == 1 else "ffd598")
     # Start below the base mark of the gap band. Require actual label strokes
@@ -1377,7 +1403,7 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
                 menu_open=None, comparison=None, expanded=None, trend=None, pair_theme=None, file_peak=False,
                 lanes=None, overview=None, time_pin=None, interval=None, inspected=None, file_map=None, focused_map=None,
                 cards=None, custom_statistics=None, custom_histogram=None, gap_inspection=None,
-                custom_anchor=None, scale_guides=None, gap_label=False, custom_scale=None):
+                custom_anchor=None, scale_guides=None, gap_label=None, custom_scale=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -1397,7 +1423,7 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
     if scale_guides is not None:
         bottom = validate_scale_guides(pixels, width, height, scale_guides)
         if gap_label:
-            validate_gap_label(pixels, width, bottom, scale_guides)
+            validate_gap_label(pixels, width, bottom, scale_guides, recorded=gap_label == "recorded-chart")
     if custom_anchor is not None:
         validate_custom_anchor(pixels, width, height, custom_anchor)
     if gap_inspection is not None:
@@ -1509,7 +1535,7 @@ def capture_matrix(binary, directory):
                 "chart-cursor", "recorded-chart-cursor", "recorded-chart-reference", "recorded-chart-distribution",
             ) else None,
             scale_guides=appearance if fixture in ("chart", "recorded-chart") else None,
-            gap_label=fixture == "chart",
+            gap_label=fixture if fixture in ("chart", "recorded-chart") else None,
             overview=(appearance, page == 5) if fixture in ("chart-zoom", "recorded-chart-zoom") else None,
             custom_scale=appearance if fixture == "custom-history" else None,
             custom_anchor=appearance if fixture == "custom-anchor" else None,

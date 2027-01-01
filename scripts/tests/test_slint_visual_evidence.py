@@ -30,6 +30,20 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "scale guides"):
                     CAPTURE.validate_scale_guides(image, 960, 540, theme)
 
+    def test_recorded_chart_requires_both_gap_labels_between_guides(self):
+        for theme, color in ((1, "774309"), (2, "ffd598")):
+            for first, missing in ((333, 781), (781, 333)):
+                pixels = bytearray(960 * 540 * 3)
+                for centre in (501, first, missing):
+                    if centre == missing:
+                        with self.assertRaisesRegex(ValueError, "gap label"):
+                            CAPTURE.validate_gap_label(pixels, 960, 315, theme, recorded=True)
+                    for y in range(330, 339):
+                        for dx in (-9, 7):
+                            start = (960 * y + centre + dx) * 3
+                            pixels[start:start + 6] = bytes.fromhex(color) * 2
+                CAPTURE.validate_gap_label(pixels, 960, 315, theme, recorded=True)
+
     def test_missing_slot_requires_label_below_the_gap_band(self):
         for theme, color in ((1, "774309"), (2, "ffd598")):
             pixels = bytearray(960 * 540 * 3)
