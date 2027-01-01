@@ -23,16 +23,22 @@ function Get-TestWindow {
     return $window
 }
 
-function Get-TestControl([string]$Label, [Windows.Automation.ControlType]$Role) {
+function Get-TestControl([string]$Label, [Windows.Automation.ControlType]$Role,
+                         [Windows.Automation.AutomationPattern]$Pattern = $null) {
     $deadline = $clock.Elapsed.TotalSeconds + 5
     do {
         $node = Find-StartupControl (Get-TestWindow) $Label $Role
         if ($node) {
             Assert-ControlOwner $child $handle $node
-            return $node
+            if (!$Pattern) { return $node }
+            # Resolve the current node on each read. A name can precede
+            # pattern availability. Never repeat an action or a value write.
+            $action = $null
+            if ($node.TryGetCurrentPattern($Pattern, [ref]$action)) { return $action }
         }
         Start-Sleep -Milliseconds 25
     } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    if ($Pattern) { throw "Unavailable $($Pattern.ProgrammaticName) for $Label" }
     throw "Unavailable control: $Label"
 }
 
@@ -57,16 +63,17 @@ function Assert-Selection([string]$Label, [string]$Expected) {
 }
 
 function Select-ListItem([string]$Label, [string]$Choice) {
-    $node = Get-TestControl $Label ([Windows.Automation.ControlType]::ComboBox)
-    $popup = $node.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $popup = Get-TestControl $Label ([Windows.Automation.ControlType]::ComboBox) `
+        ([Windows.Automation.ExpandCollapsePattern]::Pattern)
     $popup.Expand()
-    $item = Get-TestControl $Choice ([Windows.Automation.ControlType]::ListItem)
-    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    $item = Get-TestControl $Choice ([Windows.Automation.ControlType]::ListItem) `
+        ([Windows.Automation.SelectionItemPattern]::Pattern)
+    $item.Select()
 }
 
 function Select-Section([string]$Label) {
-    $button = Get-TestControl $Label ([Windows.Automation.ControlType]::Button)
-    $toggle = $button.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    $toggle = Get-TestControl $Label ([Windows.Automation.ControlType]::Button) `
+        ([Windows.Automation.TogglePattern]::Pattern)
     if ($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
         throw 'Unexpected navigation state'
     }
@@ -160,6 +167,10 @@ function Assert-ExpansionEffects {
 }
 
 function Assert-ChoiceEffects {
+    trap {
+        [Console]::Error.WriteLine($_.ScriptStackTrace)
+        break
+    }
     $buttonRole = [Windows.Automation.ControlType]::Button
     $null = Get-TestControl 'Show connection panel' $buttonRole
     foreach ($label in @('List serial ports', 'Disconnect adapter', 'Cancel operation and close session')) {
@@ -180,10 +191,10 @@ function Assert-ChoiceEffects {
     Assert-Selection 'Speed unit' 'mph'
 
     Select-Section 'Diagnostics'
-    $entry = Get-TestControl 'DTC to look up' ([Windows.Automation.ControlType]::Edit)
-    $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('P0310')
-    $button = Get-TestControl 'Look up DTC' ([Windows.Automation.ControlType]::Button)
-    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $entry = Get-TestControl 'DTC to look up' ([Windows.Automation.ControlType]::Edit) `
+        ([Windows.Automation.ValuePattern]::Pattern)
+    $entry.SetValue('P0310')
+    Invoke-MonitorButton 'Look up DTC'
     $text = [Windows.Automation.ControlType]::Text
     $null = Get-TestControl 'Cylinder 10 Misfire Detected' $text
     Select-Section 'Settings'
@@ -206,8 +217,10 @@ function Assert-ChoiceEffects {
     } while ($clock.Elapsed.TotalSeconds -lt $deadline)
     if ($notes.Count -ne 1) { throw 'Missing or duplicate Portuguese technical note' }
 
-    $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('P0407')
-    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $entry = Get-TestControl 'DTC a pesquisar' ([Windows.Automation.ControlType]::Edit) `
+        ([Windows.Automation.ValuePattern]::Pattern)
+    $entry.SetValue('P0407')
+    Invoke-MonitorButton 'Pesquisar DTC'
     $null = Get-TestControl 'Exhaust Gas Recirculation Sensor ''B'' Circuit Low' $text
     $deadline = $clock.Elapsed.TotalSeconds + 5
     do {
@@ -236,8 +249,9 @@ function Assert-ChoiceEffects {
 }
 
 function Invoke-MonitorButton([string]$Label) {
-    $button = Get-TestControl $Label ([Windows.Automation.ControlType]::Button)
-    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $action = Get-TestControl $Label ([Windows.Automation.ControlType]::Button) `
+        ([Windows.Automation.InvokePattern]::Pattern)
+    $action.Invoke()
 }
 
 function Set-ComparisonLanes([bool]$Enabled) {
