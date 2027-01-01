@@ -799,6 +799,21 @@ fn the_fourth_trace_stays_interactive_after_resizing_with_both_sidebars_open() {
 
 // Find the two horizontal chart borders before interacting with the
 // native TouchArea. Do not rely on a fixed font or toolbar height.
+// The workspace alone uses the grid token. With the native theme the
+// plot has a stronger frame. Measure a continuous edge in either theme,
+// never the combined width of unrelated controls on the same scanline.
+fn chart_edge(row: &[[u8; 4]]) -> Option<(usize, usize)> {
+    let mut x = 0;
+    row.chunk_by(|a, b| a == b)
+        .filter_map(|run| {
+            let left = x;
+            x += run.len();
+            matches!(run[0], [0x82, 0x93, 0x9b, 255] | [0x63, 0x7c, 0x87, 255])
+                .then_some((left, x - 1))
+        })
+        .max_by_key(|(left, right)| right - left)
+}
+
 #[test]
 fn the_expanded_panel_inspects_a_gap_and_a_real_zero_at_the_rendered_positions() {
     use slint::platform::WindowEvent;
@@ -821,15 +836,8 @@ fn the_expanded_panel_inspects_a_gap_and_a_real_zero_at_the_rendered_positions()
         .enumerate()
         .filter_map(|(y, row)| {
             let row = row.as_chunks::<4>().0;
-            let grid = [0x82, 0x93, 0x9b, 0xff];
-            let count = row.iter().filter(|p| **p == grid).count();
-            (count > width * 3 / 4).then(|| {
-                (
-                    y,
-                    row.iter().position(|p| *p == grid).unwrap(),
-                    row.iter().rposition(|p| *p == grid).unwrap(),
-                )
-            })
+            let (left, right) = chart_edge(row)?;
+            (right + 1 - left > width * 3 / 4).then_some((y, left, right))
         })
         .collect::<Vec<_>>();
     let &(top, left, right) = rows.first().expect("visible plot");
@@ -1015,8 +1023,9 @@ fn chart_area_keyboard_expands_the_measurement_and_restores_the_original_view() 
         let mut width = 0;
         for row in image.as_bytes().chunks_exact(image.width() as usize * 4) {
             let pixels = row.as_chunks::<4>().0;
-            let grid = [0x82, 0x93, 0x9b, 255];
-            width = width.max(pixels.iter().filter(|&&px| px == grid).count());
+            if let Some((left, right)) = chart_edge(pixels) {
+                width = width.max(right + 1 - left);
+            }
             for (height, &pixel) in heights.iter_mut().zip(pixels) {
                 if pixel == [0x87, 0x55, 0x1d, 255] {
                     *height += 1;

@@ -3530,7 +3530,7 @@ export component PreviewWindow inherits Window {
             }
             Rectangle { width: root.workbench-connection-open ? 1px : 0px; background: WorkbenchTheme.border; }
             Rectangle {
-                background: WorkbenchTheme.surface;
+                // The window already paints the same opaque surface.
                 vertical-stretch: 1;
                 horizontal-stretch: 1;
                 clip: true;
