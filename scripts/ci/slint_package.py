@@ -76,17 +76,21 @@ def inventory(root: Path, binary: str) -> dict[str, PackageFile]:
     return {name: PackageFile.capture(source) for name, source in files.items()}
 
 
+def comparison_inventory(current: dict[str, PackageFile], binary: str,
+                         baseline: Path) -> dict[str, PackageFile]:
+    if baseline.is_symlink() or baseline.resolve() != baseline.parent.resolve() / baseline.name:
+        raise ValueError("Invalid baseline directory")
+    previous = inventory(baseline, binary)
+    if previous[binary].sha256 == current[binary].sha256:
+        raise ValueError("Cannot verify an upgrade with the same executable")
+    print(f"Previous executable SHA-256 {previous[binary].sha256.hex()}")
+    print(f"Current executable SHA-256 {current[binary].sha256.hex()}")
+    return previous
+
+
 def previous_inventory(work: Path, current: dict[str, PackageFile], binary: str,
                        baseline: Path | None) -> dict[str, PackageFile]:
-    previous = current
-    if baseline is not None:
-        if baseline.is_symlink() or baseline.resolve() != baseline.parent.resolve() / baseline.name:
-            raise ValueError("Invalid baseline directory")
-        previous = inventory(baseline, binary)
-        if previous[binary].sha256 == current[binary].sha256:
-            raise ValueError("Cannot verify an upgrade with the same executable")
-        print(f"Previous executable SHA-256 {previous[binary].sha256.hex()}")
-        print(f"Current executable SHA-256 {current[binary].sha256.hex()}")
+    previous = current if baseline is None else comparison_inventory(current, binary, baseline)
 
     # Retain the independent non-executable marker in both test modes.
     licence = work / "previous-license"
@@ -414,24 +418,44 @@ def check_debian(work: Path, files: dict[str, PackageFile], *, baseline: Path | 
     print("Private DEB install, invalid update, upgrade, recovery and removal verified")
 
 
+def check_windows_zip(work: Path, files: dict[str, PackageFile], *,
+                      baseline: Path | None) -> None:
+    binary = NAME + ".exe"
+    verify_windows_gui_subsystem(files[binary].source)
+    if baseline is None:
+        stages = (files,)
+        candidate = 0
+    else:
+        previous = comparison_inventory(files, binary, baseline)
+        verify_windows_gui_subsystem(previous[binary].source)
+        # Each extraction is clean. Only the external profile survives
+        # across the upgrade, recovery and second upgrade.
+        stages = (previous, files, previous, files)
+        candidate = 1
+
+    profile = UpgradeProfile.create(work)
+    for index, payload in enumerate(stages):
+        directory = work / f"ZIP {index}"
+        directory.mkdir()
+        installed = portable(directory, payload)
+        smoke(work, installed, payload, profile, negative_control=index == candidate)
+
+
 def main() -> None:
     if sys.platform not in ("win32", "linux"):
         raise SystemExit("Only Windows and Linux are active")
     windows = sys.platform == "win32"
     baseline = None
     if sys.argv[1:]:
-        if windows or sys.argv[1:] != ["--compare-baseline"]:
-            raise SystemExit("Expected no arguments or --compare-baseline on Linux")
+        if sys.argv[1:] != ["--compare-baseline"]:
+            raise SystemExit("Expected no arguments or --compare-baseline")
         baseline = ROOT / ".baseline"
     binary = NAME + (".exe" if windows else "")
     files = inventory(ROOT, binary)
-    if windows:
-        verify_windows_gui_subsystem(files[binary].source)
     with tempfile.TemporaryDirectory(prefix="obdium-native-") as directory:
         work = Path(directory).resolve(strict=True)
         if windows:
-            profile = UpgradeProfile.create(work)
-            smoke(work, portable(work, files), files, profile, negative_control=True)
+            check_windows_zip(work, files, baseline=baseline)
         else:
             check_debian(work, files, baseline=baseline)
 

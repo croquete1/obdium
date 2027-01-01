@@ -5,6 +5,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import unittest
+from unittest.mock import patch
 
 from scripts.ci import slint_package as package
 
@@ -143,6 +144,42 @@ class PackageTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(item.source.read_bytes())
         return baseline, baseline / self.files[self.binary].source.relative_to(self.root)
+
+    def test_windows_zip_reopens_both_versions_with_one_profile(self):
+        write_pe(self.files[self.binary].source, 2)
+        self.files = package.inventory(self.root, self.binary)
+        baseline, executable = self.make_baseline()
+        with executable.open("ab") as stream:
+            stream.write(b"old")
+        (baseline / "LICENSE").write_bytes(b"old licence")
+        launches = []
+
+        def observe(work, installed, files, profile, *, negative_control):
+            package.verify(installed, files)
+            profile.verify()
+            launches.append((installed, profile, (installed / "LICENSE").read_bytes(),
+                             (installed / self.binary).read_bytes(), negative_control))
+
+        with patch.object(package, "smoke", side_effect=observe):
+            package.check_windows_zip(self.root, self.files, baseline=baseline)
+        paths, profiles, licences, images, controls = zip(*launches)
+        self.assertEqual(len(set(paths)), 4)
+        self.assertTrue(all(profile is profiles[0] for profile in profiles))
+        self.assertEqual(licences, (b"old licence", b"fixture") * 2)
+        self.assertEqual(images, (executable.read_bytes(), self.files[self.binary].source.read_bytes()) * 2)
+        self.assertEqual(controls, (False, True, False, False))
+
+    def test_windows_zip_rejects_console_or_identical_baseline_before_launch(self):
+        write_pe(self.files[self.binary].source, 2)
+        self.files = package.inventory(self.root, self.binary)
+        baseline, executable = self.make_baseline()
+        with patch.object(package, "smoke") as launch:
+            with self.assertRaisesRegex(ValueError, "same executable"):
+                package.check_windows_zip(self.root, self.files, baseline=baseline)
+            write_pe(executable, 3)
+            with self.assertRaisesRegex(ValueError, "GUI subsystem"):
+                package.check_windows_zip(self.root, self.files, baseline=baseline)
+            launch.assert_not_called()
 
     def test_rejects_reusing_the_candidate_even_with_a_distinct_licence(self):
         baseline, executable = self.make_baseline()
