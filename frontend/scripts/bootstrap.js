@@ -9,6 +9,11 @@ function createChart(graphId) {
   const ctx = chart.getContext("2d");
   if (!ctx) return;
 
+  const style = window.getComputedStyle(chart);
+  const ink = style.getPropertyValue("--color-text-primary").trim();
+  const guide = style.getPropertyValue("--color-border-strong").trim();
+  if (!ink || !guide) return;
+
   return new Chart(ctx, {
     type: "line",
     data: {
@@ -16,10 +21,12 @@ function createChart(graphId) {
       datasets: [
         {
           data: [],
-          borderColor: "#f7f3ff",
+          borderColor: ink,
           borderWidth: 2,
           fill: false,
-          tension: 0.1,
+          // Cubic smoothing invents extrema between identical readings.
+          tension: 0,
+          spanGaps: false,
         },
       ],
     },
@@ -37,8 +44,10 @@ function createChart(graphId) {
       },
       scales: {
         x: {
+          grid: { color: guide },
+          border: { color: guide },
           ticks: {
-            color: "#f7f3ff",
+            color: ink,
             font: {
               family: "Montserrat, Arial, sans-serif",
               size: 12,
@@ -48,7 +57,7 @@ function createChart(graphId) {
           title: {
             display: true,
             text: "",
-            color: "#f7f3ff",
+            color: ink,
             font: {
               family: "Montserrat, Arial, sans-serif",
               size: 12,
@@ -58,8 +67,10 @@ function createChart(graphId) {
         },
         y: {
           beginAtZero: true,
+          grid: { color: guide },
+          border: { color: guide },
           ticks: {
-            color: "#f7f3ff",
+            color: ink,
             font: {
               family: "Montserrat, Arial, sans-serif",
               size: 12,
@@ -69,7 +80,7 @@ function createChart(graphId) {
           title: {
             display: true,
             text: "",
-            color: "#f7f3ff",
+            color: ink,
             font: {
               family: "Montserrat, Arial, sans-serif",
               size: 12,
@@ -80,7 +91,7 @@ function createChart(graphId) {
       },
       elements: {
         point: {
-          backgroundColor: "#f7f3ff",
+          backgroundColor: ink,
           borderWidth: 0,
           // A single observation between gaps has no line segment.
           radius: ({ chart, dataset }) => {

@@ -431,6 +431,7 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
     let listenerCalls = 0;
     let rejectPendingListener;
     const window = {
+      getComputedStyle: () => ({ getPropertyValue: () => "#ffffff" }),
       connected: true,
       __TAURI__: { event: {} },
       addEventListener(name, callback) {
