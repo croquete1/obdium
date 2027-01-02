@@ -30,7 +30,7 @@ enviam pedidos, não modificam dados gravados nem mudam a sessão.
 Windows 11 x64 10.0.26200, Core Ultra 9 185H, Rust 1.100.0 MSVC,
 Python 3.14.4, Slint 1.19.1, compilações release offline com Cargo.lock.
 A ordem de composição foi #531, #530 em `fc7e1234`, main em `104253ee` e
-#490 em `829e35e6`. A usa #531 em `88df23c6` e a árvore
+[PR #490](https://github.com/croquete1/obdium/pull/490) em `829e35e6`. A usa #531 em `88df23c6` e a árvore
 `1515f05b7a06247dd3a11d368edb7270415642ae`. B usa a árvore
 `62d50a057b4595d85f39df188c3dc0f491e2fcf0`. A composição final
 com #531 em `35712d73` apenas corrige a preparação do teste Rust de
