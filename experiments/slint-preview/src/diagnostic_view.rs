@@ -604,8 +604,9 @@ pub(crate) fn observed_capability_rows(snapshot: &CapabilitySnapshot) -> Vec<Cap
 }
 
 pub(super) fn chart_number(value: f32, unit: Unit) -> String {
-    // Match the live row for fractional RPM without losing PID 0C quarter steps.
-    if unit == Unit::RPM && value.fract() != 0.0 {
+    // Keep the precision of fractional PID readings shown in the live row.
+    // In particular, a small configured flow must not become a genuine zero.
+    if value.fract() != 0.0 && matches!(unit, Unit::RPM | Unit::GramsPerSecond | Unit::KiloPascal) {
         return value.to_string();
     }
     format!("{value:.1}")
@@ -2215,6 +2216,17 @@ mod tests {
                 if offset == 0 { "960.25" } else { "960.75" }
             );
         }
+    }
+
+    #[test]
+    fn trend_labels_preserve_air_flow_hundredths_and_low_configured_values() {
+        let flow = Unit::GramsPerSecond;
+        for (value, label) in [(0.01, "0.01"), (0.04, "0.04"), (5.27, "5.27")] {
+            assert_eq!(chart_number(value, flow), label);
+        }
+        assert_eq!(chart_number(0.0, flow), "0.0");
+        assert_eq!(chart_number(0.0039, Unit::KiloPascal), "0.0039");
+        assert_eq!(chart_number(750.25, Unit::RPM), "750.25");
     }
 
     #[test]
