@@ -77,10 +77,17 @@ def validate(report, scale):
         raise ValueError(f"Unexpected WebView viewport: {viewport}")
     for key in ("chartUpdateMs", "nextFramePairMs"):
         stats = report[key]
-        if not 0 <= stats["median"] <= stats["p95"] < math.inf:
+        if (any(type(stats[k]) not in (int, float) for k in ("median", "p95"))
+                or not 0 <= stats["median"] <= stats["p95"] < math.inf):
             raise ValueError("Invalid native timing")
+    for key in ("median", "p95"):
+        if report["nextFramePairMs"][key] < report["chartUpdateMs"][key]:
+            raise ValueError("Frame interval shorter than the enclosed chart update")
     capacity = report["capacityVerification"]
-    if (report["updates"] != 45 or report["nativeEvents"] != 115
+    if (report["traceRowsPerCycle"] != 9 or report["measuredCycles"] != 5
+            or type(report["warmupCycles"]) is not int or report["warmupCycles"] != 1
+            or capacity["oldestRetainedValue"] != 810 or capacity["latestRetainedValue"] != 1400
+            or report["updates"] != 45 or report["nativeEvents"] != 115
             or report["distinctCanvasDigests"] != 9 or capacity["inputRows"] != 61
             or capacity["retainedRows"] != 60 or capacity["visibleCanvasChanged"] is not True):
         raise ValueError("Incomplete native chart evidence")

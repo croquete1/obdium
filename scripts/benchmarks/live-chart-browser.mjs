@@ -135,10 +135,17 @@ function sample(row) {
   return { sessionId: "2", name: "RPM", value: row.value, unit: row.unit };
 }
 
+async function waitForVisibleFrame() {
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  if (document.visibilityState !== "visible") throw new Error("Hidden native chart");
+}
+
 async function verifyCapacityWindow(chart, delivery, capacity) {
   const trace = capacity ? parseCapacityTrace(capacity) : await loadCapacityTrace();
   const context = chart.canvas.getContext("2d");
   if (!context) throw new Error("The production chart has no Canvas2D context");
+  let fullDigest;
+  let retainedDigest;
   const beforeCapacityDigest = pixelDigest(context.getImageData(0, 0, chart.canvas.width, chart.canvas.height));
   const originalSetInterval = window.setInterval;
   let tick;
@@ -169,9 +176,15 @@ async function verifyCapacityWindow(chart, delivery, capacity) {
       if (JSON.stringify(chart.data.labels) !== JSON.stringify(expectedLabels)) {
         throw new Error(`Production chart capacity labels differ at row ${row.sequence}`);
       }
+      if (expected.length === MAX_CHART_POINTS) {
+        if (capacity) await waitForVisibleFrame();
+        const digest = pixelDigest(verifyFrame(chart, expected.map((sample) => sample.value), window));
+        if (index === MAX_CHART_POINTS - 1) fullDigest = digest;
+        else retainedDigest = digest;
+      }
     }
-    const retained = trace.slice(-MAX_CHART_POINTS).map((sample) => sample.value);
-    const visibleCanvasChanged = beforeCapacityDigest !== pixelDigest(verifyFrame(chart, retained, window));
+    const visibleCanvasChanged = retainedDigest !== undefined && fullDigest !== undefined
+      && beforeCapacityDigest !== retainedDigest && fullDigest !== retainedDigest;
     if (!visibleCanvasChanged) {
       throw new Error("Production chart did not visibly render the retained capacity window");
     }
@@ -297,8 +310,7 @@ export async function runLiveChartBenchmark({
           );
         }
         if (native) {
-          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-          if (document.visibilityState !== "visible") throw new Error("Hidden native chart");
+          await waitForVisibleFrame();
           if (cycle >= warmupCycles) frames.push(performance.now() - frameStart);
         }
         const frame = verifyFrame(chart, expected, window);
@@ -344,6 +356,7 @@ export async function runLiveChartBenchmark({
       pixelHeight: chart.canvas.height,
     },
     traceRowsPerCycle: trace.length,
+    warmupCycles,
     measuredCycles,
     updates: updates.length,
     capacityVerification,

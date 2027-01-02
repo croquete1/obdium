@@ -16,8 +16,10 @@ def evidence():
         "viewport": {"width": 960, "height": 540, "deviceScaleFactor": 1.5},
         "chartUpdateMs": {"median": 1.0, "p95": 1.5},
         "nextFramePairMs": {"median": 10, "p95": 20},
+        "traceRowsPerCycle": 9, "measuredCycles": 5, "warmupCycles": 1,
         "updates": 45, "nativeEvents": 115, "distinctCanvasDigests": 9,
         "capacityVerification": {
+            "oldestRetainedValue": 810, "latestRetainedValue": 1400,
             "inputRows": 61, "retainedRows": 60, "visibleCanvasChanged": True,
         },
     }
@@ -52,3 +54,19 @@ class NativeChartTest(unittest.TestCase):
                 report[key]["p95"] = value
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                     probe.validate(report, 150)
+
+    def test_rejects_mismatched_cycle_or_retained_endpoints(self):
+        for key in ("traceRowsPerCycle", "measuredCycles", "warmupCycles",
+                    "oldestRetainedValue", "latestRetainedValue"):
+            report = evidence()
+            fields = report if key in report else report["capacityVerification"]
+            fields[key] += 1
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                probe.validate(report, 150)
+
+    def test_rejects_boolean_metrics_and_impossible_frame_order(self):
+        for key, value in (("chartUpdateMs", True), ("nextFramePairMs", 0.5)):
+            report = evidence()
+            report[key]["median"] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                probe.validate(report, 150)

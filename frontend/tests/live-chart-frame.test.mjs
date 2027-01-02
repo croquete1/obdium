@@ -25,6 +25,7 @@ function fixture() {
     },
     currentDevicePixelRatio: 1,
     chartArea: box,
+    options: { scales: { x: { title: { text: "TIME" } }, y: { title: { text: "RPM" } } } },
     getDatasetMeta: () => ({ data: points }),
     isDatasetVisible: () => true,
     data: { datasets: [{ spanGaps: false }] },
@@ -60,4 +61,20 @@ test("reject shifted values, invented zeros and interpolation across gaps", () =
   chart.data.datasets[0].spanGaps = false;
   points[2].x -= 1;
   assert.throws(() => verifyFrame(chart, readings, viewport), /position 3/);
+});
+
+test("a skipped sample cannot retain a stale zero or a connecting stroke", () => {
+  for (const y of [16, 20]) {
+    const { chart, image } = fixture();
+    image.data.set([247, 243, 255, 255], (48 * y + 8) * 4);
+    assert.throws(() => verifyFrame(chart, readings, viewport), /stroke in gap 2/);
+  }
+});
+
+test("a correct curve cannot stand in for the wrong quantity or time axis", () => {
+  for (const axis of ["x", "y"]) {
+    const { chart } = fixture();
+    chart.options.scales[axis].title.text = "km/h";
+    assert.throws(() => verifyFrame(chart, readings, viewport), /axis/);
+  }
 });
