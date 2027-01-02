@@ -73,11 +73,18 @@ class Capture:
                 time.sleep(0.002)
             elif item[0] > start:
                 frames.append(item)
-        # Delivery may precede the frame timestamp. Use one closing QPC
-        # bound for the whole observation, without clamping any sample.
+        # WGC can deliver the last image just before its scheduled tick.
+        # Keep the sample gated until QPC reaches it. Bound the lead to
+        # one 60 Hz interval and never move or discard the timestamp.
         closed = self.now()
-        if any(timestamp > closed for timestamp, _ in frames):
-            raise ValueError("Frame time is ahead of the observer")
+        latest = max((timestamp for timestamp, _ in frames), default=closed)
+        if latest > closed:
+            lead = (latest - closed) / 10_000_000
+            if lead > 1 / 60:
+                raise ValueError("Frame clock exceeds one refresh interval")
+            time.sleep(lead)
+            if latest > self.now():
+                raise ValueError("Frame time is ahead of the observer")
         return frames
 
 

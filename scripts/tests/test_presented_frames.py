@@ -46,6 +46,28 @@ class PresentedFrames(unittest.TestCase):
         with self.assertRaises(ValueError):
             collect(130)
 
+    def test_early_delivery_of_last_frame_waits_for_its_unmodified_timestamp(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        capture = SimpleNamespace(now=Mock(side_effect=[1_000_000, 1_014_322]),
+                                  read=lambda _: (1_014_321, 42))
+        with patch.object(probe.time, "monotonic", side_effect=[0, 0.119, 0.121]), \
+                patch.object(probe.time, "sleep") as wait:
+            frames = probe.Capture.collect(capture, 900_000, (0, 0, 960, 540))
+        self.assertEqual(frames, [(1_014_321, 42)])
+        wait.assert_called_once_with(0.0014321)
+
+    def test_reject_large_clock_disagreement_without_waiting(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        capture = SimpleNamespace(now=lambda: 1_000_000, read=lambda _: (2_000_000, 42))
+        with patch.object(probe.time, "monotonic", side_effect=[0, 0.119, 0.121]), \
+                patch.object(probe.time, "sleep") as wait, self.assertRaises(ValueError):
+            probe.Capture.collect(capture, 900_000, (0, 0, 960, 540))
+        wait.assert_not_called()
+
     def test_processing_keeps_its_native_scope_and_rejects_bad_timings(self):
         for tauri, name in [(True, "chartUpdateMs"), (False, "modelUpdateMs")]:
             report = {name: {"median": 0.1, "p95": 0.3}}
