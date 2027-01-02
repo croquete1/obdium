@@ -248,8 +248,11 @@ msgstr "Preferências importadas e verificadas."
 msgid "Previous preferences restored and verified."
 msgstr "Preferências anteriores restauradas e verificadas."
 
-msgid "Review a portable Slint profile, an export from the previous version or your backup. Local units take priority. To use the file values, choose the imported units after applying."
-msgstr "Reveja um perfil portátil do Slint, uma exportação da versão anterior ou uma cópia de segurança. As unidades locais têm prioridade. Para usar os valores do ficheiro, selecione as unidades importadas depois de aplicar."
+msgid "Review a portable Slint profile, an export from the previous version or your backup. Local units take priority."
+msgstr "Reveja um perfil portátil do Slint, uma exportação anterior ou uma cópia de segurança. As unidades locais têm prioridade."
+
+msgid "To use the file values, choose the imported units after applying."
+msgstr "Para usar os valores do ficheiro, selecione as unidades importadas depois de aplicar."
 
 msgid "Review backup"
 msgstr "Rever cópia"
@@ -258,7 +261,7 @@ msgid "Review import"
 msgstr "Rever importação"
 
 msgid "Unit changes: {} of 6"
-msgstr "Unidades a alterar · {} de 6"
+msgstr "Alterações · {} de 6"
 
 msgid "! Local overrides: {}"
 msgstr "! Prioridade local: {}"

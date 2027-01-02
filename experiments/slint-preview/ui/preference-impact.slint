@@ -17,7 +17,6 @@ component ImpactCell inherits Text {
 
 component ImpactRow inherits Rectangle {
     in property <bool> heading;
-    in property <length> row-height;
     in property <string> label;
     in property <string> before;
     in property <string> imported;
@@ -27,8 +26,8 @@ component ImpactRow inherits Rectangle {
     private property <bool> conflict: root.local && root.imported != root.after;
     private property <bool> changed-unit: !root.heading && root.before != root.after;
     private property <string> effective: root.local ? @tr("{} · local", root.after) : root.after;
-    min-height: max(root.row-height, cells.min-height);
-    preferred-height: max(root.row-height, cells.preferred-height);
+    min-height: max(20px, cells.preferred-height);
+    preferred-height: max(36px, self.min-height);
     vertical-stretch: 0;
     background: root.heading || Math.mod(root.ordinal, 2) == 1 ? WorkbenchTheme.panel : transparent;
     accessible-role: text;
@@ -114,27 +113,33 @@ export component SavedPreferenceUnits inherits VerticalLayout {
     SavedUnitRow { values: root.values; offset: 3; }
 }
 
-export component PreferenceImpactTable inherits VerticalLayout {
+export component PreferenceImpactTable inherits Rectangle {
     in property <[UnitImpact]> rows;
-    in property <length> row-height;
+    in property <length> available-height;
     in property <bool> restore;
     pure callback display-unit(string) -> string;
-    spacing: WorkbenchTheme.border-width;
-    ImpactRow {
-        heading: true;
-        row-height: root.row-height;
-        label: @tr("Quantity");
-        before: @tr("Current");
-        imported: root.restore ? @tr("Backup") : @tr("File");
-        after: @tr("After applying");
-    }
-    for unit[i] in root.rows : ImpactRow {
-        ordinal: i;
-        row-height: root.row-height;
-        label: ProfileUnits.labels[i];
-        before: root.display-unit(unit.before);
-        imported: root.display-unit(unit.imported);
-        after: root.display-unit(unit.after);
-        local: unit.local;
+    // Let wrapped labels take their own minimum before sharing spare
+    // height. If even the minimum cannot fit, keep the parent scrollable.
+    min-width: grid.min-width;
+    min-height: grid.min-height;
+    preferred-height: clamp(root.available-height, grid.min-height, grid.preferred-height);
+    vertical-stretch: 0;
+    grid := VerticalLayout {
+        spacing: WorkbenchTheme.border-width;
+        ImpactRow {
+            heading: true;
+            label: @tr("Quantity");
+            before: @tr("Current");
+            imported: root.restore ? @tr("Backup") : @tr("File");
+            after: @tr("After applying");
+        }
+        for unit[i] in root.rows : ImpactRow {
+            ordinal: i;
+            label: ProfileUnits.labels[i];
+            before: root.display-unit(unit.before);
+            imported: root.display-unit(unit.imported);
+            after: root.display-unit(unit.after);
+            local: unit.local;
+        }
     }
 }

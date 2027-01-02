@@ -324,6 +324,32 @@ mod tests {
     }
 
     #[test]
+    fn backup_review_reflows_while_open_without_confirming_or_hiding_the_reference() {
+        let view = Settings::open();
+        let ui = &view.ui;
+        let mut review = ui.get_preference_review();
+        review.restore = true;
+        ui.set_preferences_backup_available(true);
+        ui.set_preference_review(review);
+        ui.invoke_focus_review();
+        for (width, height, language) in [
+            (1440., 810., crate::UiLanguage::English),
+            (960., 540., crate::UiLanguage::PortuguesePortugal),
+            (1024., 576., crate::UiLanguage::PortuguesePortugal),
+            (960., 540., crate::UiLanguage::English),
+        ] {
+            ui.window().set_size(slint::LogicalSize::new(width, height));
+            crate::apply_ui_language(ui, language).unwrap();
+            slint::platform::update_timers_and_animations();
+            ui.window().take_snapshot().unwrap();
+            assert!(ui.get_preference_review_fits(), "{width} {language:?}");
+            assert!(ui.invoke_review_width_overflow() <= 1.);
+            assert!(!ui.get_restore_preferences_confirmed());
+            assert!(ui.get_preference_review().restore);
+        }
+    }
+
+    #[test]
     fn migration_review_marks_only_the_changed_rows_at_the_start_of_the_table() {
         let view = Settings::open();
         let ui = &view.ui;

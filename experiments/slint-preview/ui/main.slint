@@ -6845,7 +6845,7 @@ export component PreviewWindow inherits Window {
                         Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         migration := SectionTitle { text: @tr("Preference migration"); }
                         Text {
-                            text: @tr("Review a portable Slint profile, an export from the previous version or your backup. Local units take priority. To use the file values, choose the imported units after applying.");
+                            text: @tr("Review a portable Slint profile, an export from the previous version or your backup. Local units take priority.");
                             wrap: word-wrap;
                         }
                         HorizontalLayout {
@@ -6889,6 +6889,12 @@ export component PreviewWindow inherits Window {
                                 values: root.saved-values;
                                 description: root.saved-units;
                             }
+                        }
+                        Text {
+                            text: @tr("To use the file values, choose the imported units after applying.");
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
                         }
                         if root.preference-summary.loaded : VerticalLayout {
                             spacing: WorkbenchTheme.space-2;
@@ -6956,12 +6962,12 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: max(1px, parent.height - decision-bar.height);
                     y: 0px;
-                    WorkbenchColumn {
+                    review-content := WorkbenchColumn {
                         padding: WorkbenchTheme.space-2;
                         padding-top: WorkbenchTheme.space-1;
                         padding-right: WorkbenchTheme.space-4;
                         spacing: review-scroll.visible-height < 350px ? 2px : WorkbenchTheme.space-1;
-                        HorizontalLayout {
+                        review-heading := HorizontalLayout {
                             spacing: WorkbenchTheme.space-2;
                             Text {
                                 text: root.preference-review.restore ? @tr("Review backup") : @tr("Review import");
@@ -6996,34 +7002,40 @@ export component PreviewWindow inherits Window {
                         }
                         impact := PreferenceImpactTable {
                             rows: root.preference-review.rows;
-                            row-height: clamp((review-scroll.visible-height - 179px) / 7, 20px, 36px);
+                            available-height: review-scroll.visible-height
+                                - review-heading.preferred-height - review-notes.preferred-height
+                                - review-content.padding-top - review-content.padding-bottom
+                                - 2 * review-content.spacing;
                             restore: root.preference-review.restore;
                             display-unit(value) => { return root.flow-unit-text(root.unit-text(value)); }
                         }
-                        if root.preference-review.overrides-unreadable : WorkbenchAlert {
-                            text: @tr("Local units could not be read. The preview uses the units in the snapshot.");
-                        }
-                        if root.units-dirty : WorkbenchAlert {
-                            text: @tr("Unsaved unit changes are excluded from this preview.");
-                        }
-                        Text {
-                            text: root.connection-description(root.preference-review.candidate);
-                            color: WorkbenchTheme.foreground;
-                            font-weight: 600;
-                            wrap: word-wrap;
-                        }
-                        review-notice := Text {
-                            text: @tr("Port hidden. Auto-connect off.");
-                            color: WorkbenchTheme.foreground;
-                            wrap: word-wrap;
-                        }
-                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
-                        review-reference := Text {
-                            text: @tr("For reference only · {}", root.reference-settings(root.preference-review.candidate, " "));
-                            color: WorkbenchTheme.foreground;
-                            wrap: word-wrap;
-                            accessible-role: text;
-                            accessible-label: self.text;
+                        review-notes := VerticalLayout {
+                            spacing: review-content.spacing;
+                            if root.preference-review.overrides-unreadable : WorkbenchAlert {
+                                text: @tr("Local units could not be read. The preview uses the units in the snapshot.");
+                            }
+                            if root.units-dirty : WorkbenchAlert {
+                                text: @tr("Unsaved unit changes are excluded from this preview.");
+                            }
+                            Text {
+                                text: root.connection-description(root.preference-review.candidate);
+                                color: WorkbenchTheme.foreground;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                            review-notice := Text {
+                                text: @tr("Port hidden. Auto-connect off.");
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                            }
+                            Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
+                            review-reference := Text {
+                                text: @tr("For reference only · {}", root.reference-settings(root.preference-review.candidate, " "));
+                                color: WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
                         }
                     }
                 }
@@ -7036,6 +7048,8 @@ export component PreviewWindow inherits Window {
                     Rectangle { y: 0px; height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                     decisions := VerticalLayout {
                         padding: WorkbenchTheme.space-2;
+                        padding-top: root.height < 640px ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
+                        padding-bottom: self.padding-top;
                         spacing: WorkbenchTheme.space-1;
                         if !root.preference-review.restore : Text {
                             text: root.preference-summary.loaded
