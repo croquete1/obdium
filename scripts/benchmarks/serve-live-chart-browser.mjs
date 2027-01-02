@@ -7,6 +7,7 @@ const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const frontendRoot = await realpath(resolve(repositoryRoot, "frontend"));
 const benchmarkRoot = await realpath(resolve(repositoryRoot, "scripts/benchmarks"));
 const benchmarkFiles = new Map([
+  ["/__benchmark/live-chart-frame.mjs", resolve(benchmarkRoot, "live-chart-frame.mjs")],
   [
     "/__benchmark/live-chart-browser.mjs",
     resolve(benchmarkRoot, "live-chart-browser.mjs"),

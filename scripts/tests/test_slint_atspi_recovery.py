@@ -7,6 +7,7 @@ the governance job without graphical dependencies.
 
 from __future__ import annotations
 
+from enum import IntFlag
 import importlib.util
 import inspect
 import sys
@@ -27,12 +28,18 @@ class _GLibError(Exception):
         self.message = message
 
 
+class _Cache(IntFlag):
+    CHILDREN = 2
+    DEFAULT = 127
+
+
 def _load_smoke_module() -> types.ModuleType:
     gi = types.ModuleType("gi")
     gi.require_version = lambda *_args: None
     repository = types.ModuleType("gi.repository")
     repository.GLib = types.SimpleNamespace(Error=_GLibError)
     repository.Atspi = types.SimpleNamespace(
+        Cache=_Cache,
         Role=types.SimpleNamespace(
             PUSH_BUTTON="push-button", TOGGLE_BUTTON="toggle-button",
             LABEL="label", COMBO_BOX="combo-box", LANDMARK="landmark", LIST_ITEM="list-item",
@@ -77,6 +84,9 @@ class _Node:
     def get_name(self) -> str:
         return self.name
 
+    def set_cache_mask(self, mask):
+        self.cache_mask = mask
+
     def clear_cache(self) -> None:
         pass
 
@@ -117,6 +127,21 @@ def _healthy_tree() -> _Node:
 
 
 class ChildCountClassifierTests(unittest.TestCase):
+    def test_reads_each_child_before_a_sibling_can_invalidate_it(self):
+        first = _Node("panel", [_Node("reading")])
+
+        class ReplacingWindow(_Node):
+            def get_child_at_index(self, index):
+                if index == 1:
+                    first.count = -1
+                return super().get_child_at_index(index)
+
+        window = ReplacingWindow("window", [first, _Node("toolbar")])
+        observed = smoke.named_nodes(_Node("app", [window]))
+        self.assertEqual([name for name, _ in observed],
+                         ["app", "window", "panel", "toolbar", "reading"])
+
+
     def test_minus_one_under_the_window_is_a_defunct_descendant(self):
         with self.assertRaises(smoke.DefunctDescendantError):
             list(smoke.children_of(_Node(count=-1), "application/0/3"))
@@ -134,6 +159,33 @@ class ChildCountClassifierTests(unittest.TestCase):
 
 
 class TransitionRecoveryBoundTests(unittest.TestCase):
+    def test_insertion_during_window_enumeration_requires_a_fresh_snapshot(self):
+        navigation = _Node("navigation")
+        banner = _Node("banner")
+        content = _Node("content")
+
+        class MovingWindow(_Node):
+            def get_child_at_index(self, index):
+                child = super().get_child_at_index(index)
+                if index == 0 and len(self.children) == 2:
+                    self.children.insert(0, banner)
+                return child
+
+        def changing_tree():
+            return _Node("app", [MovingWindow("window", [navigation, content])])
+
+        with self.assertRaisesRegex(smoke.DefunctDescendantError, "window child moved"):
+            smoke.named_nodes(changing_tree())
+        fresh = _Node("app", [_Node("window", [banner, navigation, content])])
+        reader = smoke.TransitionSnapshots(
+            changing_tree(), _Desktop([fresh]), _Process(), recoveries=1,
+        )
+        self.assertEqual(
+            [name for name, _ in reader.read(time.monotonic() + 1)],
+            ["app", "window", "banner", "navigation", "content"],
+        )
+        self.assertEqual(reader.remaining, 0)
+
     def _reader(self, application, fresh_apps, recoveries, alive=True):
         return smoke.TransitionSnapshots(
             application, _Desktop(fresh_apps), _Process(alive), recoveries=recoveries,
@@ -256,6 +308,21 @@ class ComboScrollSearchTests(unittest.TestCase):
 
 
 class RegistrationReadinessTests(unittest.TestCase):
+    def test_registered_app_reads_current_children_after_a_page_change(self):
+        class Page(_Node):
+            cache_mask = _Cache.DEFAULT
+
+            def get_child_at_index(self, index):
+                if self.cache_mask & _Cache.CHILDREN:
+                    return _Node("previous page")
+                return super().get_child_at_index(index)
+
+        app = Page("app", [_Node("settings")])
+        observed = smoke.find_registered_application(_Desktop([app]), _Process.pid)
+        self.assertEqual([name for name, _ in smoke.named_nodes(observed)], ["app", "settings"])
+        self.assertEqual(app.cache_mask, 125)
+
+
     def test_application_without_window_is_not_registered(self):
         desktop = _Desktop([_Node("app", [])])
         self.assertIsNone(smoke.find_registered_application(desktop, _Process.pid))
@@ -622,18 +689,71 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
             )
 
         workbench._render = render_with_duplicate
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(AssertionError, r"Diagnostics: application/.*distinct proxies"):
             self._navigate(workbench, 2, time.monotonic() + 1)
+
+    def test_repeated_navigation_proxy_still_fails_with_both_paths(self):
+        workbench = self._use(_FakeWorkbench(["Start synthetic demo"]))
+        original = workbench._render
+
+        def repeat_proxy() -> None:
+            original()
+            children = workbench.window.children
+            children.append(next(node for node in children if node.name == "Diagnostics"
+                                 and node.get_role() == smoke.Atspi.Role.TOGGLE_BUTTON))
+
+        workbench._render = repeat_proxy
+        with self.assertRaisesRegex(AssertionError, r"Diagnostics: application/.*application/.*same proxy"):
+            self._navigate(workbench, 2, time.monotonic() + 1)
+
+    def test_tab_from_existing_observation_only_reads_the_two_new_focus_states(self):
+        target = "Start synthetic demo"
+        workbench = self._use(_FakeWorkbench(["Other", target]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        deadline = time.monotonic() + 2
+        observed = reader.read(deadline, focus_target=target)
+        with patch.object(reader, "read", wraps=reader.read) as reads:
+            control = smoke.tab_until_focused(
+                reader.application, target, deadline, reader=reader,
+                initial_focus=smoke.focused_names(observed),
+            )
+        self.assertEqual(workbench.keys, ["Tab", "Tab"])
+        self.assertEqual(reads.call_count, 2)
+        self.assertTrue(control.get_state_set().contains(smoke.Atspi.StateType.FOCUSED))
 
     def test_tab_moves_focus_to_the_button_without_activation(self):
         workbench = self._use(_FakeWorkbench(["List serial ports", "Start synthetic demo"]))
         reader = smoke.TransitionSnapshots(
             workbench.application, _Desktop([]), _Process(), recoveries=0,
         )
-        smoke.tab_until_focused(
-            workbench.application, "Start synthetic demo", time.monotonic() + 2, reader=reader,
-        )
+        with patch.object(smoke, "read_names", wraps=smoke.read_names) as reads:
+            smoke.tab_until_focused(
+                workbench.application, "Start synthetic demo", time.monotonic() + 2, reader=reader,
+            )
         self.assertEqual(workbench.keys, ["Tab", "Tab"])
+        # One initial snapshot and one per settled key, even for large charts.
+        self.assertEqual(reads.call_count, 3)
+
+    def test_tab_preserves_the_focus_role_without_querying_unrelated_labels(self):
+        target = "Inspect samples"
+        workbench = self._use(_FakeWorkbench(["Other", target]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        other = workbench.buttons["Other"]
+        quiet = workbench.heading
+        with (
+            patch.object(quiet, "get_state_set", wraps=quiet.get_state_set) as state,
+            patch.object(quiet, "get_role", wraps=quiet.get_role) as unrelated,
+            patch.object(other, "get_role", wraps=other.get_role) as focused,
+        ):
+            control = smoke.tab_until_focused(
+                workbench.application, target, time.monotonic() + 2, reader=reader,
+            )
+        self.assertEqual(workbench.keys, ["Tab", "Tab"])
+        self.assertEqual(state.call_count, 3)
+        self.assertEqual(control.get_role(), smoke.Atspi.Role.PUSH_BUTTON)
+        self.assertTrue(control.get_state_set().contains(smoke.Atspi.StateType.FOCUSED))
+        focused.assert_called_once_with()
+        unrelated.assert_not_called()
 
     def test_tab_traversal_is_bounded(self):
         workbench = self._use(_FakeWorkbench(["List serial ports", "Connect selected adapter"]))

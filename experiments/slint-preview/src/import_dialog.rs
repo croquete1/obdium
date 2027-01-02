@@ -55,7 +55,7 @@ pub(super) fn verify_window(ui: &PreviewWindow) -> io::Result<()> {
         (
             UiLanguage::English,
             [
-                "Open legacy preferences",
+                "Open preferences profile",
                 "Open a request recording",
                 "Choose an OEM profile folder",
             ],
@@ -66,7 +66,7 @@ pub(super) fn verify_window(ui: &PreviewWindow) -> io::Result<()> {
         (
             UiLanguage::PortuguesePortugal,
             [
-                "Abrir preferências da versão anterior",
+                "Abrir perfil de preferências",
                 "Abrir uma gravação de pedidos",
                 "Escolher uma pasta de perfis OEM",
             ],

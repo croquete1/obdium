@@ -25,18 +25,22 @@ fn entries(inventory: &PidInventory, page: i32) -> Option<Vec<InventoryRow>> {
                     source: source_text(source).into(),
                     ..Default::default()
                 };
+                let mut flags = Vec::with_capacity(usize::from(BLOCK - 1));
                 let mut supported = Vec::new();
                 let mut unsupported = Vec::new();
                 // Multiples of 0x20 are discovery bitmaps, not data positions.
                 for offset in 1..BLOCK {
                     let pid = base + offset;
-                    let group = match inventory.support(source, pid) {
+                    let support = inventory.support(source, pid);
+                    flags.push(support == PidSupport::ReportedSupported);
+                    let group = match support {
                         PidSupport::ReportedSupported => &mut supported,
                         PidSupport::ReportedUnsupported => &mut unsupported,
                         PidSupport::Unknown => return row,
                     };
                     group.push(format!("{pid:02X}"));
                 }
+                row.flags = ModelRc::new(VecModel::from(flags));
                 row.supported = supported.join(" ").into();
                 row.unsupported = unsupported.join(" ").into();
                 row.observed = true;
@@ -46,10 +50,52 @@ fn entries(inventory: &PidInventory, page: i32) -> Option<Vec<InventoryRow>> {
     )
 }
 
-fn show_page(ui: &PreviewWindow, inventory: &PidInventory, page: i32) {
+// Only compare explicit reports. A missing block cannot contradict a peer.
+fn present_columns(ui: &PreviewWindow, rows: &[InventoryRow]) {
+    let mut columns = Vec::with_capacity(usize::from(BLOCK - 1));
+    let mut mixed = Vec::new();
+    let mut positive = Vec::new();
+    if !rows.is_empty() {
+        for offset in 1..BLOCK {
+            let mut column = crate::InventoryColumn::default();
+            for row in rows {
+                match row
+                    .flags
+                    .row_data(usize::from(offset - 1))
+                    .filter(|_| row.observed)
+                {
+                    Some(true) => column.yes += 1,
+                    Some(false) => column.no += 1,
+                    None => column.unknown += 1,
+                }
+            }
+            if column.yes > 0 {
+                positive.push(i32::from(offset));
+                if column.no > 0 {
+                    mixed.push(i32::from(offset));
+                }
+            }
+            columns.push(column);
+        }
+    }
+    ui.set_inventory_columns(ModelRc::new(VecModel::from(columns)));
+    ui.set_inventory_mixed(ModelRc::new(VecModel::from(mixed)));
+    ui.set_inventory_positive(ModelRc::new(VecModel::from(positive)));
+}
+
+pub(super) fn show_page(ui: &PreviewWindow, inventory: &PidInventory, page: i32) {
     if let Some(rows) = entries(inventory, page) {
+        if ui.get_pid_inventory_page() != page || ui.get_inventory_codes().row_count() == 0 {
+            ui.set_inventory_index(0);
+        }
+        let base = page * i32::from(BLOCK);
+        let codes = std::iter::once("—".into())
+            .chain((1..i32::from(BLOCK)).map(|offset| format!("{:02X}", base + offset).into()))
+            .collect::<Vec<_>>();
+        ui.set_inventory_codes(ModelRc::new(VecModel::from(codes)));
         ui.set_pid_inventory_page(page);
         ui.set_pid_inventory_protocol(inventory.protocol() as i32);
+        present_columns(ui, &rows);
         ui.set_pid_inventory_rows(ModelRc::new(VecModel::from(rows)));
     }
 }
@@ -70,7 +116,10 @@ pub(super) fn render(ui: &PreviewWindow, session: &DiagnosticSession) {
         let page = ui.get_pid_inventory_page();
         show_page(ui, inventory, if (0..8).contains(&page) { page } else { 0 });
     } else if ui.get_pid_inventory_rows().row_count() != 0 {
+        present_columns(ui, &[]);
         ui.set_pid_inventory_rows(ModelRc::default());
+        ui.set_inventory_index(0);
+        ui.set_inventory_codes(ModelRc::default());
         ui.set_pid_inventory_protocol(0);
         ui.set_pid_inventory_page(0);
     }

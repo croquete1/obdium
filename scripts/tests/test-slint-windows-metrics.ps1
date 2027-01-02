@@ -27,6 +27,46 @@ function Assert-Rejection([scriptblock]$Operation, [string]$Reason) {
     throw "Expected rejection for $Reason"
 }
 
+# Exercise both callers without inspecting other processes or sending input.
+# A zero deadline must reach the observation guard, never a binding error.
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$leader = [Diagnostics.Process]::GetCurrentProcess()
+try {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($legacy in @($true, $false)) {
+        $reason = "Settings observation timed out (legacy=$legacy, window=False, invoked=False, discovery=no-handle, interactive=$([Environment]::UserInteractive), session=$($leader.SessionId))"
+        Assert-Rejection { Measure-Settings $leader $clock $legacy 0 } $reason
+        if (!$legacy) {
+            $observed = [IntPtr]::Zero
+            Assert-Rejection { Measure-Settings $leader $clock $false 0 ([ref]$observed) } $reason
+            if ($observed -ne [IntPtr]::Zero) { throw 'Timeout published a handle' }
+        }
+    }
+} finally {
+    $leader.Dispose()
+}
+
+function New-StartupCandidate([int]$Owner, [int]$Number, [string]$Caption, [bool]$Hidden = $false) {
+    [pscustomobject]@{ Current = [pscustomobject]@{
+        ProcessId = $Owner; NativeWindowHandle = $Number; Name = $Caption; IsOffscreen = $Hidden
+    } }
+}
+
+$title = 'OBDium | Slint preview'
+$target = New-StartupCandidate 42 21 $title
+$other = @(
+    New-StartupCandidate 42 11 ''
+    New-StartupCandidate 13 12 $title
+    New-StartupCandidate 42 13 $title $true
+    New-StartupCandidate 42 0 $title
+    New-StartupCandidate 42 15 'OBDium'
+)
+if ((Select-StartupHandle $other 42) -ne [IntPtr]::Zero -or
+    (Select-StartupHandle ($other + $target) 42) -ne [IntPtr]::new(21)) {
+    throw 'Window selection did not bind to the visible preview of the launched process'
+}
+Assert-Rejection { Select-StartupHandle @($target, (New-StartupCandidate 42 22 $title)) 42 } 'Ambiguous preview window'
+
 $origin = [datetime]::new(2026, 12, 1)
 function New-FixtureProcess([int]$Id, [int]$Parent, [int]$Seconds) {
     [pscustomobject]@{ ProcessId = $Id; ParentProcessId = $Parent; CreationDate = $origin.AddSeconds($Seconds) }

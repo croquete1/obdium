@@ -172,6 +172,81 @@ pub(crate) fn profile_row(source: EcuSource, profile: Result<&str, &RegistryErro
     row(kind, &source_text(source), profile)
 }
 
+// Only profile rows start a source group. A measurement label may itself
+// look like an ECU identifier and must never establish attribution.
+pub(crate) fn starts_group(row: &OemRow) -> bool {
+    matches!(
+        row.kind,
+        OemRowKind::Selected
+            | OemRowKind::NotFound
+            | OemRowKind::IncompleteEvidence
+            | OemRowKind::InvalidSoftware
+            | OemRowKind::ConflictingSoftware
+            | OemRowKind::SoftwareNegativeResponse
+            | OemRowKind::Ambiguous
+            | OemRowKind::DefinitionUnavailable
+    )
+}
+
+pub(crate) fn search(rows: slint::ModelRc<OemRow>, query: slint::SharedString) -> crate::OemSearch {
+    use slint::Model;
+    let query = query.trim();
+    let mut total = 0;
+    let mut matches = 0;
+    // Keep headings and report diagnostics independent of the measurement filter.
+    let mut visible = Vec::new();
+    let needle = (query.len() <= 256).then(|| crate::search_label(query));
+    for row in rows.iter() {
+        if matches!(
+            row.kind,
+            OemRowKind::Value
+                | OemRowKind::UnverifiedValue
+                | OemRowKind::NoValue
+                | OemRowKind::NotDecoded
+        ) {
+            total += 1;
+            if !query.is_empty()
+                && !needle.as_ref().is_some_and(|term| {
+                    crate::search_label(&row.label).contains(term)
+                        || crate::search_label(&row.unit).contains(term)
+                })
+            {
+                continue;
+            }
+            matches += 1;
+        }
+        if !query.is_empty() {
+            visible.push(row);
+        }
+    }
+    crate::OemSearch {
+        rows: if query.is_empty() {
+            rows
+        } else {
+            slint::ModelRc::new(slint::VecModel::from(visible))
+        },
+        total,
+        matches,
+    }
+}
+
+pub(crate) fn review(
+    rows: impl Iterator<Item = OemRow>,
+    source: Option<&str>,
+    attention: bool,
+) -> Vec<OemRow> {
+    let mut selected = true;
+    rows.filter(|row| {
+        if starts_group(row) {
+            selected = row.label.is_empty() || source.is_none_or(|key| row.label == key);
+        }
+        // Unreadable records and truncation describe the entire report.
+        matches!(row.kind, OemRowKind::Unreadable | OemRowKind::Truncated)
+            || (selected && !(attention && row.kind == OemRowKind::Value))
+    })
+    .collect()
+}
+
 pub(crate) fn rows(report: &OfflineReport) -> Vec<OemRow> {
     let mut rows = Vec::new();
     let mut truncated = false;

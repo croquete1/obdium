@@ -74,6 +74,41 @@ class SessionTests(unittest.TestCase):
             counters.usage(25, first, counters.Snapshot(45, first.members, 10), True)
 
 
+class SettingsTests(unittest.TestCase):
+    def test_title_case_navigation_reaches_settings_without_exporting(self):
+        # The sidebar exposes the same name on both desktops. Only the legacy
+        # action is a push button. Seeing its export action is the stop point.
+        smoke, desktop, child = Mock(), Mock(), Mock(pid=11)
+        child.poll.return_value = None
+        smoke.GLib.MainContext.default.return_value.iteration.return_value = False
+        smoke.TRANSITION_RECOVERIES = 2
+        desktop.get_child_count.return_value = 1
+        desktop.get_child_at_index.return_value.get_process_id.return_value = child.pid
+        button, export = Mock(), Mock()
+        for control in (button, export):
+            control.get_role.return_value = smoke.Atspi.Role.PUSH_BUTTON
+            control.get_process_id.return_value = child.pid
+            control.get_application.return_value.get_process_id.return_value = child.pid
+            control.get_state_set.return_value.contains.return_value = True
+        button.get_n_actions.return_value = 1
+        button.do_action.return_value = True
+        reader = smoke.TransitionSnapshots.return_value
+        reader.remaining = 2
+        reader.read.side_effect = [
+            [("Settings", button)],
+            [("Settings", button), ("EXPORT PREFERENCES FOR SLINT", export)],
+        ]
+        with (
+            patch.object(startup, "visible_window", return_value=3.0),
+            patch.object(startup.time, "monotonic", return_value=4.0),
+            patch.object(startup.time, "sleep"),
+            patch.object(os, "getsid", return_value=child.pid, create=True),
+        ):
+            self.assertEqual(startup.settings(child, True, desktop, smoke, 5), (3.0, 4.0, 0))
+        button.do_action.assert_called_once_with(0)
+        export.do_action.assert_not_called()
+
+
 class ProfileTests(unittest.TestCase):
     def test_never_launches_outside_ephemeral_container(self):
         with patch.object(sys, "platform", "win32"), patch.object(startup.subprocess, "Popen") as run:
@@ -95,6 +130,19 @@ class ProfileTests(unittest.TestCase):
                 owner.get_process_id.return_value = app
                 with self.subTest(child=child, app=app), self.assertRaises(RuntimeError):
                     startup.require_control_owner(control, 11)
+
+    def test_legacy_probes_require_the_cargo_resource_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = root / ".cargo-lock"
+            with self.assertRaisesRegex(RuntimeError, "Cargo"):
+                startup.require_legacy_layout(root)
+            marker.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "Cargo"):
+                startup.require_legacy_layout(root)
+            marker.rmdir()
+            marker.touch()
+            startup.require_legacy_layout(root)
 
     def test_digest_matches_all_bytes_and_size(self):
         with tempfile.TemporaryDirectory() as tmp:

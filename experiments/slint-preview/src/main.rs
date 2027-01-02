@@ -14,6 +14,7 @@ mod native_ages;
 mod oem_profiles;
 mod pid_inventory;
 mod ports;
+mod preference_migration;
 mod preferences;
 mod recorded_dtc;
 mod recorded_nrc;
@@ -21,8 +22,10 @@ mod recorded_readiness;
 mod recorded_trends;
 mod recorded_vin;
 mod recording;
+mod recording_import;
 mod replay_worker;
 mod report_export;
+mod search;
 mod session_recording;
 mod staged_file;
 mod upgrade_profile;
@@ -54,6 +57,7 @@ use ports::{format_names, prepare_target, selection_number, PortScan, PortScanEr
 use preferences::{PreferencesError, PreferencesStore, UiLanguage};
 use recording::RecordingSummary;
 use replay_worker::{ReplayEvent, ReplaySubmitError, ReplayWorker};
+use search::search_label;
 use session::{Permit, PreviewSession, SampleDisplay};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -142,6 +146,17 @@ fn localized_live_pid_name(ui: &PreviewWindow, pid: LivePid) -> SharedString {
         LivePid::MassAirFlow => ui.get_mass_air_flow_label(),
         LivePid::ThrottlePosition => ui.get_throttle_position_label(),
     }
+}
+
+fn refresh_workspace_choices(
+    ui: &PreviewWindow,
+    choices: &[diagnostic_view::SensorChoice],
+    supported: &[LivePid],
+) {
+    refresh_demo_sensor_names(ui, choices);
+    refresh_live_pid_names(ui, supported);
+    refresh_recording_replay_names(ui);
+    vehicle_frame::refresh_choices(ui);
 }
 
 fn refresh_demo_sensor_names(ui: &PreviewWindow, choices: &[diagnostic_view::SensorChoice]) {
@@ -305,19 +320,855 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
         | PreferencesError::CorruptSavedState => UiStatus::LanguageSavedPreferenceInvalid,
         PreferencesError::Read
         | PreferencesError::StorageUnavailable
+        | PreferencesError::ReviewChanged
         | PreferencesError::BackupUnavailable
         | PreferencesError::Write => UiStatus::LanguageSavedPreferenceUnavailable,
     }
 }
 
-fn configure_measurements(ui: &PreviewWindow) {
-    ui.on_source_label(|source, prefix| {
-        if let Some(address) = source.strip_prefix(diagnostic_view::LEGACY_PREFIX) {
-            if address.len() == 2 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return format!("{prefix} {address}").into();
+fn differing_monitors(rows: ModelRc<ReadinessResultRow>) -> ModelRc<ReadinessResultRow> {
+    // Use the typed monitor identity. Reserved bits and unidentified replies
+    // are not evidence that two ECUs describe the same monitor.
+    let mut groups: Vec<Vec<ReadinessResultRow>> = Vec::new();
+    for row in rows.iter().filter(|row| {
+        row.kind == ReadinessDisplayKind::Monitor
+            && !row.source.is_empty()
+            && !matches!(
+                row.monitor,
+                ReadinessMonitorName::Unknown | ReadinessMonitorName::Reserved
+            )
+    }) {
+        if let Some(group) = groups.iter_mut().find(|group| {
+            group
+                .first()
+                .is_some_and(|first| first.monitor == row.monitor)
+        }) {
+            group.push(row);
+        } else {
+            groups.push(vec![row]);
+        }
+    }
+    let mut differences = Vec::new();
+    for group in groups {
+        let Some(first) = group.first() else { continue };
+        let distinct = group.iter().any(|row| row.source != first.source);
+        if distinct
+            && group.iter().any(|row| {
+                row.availability != first.availability || row.completeness != first.completeness
+            })
+        {
+            differences.extend(group);
+        }
+    }
+    ModelRc::new(VecModel::from(differences))
+}
+
+fn reporting_sources(
+    rows: &ModelRc<DtcResultRow>,
+    code: &str,
+) -> std::collections::BTreeSet<SharedString> {
+    rows.iter()
+        .filter(|row| !row.source.is_empty() && reports_code(row, code))
+        .map(|row| row.source)
+        .collect()
+}
+
+fn reports_code(row: &DtcResultRow, code: &str) -> bool {
+    row.kind == DtcResultKind::Codes && row.lookup_codes.iter().any(|entry| entry == code)
+}
+
+fn display_source(source: SharedString, prefix: SharedString) -> SharedString {
+    if let Some(address) = source.strip_prefix(diagnostic_view::LEGACY_PREFIX) {
+        if address.len() == 2 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return format!("{prefix} {address}").into();
+        }
+    }
+    source
+}
+
+fn frame_sources(
+    values: impl Iterator<Item = SharedString>,
+    all: SharedString,
+    legacy: SharedString,
+) -> FrameChoices {
+    let mut keys = vec![SharedString::default()];
+    for value in values {
+        if !value.is_empty() && !keys.contains(&value) {
+            keys.push(value);
+        }
+    }
+    let labels = std::iter::once(all)
+        .chain(
+            keys.iter()
+                .skip(1)
+                .map(|key| display_source(key.clone(), legacy.clone())),
+        )
+        .collect::<Vec<_>>();
+    FrameChoices {
+        keys: ModelRc::new(VecModel::from(keys)),
+        labels: ModelRc::new(VecModel::from(labels)),
+    }
+}
+
+fn native_warning(row: &NativeFrameRow) -> bool {
+    matches!(
+        row.kind,
+        NativeFrameKind::Negative
+            | NativeFrameKind::Missing
+            | NativeFrameKind::NoData
+            | NativeFrameKind::Unsupported
+    )
+}
+
+fn recorded_warning(row: &RecordedFrame) -> bool {
+    row.fault != UiStatus::None
+        || row.no_data
+        || row.empty_response
+        || row.source.is_empty()
+        || row.response != FrameResponse::Positive
+}
+
+#[derive(Clone, Copy)]
+enum FrameIssue {
+    Negative,
+    Pending,
+    Absent,
+    Other,
+}
+
+fn recorded_issue(row: &RecordedFrame) -> FrameIssue {
+    match row.response {
+        FrameResponse::Pending => FrameIssue::Pending,
+        FrameResponse::Negative => FrameIssue::Negative,
+        FrameResponse::Positive if row.no_data || row.empty_response => FrameIssue::Absent,
+        FrameResponse::Positive => FrameIssue::Other,
+    }
+}
+
+fn native_issue(row: &NativeFrameRow) -> FrameIssue {
+    match row.kind {
+        NativeFrameKind::Missing | NativeFrameKind::NoData => FrameIssue::Absent,
+        NativeFrameKind::Negative if row.sample.response == FrameResponse::Pending => {
+            FrameIssue::Pending
+        }
+        NativeFrameKind::Negative => FrameIssue::Negative,
+        _ => FrameIssue::Other,
+    }
+}
+
+// Input has already passed the source and attention filters. Keep the
+// original rows intact and in evidence order for the selected category.
+fn frame_categories<T: Clone + 'static>(
+    rows: ModelRc<T>,
+    issue: fn(&T) -> FrameIssue,
+) -> FrameCategories {
+    let mut counts = FrameCategories::default();
+    for row in rows.iter() {
+        match issue(&row) {
+            FrameIssue::Negative => counts.negative += 1,
+            FrameIssue::Pending => counts.pending += 1,
+            FrameIssue::Absent => counts.absent += 1,
+            FrameIssue::Other => counts.other += 1,
+        }
+    }
+    counts
+}
+
+fn frame_matches(issue: FrameIssue, category: i32) -> bool {
+    match category {
+        1 => matches!(issue, FrameIssue::Negative),
+        2 => matches!(issue, FrameIssue::Pending),
+        3 => matches!(issue, FrameIssue::Absent),
+        4 => matches!(issue, FrameIssue::Other),
+        _ => true,
+    }
+}
+
+fn select_frames<T: Clone + 'static>(
+    rows: ModelRc<T>,
+    index: i32,
+    sources: FrameChoices,
+    key: fn(&T) -> &SharedString,
+) -> ModelRc<T> {
+    use slint::ModelExt;
+    let Some(source) = usize::try_from(index)
+        .ok()
+        .and_then(|i| sources.keys.row_data(i))
+        .filter(|s| !s.is_empty())
+    else {
+        return rows;
+    };
+    // An adapter-level failure cannot be attributed to or excluded by a single ECU.
+    ModelRc::new(rows.filter(move |row| key(row).is_empty() || *key(row) == source))
+}
+
+fn filter_capabilities(rows: ModelRc<CapabilityDetailRow>, selection: i32) -> CapabilityView {
+    use CapabilitySupportStatus as Status;
+    let mut result = CapabilityView::default();
+    let mut visible = Vec::new();
+    let compare = selection == 5;
+    let filtered = (1..=4).contains(&selection) || compare;
+    // The closed PID enum bounds the groups. Keep evidence in input
+    // order within each PID and never compare unidentified replies.
+    let mut groups: Vec<Vec<CapabilityDetailRow>> = Vec::new();
+    for row in rows.iter() {
+        // Keep the source, protocol and any fixture error in every view.
+        if row.kind == CapabilityDetailKind::EcuSupport {
+            let (index, count) = match row.status {
+                Status::Supported => (1, &mut result.supported),
+                Status::Unsupported => (2, &mut result.unsupported),
+                Status::Unknown => (3, &mut result.unknown),
+                Status::ScaleUnverified => (4, &mut result.unverified),
+            };
+            *count += 1;
+            if compare && row.pid != CapabilityPidName::None && !row.source.is_empty() {
+                if let Some(group) = groups
+                    .iter_mut()
+                    .find(|group| group.first().is_some_and(|first| first.pid == row.pid))
+                {
+                    group.push(row);
+                } else {
+                    groups.push(vec![row]);
+                }
+                continue;
+            }
+            if index != selection {
+                continue;
             }
         }
-        source
+        if filtered {
+            visible.push(row);
+        }
+    }
+    for group in groups {
+        let Some(first) = group.first() else { continue };
+        if group.iter().any(|row| row.source != first.source)
+            && group.iter().any(|row| row.status != first.status)
+        {
+            visible.extend(group);
+        }
+    }
+    result.rows = if filtered {
+        ModelRc::new(VecModel::from(visible))
+    } else {
+        rows
+    };
+    result
+}
+
+enum ResponseCategory {
+    Valid,
+    Invalid,
+    Missing,
+    Other,
+}
+
+fn custom_response_category(row: &CustomPidResultRow) -> ResponseCategory {
+    match row.kind {
+        CustomPidResultKind::Value
+            if !row.source.is_empty()
+                && (row.equivalent_unit.is_empty() || !row.equivalent_value.is_empty()) =>
+        {
+            ResponseCategory::Valid
+        }
+        CustomPidResultKind::InvalidMeasurement => ResponseCategory::Invalid,
+        CustomPidResultKind::NoReply => ResponseCategory::Missing,
+        _ => ResponseCategory::Other,
+    }
+}
+
+fn monitor_category(entry: &CustomPidMonitorEntry) -> DefinitionState {
+    use CustomPidMonitorStatus as Status;
+    match entry.status {
+        Status::Failed | Status::Disconnected => DefinitionState::Failure,
+        Status::AdapterNoData | Status::NoEcuReply => DefinitionState::Incomplete,
+        _ if entry
+            .result_rows
+            .iter()
+            .any(|row| !matches!(custom_response_category(&row), ResponseCategory::Valid)) =>
+        {
+            DefinitionState::Incomplete
+        }
+        Status::Observed if entry.result_rows.row_count() > 0 => DefinitionState::Observed,
+        Status::Observed => DefinitionState::Incomplete,
+        Status::Waiting | Status::Reading => DefinitionState::Pending,
+    }
+}
+
+fn monitor_review(entries: ModelRc<CustomPidMonitorEntry>) -> MonitorReview {
+    let mut review = MonitorReview::default();
+    for entry in entries.iter() {
+        match monitor_category(&entry) {
+            DefinitionState::Failure => review.failures += 1,
+            DefinitionState::Incomplete => review.incomplete += 1,
+            DefinitionState::Observed => review.observed += 1,
+            DefinitionState::Pending => review.pending += 1,
+        }
+    }
+    review
+}
+
+fn review_readings<T: Clone + 'static>(
+    rows: ModelRc<T>,
+    classify: impl Fn(&T) -> ResponseCategory,
+) -> (ReadingCounts, ModelRc<T>) {
+    let mut counts = ReadingCounts::default();
+    let mut attention = Vec::new();
+    for row in rows.iter() {
+        match classify(&row) {
+            ResponseCategory::Valid => {
+                counts.valid += 1;
+                continue;
+            }
+            ResponseCategory::Invalid => counts.invalid += 1,
+            ResponseCategory::Missing => counts.missing += 1,
+            ResponseCategory::Other => counts.unresolved += 1,
+        }
+        attention.push(row);
+    }
+    (counts, ModelRc::new(VecModel::from(attention)))
+}
+
+// Recorded Mode 01 replies expose three or four complete octets.
+// Payloads are displayed as space-separated hexadecimal octets. Scan
+// byte boundaries so overlapping matches such as AA AA AA remain visible.
+fn replay_hits<'a>(
+    payload: &'a str,
+    pattern: &'a str,
+    prefix: bool,
+) -> impl Iterator<Item = usize> + 'a {
+    payload
+        .as_bytes()
+        .windows(pattern.len().max(1))
+        .step_by(3)
+        .enumerate()
+        .take(if prefix { 1 } else { usize::MAX })
+        .filter(move |(_, bytes)| *bytes == pattern.as_bytes())
+        .map(|(offset, _)| offset + 1)
+}
+
+fn replay_pattern(query: &str) -> Option<String> {
+    if query.len() > 32 {
+        return None;
+    }
+    let mut pattern = String::new();
+    for token in query.split_ascii_whitespace() {
+        let bytes = token
+            .strip_prefix("0x")
+            .or_else(|| token.strip_prefix("0X"))
+            .unwrap_or(token);
+        if bytes.is_empty()
+            || !bytes.len().is_multiple_of(2)
+            || !bytes.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        for (i, ch) in bytes.chars().enumerate() {
+            if i % 2 == 0 && !pattern.is_empty() {
+                pattern.push(' ');
+            }
+            pattern.push(ch.to_ascii_uppercase());
+        }
+    }
+    (pattern.len() <= 11).then_some(pattern)
+}
+
+fn filter_console_options(
+    options: ModelRc<ConsoleOption>,
+    query: SharedString,
+    category: i32,
+) -> ModelRc<ConsoleOption> {
+    // Limit work on pasted input without matching a silently truncated code.
+    if query.len() > 256 {
+        return ModelRc::default();
+    }
+    let query = query.to_lowercase();
+    let terms = query.split_whitespace().collect::<Vec<_>>();
+    let byte_pair = (terms.len() == 2
+        && terms
+            .iter()
+            .all(|term| term.len() == 2 && term.bytes().all(|c| c.is_ascii_hexdigit())))
+    .then(|| terms.concat());
+    let labels = terms
+        .iter()
+        .map(|term| search_label(term))
+        .collect::<Vec<_>>();
+    let matches = options
+        .iter()
+        .filter(|item| category == 0 || item.category == category)
+        .filter(|item| {
+            let code = item.code.to_ascii_lowercase();
+            if let Some(pair) = &byte_pair {
+                return code == *pair;
+            }
+            let label = search_label(&item.label);
+            terms
+                .iter()
+                .zip(&labels)
+                .all(|(term, folded)| code.contains(*term) || label.contains(folded))
+        })
+        .collect::<Vec<_>>();
+    ModelRc::new(VecModel::from(matches))
+}
+
+fn configure_measurements(ui: &PreviewWindow) {
+    let choices = ui.global::<ChoiceLookup>();
+    choices.on_unique_position(choice::unique_position);
+    choices.on_matching_positions(choice::matching_positions);
+    ui.on_filter_console_options(filter_console_options);
+    ui.on_console_draft_option(|options, draft| {
+        options
+            .iter()
+            .find(|item| item.code.eq_ignore_ascii_case(&draft))
+            .unwrap_or_default()
+    });
+    let catalogue = ui.as_weak();
+    ui.on_filter_catalogue(move |rows, query, section, scope| {
+        catalogue
+            .upgrade()
+            .map_or_else(CatalogueReview::default, |window| {
+                vin_view::catalogue::review(&window, rows, query, section, scope)
+            })
+    });
+    ui.on_recording_usage(|bytes, entries| {
+        let (requests, storage) = obdium::diagnostic_session::recording::recording_usage(
+            bytes.max(0) as usize,
+            entries.max(0) as usize,
+        );
+        RecordingUsage { requests, storage }
+    });
+    ui.on_monitor_sources(|rows, all, legacy| {
+        frame_sources(rows.iter().map(|r| r.source), all, legacy)
+    });
+    ui.on_select_monitor(|rows, index, sources| select_frames(rows, index, sources, |r| &r.source));
+    ui.on_filter_limits(|rows, selection| {
+        use slint::ModelExt;
+        let relation = match selection {
+            1 => LimitPosition::Below,
+            2 => LimitPosition::Within,
+            3 => LimitPosition::Above,
+            4 => LimitPosition::Unavailable,
+            _ => return rows,
+        };
+        ModelRc::new(rows.filter(move |row| row.relation == relation))
+    });
+    ui.on_limit_summary(|rows| {
+        let mut summary = LimitSummary::default();
+        let mut attention = Vec::new();
+        for row in rows.iter() {
+            match row.relation {
+                LimitPosition::Within => summary.within += 1,
+                LimitPosition::Below => summary.below += 1,
+                LimitPosition::Above => summary.above += 1,
+                LimitPosition::Unavailable => summary.unavailable += 1,
+            }
+            if row.relation != LimitPosition::Within
+                || row.support != MonitorSupport::Advertised
+                || row.kind != MonitorKind::Raw
+                || row.inverted
+            {
+                attention.push(row);
+            }
+        }
+        summary.attention = ModelRc::new(VecModel::from(attention));
+        summary
+    });
+    ui.on_next_inventory_index(|options, current| {
+        options
+            .iter()
+            .find(|&index| index > current)
+            .or_else(|| options.row_data(0))
+            .unwrap_or_default()
+    });
+    ui.on_filter_capabilities(filter_capabilities);
+    ui.on_oem_sources(|rows, all, legacy| {
+        frame_sources(
+            rows.iter()
+                .filter(oem_profiles::starts_group)
+                .map(|row| row.label),
+            all,
+            legacy,
+        )
+    });
+    ui.on_search_oem(oem_profiles::search);
+    ui.on_review_oem(|rows, index, choices, attention| {
+        let source = usize::try_from(index)
+            .ok()
+            .and_then(|i| choices.keys.row_data(i))
+            .filter(|s| !s.is_empty());
+        ModelRc::new(VecModel::from(oem_profiles::review(
+            rows.iter(),
+            source.as_deref(),
+            attention,
+        )))
+    });
+    ui.on_scan_sources(|rows, all, legacy| {
+        frame_sources(
+            rows.iter()
+                .filter(|row| row.kind == OemRowKind::EcuHeading)
+                .map(|row| row.label),
+            all,
+            legacy,
+        )
+    });
+    let scan_ui = ui.as_weak();
+    ui.on_review_scan(move |rows, category| {
+        let Some(window) = scan_ui.upgrade() else {
+            return ScanReview::default();
+        };
+        let mut review = ScanReview::default();
+        let mut visible = Vec::new();
+        let mut heading = None;
+        let mut general = true;
+        for row in rows.iter() {
+            if row.kind == OemRowKind::EcuHeading {
+                general = false;
+                heading = Some(row);
+                continue;
+            }
+            if window.invoke_scan_alert(row.clone()) {
+                review.alerts += 1;
+                let invalid = window.invoke_oem_invalid(row.kind);
+                review.conflicts += i32::from(invalid);
+                // General results may apply to every ECU. A category only
+                // narrows the rows that follow an explicit source heading.
+                if !general {
+                    use OemRowKind as Kind;
+                    review.ecu_alerts += 1;
+                    let group = match row.kind {
+                        _ if invalid => {
+                            review.invalid += 1;
+                            1
+                        }
+                        Kind::TroubleCodes | Kind::WarningLampOn | Kind::WarningLampOff => {
+                            review.diagnostic += 1;
+                            2
+                        }
+                        Kind::NoValue
+                        | Kind::NoReply
+                        | Kind::VinNoReply
+                        | Kind::ReadinessNoReply
+                        | Kind::DtcNoReply
+                        | Kind::VinNoData
+                        | Kind::ReadinessNoData => {
+                            review.missing += 1;
+                            3
+                        }
+                        _ => {
+                            review.other += 1;
+                            4
+                        }
+                    };
+                    if (1..=4).contains(&category) && group != category {
+                        continue;
+                    }
+                    review.matched += 1;
+                }
+                if let Some(source) = heading.take() {
+                    visible.push(source);
+                }
+            } else if !general {
+                continue;
+            }
+            visible.push(row);
+        }
+        review.rows = ModelRc::new(VecModel::from(visible));
+        review
+    });
+    ui.on_select_scan_rows(|rows, index, sources| {
+        let Some(source) = usize::try_from(index)
+            .ok()
+            .and_then(|i| sources.keys.row_data(i))
+            .filter(|s| !s.is_empty())
+        else {
+            return rows;
+        };
+        // General evidence precedes the first ECU heading and applies to all sources.
+        let mut include = true;
+        let visible = rows
+            .iter()
+            .filter(|row| {
+                if row.kind == OemRowKind::EcuHeading {
+                    include = row.label == source;
+                }
+                include
+            })
+            .collect::<Vec<_>>();
+        ModelRc::new(VecModel::from(visible))
+    });
+    ui.on_reading_summary(|rows| {
+        let (counts, attention) = review_readings(rows, |row| match row.kind {
+            LiveResultKind::Value if !row.source.is_empty() => ResponseCategory::Valid,
+            LiveResultKind::InvalidMeasurement => ResponseCategory::Invalid,
+            LiveResultKind::NoReply => ResponseCategory::Missing,
+            _ => ResponseCategory::Other,
+        });
+        ReadingSummary { counts, attention }
+    });
+    ui.on_monitor_category(|entry| monitor_category(&entry));
+    ui.on_monitor_review(monitor_review);
+    ui.on_custom_summary(|rows| {
+        let (counts, attention) = review_readings(rows, custom_response_category);
+        CustomSummary { counts, attention }
+    });
+    ui.on_has_reading_bytes(|rows| {
+        rows.iter().any(|r| {
+            r.kind == LiveResultKind::Value && !r.source.is_empty() && !r.payload.is_empty()
+        })
+    });
+    ui.on_replay_sources(|rows, all, legacy| {
+        frame_sources(rows.iter().map(|r| r.sample.source), all, legacy)
+    });
+    ui.on_select_replay(|rows, index, sources| {
+        select_frames(rows, index, sources, |r| &r.sample.source)
+    });
+    ui.on_valid_replay_query(|query| replay_pattern(&query).is_some());
+    ui.on_replay_match(|payload, query, prefix| {
+        let Some(pattern) = replay_pattern(&query).filter(|s| !s.is_empty()) else {
+            return ReplayMatch::default();
+        };
+        let mut hits = replay_hits(&payload, &pattern, prefix);
+        let Some(first) = hits.next() else {
+            return ReplayMatch::default();
+        };
+        ReplayMatch {
+            first: first as i32,
+            last: (first + pattern.len() / 3) as i32,
+            count: (1 + hits.count()) as i32,
+            pattern: pattern.into(),
+        }
+    });
+    ui.on_search_replay(|rows, query, prefix| {
+        use slint::ModelExt;
+        match replay_pattern(&query) {
+            Some(pattern) if pattern.is_empty() => rows,
+            Some(pattern) => {
+                ModelRc::new(rows.filter(move |row| {
+                    replay_hits(&row.payload, &pattern, prefix).next().is_some()
+                }))
+            }
+            None => ModelRc::default(),
+        }
+    });
+    ui.on_replay_slice(|rows, page, size| {
+        let start = (page.max(0) as usize).saturating_mul(size.max(0) as usize);
+        let end = start
+            .saturating_add(size.max(0) as usize)
+            .min(rows.row_count());
+        let visible = (start..end)
+            .filter_map(|index| rows.row_data(index))
+            .collect::<Vec<_>>();
+        ModelRc::new(VecModel::from(visible))
+    });
+    ui.on_replay_warnings(|rows| {
+        use slint::ModelExt;
+        ModelRc::new(
+            rows.filter(|row| row.kind != ReplayKind::Measurement || row.sample.source.is_empty()),
+        )
+    });
+    ui.on_group_replay(|rows| {
+        let mut negative = Vec::new();
+        let mut pending = Vec::new();
+        let mut missing = Vec::new();
+        let mut scale = Vec::new();
+        let mut anonymous = Vec::new();
+        for row in rows.iter() {
+            match row.kind {
+                ReplayKind::Negative => negative.push(row),
+                ReplayKind::ResponsePending => pending.push(row),
+                ReplayKind::Empty | ReplayKind::NoData => missing.push(row),
+                ReplayKind::Measurement if row.sample.source.is_empty() => anonymous.push(row),
+                ReplayKind::Measurement => {}
+                // Includes scale-specific readings in the chart branch.
+                _ => scale.push(row),
+            }
+        }
+        let model = |rows: Vec<ReplayRow>| ModelRc::new(VecModel::from(rows));
+        ReplayIssues {
+            negative: model(negative),
+            pending: model(pending),
+            missing: model(missing),
+            scale: model(scale),
+            anonymous: model(anonymous),
+        }
+    });
+    ui.on_has_replay_bytes(|rows| {
+        rows.iter().any(|r| {
+            r.kind == ReplayKind::Measurement
+                && !r.sample.source.is_empty()
+                && !r.payload.is_empty()
+        })
+    });
+    ui.on_dtc_sources(|rows, all, legacy| {
+        frame_sources(
+            rows.iter()
+                .filter(|r| matches!(r.kind, DtcResultKind::Codes | DtcResultKind::ZeroCodes))
+                .map(|r| r.source),
+            all,
+            legacy,
+        )
+    });
+    ui.on_select_dtc(|rows, index, sources| {
+        use slint::ModelExt;
+        let Some(source) = usize::try_from(index)
+            .ok()
+            .and_then(|i| sources.keys.row_data(i))
+            .filter(|s| !s.is_empty())
+        else {
+            return rows;
+        };
+        ModelRc::new(rows.filter(move |row| {
+            row.source == source
+                || row.source.is_empty()
+                || matches!(
+                    row.kind,
+                    DtcResultKind::NoReply | DtcResultKind::NoValidatedReplies
+                )
+        }))
+    });
+    ui.on_focus_dtc(|rows, code| {
+        if obdium::dtc_reference::DtcKey::parse(&code).is_none() {
+            return rows;
+        }
+        let sources = reporting_sources(&rows, &code);
+        if sources.is_empty() {
+            return rows;
+        }
+        // Keep every continuation from a matching ECU, even if the code only
+        // occurs in its last chunk. Unattributed evidence stays in view.
+        ModelRc::new(VecModel::from(
+            rows.iter()
+                .filter(|row| {
+                    row.source.is_empty()
+                        || sources.contains(&row.source)
+                        || matches!(
+                            row.kind,
+                            DtcResultKind::NoReply | DtcResultKind::NoValidatedReplies
+                        )
+                })
+                .collect::<Vec<_>>(),
+        ))
+    });
+    ui.on_dtc_reporters(|rows, code, legacy| {
+        if obdium::dtc_reference::DtcKey::parse(&code).is_none() {
+            return SharedString::default();
+        }
+        // Continuations repeat the source. Never attribute a missing reply
+        // or a code omitted from the displayed evidence to an ECU.
+        reporting_sources(&rows, &code)
+            .into_iter()
+            .map(|source| display_source(source, legacy.clone()).to_string())
+            .collect::<Vec<_>>()
+            .join(" · ")
+            .into()
+    });
+    ui.on_dtc_breakdown(|rows| {
+        use slint::ModelExt;
+        let mut counts = DtcBreakdown::default();
+        // Keep only the first identified source and whether another
+        // source reported the code. Continuations do not add ECUs.
+        let mut codes = std::collections::BTreeMap::new();
+        for row in rows.iter() {
+            match row.kind {
+                DtcResultKind::Codes => {
+                    counts.reported += i32::from(!row.continuation);
+                    for code in row
+                        .lookup_codes
+                        .iter()
+                        .filter(|code| obdium::dtc_reference::DtcKey::parse(code).is_some())
+                    {
+                        let (first, shared) = codes
+                            .entry(code)
+                            .or_insert((SharedString::default(), false));
+                        if first.is_empty() {
+                            *first = row.source.clone();
+                        } else if !row.source.is_empty() && *first != row.source {
+                            *shared = true;
+                        }
+                    }
+                }
+                DtcResultKind::ZeroCodes => counts.zero += 1,
+                DtcResultKind::NoReply => counts.missing += 1,
+                DtcResultKind::NoValidatedReplies => counts.unverified += 1,
+            }
+        }
+        let shared = codes
+            .iter()
+            .filter(|(_, (_, multiple))| *multiple)
+            .map(|(code, _)| code.clone())
+            .collect::<Vec<_>>();
+        counts.shared_codes = ModelRc::new(VecModel::from(shared));
+        counts.lookup_codes = ModelRc::new(VecModel::from(codes.into_keys().collect::<Vec<_>>()));
+        counts.attention = ModelRc::new(rows.filter(|r| r.kind != DtcResultKind::ZeroCodes));
+        counts
+    });
+    ui.on_readiness_sources(|rows, all, legacy| {
+        frame_sources(
+            rows.iter()
+                .filter(|r| r.kind == ReadinessDisplayKind::EcuSummary && !r.source.is_empty())
+                .map(|r| r.source),
+            all,
+            legacy,
+        )
+    });
+    ui.on_focus_readiness(|rows, index, sources| {
+        use slint::ModelExt;
+        let Some(source) = usize::try_from(index)
+            .ok()
+            .and_then(|i| sources.keys.row_data(i))
+            .filter(|s| !s.is_empty())
+        else {
+            return rows;
+        };
+        // Keep every summary and every unresolved monitor in its ECU group.
+        ModelRc::new(rows.filter(move |row| {
+            row.kind != ReadinessDisplayKind::Monitor
+                || !row.can_hide
+                || row.source.is_empty()
+                || row.source == source
+        }))
+    });
+    ui.on_differing_monitors(differing_monitors);
+    ui.on_readiness_attention(|rows| {
+        use slint::ModelExt;
+        ModelRc::new(rows.filter(|row| !row.can_hide))
+    });
+    ui.on_grouped_count(|value| match u64::try_from(value) {
+        Ok(number) => diagnostic_view::grouped_count(number).into(),
+        Err(_) => "—".into(),
+    });
+    ui.on_source_label(display_source);
+    ui.on_native_sources(|rows, all, legacy| {
+        frame_sources(rows.iter().map(|r| r.sample.source), all, legacy)
+    });
+    ui.on_recorded_sources(|rows, all, legacy| {
+        frame_sources(rows.iter().map(|r| r.source), all, legacy)
+    });
+    ui.on_native_warning(|row| native_warning(&row));
+    ui.on_recorded_warning(|row| recorded_warning(&row));
+    ui.on_native_categories(|rows| frame_categories(rows, native_issue));
+    ui.on_recorded_categories(|rows| frame_categories(rows, recorded_issue));
+    ui.on_native_category_rows(|rows, category| {
+        use slint::ModelExt;
+        ModelRc::new(rows.filter(move |row| frame_matches(native_issue(row), category)))
+    });
+    ui.on_recorded_category_rows(|rows, category| {
+        use slint::ModelExt;
+        ModelRc::new(rows.filter(move |row| frame_matches(recorded_issue(row), category)))
+    });
+    ui.on_native_attention(|rows| {
+        use slint::ModelExt;
+        ModelRc::new(rows.filter(native_warning))
+    });
+    ui.on_recorded_attention(|rows| {
+        use slint::ModelExt;
+        ModelRc::new(rows.filter(recorded_warning))
+    });
+    ui.on_select_native_frames(|rows, index, sources| {
+        select_frames(rows, index, sources, |r| &r.sample.source)
+    });
+    ui.on_select_recorded_frames(|rows, index, sources| {
+        select_frames(rows, index, sources, |r| &r.source)
     });
     ui.on_measurement_text(|text, index| {
         if UiLanguage::from_index(index) == Some(UiLanguage::PortuguesePortugal) {
@@ -2050,7 +2901,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         || ui.get_sensor_support_row_zero().as_str() != "CAN 7E8: suportado"
         || ui.get_live_pid_select_label().as_str()
             != "Selecionar uma medição indicada como suportada"
-        || ui.get_demo_sensor_select_label().as_str() != "Selecionar um sensor registado"
+        || ui.get_demo_sensor_select_label().as_str() != "Escolher sensor"
         || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Rotação do motor · 010C")
         || model_string_at(&ui.get_live_names(), 3).as_deref()
             != Some("Temperatura do ar de admissão · 010F")
@@ -2143,8 +2994,15 @@ fn slint_dtc_rows(read: &DtcRead) -> Vec<DtcResultRow> {
         .into_iter()
         .map(|row| DtcResultRow {
             source: row.source.into(),
-            codes: row.codes.into(),
+            codes: row.codes.join(", ").into(),
+            lookup_codes: ModelRc::new(VecModel::from(
+                row.codes
+                    .into_iter()
+                    .map(slint::SharedString::from)
+                    .collect::<Vec<_>>(),
+            )),
             omitted: row.omitted.to_string().into(),
+            continuation: row.continuation,
             kind: match row.kind {
                 diagnostic_view::DtcDisplayKind::NoValidatedReplies => {
                     DtcResultKind::NoValidatedReplies
@@ -2274,13 +3132,46 @@ fn slint_readiness_row(row: diagnostic_view::ReadinessDisplayRow) -> ReadinessRe
                 ReadinessDisplayKind::PidUnsupported
             }
         },
+        ..Default::default()
     }
 }
 
 fn slint_readiness_rows(
     rows: Vec<diagnostic_view::ReadinessDisplayRow>,
 ) -> Vec<ReadinessResultRow> {
-    rows.into_iter().map(slint_readiness_row).collect()
+    use ReadinessMonitorAvailability as Availability;
+    use ReadinessMonitorCompleteness as State;
+    let mut result: Vec<ReadinessResultRow> = Vec::with_capacity(rows.len());
+    let mut summary: Option<usize> = None;
+    for mut row in rows.into_iter().map(slint_readiness_row) {
+        if row.kind == ReadinessDisplayKind::EcuSummary {
+            summary = Some(result.len());
+        } else if row.kind == ReadinessDisplayKind::Monitor {
+            // Only a monitor belonging to this reply can be folded.
+            if let Some(header) = summary.and_then(|i| result.get_mut(i)) {
+                if header.source == row.source {
+                    match (row.availability, row.completeness) {
+                        (Availability::Supported, State::Complete) => {
+                            header.complete_count += 1;
+                            row.can_hide = true;
+                        }
+                        (Availability::Unsupported, State::NotApplicable) => {
+                            header.unsupported_count += 1;
+                            row.can_hide = true;
+                        }
+                        (Availability::Supported, State::Incomplete) => {
+                            header.incomplete_count += 1
+                        }
+                        _ => header.unknown_count += 1,
+                    }
+                }
+            }
+        } else {
+            summary = None;
+        }
+        result.push(row);
+    }
+    result
 }
 
 fn set_native_readiness_read(
@@ -2557,7 +3448,7 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
     verify_dtc_categories(
         ui,
         [
-            "Selecionar categoria de avaria",
+            "Escolher categoria",
             "Confirmados",
             "Pendentes",
             "Permanentes",
@@ -2600,7 +3491,9 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
     ui.set_dtc_rows(ModelRc::new(VecModel::from(vec![DtcResultRow {
         source: "".into(),
         codes: "".into(),
+        lookup_codes: Default::default(),
         omitted: "".into(),
+        continuation: false,
         kind: DtcResultKind::NoValidatedReplies,
     }])));
     if ui.get_dtc_row_zero().as_str() != "Não foi validada nenhuma resposta de ECU" {
@@ -3217,6 +4110,10 @@ mod localization_tests {
             (
                 PreferencesError::BackupUnavailable,
                 UiStatus::PreferencesBackupUnavailable,
+            ),
+            (
+                PreferencesError::ReviewChanged,
+                UiStatus::PreferencesReviewChanged,
             ),
             (PreferencesError::Write, UiStatus::PreferencesWriteFailed),
         ];
@@ -4034,7 +4931,7 @@ fn render_preferences(
         Some(store) => store.load(),
         None => Err(PreferencesError::StorageUnavailable),
     };
-    let (status, detail, inherited) = match snapshot {
+    let (status, detail, inherited) = match &snapshot {
         Ok(Some(preferences)) => (
             UiStatus::PreferencesSnapshotLoaded,
             preferences.summary(),
@@ -4046,7 +4943,7 @@ fn render_preferences(
             UnitPreferences::default(),
         ),
         Err(error) => (
-            preferences_error_status(error),
+            preferences_error_status(*error),
             PreferenceSummary::default(),
             UnitPreferences::default(),
         ),
@@ -4054,6 +4951,10 @@ fn render_preferences(
     ui.set_preferences_status_key(status);
     ui.set_preference_summary(detail);
     unit_preferences.load(ui, store, inherited);
+    ui.set_portable_available(unit_preferences.remember_profile(snapshot));
+    if ui.get_portable_save_status() != ReportStatus::Choosing {
+        ui.set_portable_save_status(ReportStatus::Idle);
+    }
 }
 
 fn preferences_error_status(error: PreferencesError) -> UiStatus {
@@ -4066,6 +4967,7 @@ fn preferences_error_status(error: PreferencesError) -> UiStatus {
         PreferencesError::CorruptSavedState => UiStatus::PreferencesSnapshotCorrupt,
         PreferencesError::StorageUnavailable => UiStatus::PreferencesStorageUnavailable,
         PreferencesError::BackupUnavailable => UiStatus::PreferencesBackupUnavailable,
+        PreferencesError::ReviewChanged => UiStatus::PreferencesReviewChanged,
         PreferencesError::Write => UiStatus::PreferencesWriteFailed,
     }
 }
@@ -5960,8 +6862,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime_paths.ensure_app_data_dir()?;
     }
     let ui = PreviewWindow::new()?;
-    ui.global::<ChoiceLookup>()
-        .on_unique_position(choice::unique_position);
     imported_connection::configure(&ui);
     ui.on_dtc_code_index(|code| dtc_code_index(&code));
     configure_measurements(&ui);
@@ -6035,6 +6935,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Instant::now(),
     );
     let report_export = report_export::attach(&ui, Rc::clone(&native_session));
+    catalogue.attach_export(&ui, Rc::clone(&report_export));
     session_recording::attach(&ui, Rc::clone(&native_session), Rc::clone(&report_export));
     let close_export = Rc::clone(&report_export);
     let callback_session = Rc::clone(&native_session);
@@ -6046,10 +6947,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let replay_worker = Rc::new(RefCell::new(None::<ReplayWorker>));
     let choices = diagnostic_view::synthetic_sensor_choices();
-    refresh_demo_sensor_names(&ui, &choices);
-    refresh_live_pid_names(&ui, &[]);
-    refresh_recording_replay_names(&ui);
-    vehicle_frame::refresh_choices(&ui);
+    refresh_workspace_choices(&ui, &choices, &[]);
     let language_choices = choices.clone();
     let weak = ui.as_weak();
     let callback_active_language = Rc::clone(&active_language);
@@ -6069,15 +6967,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if callback_active_language.replace(language) != language {
                     callback_scan_refresh.invalidate();
                 }
-                refresh_demo_sensor_names(&ui, &language_choices);
                 let supported = callback_session
                     .borrow()
                     .capabilities()
                     .map(diagnostic_view::supported_live_pids)
                     .unwrap_or_default();
-                refresh_live_pid_names(&ui, &supported);
-                refresh_recording_replay_names(&ui);
-                vehicle_frame::refresh_choices(&ui);
+                refresh_workspace_choices(&ui, &language_choices, &supported);
                 let saved = callback_preferences_store
                     .as_ref()
                     .as_ref()
@@ -6161,122 +7056,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     render_session(&ui, &state.borrow());
 
-    let weak = ui.as_weak();
-    let callback_preferences_store = Rc::clone(&preferences_store);
-    let callback_unit_preferences = Rc::clone(&unit_preferences);
-    ui.on_import_preferences(move || {
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        ui.set_restore_preferences_confirmed(false);
-        if !ui.get_preferences_import_available() {
-            return;
-        }
-        let Some(store) = callback_preferences_store.as_ref() else {
-            ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
-            ui.set_preference_summary(PreferenceSummary::default());
-            return;
-        };
-        let Some(path) = import_dialog::pick(&ui, ImportPicker::Preferences) else {
-            return;
-        };
-        match store.import_file(&path) {
-            Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
-            Err(error) => {
-                ui.set_preferences_status_key(preferences_error_status(error));
-                ui.set_preference_summary(PreferenceSummary::default());
-            }
-        }
-    });
-
-    let weak = ui.as_weak();
-    let callback_preferences_store = Rc::clone(&preferences_store);
-    let callback_unit_preferences = Rc::clone(&unit_preferences);
-    ui.on_restore_preferences(move || {
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        if !ui.get_restore_preferences_confirmed() || !ui.get_preferences_backup_available() {
-            return;
-        }
-        ui.set_restore_preferences_confirmed(false);
-        let Some(store) = callback_preferences_store.as_ref() else {
-            ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
-            ui.set_preference_summary(PreferenceSummary::default());
-            return;
-        };
-        if ui.get_empty_import() == ImportPicker::Preferences {
-            ui.set_empty_import(ImportPicker::None);
-        }
-        match store.restore_backup() {
-            Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
-            Err(error) => {
-                render_preferences(&ui, Some(store), true, &callback_unit_preferences);
-                ui.set_preferences_status_key(preferences_error_status(error));
-            }
-        }
-    });
+    preference_migration::configure(&ui, &preferences_store, &unit_preferences);
+    let profile_export = preference_migration::portable::attach(
+        &ui,
+        &preferences_store,
+        &unit_preferences,
+        &report_export,
+    );
 
     let recording_entries = Rc::new(RefCell::new(None::<recording::Entries>));
-    let clear_entries = Rc::clone(&recording_entries);
-    let weak = ui.as_weak();
-    let closing_replay = Rc::clone(&replay_worker);
-    ui.on_close_recording(move || {
-        closing_replay.borrow_mut().take();
-        clear_entries.borrow_mut().take();
-        if let Some(ui) = weak.upgrade() {
-            import_dialog::clear_recording_notice(&ui);
-            render_oem_report(&ui, OemStatus::None, None);
-            ui.set_recording_replay_available(false);
-            ui.set_recording_replay_pending(false);
-            clear_replay_selection(&ui);
-            ui.set_recording_replay_rows(ModelRc::default());
-            ui.set_recording_response_index(0);
-            ui.set_recording_replay_status_key(UiStatus::None);
-            ui.set_recording_import_available(!smoke);
-            render_recording_summary(&ui, None, UiStatus::RecordingNotImported);
-        }
-    });
-    let weak = ui.as_weak();
-    let imported_entries = Rc::clone(&recording_entries);
-    let callback_replay_worker = Rc::clone(&replay_worker);
-    ui.on_import_recording(move || {
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        if !ui.get_recording_import_available()
-            || callback_replay_worker
-                .borrow()
-                .as_ref()
-                .is_some_and(|worker| !worker.can_replace())
-        {
-            return;
-        }
-        let Some(path) = import_dialog::pick(&ui, ImportPicker::Recording) else {
-            return;
-        };
-
-        if callback_replay_worker
-            .borrow()
-            .as_ref()
-            .is_some_and(|worker| !worker.can_replace())
-        {
-            return;
-        }
-        ui.invoke_close_recording();
-        let mut replay_slot = callback_replay_worker.borrow_mut();
-        ui.set_recording_import_available(false);
-        clear_replay_selection(&ui);
-        render_recording_summary(&ui, None, UiStatus::RecordingLoading);
-        match ReplayWorker::spawn(path) {
-            Ok(worker) => *replay_slot = Some(worker),
-            Err(_) => {
-                render_recording_summary(&ui, None, UiStatus::RecordingReadFailed);
-                show_replay_unavailable(&ui);
-                ui.set_recording_import_available(true);
-            }
-        }
-    });
+    let imports = recording_import::Imports::attach(
+        &ui,
+        Rc::clone(&replay_worker),
+        Rc::clone(&recording_entries),
+        !smoke,
+    );
 
     let weak = ui.as_weak();
     let vin_worker = Rc::clone(&replay_worker);
@@ -6391,6 +7185,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     if smoke {
+        let imported_entries = Rc::clone(&recording_entries);
         verify_restore_confirmation(&ui)?;
         import_dialog::verify_window(&ui)?;
         let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
@@ -6574,6 +7369,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        if !ui.get_recording_import_available() {
+            return;
+        }
         let Some(entries) = recording_entries.borrow().clone() else {
             return;
         };
@@ -7288,6 +8086,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_report_export = Rc::clone(&report_export);
     let timer_unit_preferences = Rc::clone(&unit_preferences);
     let timer_replay = Rc::clone(&replay_worker);
+    let timer_imports = Rc::clone(&imports);
     let polling_catalogue = catalogue.clone();
     let mut last_age_refresh = Instant::now();
     let mut last_custom_pid_monitor_refresh = Instant::now();
@@ -7296,6 +8095,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
         polling_catalogue.refresh(&ui);
+        let export_busy = timer_report_export.borrow().busy();
+        if ui.get_profile_export_busy() != export_busy {
+            ui.set_profile_export_busy(export_busy);
+        }
         dtc_lookup.borrow_mut().refresh(&ui, Instant::now());
         let mut scan_changed = false;
         {
@@ -7337,23 +8140,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        {
-            let mut replay_slot = timer_replay.borrow_mut();
-            if let Some(replay) = replay_slot.as_mut() {
-                if let Some(event) = replay.poll() {
-                    render_replay_event(
-                        &ui,
-                        event,
-                        &imported_entries,
-                        &mut replay.trends,
-                        timer_unit_preferences.get(),
-                    );
-                }
-                ui.set_recording_import_available(!smoke && replay.can_replace());
-            } else {
-                ui.set_recording_import_available(!smoke);
-            }
-        }
+        profile_export.poll(&ui);
+        timer_imports.poll(&ui, timer_unit_preferences.get());
         let mut state = timer_state.borrow_mut();
         let mut changed = state.expire(Instant::now());
         let mut worker_slot = timer_worker.borrow_mut();
@@ -7517,7 +8305,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let close_session = Rc::clone(&native_session);
-    let close_replay = Rc::clone(&replay_worker);
+    let close_imports = Rc::clone(&imports);
     let closing_catalogue = catalogue.clone();
     let close_weak = ui.as_weak();
     ui.window().on_close_requested(move || {
@@ -7531,7 +8319,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         closing_catalogue.cancel();
-        close_replay.borrow_mut().take();
+        close_imports.stop();
         let mut session = close_session.borrow_mut();
         if let Some(status) = begin_native_shutdown(&mut session) {
             if let Some(ui) = close_weak.upgrade() {
@@ -7569,7 +8357,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     port_scan.borrow_mut().take();
     catalogue.shutdown();
     state.borrow_mut().stop();
-    replay_worker.borrow_mut().take();
+    imports.stop();
     drop(worker.borrow_mut().take());
     thread
         .join()

@@ -59,6 +59,26 @@ test("application scripts are local and do not require inline execution", () => 
     html.indexOf('src="scripts/bootstrap.js"'));
 });
 
+const tokens = new Map(
+  [...readFileSync(new URL("../tokens.css", import.meta.url), "utf8")
+    .matchAll(/(--color-[a-z-]+):\s*(#[0-9a-f]{6});/gi)]
+    .map(([, name, value]) => [name, value]),
+);
+
+function contrast(first, second) {
+  function luminance(color) {
+    assert.match(color, /^#[0-9a-f]{6}$/i);
+    const [r, g, b] = color.slice(1).match(/../g).map(hex => {
+      const c = parseInt(hex, 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  const a = luminance(first);
+  const b = luminance(second);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
 function runChartBootstrap(chartConstructor, { full = false, missingContext = false } = {}) {
   const end = bootstrap.indexOf("/// Search bar functionality");
   assert.ok(end > 0);
@@ -68,6 +88,7 @@ function runChartBootstrap(chartConstructor, { full = false, missingContext = fa
     assert.equal(name, "resize");
     callback();
   } };
+  window.getComputedStyle = () => ({ getPropertyValue: name => tokens.get(name) });
   const registered = [];
   const node = {
     addEventListener(name) { registered.push(name); },
@@ -94,6 +115,59 @@ function runChartBootstrap(chartConstructor, { full = false, missingContext = fa
   runInNewContext(full ? bootstrap : bootstrap.slice(0, end), context);
   return { window, status, buttons, registered };
 }
+
+function livePlots() {
+  const bundle = readFileSync(new URL("../vendor/chart.umd.min.js", import.meta.url), "utf8");
+  const plots = [];
+  runChartBootstrap(function Chart(ctx, config) {
+    plots.push(config);
+    return { resize() {} };
+  });
+  assert.equal(plots.length, 4);
+  return { plots, library: runInNewContext(bundle + "\nChart") };
+}
+
+test("live graph labels, scale guides and readings stay distinct on dark panels", () => {
+  const { plots, library: { defaults } } = livePlots();
+  const panel = tokens.get("--color-surface");
+  for (const { data, options } of plots) {
+    const line = data.datasets[0].borderColor;
+    const point = options.elements.point.backgroundColor;
+    for (const scale of [options.scales.x, options.scales.y]) {
+      assert.ok(contrast(scale.ticks.color, panel) >= 4.5);
+      assert.ok(contrast(scale.title.color, panel) >= 4.5);
+      const grid = scale.grid?.color ?? defaults.scale.grid.color;
+      const axis = scale.border?.color ?? defaults.scale.border.color;
+      for (const background of [grid, axis, panel]) {
+        assert.ok(contrast(line, background) >= 3);
+        assert.ok(contrast(point, background) >= 3);
+      }
+      assert.ok(contrast(grid, panel) >= 3);
+      assert.ok(contrast(axis, panel) >= 3);
+    }
+  }
+});
+
+test("all four live plots preserve plateaus, zero and missing samples", () => {
+  const { plots, library: { LineElement } } = livePlots();
+  for (const { data } of plots) {
+    const dataset = data.datasets[0];
+    function trace(values) {
+      const line = new LineElement();
+      line.points = values.map((y, index) => ({ x: index * 30, y, skip: y === null }));
+      line.options = { capBezierPoints: true, ...dataset };
+      line.updateControlPoints({ left: 0, right: 90, top: 0, bottom: 100 }, "x");
+      return line;
+    }
+    for (const level of [20, 80]) {
+      const edge = 100 - level;
+      const line = trace([edge, level, level, edge]);
+      assert.equal(line.interpolate({ x: 45 }, "x").y, level);
+    }
+    assert.equal(trace([0, 0, 60]).interpolate({ x: 15 }, "x").y, 0);
+    assert.equal(trace([20, null, 80]).interpolate({ x: 30 }, "x"), undefined);
+  }
+});
 
 test("missing chart library does not abort initialization or fabricate a graph", () => {
   const { window, status, buttons, registered } = runChartBootstrap(undefined, { full: true });

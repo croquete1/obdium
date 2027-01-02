@@ -10,7 +10,7 @@ Source: the published Slint 1.19.1 crates.io archive, SHA-256 `2d170c0918bd38f3a
   `sctk-adwaita` patch selects crossfont 0.9.0. Both paths use
   `yeslogic-fontconfig-sys` 6 to avoid duplicate native fontconfig links.
   The Linux build requires FreeType and Fontconfig development files.
-- The manifest pins zbus 6.6.0 with `default-rt` and `proxy`.
+- The manifest pins zbus 6.12.0 with `default-rt` and `proxy`.
   `xdg_desktop_settings.rs` adapts the XDG portal queries to zbus 6.
   Tests include direct and legacy variant shapes, GNOME and KDE
   millisecond values and a fallback limited to an unknown method.

@@ -34,11 +34,11 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.theme = THEME.read_text(encoding="utf-8")
 
     def test_graph_guides_have_three_to_one_contrast(self):
+        self.assertIn("border-width: 1px;", self.theme)
         for grid, background in zip(theme_pair(self.theme, "chart-grid"), theme_pair(self.theme, "plot")):
             self.assertGreaterEqual(contrast(grid, background), 3.0)
         self.assertIn("stroke: WorkbenchTheme.chart-grid;", self.theme)
-        self.assertIn("border-width: 1px;", self.theme)
-        self.assertIn("stroke-width: WorkbenchTheme.border-width;", self.theme)
+        self.assertIn("stroke-width: 1px;", self.theme)
         self.assertIn("commands: trend.commands;", self.ui)
         self.assertIn("stroke-width: 2px;", self.theme)
 
@@ -51,11 +51,19 @@ class SlintResultPresentationTests(unittest.TestCase):
 
     def test_replay_error_remains_accessible_without_replay_controls(self):
         notice, controls = self.ui.split("if root.recording-replay-available : VerticalBox {")
-        self.assertIn('if root.recording-replay-status != "" : Text {', notice)
-        alert = notice.split('if root.recording-replay-status != "" : Text {')[1].split("}")[0]
-        self.assertIn("text: root.recording-replay-status;", alert)
-        self.assertIn("accessible-label: self.text;", alert)
-        self.assertNotIn("text: root.recording-replay-status;", controls)
+        self.assertIn('if root.recording-replay-status != "" : OfflineFeedback {', notice)
+        alert = notice.split('if root.recording-replay-status != "" : OfflineFeedback {')[1].split("}")[0]
+        self.assertIn("message: root.recording-replay-status;", alert)
+        self.assertIn("UiStatus.recording-replay-stream-missing", alert)
+        self.assertIn("UiStatus.recording-replay-stream-ended", alert)
+        self.assertNotIn("root.recording-replay-status;", controls)
+        feedback = self.theme.split("export component OfflineFeedback inherits VerticalLayout {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("accessible-label: root.message;", feedback)
+        self.assertIn("accessible-label: self.text;", feedback)
+        self.assertEqual(feedback.count("accessible-live-region: polite;"), 2)
+        self.assertEqual(feedback.count("text: root.message;"), 2)
+        self.assertIn("invalid: root.failed;", feedback)
+        self.assertIn("caution: true;", feedback)
 
     def test_inventory_selector_and_observations_are_accessible(self):
         action, card = self.ui.split("if root.pid-inventory-rows.length > 0 : WorkbenchResultCard {")
@@ -96,13 +104,43 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
         self.assertIn("@children", self.theme)
 
+    def test_action_cards_are_named_groups_and_stay_separate_from_observations(self):
+        self.assertEqual(self.ui.count("if root.demo-active : WorkbenchResultCard {"), 3)
+        self.assertEqual(self.ui.count("WorkbenchActionCard {"), 4)
+        self.assertIn("if !root.native-active && !root.live-result-present : WorkbenchActionCard {", self.ui)
+        for title in ("Work without an adapter", "Offline DTC lookup", "Read codes"):
+            self.assertRegex(self.ui, rf'WorkbenchActionCard \{{\s*heading: @tr\("{title}"\);')
+        self.assertRegex(self.ui, r'WorkbenchActionCard \{\s*heading: root\.recording-filter-label;\s*OfflineFeedback \{\s*message: root\.recording-status;')
+        group = self.theme.split("export component WorkbenchActionCard inherits WorkbenchResultCard {", 1)[1]
+        group = group.split("\n}", 1)[0]
+        self.assertIn("accessible-role: groupbox;", group)
+        self.assertIn("accessible-label: root.heading;", group)
+        self.assertRegex(group, r"Text \{\s*text: root.heading;\s*accessible-role: none;")
+        title = self.theme.split("export component SectionTitle inherits Text {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("accessible-role: none;", title)
+        for token in ("WorkbenchTheme.section-title-size", "WorkbenchTheme.section-title-weight"):
+            self.assertIn(token, group)
+            self.assertIn(token, title)
+        self.assertIn("@children", group)
+
     def test_historical_rows_expose_their_age_and_never_dispatch_a_request(self):
         card = self.ui.split("if root.native-frame-rows.length > 0 : WorkbenchResultCard {", 1)[1]
         card = card.split("Rectangle { height: 1px;", 1)[0]
         self.assertIn("text: root.native-frame-age-description;", card)
-        self.assertIn("for row in root.native-frame-rows : Text {", card)
+        self.assertIn("for row in root.visible-native-frames : ResponseRow {", card)
+        self.assertIn("caution: root.native-frame-warning(row);", card)
+        self.assertIn("for row in root.visible-recorded-frames : ResponseRow {", self.ui)
+        self.assertEqual(self.ui.count("FrameSources {"), 3)
+        for source in ("native-frame-sources", "recorded-frame-sources", "replay-choices"):
+            self.assertIn(f"if root.{source}.keys.length > 2 : FrameSources {{", self.ui)
+        replay = self.ui.split("if root.replay-choices.keys.length > 2 : FrameSources {", 1)[1]
+        replay = replay.split("if root.recorded-history.anonymous", 1)[0]
+        self.assertIn("for row in root.visible-replay : ResponseRow {", replay)
+        self.assertIn("checked <=> root.replay-warnings-only;", replay)
+        self.assertNotIn("root.read-live(", replay)
+        self.assertNotIn("root.read-frame()", replay)
+        self.assertIn("accessible-label: self.text;", THEME.read_text(encoding="utf-8").split("export component ResponseRow", 1)[1].split("\n}", 1)[0])
         self.assertIn("text: root.native-frame-row-text(row);", card)
-        self.assertIn("accessible-label: self.text;", card)
         self.assertNotIn("root.read-frame()", card)
         self.assertNotIn("root.read-live(", card)
 
@@ -131,7 +169,9 @@ class SlintResultPresentationTests(unittest.TestCase):
         replay = self.ui.split("if root.recording-replay-available : VerticalBox {", 1)[1]
         before, charts = replay.split("recorded-charts := VerticalLayout {", 1)
         self.assertIn("visible: root.recording-replay-available && root.recorded-history.charts.length > 0;", charts)
-        self.assertIn("text: root.replay-row-text(row);", before)
+        self.assertIn("text: root.displayed-replay(row, replay-compact.visible && replay-compact.checked);", before)
+        self.assertIn("return root.replay-row-text(row);", self.ui)
+        self.assertIn('caution: row.kind != ReplayKind.measurement || row.sample.source == "";', before)
         self.assertIn("if root.recorded-history.anonymous : WorkbenchAlert {", before)
         self.assertIn("if root.recorded-history.too-many-sources : WorkbenchAlert {", before)
         self.assertIn("if root.recorded-history.conversion-failed : WorkbenchAlert {", before)

@@ -87,6 +87,26 @@ fn add_scaled_values(row: &mut MonitorRow, record: obdium::mid::RawMonitorResult
     row.minimum = format!("{:.*}", precision, scaled.min).into();
     row.maximum = format!("{:.*}", precision, scaled.max).into();
     row.inverted = scaled.numerical_relation == MonitorLimitRelation::InvertedLimits;
+    row.relation = match scaled.numerical_relation {
+        MonitorLimitRelation::Below => crate::LimitPosition::Below,
+        MonitorLimitRelation::Within => crate::LimitPosition::Within,
+        MonitorLimitRelation::Above => crate::LimitPosition::Above,
+        MonitorLimitRelation::InvertedLimits => return,
+    };
+    // Extend the displayed domain to include an outlying observation.
+    // Equal limits still identify a single position, never a full band.
+    let low = scaled.min.min(scaled.value);
+    let span = scaled.max.max(scaled.value) - low;
+    let position = |value: f64| {
+        if span > 0. {
+            ((value - low) / span) as f32
+        } else {
+            0.5
+        }
+    };
+    row.low_x = position(scaled.min);
+    row.high_x = position(scaled.max);
+    row.value_x = position(scaled.value);
 }
 
 pub(crate) fn display_rows(observations: &[MonitorObservation]) -> (Vec<MonitorRow>, bool) {
@@ -328,6 +348,33 @@ mod tests {
                 _ => assert!(row.inverted),
             }
         }
+    }
+
+    #[test]
+    fn numeric_bands_include_outliers_and_keep_unusable_limits_off_the_scale() {
+        use crate::LimitPosition::{Above, Below, Unavailable, Within};
+        let project = |value_raw, min_raw, max_raw, scaling_id| {
+            let mut row = MonitorRow::default();
+            add_scaled_values(
+                &mut row,
+                RawMonitorResult {
+                    ecu: CanId::Standard(0x7E8),
+                    mid: 1,
+                    tid: 2,
+                    scaling_id,
+                    value_raw,
+                    min_raw,
+                    max_raw,
+                },
+            );
+            (row.relation, row.low_x, row.value_x, row.high_x)
+        };
+        assert_eq!(project(0, 10, 20, 0x24), (Below, 0.5, 0., 1.));
+        assert_eq!(project(20, 0, 10, 0x24), (Above, 0., 1., 0.5));
+        assert_eq!(project(0, 0xfff6, 10, 0x90), (Within, 0., 0.5, 1.));
+        assert_eq!(project(0, 0, 0, 0x24), (Within, 0.5, 0.5, 0.5));
+        assert_eq!(project(5, 10, 0, 0x24).0, Unavailable);
+        assert_eq!(project(5, 0, 10, 0xfe).0, Unavailable);
     }
 
     #[test]

@@ -113,6 +113,33 @@ msgstr "ECU"
 msgid "VIN"
 msgstr "VIN"
 
+msgid "PID {} · Supported {} · Unsupported {} · Unknown {}"
+msgstr "PID {} · Suportado {} · Não suportado {} · Desconhecido {}"
+
+msgid "Supported · {}"
+msgstr "Suportados · {}"
+
+msgid "Differences · {}"
+msgstr "Diferenças · {}"
+
+msgid "Next PID supported by at least one ECU · {}"
+msgstr "Próximo PID suportado por pelo menos uma ECU · {}"
+
+msgid "Next PID with different ECU reports · {}"
+msgstr "Próximo PID com respostas divergentes das ECU · {}"
+
+msgid "One PID per column. + supported, − unsupported, ± different reports, ? incomplete."
+msgstr "Um PID por coluna. + suportado, − não suportado, ± divergente, ? incompleto."
+
+msgid "VIN received"
+msgstr "VIN recebido"
+
+msgid "Support not reported"
+msgstr "Suporte não indicado"
+
+msgid "VIN received: {} · No reply: {} · Support not reported: {}"
+msgstr "VIN recebido: {} · Sem resposta: {} · Suporte não indicado: {}"
+
 msgid "No reply"
 msgstr "Sem resposta"
 
@@ -134,23 +161,20 @@ msgstr "Rotação do motor"
 msgid "Recorded sensor"
 msgstr "Sensor registado"
 
-msgid "Recorded diagnostic trouble codes"
-msgstr "Códigos de avaria registados"
-
 msgid "Select a DTC category"
-msgstr "Selecionar categoria de avaria"
+msgstr "Escolher categoria"
 
 msgid "Recorded DTC category"
 msgstr "Categoria dos códigos de avaria registados"
 
 msgid "End synthetic demo"
-msgstr "Terminar demonstração sintética"
+msgstr "Terminar simulação"
 
 msgid "Start synthetic demo"
-msgstr "Iniciar demonstração sintética"
+msgstr "Iniciar simulação"
 
 msgid "Read synthetic sample again"
-msgstr "Ler novamente a amostra sintética"
+msgstr "Repetir amostra"
 
 msgid "List serial ports"
 msgstr "Listar portas série"
@@ -182,11 +206,113 @@ msgstr "Validar seleção de ligação"
 msgid "Preference migration"
 msgstr "Migração de preferências"
 
-msgid "Select a settings file exported by the previous version. Importing or restoring it keeps your display choices and never connects an adapter."
-msgstr "Selecione o ficheiro de definições exportado pela versão anterior. A importação e o restauro mantêm as unidades escolhidas e nunca iniciam uma ligação ao adaptador."
+msgid "{} · local"
+msgstr "{} · local"
 
-msgid "Import legacy preferences…"
-msgstr "Importar preferências da versão anterior…"
+msgid "{} · Current {} · Proposed {} · After applying {}"
+msgstr "{} · Atual {} · Proposta {} · Após aplicar {}"
+
+msgid "Temperature"
+msgstr "Temperatura"
+
+msgid "Distance"
+msgstr "Distância"
+
+msgid "Torque"
+msgstr "Binário"
+
+msgid "Pressure"
+msgstr "Pressão"
+
+msgid "Fuel flow"
+msgstr "Caudal"
+
+msgid "Quantity"
+msgstr "Grandeza"
+
+msgid "Current"
+msgstr "Atual"
+
+msgid "Backup"
+msgstr "Cópia"
+
+msgid "After applying"
+msgstr "Após aplicar"
+
+msgid "The stored settings changed. Review them again before applying."
+msgstr "As definições guardadas mudaram. Reveja-as antes de aplicar."
+
+msgid "Preferences imported and verified."
+msgstr "Preferências importadas e verificadas."
+
+msgid "Previous preferences restored and verified."
+msgstr "Preferências anteriores restauradas e verificadas."
+
+msgid "Review a portable Slint profile, an export from the previous version or your backup. Local units take priority."
+msgstr "Reveja um perfil portátil do Slint, uma exportação anterior ou uma cópia de segurança. As unidades locais têm prioridade."
+
+msgid "To use the file values, choose the imported units after applying."
+msgstr "Para usar os valores do ficheiro, selecione as unidades importadas depois de aplicar."
+
+msgid "Review backup"
+msgstr "Rever cópia"
+
+msgid "Review import"
+msgstr "Rever importação"
+
+msgid "Unit changes: {} of 6"
+msgstr "Alterações · {} de 6"
+
+msgid "! Local overrides: {}"
+msgstr "! Prioridade local: {}"
+
+msgid "Local units could not be read. The preview uses the units in the snapshot."
+msgstr "Não foi possível ler as unidades locais. A pré-visualização usa as unidades da cópia."
+
+msgid "Unsaved unit changes are excluded from this preview."
+msgstr "Esta pré-visualização exclui as alterações de unidades por guardar."
+
+msgid "Port hidden. Auto-connect off."
+msgstr "Porta oculta. Ligação automática desativada."
+
+msgid "For reference only · {}"
+msgstr "Para consulta · {}"
+
+msgid "The current profile becomes the backup when the import differs."
+msgstr "Se houver diferenças, o perfil atual passa a ser a cópia de segurança."
+
+msgid "Nothing changes until you apply the import."
+msgstr "As definições só mudam ao aplicar a importação."
+
+msgid "Cancel review"
+msgstr "Cancelar revisão"
+
+msgid "Cancel preference review"
+msgstr "Cancelar revisão das preferências"
+
+msgid "Apply import"
+msgstr "Aplicar importação"
+
+msgid "Save or discard your unit changes before exporting."
+msgstr "Guarde ou descarte as alterações às unidades antes de exportar."
+
+msgid "Save portable profile…"
+msgstr "Guardar perfil portátil…"
+
+msgid "Save your six display units for another installation. The copy has no serial port, uses unconfigured connection defaults, masks the VIN and disables automatic actions."
+msgstr "Guarde as seis unidades de apresentação para outra instalação. A cópia não tem porta série, mantém a ligação por configurar, oculta parte do VIN e desativa as ações automáticas."
+
+msgid "The portable copy includes the imported settings and six saved display units. It excludes the serial port and turns off auto-connect. Import it on another installation to review it."
+msgstr "A cópia portátil inclui as definições importadas e as seis unidades guardadas. Exclui a porta série e desativa a ligação automática. Importe a cópia noutra instalação para a rever."
+
+msgid "Choose a new local JSON file outside the application settings folder."
+msgstr "Escolha um novo ficheiro JSON local fora da pasta de definições da aplicação."
+
+msgid "The saved profile changed or the selection expired. Review the settings before trying again."
+msgstr "O perfil guardado mudou ou a seleção expirou. Reveja as definições antes de tentar novamente."
+
+msgid "Import preferences…"
+msgstr "Importar preferências…"
 
 msgid "Offline recording summary"
 msgstr "Resumo da gravação offline"
@@ -196,6 +322,18 @@ msgstr "A reprodução é local e apenas de leitura. Não abre um adaptador. Cad
 
 msgid "Import request recording…"
 msgstr "Importar gravação de pedidos…"
+
+msgid "{}. The previous recording is still open."
+msgstr "{}. A gravação anterior continua aberta."
+
+msgid "Checking the new recording. The previous recording is still open."
+msgstr "A validar a nova gravação. A anterior continua aberta."
+
+msgid "Non-empty responses"
+msgstr "Respostas com conteúdo"
+
+msgid "Empty responses"
+msgstr "Respostas vazias"
 
 msgid "No recording imported"
 msgstr "Nenhuma gravação importada"
@@ -329,6 +467,33 @@ msgstr "Consulta o PID 00 e apenas os blocos seguintes anunciados por cada ECU. 
 
 msgid "Check PID support by ECU"
 msgstr "Verificar o suporte de PID por ECU"
+
+msgid "Read once"
+msgstr "Ler uma vez"
+
+msgid "Export JSON"
+msgstr "Exportar JSON"
+
+msgid "Hide complete and unsupported monitors"
+msgstr "Ocultar testes concluídos e não suportados"
+
+msgid "Complete {} · Incomplete {} · Unsupported {} · Unknown {}"
+msgstr "Concluídos {} · Incompletos {} · Não suportados {} · Desconhecidos {}"
+
+msgid "Compare PID across ECUs"
+msgstr "Comparar PID entre ECU"
+
+msgid "Reported as supported"
+msgstr "Indicado como suportado"
+
+msgid "Reported as unsupported"
+msgstr "Indicado como não suportado"
+
+msgid "Unknown · Block not observed"
+msgstr "Desconhecido · Bloco não observado"
+
+msgid "Choose — to see the full block. Changing the selection sends no request."
+msgstr "Escolha — para ver o bloco completo. Alterar a seleção não envia pedidos."
 
 msgid "Data PIDs (hexadecimal)"
 msgstr "PID de dados (hexadecimal)"
@@ -610,6 +775,30 @@ msgstr "Códigos de avaria pendentes — respostas observadas"
 msgid "Permanent DTCs — observed responses"
 msgstr "Códigos de avaria permanentes — respostas observadas"
 
+msgid "Look up {} in the local catalogue"
+msgstr "Consultar {} no catálogo local"
+
+msgid "Local lookup"
+msgstr "Consulta local"
+
+msgid "Reported DTC for local lookup"
+msgstr "DTC recebido para consulta local"
+
+msgid "Unverified replies"
+msgstr "Respostas por validar"
+
+msgid "Zero codes"
+msgstr "Zero códigos"
+
+msgid "With codes"
+msgstr "Com códigos"
+
+msgid "Replies with codes {} · Zero codes {} · No reply {} · Unverified {}"
+msgstr "Com códigos {} · Sem códigos {} · Sem resposta {} · Não validadas {}"
+
+msgid "Hide replies reporting zero codes"
+msgstr "Ocultar respostas com zero códigos"
+
 msgid "No validated ECU replies"
 msgstr "Não foi validada nenhuma resposta de ECU"
 
@@ -666,6 +855,12 @@ msgstr "Caudal mássico de ar — respostas observadas"
 
 msgid "Throttle position — observed responses"
 msgstr "Posição do acelerador — respostas observadas"
+
+msgid "Hide raw bytes for valid readings"
+msgstr "Ocultar bytes originais das leituras válidas"
+
+msgid "Entry {} · {} · {}"
+msgstr "Registo {} · {} · {}"
 
 msgid "No validated ECU readings"
 msgstr "Não foram validadas leituras da ECU"
@@ -860,7 +1055,7 @@ msgid "Select a reported-supported measurement"
 msgstr "Selecionar uma medição indicada como suportada"
 
 msgid "Select a recorded sensor"
-msgstr "Selecionar um sensor registado"
+msgstr "Escolher sensor"
 
 msgid "Engine load"
 msgstr "Carga do motor"
@@ -941,7 +1136,7 @@ msgid "Connection"
 msgstr "Ligação"
 
 msgid "Live data"
-msgstr "Dados em tempo real"
+msgstr "Tempo real"
 
 msgid "Diagnostics"
 msgstr "Diagnóstico"
@@ -950,10 +1145,337 @@ msgid "Vehicle and ECUs"
 msgstr "Veículo e ECU"
 
 msgid "Synthetic demo"
-msgstr "Demonstração sintética"
+msgstr "Demonstração"
 
 msgid "Offline recordings"
 msgstr "Gravações offline"
+
+msgid "Go to {}"
+msgstr "Ir para {}"
+
+msgid "Fill in {} · {}"
+msgstr "Preencher {} · {}"
+
+msgid "No port selected"
+msgstr "Nenhuma porta selecionada"
+
+msgid "Work without an adapter"
+msgstr "Trabalhar sem adaptador"
+
+msgid "Explore simulated readings or inspect a recording on this computer."
+msgstr "Explore leituras simuladas ou consulte uma gravação neste computador."
+
+msgid "Explore demo"
+msgstr "Abrir demonstração"
+
+msgid "Return to demo"
+msgstr "Voltar à demonstração"
+
+msgid "View recordings"
+msgstr "Ver gravações"
+
+msgid "Start with a simulated engine speed. Then inspect the stored sensor readings and fault codes. No adapter is needed."
+msgstr "Comece por simular a rotação do motor. Pode depois consultar sensores e códigos de avaria gravados, sem ligar um adaptador."
+
+msgid "Lookup"
+msgstr "Pesquisa"
+
+msgid "DTCs"
+msgstr "DTC"
+
+msgid "Readiness"
+msgstr "Prontidão"
+
+msgid "Frame 00"
+msgstr "Quadro 00"
+
+msgid "Custom PID"
+msgstr "PID próprio"
+
+msgid "Identification"
+msgstr "Identificação"
+
+msgid "ECU support"
+msgstr "Suporte ECU"
+
+msgid "Read VIN"
+msgstr "Ler VIN"
+
+msgid "Local VIN"
+msgstr "VIN local"
+
+msgid "File"
+msgstr "Ficheiro"
+
+msgid "Charts"
+msgstr "Gráficos"
+
+msgid "Tests"
+msgstr "Testes"
+
+msgid "Sensors and codes"
+msgstr "Sensores e códigos"
+
+msgid "Overview"
+msgstr "Geral"
+
+msgid "Migration"
+msgstr "Migração"
+
+msgid "Enter code"
+msgstr "Introduzir código"
+
+msgid "Response"
+msgstr "Resposta"
+
+msgid "Available codes"
+msgstr "Códigos disponíveis"
+
+msgid "Show monitor details for ECU"
+msgstr "Mostrar detalhes dos monitores da ECU"
+
+msgid "All ECU summaries, incomplete monitors and unresolved replies remain visible."
+msgstr "Continuam visíveis todos os resumos das ECU, monitores incompletos e respostas por esclarecer."
+
+msgid "Entry {} · Find bytes (e.g. 7F 01)"
+msgstr "Entrada {} · Pesquisar bytes (ex. 7F 01)"
+
+msgid "Find recorded bytes"
+msgstr "Pesquisar bytes gravados"
+
+msgid "Enter one to four complete hexadecimal bytes."
+msgstr "Introduza de um a quatro bytes hexadecimais completos."
+
+msgid "Matching replies {} of {} · Clear search to restore all filtered replies."
+msgstr "Respostas encontradas {} de {} · Limpe a pesquisa para repor as respostas filtradas."
+
+msgid "Restore {}"
+msgstr "Repor {}"
+
+msgid "Unsaved changes · {} of 6"
+msgstr "Alterações por guardar · {} de 6"
+
+msgid "All six units match the saved settings"
+msgstr "As seis unidades correspondem às definições guardadas"
+
+msgid "Freeze frame warning category"
+msgstr "Categoria de aviso dos dados congelados"
+
+msgid "Missing or NO DATA ({})"
+msgstr "Sem resposta ou NO DATA ({})"
+
+msgid "Other warnings ({})"
+msgstr "Outros avisos ({})"
+
+msgid "No matching warnings. Choose another category."
+msgstr "Sem avisos nesta categoria. Escolha outra categoria."
+
+msgid "Replies to review · {} of {}"
+msgstr "Respostas a rever · {} de {}"
+
+msgid "Show only replies to review"
+msgstr "Mostrar apenas respostas a rever"
+
+msgid "Cannot compare"
+msgstr "Sem comparação"
+
+msgid "Filter by numerical limits"
+msgstr "Filtrar pelos limites numéricos"
+
+msgid "All numerical categories"
+msgstr "Todas as categorias numéricas"
+
+msgid "No matches. Clear the numerical filter or the warning filter."
+msgstr "Sem resultados. Limpe o filtro numérico ou o filtro de avisos."
+
+msgid "Showing {} of {} · To review in this source selection: {}"
+msgstr "A mostrar {} de {} · A rever nas origens selecionadas: {}"
+
+msgid "All OEM sources"
+msgstr "Todas as origens OEM"
+
+msgid "Filter offline profiles by ECU"
+msgstr "Filtrar perfis offline por ECU"
+
+msgid "Press Enter in the search field to fill in the code. Only “Run one read” sends a request."
+msgstr "Prima Enter na pesquisa para preencher o código. Só «Efetuar uma leitura» envia o pedido."
+
+msgid "Search"
+msgstr "Pesquisar"
+
+msgid "Look up only codes reported by multiple ECUs ({})"
+msgstr "Consultar apenas códigos comunicados por várias ECU ({})"
+
+msgid "Only the code list is filtered. Totals and replies are unchanged."
+msgstr "O filtro aplica-se à lista de códigos. Os totais e as respostas mantêm-se."
+
+msgid "Selected. Activate again to show all categories."
+msgstr "Selecionado. Ative novamente para mostrar todas as categorias."
+
+msgid "Clear test filters for this ECU selection"
+msgstr "Limpar filtros dos testes sem alterar as ECU selecionadas"
+
+msgid "{} matches"
+msgstr "{} ocorrências"
+
+msgid "Bytes {}–{}"
+msgstr "Bytes {}–{}"
+
+msgid "Byte {}"
+msgstr "Byte {}"
+
+msgid "Only match at the start of the response"
+msgstr "Pesquisar apenas no início da resposta"
+
+msgid "Differences by ECU"
+msgstr "Diferenças por ECU"
+
+msgid "No differing PID states reported by distinct ECUs."
+msgstr "Não há estados de PID divergentes comunicados por ECU distintas."
+
+msgid "Grouped by PID. Support may vary by ECU. Counts include all results."
+msgstr "Agrupado por PID. O suporte pode variar entre ECU. As contagens incluem todos os resultados."
+
+msgid "Compare monitors with different ECU results"
+msgstr "Comparar monitores com resultados diferentes entre ECU"
+
+msgid "Only reported states are compared. Different support can be normal. Full results follow."
+msgstr "Comparam-se apenas os estados comunicados. As ECU podem suportar monitores diferentes. Seguem-se os resultados completos."
+
+msgid "Selected read: {} · {}"
+msgstr "Leitura selecionada: {} · {}"
+
+msgid "Focus on ECUs reporting {}"
+msgstr "Ver ECU que comunicaram {}"
+
+msgid "Totals cover the full selection. Missing and unverified replies remain visible."
+msgstr "Os totais abrangem toda a seleção. As respostas em falta ou não verificadas continuam visíveis."
+
+msgid "Rows needing review: {} · Invalid or conflicting: {}"
+msgstr "Linhas a rever: {} · Inválidas ou contraditórias: {}"
+
+msgid "Matching ECU alerts: {}. General results remain visible."
+msgstr "Alertas das ECU nesta categoria: {}. Os resultados gerais continuam visíveis."
+
+msgid "No matching ECU alerts. General results remain visible."
+msgstr "Sem alertas das ECU nesta categoria. Os resultados gerais continuam visíveis."
+
+msgid "Missing data or replies ({})"
+msgstr "Sem dados ou sem resposta ({})"
+
+msgid "Codes or warning lamp ({})"
+msgstr "Códigos ou luz de aviso ({})"
+
+msgid "Invalid or conflicting ({})"
+msgstr "Inválidos ou contraditórios ({})"
+
+msgid "All ECU alerts ({})"
+msgstr "Todos os alertas das ECU ({})"
+
+msgid "ECU alert category"
+msgstr "Categoria de alerta da ECU"
+
+msgid "Show alerts and general results only"
+msgstr "Mostrar apenas alertas e resultados gerais"
+
+msgid "Find OEM measurement, DID or unit"
+msgstr "Pesquisar medição OEM, DID ou unidade"
+
+msgid "No matching measurements with the current filters."
+msgstr "Nenhuma medição corresponde aos filtros atuais."
+
+msgid "Matching measurements: {} of {}"
+msgstr "Medições encontradas: {} de {}"
+
+msgid "Hide decoded values with verified length"
+msgstr "Ocultar valores descodificados com comprimento verificado"
+
+msgid "OEM rows shown: {} of {} · Profile headings and general warnings remain visible."
+msgstr "Linhas OEM visíveis: {} de {} · Os cabeçalhos dos perfis e os avisos gerais permanecem visíveis."
+
+msgid "Offline OEM results"
+msgstr "Resultados OEM offline"
+
+msgid "Unknown source"
+msgstr "Origem desconhecida"
+
+msgid "{} reported by {}"
+msgstr "{} comunicado por {}"
+
+msgid "Read category"
+msgstr "Categoria de leitura"
+
+msgid "All read codes"
+msgstr "Todos os códigos"
+
+msgid "Identification and support"
+msgstr "Identificação e suporte"
+
+msgid "Live parameters"
+msgstr "Parâmetros em tempo real"
+
+msgid "Trouble codes and readiness"
+msgstr "Avarias e prontidão"
+
+msgid "Find a code or description"
+msgstr "Procurar código ou descrição"
+
+msgid "Clear search"
+msgstr "Limpar pesquisa"
+
+msgid "No matching read codes. Clear the search to see all codes."
+msgstr "Nenhum código encontrado. Limpe a pesquisa para ver todos os códigos."
+
+msgid "Read codes"
+msgstr "Códigos de leitura"
+
+msgid "Choose a code to fill in the field. Only “Run one read” sends a request."
+msgstr "Selecione um código para preencher o campo. Só «Efetuar uma leitura» envia o pedido."
+
+msgid "Protocol and supported parameters"
+msgstr "Protocolo e parâmetros suportados"
+
+msgid "Adapter identification"
+msgstr "Identificação do adaptador"
+
+msgid "Recorded codes"
+msgstr "Códigos gravados"
+
+msgid "e.g. P0300"
+msgstr "Ex. P0300"
+
+msgid "Recording"
+msgstr "Gravação"
+
+msgid "Units"
+msgstr "Unidades"
+
+msgid "Both recording limits are at least 90% used."
+msgstr "Ambos os limites de gravação atingiram pelo menos 90%."
+
+msgid "At least 90% of the exchange limit is used."
+msgstr "Atingiu pelo menos 90% do limite de pedidos."
+
+msgid "At least 90% of recording space is used, including conversion."
+msgstr "A gravação ocupa pelo menos 90% do espaço, incluindo a conversão."
+
+msgid "Exchange limit"
+msgstr "Limite de pedidos"
+
+msgid "Space incl. conversion"
+msgstr "Espaço com conversão"
+
+msgid "{} · {}%"
+msgstr "{} · {}%"
+
+msgid "Complete exchanges"
+msgstr "Pedidos completos"
+
+msgid "JSON Lines size"
+msgstr "Tamanho em JSON Lines"
+
+msgid "{} bytes"
+msgstr "{} bytes"
 
 msgid "Settings"
 msgstr "Definições"
@@ -1111,6 +1633,30 @@ msgstr "As leituras do modo 01 exigem um inventário concluído que indique supo
 msgid "The temporary monitor holds up to 32 definitions. It rotates one Mode 01 or Mode 22 request at a time, at least one second apart. Starting it sends requests automatically until you stop or disconnect. Stopping prevents new requests; one already in progress may still finish. Definitions are not saved, and their meaning and scaling are not verified."
 msgstr "A monitorização temporária aceita até 32 definições. Alterna pedidos: modo 01 ou modo 22, um de cada vez e com pelo menos um segundo de intervalo. Ao iniciar, envia pedidos automaticamente até parar a monitorização ou desligar. Ao parar, não são enviados novos pedidos; o pedido em curso pode terminar. As definições não são guardadas e o seu significado e escala não são verificados."
 
+msgid "Incomplete replies. Review the individual ECU results."
+msgstr "Respostas incompletas. Consulte os resultados de cada ECU."
+
+msgid "The filter only changes this list. Monitoring still includes all definitions."
+msgstr "O filtro altera apenas esta lista. A monitorização continua a incluir todas as definições."
+
+msgid "No matching alerts. Readings may still be pending."
+msgstr "Sem alertas correspondentes. Pode haver leituras pendentes."
+
+msgid "Show only definitions requiring attention ({})"
+msgstr "Mostrar apenas definições que requerem atenção ({})"
+
+msgid "Definitions · Observed {} · Incomplete {} · Failed or disconnected {} · Pending {}"
+msgstr "Definições · Observadas {} · Incompletas {} · Falhas ou desconexões {} · Pendentes {}"
+
+msgid "Failed or disconnected"
+msgstr "Falhas ou desconexões"
+
+msgid "Incomplete replies"
+msgstr "Respostas incompletas"
+
+msgid "Observed definitions"
+msgstr "Definições observadas"
+
 msgid "Tracked definitions: {} of 32"
 msgstr "Definições monitorizadas: {} de 32"
 
@@ -1171,6 +1717,162 @@ msgstr "Estado de prontidão das emissões"
 msgid "No readiness results in this session."
 msgstr "Ainda não existem resultados de prontidão nesta sessão."
 
+msgid "All scanned ECUs"
+msgstr "Todas as ECU analisadas"
+
+msgid "Filter identification by ECU"
+msgstr "Filtrar identificação por ECU"
+
+msgid "General results and the selected ECU only"
+msgstr "Apenas resultados gerais e da ECU selecionada"
+
+msgid "Supported {} · Unsupported {} · Unknown {} · Unverified scale {}"
+msgstr "Suportados {} · Não suportados {} · Desconhecidos {} · Escala por validar {}"
+
+msgid "Filter PID support status"
+msgstr "Filtrar por estado de suporte do PID"
+
+msgid "All PID results"
+msgstr "Todos os resultados de PID"
+
+msgid "Supported"
+msgstr "Suportado"
+
+msgid "Unsupported"
+msgstr "Não suportado"
+
+msgid "Unverified scale"
+msgstr "Escala por validar"
+
+msgid "No PID matches this status. Choose another filter."
+msgstr "Nenhum PID com este estado. Escolha outro filtro."
+
+msgid "All recorded sources"
+msgstr "Todas as origens gravadas"
+
+msgid "Recorded response ECU"
+msgstr "ECU da resposta gravada"
+
+msgid "Sourced readings"
+msgstr "Leituras com origem"
+
+msgid "Negative replies"
+msgstr "Respostas negativas"
+
+msgid "Pending replies"
+msgstr "Respostas pendentes"
+
+msgid "Empty or NO DATA"
+msgstr "Vazias ou NO DATA"
+
+msgid "Scale details"
+msgstr "Detalhes da escala"
+
+msgid "Unsourced readings"
+msgstr "Leituras sem origem"
+
+msgid "Readings with source {} · Warnings {}"
+msgstr "Leituras com origem {} · Avisos {}"
+
+msgid "Only warnings and replies without a source"
+msgstr "Apenas avisos e respostas sem origem"
+
+msgid "Filter trouble codes by responding ECU"
+msgstr "Filtrar códigos por ECU que respondeu"
+
+msgid "Missing and unverified replies remain visible for all ECUs."
+msgstr "As respostas em falta e por validar continuam visíveis para todas as ECU."
+
+msgid "All responding ECUs"
+msgstr "Todas as ECU que responderam"
+
+msgid "All test sources"
+msgstr "Todas as origens dos testes"
+
+msgid "Filter Mode 06 tests by ECU"
+msgstr "Filtrar testes do modo 06 por ECU"
+
+msgid "Below {} · Within limits {} · Above {} · Cannot compare {}"
+msgstr "Abaixo {} · Dentro dos limites {} · Acima {} · Sem comparação {}"
+
+msgid "Only out-of-range readings and warnings ({})"
+msgstr "Apenas leituras fora dos limites e avisos ({})"
+
+msgid "Valid readings"
+msgstr "Leituras válidas"
+
+msgid "Invalid readings"
+msgstr "Leituras inválidas"
+
+msgid "Complete monitors"
+msgstr "Concluídos"
+
+msgid "Incomplete monitors"
+msgstr "Incompletos"
+
+msgid "Readings {} · Invalid {} · No reply {} · Other {}"
+msgstr "Leituras {} · Inválidas {} · Sem resposta {} · Outras {}"
+
+msgid "Only responses requiring attention"
+msgstr "Apenas respostas que exigem atenção"
+
+msgid "Recorded warning type"
+msgstr "Tipo de aviso gravado"
+
+msgid "First replies"
+msgstr "Primeiras respostas"
+
+msgid "Previous replies"
+msgstr "Respostas anteriores"
+
+msgid "Next replies"
+msgstr "Respostas seguintes"
+
+msgid "Last replies"
+msgstr "Últimas respostas"
+
+msgid "Replies {}–{} of {}"
+msgstr "Respostas {}–{} de {}"
+
+msgid "All warnings ({})"
+msgstr "Todos os avisos ({})"
+
+msgid "Negative replies ({})"
+msgstr "Respostas negativas ({})"
+
+msgid "Pending replies ({})"
+msgstr "Respostas pendentes ({})"
+
+msgid "Empty or NO DATA ({})"
+msgstr "Vazias ou NO DATA ({})"
+
+msgid "Scale details ({})"
+msgstr "Detalhes da escala ({})"
+
+msgid "Readings without source ({})"
+msgstr "Leituras sem origem ({})"
+
+msgid "No warnings of this type. Select all warnings to review the other replies."
+msgstr "Sem avisos deste tipo. Selecione todos os avisos para consultar as restantes respostas."
+
+msgid "After saving · Imported {}"
+msgstr "Após guardar · Importada {}"
+
+msgid "From import · {}"
+msgstr "Da importação · {}"
+
+msgid "Imported {} · After saving {}"
+msgstr "Importada {} · Após guardar {}"
+
+msgid "Imported {} · Local {}"
+msgstr "Importada {} · Local {}"
+
+msgid "Selection · Imported {} · Local {}"
+msgstr "Seleção · Importadas {} · Locais {}"
+
+msgid "Preview all imported units"
+msgstr "Pré-visualizar todas as unidades importadas"
+
 msgid "ECU capabilities"
 msgstr "Capacidades das ECU"
 
@@ -1184,7 +1886,7 @@ msgid "Show navigation"
 msgstr "Mostrar menu"
 
 msgid "Restoring replaces the current preference snapshot."
-msgstr "O restauro substitui o conjunto atual de preferências."
+msgstr "O restauro substitui as preferências atuais."
 
 msgid "Confirm restore"
 msgstr "Confirmar restauro"
@@ -1202,7 +1904,7 @@ msgid "Samples are in read order; elapsed span from oldest to newest: {} {}."
 msgstr "Amostras por ordem de leitura; duração entre a mais antiga e a mais recente: {} {}."
 
 msgid "Navigation shortcuts: Ctrl+1 to Ctrl+7"
-msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+7"
+msgstr "Atalhos Ctrl+1 a Ctrl+7"
 
 msgid "Offline OEM profiles"
 msgstr "Perfis OEM offline"
@@ -1278,6 +1980,30 @@ msgstr "A identificação demorou demasiado e foi cancelada"
 
 msgid "ECUs reported different VINs. Generic OBD values only."
 msgstr "As ECU comunicaram VIN diferentes. Apenas valores OBD genéricos."
+
+msgid "Warning · {}"
+msgstr "Aviso · {}"
+
+msgid "Error · {}"
+msgstr "Erro · {}"
+
+msgid "In use · {}"
+msgstr "Em uso · {}"
+
+msgid "Enter to select · Esc to cancel"
+msgstr "Enter para selecionar · Esc para cancelar"
+
+msgid "Current choice"
+msgstr "Opção atual"
+
+msgid "Preview · Enter to apply"
+msgstr "Prévia · Enter para aplicar"
+
+msgid "Find an option"
+msgstr "Procurar opção"
+
+msgid "No matching options"
+msgstr "Sem opções correspondentes"
 
 msgid "Warning lamp on; trouble codes reported"
 msgstr "Luz de avaria ligada; códigos de avaria comunicados"
@@ -1625,6 +2351,18 @@ msgstr "contagem"
 msgid "Value / minimum / maximum ({}) {} / {} / {}"
 msgstr "Valor / mínimo / máximo ({}) {} / {} / {}"
 
+msgid "The bar shows numerical limits and the diamond marks the reading. These do not establish test completion or outcome."
+msgstr "A barra indica os limites numéricos e o losango marca a leitura. Estes dados não confirmam a conclusão nem o resultado do teste."
+
+msgid "Below minimum"
+msgstr "Abaixo do mínimo"
+
+msgid "Above maximum"
+msgstr "Acima do máximo"
+
+msgid "Within numerical limits"
+msgstr "Dentro dos limites numéricos"
+
 msgid "Minimum exceeds maximum"
 msgstr "O mínimo é superior ao máximo"
 
@@ -1739,6 +2477,12 @@ msgstr "Pode efetuar uma leitura. Ainda não foi enviado nenhum comando."
 msgid "Enter a read code."
 msgstr "Introduza um código de leitura."
 
+msgid "Fill in {}"
+msgstr "Preencher {}"
+
+msgid "Response for {} ({}). Selected code: {}."
+msgstr "Resposta a {} ({}). Código selecionado: {}."
+
 msgid "No console response to display."
 msgstr "Não há respostas a apresentar na consola."
 
@@ -1754,17 +2498,11 @@ msgstr "Código de leitura"
 msgid "Run one read"
 msgstr "Efetuar uma leitura"
 
-msgid "Readiness · 0101    VIN · 0902"
-msgstr "Prontidão · 0101    VIN · 0902"
-
-msgid "DTCs · 03 confirmed, 07 pending, 0A permanent"
-msgstr "DTC · 03 confirmados, 07 pendentes, 0A permanentes"
-
 msgid "{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3)."
 msgstr "{} devolveu um VIN. Consulte-o em Veículo e ECU (Ctrl+3)."
 
-msgid "Use imported setting or default"
-msgstr "Usar a definição importada ou predefinida"
+msgid "Auto"
+msgstr "Automática"
 
 msgid "Current units · {} and {}"
 msgstr "Unidades em uso · {} e {}"
@@ -1793,8 +2531,8 @@ msgstr "Unidades guardadas neste computador."
 msgid "Display units"
 msgstr "Unidades de apresentação"
 
-msgid "Choose display units. Custom PID results keep their original values and show equivalents where available."
-msgstr "Escolha as unidades de apresentação. Os resultados dos PID personalizados mantêm os valores originais e mostram os equivalentes disponíveis."
+msgid "Auto uses imported units or defaults. Custom PIDs keep the original value alongside any conversion."
+msgstr "A opção automática usa a unidade importada ou predefinida. Os PID personalizados mostram também o valor original."
 
 msgid "Speed unit"
 msgstr "Unidade de velocidade"
@@ -1804,6 +2542,12 @@ msgstr "Unidade de temperatura"
 
 msgid "Save display units"
 msgstr "Guardar unidades de apresentação"
+
+msgid "Discard edits"
+msgstr "Anular"
+
+msgid "Save units"
+msgstr "Guardar unidades"
 
 msgid "Discard unit changes"
 msgstr "Anular alterações às unidades"
@@ -1841,6 +2585,9 @@ msgstr "A pesquisa não consulta o veículo. A descrição, por si só, não ide
 msgid "DTC to look up"
 msgstr "DTC a pesquisar"
 
+msgid "English description"
+msgstr "Descrição em inglês"
+
 msgid "Look up DTC"
 msgstr "Pesquisar DTC"
 
@@ -1867,6 +2614,9 @@ msgstr "{} · Equivalente ≈ {} {}"
 
 msgid "{} · Conversion to {} unavailable"
 msgstr "{} · Conversão para {} indisponível"
+
+msgid "VIN comparison (0902) requires a complete request recording."
+msgstr "A comparação de VIN (0902) requer uma gravação completa de pedidos."
 
 msgid "Compare next recorded VIN replies (0902)"
 msgstr "Comparar as próximas respostas VIN gravadas (0902)"
@@ -1897,9 +2647,6 @@ msgstr "Identificação do adaptador recebida. Execute 0100 antes de ler dados d
 
 msgid "Adapter reported {}"
 msgstr "O adaptador indicou {}"
-
-msgid "Adapter identification · ATI"
-msgstr "Identificação do adaptador · ATI"
 
 msgid "This reply does not verify firmware authenticity or communication with the vehicle."
 msgstr "Esta resposta não confirma a autenticidade do firmware nem a comunicação com o veículo."
@@ -2243,6 +2990,48 @@ msgstr "Dados da NHTSA vPIC incluídos na aplicação (SHA-256 {}…). A cobertu
 msgid "Synthetic catalogue example"
 msgstr "Exemplo de catálogo com dados simulados"
 
+msgid "Save vehicle profile"
+msgstr "Guardar ficha do veículo"
+
+msgid "Tauri JSON with the full VIN"
+msgstr "JSON do Tauri com o VIN completo"
+
+msgid "Vehicle profile without VIN"
+msgstr "Ficha do veículo sem VIN"
+
+msgid "This file identifies the vehicle. It contains the full VIN and {} available values in the original Tauri format. Missing and ambiguous fields are omitted."
+msgstr "Este ficheiro identifica o veículo. Inclui o VIN completo e os {} valores disponíveis no formato original do Tauri. Omite campos sem dados ou ambíguos."
+
+msgid "All {} fields from the local catalogue are included, even when filtered. {} have a single value. The rest keep their status. The file omits the VIN."
+msgstr "A ficha inclui os {} campos do catálogo local, mesmo com filtros ativos. Há {} com um valor único. Os restantes mantêm o respetivo estado. O VIN fica de fora."
+
+msgid "Use a new file name. Catalogue data does not confirm installed equipment."
+msgstr "Escolha um nome novo. Os dados do catálogo não confirmam o equipamento instalado."
+
+msgid "Cancel export"
+msgstr "Cancelar exportação"
+
+msgid "Omit VIN"
+msgstr "Omitir VIN"
+
+msgid "Include VIN…"
+msgstr "Incluir VIN…"
+
+msgid "Save with VIN"
+msgstr "Guardar com VIN"
+
+msgid "Save without VIN"
+msgstr "Guardar sem VIN"
+
+msgid "Save JSON…"
+msgstr "Guardar JSON…"
+
+msgid "The lookup changed or the selection expired. No vehicle file was saved."
+msgstr "A consulta mudou ou o prazo expirou. A ficha do veículo não foi guardada."
+
+msgid "Vehicle profile saved and verified."
+msgstr "Ficha do veículo guardada e verificada."
+
 msgid "Look up VIN"
 msgstr "Consultar VIN"
 
@@ -2254,6 +3043,48 @@ msgstr "Não instalar"
 
 msgid "Confirm installation"
 msgstr "Confirmar instalação"
+
+msgid "Search all catalogue sections"
+msgstr "Pesquisar em todas as secções"
+
+msgid "Clear"
+msgstr "Limpar"
+
+msgid "Clear catalogue search"
+msgstr "Limpar pesquisa do catálogo"
+
+msgid "Results"
+msgstr "Ficha"
+
+msgid "Field status"
+msgstr "Estado do campo"
+
+msgid "All fields"
+msgstr "Todos os campos"
+
+msgid "Single value"
+msgstr "Valor único"
+
+msgid "To review"
+msgstr "A rever"
+
+msgid "Ambiguous"
+msgstr "Ambíguo"
+
+msgid "Invalid value"
+msgstr "Valor inválido"
+
+msgid "Search too long. Use up to 256 bytes."
+msgstr "Pesquisa demasiado longa. Use até 256 bytes."
+
+msgid "{} of {} fields"
+msgstr "{} de {} campos"
+
+msgid "No fields match. Check the search and filters."
+msgstr "Sem resultados. Verifique a pesquisa e os filtros."
+
+msgid "All sections"
+msgstr "Todas as secções"
 
 msgid "Catalogue section"
 msgstr "Secção do catálogo"
@@ -3272,8 +4103,8 @@ msgstr "Zâmbia"
 msgid "ZIMBABWE"
 msgstr "Zimbabué"
 
-msgid "Open legacy preferences"
-msgstr "Abrir preferências da versão anterior"
+msgid "Open preferences profile"
+msgstr "Abrir perfil de preferências"
 
 msgid "Open a request recording"
 msgstr "Abrir uma gravação de pedidos"
@@ -3538,6 +4369,15 @@ msgstr "Dados históricos"
 
 msgid "Read frame 00 once"
 msgstr "Ler o quadro 00 uma vez"
+
+msgid "All frame sources"
+msgstr "Todas as origens dos quadros"
+
+msgid "Freeze frame ECU"
+msgstr "ECU do quadro congelado"
+
+msgid "Showing {} of {} rows, including replies without an ECU."
+msgstr "A mostrar {} de {} linhas, incluindo respostas sem ECU identificada."
 
 msgid "Frame 00 · Historical data by ECU"
 msgstr "Quadro 00 · Dados históricos por ECU"

@@ -19,9 +19,23 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
         aligned = re.findall(r"\bVerticalBox\s*\{\s*alignment: start;", self.source)
         self.assertGreaterEqual(len(columns), 1)
         self.assertEqual(len(columns), len(aligned))
-        self.assertEqual(self.source.count("WorkbenchColumn {"), 9)
+        self.assertEqual(self.source.count("WorkbenchColumn {"), 10)
         self.assertIn("export component WorkbenchColumn inherits VerticalBox {\n    alignment: start;", self.theme)
-        self.assertEqual(len(re.findall(r"visible: root\.workbench-page == [1-7];", self.source)), 7)
+        pages = re.findall(r"visible: root\.workbench-page == ([1-7]);", self.source)
+        self.assertCountEqual(pages, list("123457") + list("37"))
+        self.assertEqual(self.source.count("visible: root.workbench-page == 6 && !root.review-active;"), 2)
+        self.assertRegex(self.source, r"settings-scroll := ScrollView \{\s*visible: root\.workbench-page == 6 && !root\.review-active;")
+        self.assertRegex(self.source, r"review-scroll := ScrollView \{\s*visible: root\.review-active;")
+        for name, page in (("diagnostics", 2), ("vehicle", 3), ("settings", 6), ("console", 7)):
+            if name == "diagnostics":
+                self.assertRegex(self.source, r"diagnostics-links := SectionLinks \{\s*visible: diagnostics-scroll\.visible;\s*active: self.visible;")
+                self.assertIn("y: diagnostics-scroll.y - self.height;", self.source)
+                continue
+            condition = r" && !root\.review-active" if page == 6 else ""
+            self.assertRegex(
+                self.source,
+                rf"{name}-links := SectionLinks \{{\s*visible: root\.workbench-page == {page}{condition};\s*active: self.visible;",
+            )
 
     def test_navigation_rows_use_shared_preferred_height(self):
         self.assertEqual(self.source.count("WorkbenchNavigation {"), 7)

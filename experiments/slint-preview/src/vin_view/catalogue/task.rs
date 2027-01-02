@@ -17,7 +17,7 @@ use std::{
 };
 
 pub(super) enum Reply {
-    Lookup(Result<Box<VehicleProfile>, VpicLookupError>),
+    Lookup(Result<(String, Box<VehicleProfile>), VpicLookupError>),
     Install(Result<(), VpicInstallError>),
     Interrupted,
 }
@@ -68,7 +68,9 @@ impl Task {
 
     pub(super) fn lookup(&mut self, paths: RuntimePaths, vin: String) -> io::Result<()> {
         self.start(move |stop| {
-            Reply::Lookup(lookup_vehicle_profile(&paths, &vin, stop).map(Box::new))
+            Reply::Lookup(
+                lookup_vehicle_profile(&paths, &vin, stop).map(|profile| (vin, Box::new(profile))),
+            )
         })
     }
 

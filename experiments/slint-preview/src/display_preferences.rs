@@ -11,6 +11,7 @@ use std::rc::Rc;
 #[derive(Default)]
 pub(super) struct State {
     saved: Cell<Option<DisplayUnits>>,
+    portable: std::cell::RefCell<Option<crate::preferences::ExportedPreferences>>,
     active: Cell<UnitPreferences>,
     changed: Cell<bool>,
 }
@@ -31,6 +32,26 @@ impl State {
         self.active.get()
     }
 
+    pub(super) fn remember_profile(
+        &self,
+        snapshot: Result<
+            Option<crate::preferences::ExportedPreferences>,
+            crate::preferences::PreferencesError,
+        >,
+    ) -> bool {
+        let copy = snapshot
+            .ok()
+            .zip(self.saved.get())
+            .and_then(|(profile, units)| units.transfer(profile));
+        let available = copy.is_some();
+        self.portable.replace(copy);
+        available
+    }
+
+    pub(super) fn portable(&self) -> Option<crate::preferences::ExportedPreferences> {
+        self.portable.borrow().clone()
+    }
+
     pub(super) fn take_changed(&self) -> bool {
         self.changed.take()
     }
@@ -47,6 +68,15 @@ impl State {
             None => (None, UnitStatus::Unavailable),
         };
         self.present(ui, inherited, choices, status);
+    }
+
+    pub(super) fn present_preview(ui: &PreviewWindow) {
+        Self::default().present(
+            ui,
+            UnitPreferences::default(),
+            Some(DisplayUnits::default()),
+            UnitStatus::Loaded,
+        );
     }
 
     fn present(

@@ -3,6 +3,7 @@
 //! This module never connects an adapter or performs a diagnostic operation.
 
 pub(crate) mod display_units;
+pub(crate) mod review;
 use crate::staged_file::TemporaryFile;
 use obdium::scalar::{Unit, UnitPreferences};
 use serde::de::{
@@ -28,7 +29,7 @@ const UI_LANGUAGE_FORMAT: &str = "obdium-ui-language";
 const UI_LANGUAGE_VERSION: u32 = 1;
 static NEXT_TEMPORARY_FILE: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PreferencesError {
     TooLarge,
     Read,
@@ -38,6 +39,7 @@ pub(crate) enum PreferencesError {
     CorruptSavedState,
     StorageUnavailable,
     BackupUnavailable,
+    ReviewChanged,
     Write,
 }
 
@@ -54,6 +56,7 @@ impl std::fmt::Display for PreferencesError {
             }
             Self::StorageUnavailable => "preferences storage is unavailable",
             Self::BackupUnavailable => "no valid backup is available",
+            Self::ReviewChanged => "saved settings changed; review them again",
             Self::Write => "preferences could not be written; the previous file was preserved",
         })
     }
@@ -371,6 +374,7 @@ impl LegacyFlowRateUnit {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct PreferencesStore {
     config_directory: PathBuf,
 }
@@ -385,6 +389,12 @@ impl PreferencesStore {
         app_config_directory()
             .map(|config_directory| Self { config_directory })
             .map_err(|_| PreferencesError::StorageUnavailable)
+    }
+
+    pub(crate) fn contains_destination(&self, parent: &Path) -> bool {
+        self.config_directory
+            .canonicalize()
+            .map_or(true, |root| parent.starts_with(root))
     }
 
     pub(crate) fn load(&self) -> Result<Option<ExportedPreferences>, PreferencesError> {
@@ -421,32 +431,35 @@ impl PreferencesStore {
         Ok(())
     }
 
-    pub(crate) fn backup_available(&self) -> Result<bool, PreferencesError> {
-        Ok(
-            read_optional_regular_file(&self.config_directory.join(BACKUP_FILE))?
-                .is_some_and(|bytes| ExportedPreferences::parse(&bytes).is_ok()),
-        )
+    fn optional_backup(&self) -> Result<Option<ExportedPreferences>, PreferencesError> {
+        read_optional_regular_file(&self.config_directory.join(BACKUP_FILE))?
+            .as_deref()
+            .map(ExportedPreferences::parse)
+            .transpose()
+            .map_err(|_| PreferencesError::BackupUnavailable)
     }
 
-    pub(crate) fn import_file(&self, path: &Path) -> Result<ExportedPreferences, PreferencesError> {
-        let bytes = read_bounded_file(path)?;
-        let imported = ExportedPreferences::parse(&bytes)?;
-        self.store(&imported)?;
-        Ok(imported)
+    pub(crate) fn backup_available(&self) -> Result<bool, PreferencesError> {
+        match self.optional_backup() {
+            Ok(backup) => Ok(backup.is_some()),
+            Err(PreferencesError::BackupUnavailable) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     pub(super) fn read_backup(&self) -> Result<ExportedPreferences, PreferencesError> {
-        let path = self.config_directory.join(BACKUP_FILE);
-        let backup =
-            read_optional_regular_file(&path)?.ok_or(PreferencesError::BackupUnavailable)?;
-        ExportedPreferences::parse(&backup).map_err(|_| PreferencesError::BackupUnavailable)
+        self.optional_backup()?
+            .ok_or(PreferencesError::BackupUnavailable)
     }
 
-    pub(crate) fn restore_backup(&self) -> Result<ExportedPreferences, PreferencesError> {
-        let preferences = self.read_backup()?;
-        self.preserve_corrupt_current()?;
-        self.store(&preferences)?;
-        Ok(preferences)
+    #[cfg(test)]
+    fn import_file(&self, path: &Path) -> Result<ExportedPreferences, PreferencesError> {
+        self.apply_review(self.review_file(path)?)
+    }
+
+    #[cfg(test)]
+    fn restore_backup(&self) -> Result<ExportedPreferences, PreferencesError> {
+        self.apply_review(self.review_backup()?)
     }
 
     fn preserve_corrupt_current(&self) -> Result<(), PreferencesError> {
@@ -651,16 +664,16 @@ fn app_config_directory() -> io::Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
-    pub(super) struct TestDirectory(pub(super) PathBuf);
+    pub(crate) struct TestDirectory(pub(crate) PathBuf);
 
     impl TestDirectory {
-        pub(super) fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
                 "obdium-preferences-{}-{}",
                 std::process::id(),
@@ -677,7 +690,7 @@ mod tests {
         }
     }
 
-    fn exported_settings() -> ExportedPreferences {
+    pub(crate) fn exported_settings() -> ExportedPreferences {
         ExportedPreferences::parse(
             br#"{
                 "format":"obdium-legacy-preferences",

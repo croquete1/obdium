@@ -30,10 +30,16 @@ def cases():
             yield 2, appearance, language, *size, "closed", 1.0, "frame"
             yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart"
             yield 6, appearance, language, *size, "open", 1.0, "imported"
+            for review in ("preference-import", "preference-restore"):
+                yield 6, appearance, language, *size, "open", 1.0, review
+            yield 7, appearance, language, *size, "open", 1.0, "console-response"
             for recording in ("capture-consent", "capture-active", "capture-unsaved"):
                 yield 6, appearance, language, *size, "open", 1.0, recording
             yield 3, appearance, language, *size, "open", 1.0, "catalogue"
             yield 3, appearance, language, *size, "open", 1.0, "catalogue-install"
+            yield 3, appearance, language, *size, "open", 1.0, "catalogue-empty"
+            for export in ("catalogue-save", "catalogue-tauri"):
+                yield 3, appearance, language, *size, "open", 1.0, export
 
 
 def png_chunk(kind, data):

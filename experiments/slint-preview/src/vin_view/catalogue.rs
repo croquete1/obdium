@@ -1,4 +1,7 @@
 //! Manual VIN lookup, independent of the connected session and recording.
+mod export;
+mod review;
+pub(crate) use review::review;
 mod rows;
 pub(crate) mod synthetic;
 mod task;
@@ -47,16 +50,37 @@ fn render(ui: &PreviewWindow, status: CatalogueStatus, rows: Vec<CatalogueRow>) 
 }
 
 #[derive(Default, Clone)]
-pub(crate) struct Catalogue(Rc<RefCell<Task>>);
+pub(crate) struct Catalogue {
+    task: Rc<RefCell<Task>>,
+    report: Rc<RefCell<export::State>>,
+}
+
+fn matches_input(input: &str, expected: &str) -> bool {
+    super::parse(input).is_ok_and(|parsed| parsed.get_vin() == expected)
+}
 
 impl Catalogue {
+    pub(crate) fn attach_export(
+        &self,
+        ui: &PreviewWindow,
+        exports: Rc<RefCell<crate::report_export::Export>>,
+    ) {
+        export::attach(ui, Rc::clone(&self.report), exports);
+    }
+
     pub(crate) fn refresh(&self, ui: &PreviewWindow) {
-        let Some(reply) = self.0.borrow_mut().poll() else {
+        self.report.borrow_mut().poll(ui);
+        let Some(reply) = self.task.borrow_mut().poll() else {
             return;
         };
         let status = match reply {
-            Reply::Lookup(Ok(profile)) => {
-                let (status, rows) = rows::project(*profile);
+            Reply::Lookup(Ok((vin, profile))) => {
+                if !matches_input(ui.get_offline_vin_input().as_str(), &vin) {
+                    return self.edited(ui);
+                }
+                let (status, rows) = rows::project(&profile);
+                self.report.borrow_mut().observe(vin, *profile);
+                self.report.borrow().render(ui);
                 return render(ui, status, rows);
             }
             Reply::Lookup(Err(error)) => lookup_error(error),
@@ -68,16 +92,19 @@ impl Catalogue {
     }
 
     pub(crate) fn cancel(&self) {
-        self.0.borrow_mut().cancel();
+        self.report.borrow_mut().invalidate();
+        self.task.borrow_mut().cancel();
     }
 
     pub(crate) fn shutdown(&self) {
-        self.0.borrow_mut().shutdown();
+        self.report.borrow_mut().shutdown();
+        self.task.borrow_mut().shutdown();
     }
 
     fn stop(&self, ui: &PreviewWindow, idle: CatalogueStatus) {
         self.cancel();
-        let status = if self.0.borrow().busy() {
+        self.report.borrow().render(ui);
+        let status = if self.task.borrow().busy() {
             CatalogueStatus::Stopping
         } else {
             idle
@@ -94,16 +121,7 @@ pub(crate) fn identify(ui: &PreviewWindow) {
     let [a, b, c, d, e, f, ..] = VPIC_DATABASE_SHA256;
     let code = format!("{a:02x}{b:02x}{c:02x}{d:02x}{e:02x}{f:02x}");
     ui.set_catalogue_identity(code.into());
-    // Non-breaking groups keep the exact decimal byte count readable in both locales.
-    let digits = VPIC_DATABASE_BYTES.to_string();
-    let mut grouped = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index != 0 && (digits.len() - index).is_multiple_of(3) {
-            grouped.push('\u{a0}');
-        }
-        grouped.push(digit);
-    }
-    ui.set_catalogue_bytes(grouped.into());
+    ui.set_catalogue_bytes(crate::diagnostic_view::grouped_count(VPIC_DATABASE_BYTES).into());
 }
 
 pub(super) fn configure(ui: &PreviewWindow, paths: Option<RuntimePaths>) -> Catalogue {
@@ -114,10 +132,11 @@ pub(super) fn configure(ui: &PreviewWindow, paths: Option<RuntimePaths>) -> Cata
     let query_paths = paths.clone();
     ui.on_lookup_catalogue(move || {
         let Some(ui) = weak.upgrade() else { return };
-        if session.0.borrow().busy() {
+        if session.task.borrow().busy() {
             return;
         }
         session.cancel();
+        session.report.borrow().render(&ui);
         ui.invoke_check_entered_vin();
         let status = match (
             super::parse(ui.get_offline_vin_input().as_str()),
@@ -126,7 +145,7 @@ pub(super) fn configure(ui: &PreviewWindow, paths: Option<RuntimePaths>) -> Cata
             (Err(_), _) => CatalogueStatus::Invalid,
             (Ok(vin), Some(paths)) => {
                 if session
-                    .0
+                    .task
                     .borrow_mut()
                     .lookup(paths.clone(), vin.get_vin().to_owned())
                     .is_ok()
@@ -147,10 +166,10 @@ pub(super) fn configure(ui: &PreviewWindow, paths: Option<RuntimePaths>) -> Cata
         let (Some(ui), Some(paths)) = (weak.upgrade(), paths.as_ref()) else {
             return;
         };
-        if !session.0.borrow().offered() {
+        if !session.task.borrow().offered() {
             return;
         }
-        let status = match session.0.borrow_mut().confirm(paths.clone()) {
+        let status = match session.task.borrow_mut().confirm(paths.clone()) {
             Ok(()) => CatalogueStatus::Installing,
             Err(_) => CatalogueStatus::InstallFailed,
         };

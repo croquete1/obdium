@@ -1,8 +1,72 @@
-import { Button, CheckBox } from "std-widgets.slint";
+import { Button, UnavailableChoice } from "workbench-button.slint";
+import { WorkbenchCheckBox } from "choice.slint";
 import { WorkbenchAlert, WorkbenchResultCard, WorkbenchTheme } from "workbench-theme.slint";
 
 export enum CapturePhase { idle, recording, stopped, interrupted, limit-reached }
 export enum CaptureAction { start, stop, save, discard }
+
+// The heading announces the state and both totals together. Keep the
+// visual totals out of the assistive tree to avoid repeated updates.
+component RecordingTotal inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> budget;
+    in property <int> usage;
+    horizontal-stretch: 1;
+    in property <bool> compact;
+    spacing: root.compact ? 0px : 3px;
+    if !root.compact : HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        Text {
+            text: root.label;
+            horizontal-stretch: 1;
+            color: WorkbenchTheme.foreground;
+            accessible-role: none;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.value;
+            color: WorkbenchTheme.foreground;
+            font-weight: WorkbenchTheme.section-title-weight;
+            accessible-role: none;
+            horizontal-alignment: right;
+        }
+    }
+    if root.compact : Text {
+        text: root.label;
+        color: WorkbenchTheme.foreground;
+        accessible-role: none;
+        wrap: word-wrap;
+    }
+    if root.compact : Text {
+        wrap: word-wrap;
+        text: root.value;
+        font-weight: WorkbenchTheme.section-title-weight;
+        color: WorkbenchTheme.foreground;
+        accessible-role: none;
+    }
+    Rectangle {
+        height: root.compact ? 6px : 10px;
+        background: WorkbenchTheme.plot;
+        border-width: 1px;
+        border-color: WorkbenchTheme.control-border;
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            height: parent.height - 4px;
+            width: (parent.width - 4px) * root.usage / 100;
+            background: root.usage >= 90 ? WorkbenchTheme.warning : WorkbenchTheme.accent;
+        }
+    }
+    Text {
+        text: @tr("{} · {}%", root.budget, root.usage);
+        color: root.usage >= 90 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        font-weight: root.usage >= 90 ? 700 : 400;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+}
 
 export component SessionRecording inherits WorkbenchResultCard {
     in property <CapturePhase> phase;
@@ -10,8 +74,14 @@ export component SessionRecording inherits WorkbenchResultCard {
     in property <bool> has-data;
     in property <bool> busy;
     in property <bool> page-active;
+    in property <string> status;
     in property <string> summary;
+    in property <int> request-usage;
+    in property <int> storage-usage;
+    in property <string> requests;
+    in property <string> bytes;
     in property <string> feedback;
+    in property <string> capacity;
     in property <string> warning;
     in-out property <bool> consent;
     in-out property <bool> confirm-discard;
@@ -20,10 +90,14 @@ export component SessionRecording inherits WorkbenchResultCard {
     private property <bool> finished: !root.recording && root.has-data;
 
     Text {
-        text: @tr("Session recording");
-        font-size: 18px;
-        font-weight: 600;
-        color: WorkbenchTheme.foreground;
+        text: root.status == "" ? @tr("Session recording") : root.status;
+        font-size: WorkbenchTheme.section-title-size;
+        font-weight: WorkbenchTheme.section-title-weight;
+        color: root.phase == CapturePhase.interrupted || root.phase == CapturePhase.limit-reached
+            ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        accessible-role: text;
+        accessible-live-region: polite;
+        accessible-label: root.summary == "" ? self.text : root.summary;
         wrap: word-wrap;
     }
     if root.warning != "" : WorkbenchAlert {
@@ -31,19 +105,26 @@ export component SessionRecording inherits WorkbenchResultCard {
         text: root.warning;
         accessible-role: text;
         accessible-live-region: assertive;
-        accessible-label: self.text;
     }
-    if root.summary != "" : Text {
-        text: root.summary;
-        color: root.phase == CapturePhase.interrupted || root.phase == CapturePhase.limit-reached
-            ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+    if root.capacity != "" : WorkbenchAlert {
+        text: root.capacity;
         wrap: word-wrap;
         accessible-role: text;
         accessible-live-region: polite;
-        accessible-label: self.text;
+    }
+    if root.summary != "" && !root.finished : VerticalLayout {
+        spacing: WorkbenchTheme.space-2;
+        RecordingTotal { label: @tr("Complete exchanges"); value: root.requests; budget: @tr("Exchange limit"); usage: root.request-usage; }
+        RecordingTotal { label: @tr("JSON Lines size"); value: @tr("{} bytes", root.bytes); budget: @tr("Space incl. conversion"); usage: root.storage-usage; }
+    }
+    if root.summary != "" && root.finished : HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        RecordingTotal { compact: true; label: @tr("Complete exchanges"); value: root.requests; budget: @tr("Exchange limit"); usage: root.request-usage; }
+        RecordingTotal { compact: true; label: @tr("JSON Lines size"); value: @tr("{} bytes", root.bytes); budget: @tr("Space incl. conversion"); usage: root.storage-usage; }
     }
     if root.feedback != "" : Text {
         text: root.feedback;
+        color: WorkbenchTheme.foreground;
         wrap: word-wrap;
         accessible-role: text;
         accessible-live-region: polite;
@@ -70,7 +151,6 @@ export component SessionRecording inherits WorkbenchResultCard {
             wrap: word-wrap;
             text: @tr("Other replies can still contain a VIN or personal data. Record only with permission. Unsaved data is lost if the application stops unexpectedly.");
             accessible-role: text;
-            accessible-label: self.text;
         }
         Text {
             text: @tr("In memory only. Up to 100,000 requests and 16 MiB including conversion to the older format.");
@@ -80,18 +160,26 @@ export component SessionRecording inherits WorkbenchResultCard {
             text: @tr("Connect an adapter and wait for the current operation to finish.");
             wrap: word-wrap;
         }
-        CheckBox {
-            text: @tr("I have permission to record");
-            enabled: root.page-active && root.start-available && !root.busy;
-            checked <=> root.consent;
-            accessible-label: self.text;
-        }
-        Button {
-            preferred-height: WorkbenchTheme.control-height;
-            text: @tr("Start recording");
-            enabled: root.page-active && root.start-available && root.consent && !root.busy;
-            accessible-label: self.text;
-            clicked => { root.action(CaptureAction.start); }
+        HorizontalLayout {
+            spacing: WorkbenchTheme.space-2;
+            record-consent := WorkbenchCheckBox {
+                visible: self.enabled;
+                text: @tr("I have permission to record");
+                enabled: root.page-active && root.start-available && !root.busy;
+                checked <=> root.consent;
+                accessible-label: self.text;
+            }
+            if !record-consent.enabled : UnavailableChoice {
+                text: record-consent.text;
+                checked: record-consent.checked;
+            }
+            Button {
+                preferred-height: WorkbenchTheme.control-height;
+                text: @tr("Start recording");
+                enabled: root.page-active && root.start-available && root.consent && !root.busy;
+                accessible-label: self.text;
+                clicked => { root.action(CaptureAction.start); }
+            }
         }
     }
     if root.finished : VerticalLayout {
@@ -107,18 +195,26 @@ export component SessionRecording inherits WorkbenchResultCard {
             accessible-label: self.text;
             clicked => { root.action(CaptureAction.save); }
         }
-        CheckBox {
-            text: @tr("Discard the copy in memory");
-            enabled: root.page-active && !root.busy;
-            checked <=> root.confirm-discard;
-            accessible-label: self.text;
-        }
-        Button {
-            preferred-height: WorkbenchTheme.control-height;
-            text: @tr("Confirm discard");
-            enabled: root.page-active && root.confirm-discard && !root.busy;
-            accessible-label: self.text;
-            clicked => { root.action(CaptureAction.discard); }
+        HorizontalLayout {
+            spacing: WorkbenchTheme.space-2;
+            discard-consent := WorkbenchCheckBox {
+                visible: self.enabled;
+                text: @tr("Discard the copy in memory");
+                enabled: root.page-active && !root.busy;
+                checked <=> root.confirm-discard;
+                accessible-label: self.text;
+            }
+            if !discard-consent.enabled : UnavailableChoice {
+                text: discard-consent.text;
+                checked: discard-consent.checked;
+            }
+            Button {
+                preferred-height: WorkbenchTheme.control-height;
+                text: @tr("Confirm discard");
+                enabled: root.page-active && root.confirm-discard && !root.busy;
+                accessible-label: self.text;
+                clicked => { root.action(CaptureAction.discard); }
+            }
         }
     }
 }

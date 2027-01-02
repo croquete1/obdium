@@ -1,14 +1,101 @@
+import { Button } from "workbench-button.slint";
 import { ScrollView } from "std-widgets.slint";
-import { WorkbenchTheme } from "workbench-theme.slint";
+import { WorkbenchTheme, UnavailableMark } from "workbench-theme.slint";
+
+// The indicator, caption and any accompanying sensor description form one
+// target. The adjacent sampling period remains a separate focus stop.
+export component WorkbenchCheckBox inherits FocusScope {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled();
+    min-width: contents.min-width;
+    min-height: max(28px, contents.min-height);
+    preferred-width: contents.preferred-width;
+    preferred-height: max(28px, contents.preferred-height);
+    vertical-stretch: 0;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.activate(); }
+    function activate() {
+        if root.enabled && root.visible {
+            root.focus();
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+    key-pressed(event) => {
+        if event.modifiers.alt || event.modifiers.control || event.modifiers.meta
+            || (event.text != Key.Space && event.text != Key.Return) { return reject; }
+        if !event.repeat { root.activate(); }
+        return accept;
+    }
+    Rectangle {
+        background: !root.enabled ? WorkbenchTheme.inactive-fill
+            : root.has-focus || hit.pressed ? WorkbenchTheme.section-fill
+            : hit.has-hover ? WorkbenchTheme.panel : transparent;
+        border-width: root.has-focus ? 2px : hit.has-hover && root.enabled ? 1px : 0px;
+        border-color: root.has-focus ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+        border-radius: WorkbenchTheme.radius-sm;
+    }
+    contents := HorizontalLayout {
+        padding: WorkbenchTheme.space-1;
+        spacing: WorkbenchTheme.space-2;
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            cross-axis-self-alignment: center;
+            background: !root.enabled ? WorkbenchTheme.inactive-fill
+                : root.checked ? WorkbenchTheme.accent : WorkbenchTheme.plot;
+            border-color: !root.enabled ? WorkbenchTheme.inactive-ink
+                : root.has-focus || hit.has-hover ? WorkbenchTheme.foreground : WorkbenchTheme.accent;
+            border-width: WorkbenchTheme.border-width * 2;
+            border-radius: WorkbenchTheme.radius-sm;
+            if root.checked : Path {
+                width: 20px;
+                height: 20px;
+                viewbox-width: 20;
+                viewbox-height: 20;
+                commands: "M 4 10 L 8 14 L 16 6";
+                stroke: root.enabled ? WorkbenchTheme.plot : WorkbenchTheme.inactive-ink;
+                stroke-width: 2px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                fill: transparent;
+            }
+        }
+        if root.text != "" : Text {
+            text: root.text;
+            color: root.enabled ? WorkbenchTheme.foreground : WorkbenchTheme.inactive-ink;
+            font-size: WorkbenchTheme.body-font-size;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+        @children
+        if !root.enabled : UnavailableMark { cross-axis-self-alignment: center; }
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.activate(); }
+    }
+}
 
 export global ChoiceLookup {
     // One-based so an unbound callback cannot select the first item.
     pure callback unique-position([string], string) -> int;
+    pure callback matching-positions([string], string) -> [int];
 }
+
+import { WorkbenchLineEdit } from "workbench-theme.slint";
 
 // Use the same selection path for the keyboard, pointer and accessibility API.
 export component ComboBox inherits FocusScope {
     in property <[string]> model;
+    in property <string> placeholder;
     in-out property <int> current-index: 0;
     out property <string> current-value: root.current-index >= 0 && root.current-index < root.model.length
         ? root.model[root.current-index] : "";
@@ -16,7 +103,21 @@ export component ComboBox inherits FocusScope {
     private property <bool> available: root.enabled && root.model.length > 0;
     private property <bool> expanded: menu.is-open;
     private property <int> visible-rows: min(6, root.model.length);
-    private property <length> row-height: WorkbenchTheme.control-height;
+    private property <bool> searchable: root.model.length > root.visible-rows;
+    private property <length> row-height: WorkbenchTheme.control-height + (root.searchable ? 6px : 0px);
+    private property <length> search-height: WorkbenchTheme.control-height + WorkbenchTheme.toolbar-height
+        + WorkbenchTheme.space-1;
+    private property <string> query;
+    private property <bool> filtering: root.expanded && root.searchable && root.query != "";
+    private property <[int]> results: root.filtering ? ChoiceLookup.matching-positions(root.model, root.query) : [];
+    private property <int> count: root.filtering ? root.results.length : root.model.length;
+    // The preview is relative to the filtered list. The persistent value
+    // and callbacks always use the original index, including duplicate labels.
+    private property <int> candidate;
+    pure function original(position: int) -> int {
+        if position < 0 || position >= root.count { return -1; }
+        return root.filtering ? root.results[position] : position;
+    }
     private property <length> wheel-threshold: 2px;
     private property <bool> highlighted: root.has-focus || root.expanded;
 
@@ -57,6 +158,8 @@ export component ComboBox inherits FocusScope {
     function open() {
         if root.available && !root.expanded {
             root.focus();
+            root.query = "";
+            root.candidate = max(0, root.current-index);
             menu.show();
         }
     }
@@ -70,16 +173,53 @@ export component ComboBox inherits FocusScope {
         if !root.available && root.expanded { menu.close(); }
     }
 
-    function handle-key(event: KeyEvent) -> EventResult {
-        if !root.available || event.modifiers.control || event.modifiers.meta { return reject; }
-        if event.text == Key.Escape && root.expanded {
+    changed model => {
+        if root.expanded { menu.close(); }
+    }
+
+    function browse(event: KeyEvent) -> EventResult {
+        if !root.available || event.modifiers.meta { return reject; }
+        if event.modifiers.control {
+            if !root.searchable || event.modifiers.alt || event.modifiers.shift { return reject; }
+            if event.text == Key.Home { root.candidate = 0; }
+            else if event.text == Key.End { root.candidate = max(0, root.count - 1); }
+            else { return reject; }
+            return accept;
+        }
+        if event.text == Key.Escape || (event.modifiers.alt && event.text == Key.UpArrow) {
             menu.close();
-        } else if event.text == Key.Return || event.text == " " || (event.modifiers.alt && event.text == Key.DownArrow) {
+        } else if event.text == Key.Return || (!root.searchable && event.text == " ") {
+            let index = root.original(root.candidate);
+            if index == root.current-index && index >= 0 { menu.close(); }
+            else if index >= 0 { root.choose(index, true); }
+        } else if !event.modifiers.alt && (event.text == Key.UpArrow || event.text == Key.DownArrow
+            || event.text == Key.PageUp || event.text == Key.PageDown) {
+            let step = event.text == Key.PageUp || event.text == Key.PageDown ? root.visible-rows : 1;
+            let direction = event.text == Key.UpArrow || event.text == Key.PageUp ? -1 : 1;
+            root.candidate = max(0, min(root.count - 1, root.candidate + direction * step));
+        } else if !root.searchable && event.text == Key.Home {
+            root.candidate = 0;
+        } else if !root.searchable && event.text == Key.End {
+            root.candidate = root.count - 1;
+        } else {
+            return reject;
+        }
+        return accept;
+    }
+
+    function handle-key(event: KeyEvent) -> EventResult {
+        if root.expanded { return root.browse(event); }
+        if !root.available || event.modifiers.control || event.modifiers.meta { return reject; }
+        if event.text == Key.Return || event.text == " " || (event.modifiers.alt && event.text == Key.DownArrow) {
             root.toggle-menu();
         } else if event.text == Key.UpArrow {
             root.step(-1);
         } else if event.text == Key.DownArrow {
             root.step(1);
+        } else if !event.modifiers.alt && event.text == Key.PageDown {
+            root.step(root.visible-rows);
+        } else if !event.modifiers.alt && event.text == Key.PageUp {
+            root.step(-root.visible-rows);
         } else if event.text == Key.Home {
             root.choose(0, false);
         } else if event.text == Key.End {
@@ -93,17 +233,29 @@ export component ComboBox inherits FocusScope {
     key-pressed(event) => { return root.handle-key(event); }
 
     Rectangle {
-        background: !root.available || trigger.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+        background: !root.available ? WorkbenchTheme.inactive-fill
+            : trigger.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
         border-width: root.highlighted ? 2px : 1px;
-        border-color: root.highlighted ? WorkbenchTheme.accent : root.available ? WorkbenchTheme.chart-grid : WorkbenchTheme.border;
+        border-color: !root.available ? WorkbenchTheme.control-border
+            : root.highlighted ? WorkbenchTheme.foreground
+            : trigger.has-hover ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+        if root.highlighted : Rectangle {
+            x: 3px;
+            y: 3px;
+            width: parent.width - 6px;
+            height: parent.height - 6px;
+            border-color: WorkbenchTheme.accent;
+            border-width: 1px;
+            border-radius: 2px;
+        }
         border-radius: WorkbenchTheme.radius-sm;
         HorizontalLayout {
             padding-left: WorkbenchTheme.space-3;
             padding-right: WorkbenchTheme.space-3;
             spacing: WorkbenchTheme.space-2;
             Text {
-                text: root.current-value;
-                color: WorkbenchTheme.foreground;
+                text: root.current-value == "" ? root.placeholder : root.current-value;
+                color: root.available ? WorkbenchTheme.foreground : WorkbenchTheme.inactive-ink;
                 font-size: WorkbenchTheme.body-font-size;
                 overflow: elide;
                 vertical-alignment: center;
@@ -111,13 +263,14 @@ export component ComboBox inherits FocusScope {
             }
             Rectangle {
                 width: 12px;
+                if !root.available : UnavailableMark { y: (parent.height - self.height) / 2; }
                 if root.available : Path {
                     width: 12px;
                     height: 7px;
                     y: (parent.height - self.height) / 2;
                     stroke: WorkbenchTheme.accent;
                     stroke-width: 1.5px;
-                    commands: "M 0 0 L 5 5 L 10 0";
+                    commands: root.expanded ? "M 0 5 L 5 0 L 10 5" : "M 0 0 L 5 5 L 10 0";
                 }
             }
         }
@@ -134,43 +287,158 @@ export component ComboBox inherits FocusScope {
     }
 
     menu := PopupWindow {
-        width: root.width;
-        height: root.visible-rows * root.row-height + 4px;
+        width: max(root.width, root.searchable ? 360px : 240px);
+        x: (root.width - self.width) / 2;
+        // A no-match announcement takes one row. Keep the search and current
+        // value visible without covering the page with unused result slots.
+        height: max(1, min(root.count, root.visible-rows)) * root.row-height + 2 * WorkbenchTheme.space-1
+            + (root.searchable ? root.search-height : WorkbenchTheme.toolbar-height);
         y: -2px;
         close-policy: close-on-click-outside;
         forward-focus: keys;
         keys := FocusScope {
-            key-pressed(event) => { return root.handle-key(event); }
+            focus-changed-event(reason) => {
+                if self.has-focus && root.searchable { search.focus(); }
+            }
+            capture-key-pressed(event) => { return root.browse(event); }
             Rectangle {
                 border-color: WorkbenchTheme.accent;
                 border-width: WorkbenchTheme.border-width;
                 background: WorkbenchTheme.plot;
                 VerticalLayout {
                     padding: WorkbenchTheme.space-1;
-                    ScrollView {
-                        content-y: -max(0, root.current-index + 1 - root.visible-rows) * root.row-height;
+                    HorizontalLayout {
+                        visible: root.searchable;
+                        height: root.searchable ? WorkbenchTheme.control-height + WorkbenchTheme.space-1 : 0px;
+                        padding-bottom: WorkbenchTheme.space-1;
+                        spacing: WorkbenchTheme.space-2;
+                        search := WorkbenchLineEdit {
+                            enabled: root.searchable;
+                            label: @tr("Find an option");
+                            placeholder-text: self.label;
+                            text <=> root.query;
+                            edited(value) => { root.candidate = value == "" ? max(0, root.current-index) : 0; }
+                        }
+                        if root.filtering : Button {
+                            text: @tr("Clear");
+                            accessible-label: @tr("Clear search");
+                            clicked => {
+                                root.query = "";
+                                root.candidate = max(0, root.current-index);
+                                search.focus();
+                            }
+                        }
+                        Text {
+                            private property <int> preview: root.original(root.candidate);
+                            text: self.preview >= 0 ? (root.candidate + 1) + " / " + root.count : "0";
+                            accessible-live-region: polite;
+                            color: WorkbenchTheme.foreground;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            accessible-role: text;
+                            accessible-label: self.preview >= 0 && self.preview < root.model.length
+                                ? root.model[self.preview] + " · " + self.text : self.text;
+                        }
+                    }
+                    if !root.searchable : Rectangle {
+                        height: WorkbenchTheme.toolbar-height;
+                        background: WorkbenchTheme.panel;
+                        HorizontalLayout {
+                            padding-left: WorkbenchTheme.space-2;
+                            padding-right: WorkbenchTheme.space-2;
+                            spacing: WorkbenchTheme.space-2;
+                            Text {
+                                text: root.candidate == root.current-index ? @tr("Current choice") : @tr("Preview · Enter to apply");
+                                font-weight: 600;
+                                font-size: WorkbenchTheme.body-font-size;
+                                color: WorkbenchTheme.foreground;
+                                vertical-alignment: center;
+                                accessible-role: text;
+                                accessible-live-region: polite;
+                                accessible-label: self.text + " · " + root.model[root.candidate];
+                            }
+                            Text {
+                                text: (root.candidate + 1) + " / " + root.count;
+                                color: WorkbenchTheme.foreground;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                font-size: WorkbenchTheme.body-font-size;
+                            }
+                        }
+                    }
+                    if root.searchable : Rectangle {
+                        height: WorkbenchTheme.toolbar-height;
+                        background: WorkbenchTheme.panel;
+                        HorizontalLayout {
+                            padding-left: WorkbenchTheme.space-2;
+                            padding-right: WorkbenchTheme.space-2;
+                            spacing: WorkbenchTheme.space-3;
+                            Text {
+                                text: root.current-value == "" ? root.placeholder : @tr("In use · {}", root.current-value);
+                                color: WorkbenchTheme.foreground;
+                                horizontal-stretch: 1;
+                                font-weight: 600;
+                                font-size: WorkbenchTheme.body-font-size;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if menu.width >= 570px : Text {
+                                text: (menu.width >= 780px ? "Ctrl+Home / Ctrl+End · " : "") + @tr("Enter to select · Esc to cancel");
+                                color: WorkbenchTheme.foreground;
+                                font-size: WorkbenchTheme.body-font-size;
+                                vertical-alignment: center;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
+                    }
+                    if root.count == 0 : Text {
+                        text: @tr("No matching options");
+                        color: WorkbenchTheme.foreground;
+                        font-size: WorkbenchTheme.body-font-size;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: text;
+                        accessible-live-region: polite;
+                        accessible-label: self.text;
+                    }
+                    if root.count > 0 : ScrollView {
+                        content-y: -max(0, root.candidate + 1 - root.visible-rows) * root.row-height;
                         VerticalLayout {
-                            for label[index] in root.model : Rectangle {
+                            alignment: start;
+                            for position in root.count : Rectangle {
                                 height: root.row-height;
-                                property <bool> current: index == root.current-index;
-                                background: self.current || hit.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+                                property <int> index: root.original(position);
+                                property <string> label: self.index >= 0 && self.index < root.model.length
+                                    ? root.model[self.index] : "";
+                                property <bool> current: self.index == root.current-index;
+                                property <bool> preview: position == root.candidate;
+                                background: self.preview ? WorkbenchTheme.section-fill
+                                    : hit.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+                                border-width: self.preview ? 2px : hit.has-hover ? 1px : 0px;
+                                border-color: self.preview ? WorkbenchTheme.foreground : WorkbenchTheme.accent;
                                 accessible-role: list-item;
-                                accessible-label: label;
+                                accessible-label: self.label;
                                 accessible-enabled: root.available;
                                 accessible-item-selectable: true;
                                 accessible-item-selected: self.current;
-                                accessible-item-index: index;
-                                accessible-action-default => { root.choose(index, true); }
+                                accessible-item-index: position;
+                                accessible-action-default => { root.choose(self.index, true); }
                                 Rectangle {
-                                    width: 3px;
+                                    x: 0px;
+                                    width: 5px;
                                     visible: parent.current;
                                     background: WorkbenchTheme.accent;
                                 }
                                 Text {
                                     x: 10px;
-                                    width: max(0px, parent.width - 16px);
+                                    width: max(0px, parent.width - (parent.current ? 48px : 24px));
                                     height: parent.height;
-                                    text: label;
+                                    text: parent.label;
+                                    wrap: word-wrap;
                                     font-size: WorkbenchTheme.body-font-size;
                                     font-weight: parent.current ? 700 : 400;
                                     color: WorkbenchTheme.foreground;
@@ -178,9 +446,31 @@ export component ComboBox inherits FocusScope {
                                     overflow: elide;
                                     accessible-role: none;
                                 }
+                                // The filled check follows the committed value, even
+                                // while keyboard focus previews a different result.
+                                if self.current : Rectangle {
+                                    x: parent.width - 34px;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: WorkbenchTheme.radius-sm;
+                                    background: WorkbenchTheme.accent;
+                                    accessible-role: none;
+                                    Path {
+                                        x: 4px;
+                                        y: 5px;
+                                        width: 14px;
+                                        height: 12px;
+                                        commands: "M 1 6 L 6 11 L 13 1";
+                                        stroke: WorkbenchTheme.plot;
+                                        stroke-width: 2px;
+                                        stroke-line-join: round;
+                                        stroke-line-cap: round;
+                                    }
+                                }
                                 hit := TouchArea {
                                     enabled: root.available;
-                                    clicked => { root.choose(index, true); }
+                                    clicked => { root.choose(parent.index, true); }
                                 }
                             }
                         }

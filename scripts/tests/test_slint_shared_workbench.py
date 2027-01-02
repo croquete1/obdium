@@ -25,7 +25,9 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
         for page in range(1, 8):
             self.assertIn(f'keys: @keys(Control + "{page}");', shortcut_source)
             self.assertIn(f"activated => {{ root.navigate({page}); }}", shortcut_source)
-            self.assertEqual(self.ui.count(f"clicked => {{ root.select-workbench-page({page}); }}"), 1)
+            # The Live start panel also offers the two offline routes.
+            activations = 2 if page in (4, 5) else 1
+            self.assertEqual(self.ui.count(f"clicked => {{ root.select-workbench-page({page}); }}"), activations)
         self.assertEqual(re.findall(r"activated => \{ ([^}]+) \}", shortcut_source),
                          [f"root.navigate({page});" for page in range(1, 8)])
         self.assertIn("focus-on-click: false;", shortcut_source)
@@ -63,7 +65,7 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
     def test_navigation_and_toolbar_use_shared_layouts(self):
         self.assertEqual(self.ui.count("WorkbenchNavigation {"), 7)
         self.assertEqual(self.ui.count("WorkbenchToolbar {"), 2)
-        self.assertIn("root.selected ? WorkbenchTheme.accent : transparent", self.theme)
+        self.assertIn("root.selected ? root.ink : transparent", self.theme)
         self.assertEqual(self.ui.count("root.cancel-operation();"), 1)
         self.assertEqual(self.ui.count("root.disconnect-adapter();"), 1)
 

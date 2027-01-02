@@ -1,7 +1,7 @@
-import { Button, CheckBox } from "std-widgets.slint";
-import { ComboBox } from "choice.slint";
+import { Button } from "workbench-button.slint";
+import { ComboBox, WorkbenchCheckBox } from "choice.slint";
 import { CatalogueClassifications } from "catalogue-classifications.slint";
-import { WorkbenchTheme, WorkbenchResultCard, WorkbenchFormField } from "workbench-theme.slint";
+import { WorkbenchTheme, WorkbenchResultCard, WorkbenchFormField, WorkbenchLineEdit } from "workbench-theme.slint";
 
 export enum CatalogueAttribute {
     make,
@@ -81,7 +81,96 @@ export struct CatalogueRow {
     decimal: bool,
 }
 
+export enum CatalogueScope { all, single, review, missing, ambiguous, invalid, unsupported, unavailable }
+
+export struct CatalogueReview {
+    rows: [CatalogueRow],
+    total: int, single: int, missing: int, ambiguous: int, invalid: int, unsupported: int, unavailable: int,
+    searching: bool, query-rejected: bool,
+}
+
+export enum ProfileCommand { review, include-vin, back, save, save-with-vin, cancel }
+export enum ProfileReview { closed, without-vin, identified }
+
+component ProfilePanel inherits WorkbenchResultCard {
+    in property <bool> active;
+    in property <bool> identified;
+    in property <int> count;
+    in property <int> total;
+    callback command(ProfileCommand);
+    public function focus-cancel() { cancel-button.focus(); }
+    accessible-role: groupbox;
+    accessible-label: @tr("Save vehicle profile");
+    Text {
+        text: root.identified ? @tr("Tauri JSON with the full VIN") : @tr("Vehicle profile without VIN");
+        color: root.identified ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        font-size: WorkbenchTheme.section-title-size;
+        font-weight: WorkbenchTheme.section-title-weight;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
+    Text {
+        text: root.identified
+            ? @tr("This file identifies the vehicle. It contains the full VIN and {} available values in the original Tauri format. Missing and ambiguous fields are omitted.", root.count)
+            : @tr("All {} fields from the local catalogue are included, even when filtered. {} have a single value. The rest keep their status. The file omits the VIN.", root.total, root.count);
+        wrap: word-wrap;
+        color: WorkbenchTheme.foreground;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    Text {
+        text: @tr("Use a new file name. Catalogue data does not confirm installed equipment.");
+        wrap: word-wrap;
+        color: WorkbenchTheme.foreground;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        cancel-button := Button {
+            text: @tr("Cancel export");
+            enabled: root.active;
+            clicked => { root.command(ProfileCommand.cancel); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            text: root.identified ? @tr("Omit VIN") : @tr("Include VIN…");
+            enabled: root.active;
+            clicked => { root.command(root.identified ? ProfileCommand.back : ProfileCommand.include-vin); }
+        }
+    }
+    Button {
+        horizontal-stretch: 1;
+        preferred-height: WorkbenchTheme.control-height;
+        text: root.identified ? @tr("Save with VIN") : @tr("Save without VIN");
+        enabled: root.active;
+        primary: !root.identified;
+        clicked => { root.command(root.identified ? ProfileCommand.save-with-vin : ProfileCommand.save); }
+    }
+}
+
 export component VehicleCatalogue inherits VerticalLayout {
+    in property <ProfileReview> profile-review;
+    in property <int> match-count;
+    in property <length> results-viewport;
+    in property <bool> export-busy;
+    in property <string> export-message;
+    private property <bool> reviewing: root.profile-review != ProfileReview.closed;
+    callback profile-command(ProfileCommand);
+    changed profile-review => {
+        if root.active && !root.synthetic {
+            if root.reviewing {
+                consent.focus-cancel();
+            } else if root.match-count > 0 && !root.export-busy {
+                save-button.focus();
+            }
+        }
+    }
+    changed active => {
+        if !root.active && root.reviewing { root.profile-command(ProfileCommand.cancel); }
+    }
     in property <bool> active;
     in property <bool> has-input;
     in property <bool> synthetic;
@@ -90,6 +179,45 @@ export component VehicleCatalogue inherits VerticalLayout {
     in property <CatalogueStatus> status;
     in property <[CatalogueRow]> rows;
     in-out property <bool> original;
+    in-out property <string> query;
+    in-out property <int> filter-index;
+    in property <bool> compact;
+    private property <[CatalogueScope]> scopes: [
+        CatalogueScope.all, CatalogueScope.single, CatalogueScope.review, CatalogueScope.missing,
+        CatalogueScope.ambiguous, CatalogueScope.invalid, CatalogueScope.unsupported, CatalogueScope.unavailable
+    ];
+    pure callback filter([CatalogueRow], string, int, CatalogueScope) -> CatalogueReview;
+    out property <CatalogueReview> review: root.filter(root.rows, root.query, root.section, root.scopes[root.filter-index]);
+    private property <bool> searching: root.review.searching || root.review.query-rejected;
+    private property <bool> grouped: root.searching || root.section == root.sections.length - 1;
+    private property <bool> can-filter: root.active && !root.reviewing && root.rows.length > 0;
+    private property <[CatalogueRow]> results: root.review.rows;
+    private property <string> count-text: @tr("{} of {} fields", root.results.length, root.review.total);
+    private property <string> summary: root.review.query-rejected ? @tr("Search too long. Use up to 256 bytes.")
+        : root.results.length == 0 ? @tr("No fields match. Check the search and filters.")
+        : (root.grouped ? @tr("All sections") : root.sections[root.section]) + " · " + root.count-text;
+    private property <bool> inline-count: root.compact && root.results.length > 0;
+    out property <length> results-offset: results-area.y;
+    out property <length> results-height: results-area.height;
+    public function show-all-fields() {
+        if !root.can-filter { return; }
+        root.query = "";
+        root.filter-index = 0;
+        root.section = root.sections.length - 1;
+        search.focus();
+    }
+    public function focus-search() {
+        if root.reviewing { consent.focus-cancel(); }
+        else if root.can-filter { search.focus(); }
+    }
+    private property <[string]> sections: [
+        @tr("Vehicle and body"), @tr("Engine and fuel"), @tr("Transmission and wheels"),
+        @tr("Brakes and airbags"), @tr("Equipment"), @tr("Assembly plant"), @tr("All sections")
+    ];
+    changed rows => {
+        root.query = "";
+        root.filter-index = 0;
+    }
     in-out property <int> section;
     out property <string> message: root.describe(root.status);
     private property <bool> busy: root.status == CatalogueStatus.searching
@@ -391,52 +519,185 @@ export component VehicleCatalogue inherits VerticalLayout {
             clicked => { root.confirm(); }
         }
     }
-    if root.rows.length > 0 : WorkbenchResultCard {
-        WorkbenchFormField {
-            label: @tr("Catalogue section");
-            ComboBox {
-                model: [
-                @tr("Vehicle and body"),
-                @tr("Engine and fuel"),
-                @tr("Transmission and wheels"),
-                @tr("Brakes and airbags"),
-                @tr("Equipment"),
-                @tr("Assembly plant"),
-                ];
-                current-index <=> root.section;
-                enabled: root.active;
-                preferred-height: WorkbenchTheme.control-height;
-                accessible-role: combobox;
-                accessible-label: @tr("Catalogue section");
+    results-area := Rectangle {
+        visible: root.rows.length > 0;
+        // Keep a full scroll destination for short results and the export review.
+        height: !self.visible ? 0px : max(root.results-viewport,
+            root.reviewing ? consent.preferred-height : panel.preferred-height);
+        min-width: root.reviewing ? consent.min-width : panel.min-width;
+        consent := ProfilePanel {
+            visible: root.reviewing;
+            height: self.preferred-height;
+            active: root.active && root.reviewing && !root.export-busy && !root.synthetic;
+            identified: root.profile-review == ProfileReview.identified;
+            count: root.match-count;
+            total: root.rows.length;
+            command(action) => { root.profile-command(action); }
+        }
+        panel := WorkbenchResultCard {
+            visible: !root.reviewing;
+            compact-rows: root.compact;
+            if root.export-message != "" : Text {
+                text: root.export-message;
+                color: WorkbenchTheme.foreground;
+                font-weight: 600;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+                accessible-live-region: polite;
             }
-        }
-        CheckBox {
-            text: @tr("Show original catalogue values");
-            checked <=> root.original;
-            enabled: root.active;
-            accessible-label: self.text;
-        }
-        VerticalLayout {
-            spacing: WorkbenchTheme.space-0;
-            for row in root.rows : VerticalLayout {
-                if row.section == root.section : HorizontalLayout {
-                    padding-top: WorkbenchTheme.space-2;
-                    spacing: WorkbenchTheme.space-3;
-                    Text {
-                        text: root.field-name(row.attribute);
-                        width: 43%;
-                        wrap: word-wrap;
-                        font-weight: 600;
-                        color: WorkbenchTheme.foreground;
+            HorizontalLayout {
+                spacing: WorkbenchTheme.space-2;
+                WorkbenchFormField {
+                    label: @tr("Catalogue section");
+                    if !root.searching : ComboBox {
+                        model: root.sections;
+                        current-index <=> root.section;
+                        enabled: root.can-filter;
+                        preferred-height: WorkbenchTheme.control-height;
+                        accessible-label: @tr("Catalogue section");
+                    }
+                    if root.searching : ComboBox {
+                        model: [@tr("All sections")];
+                        enabled: false;
+                        preferred-height: WorkbenchTheme.control-height;
+                        accessible-label: @tr("Catalogue section");
+                    }
+                }
+                WorkbenchFormField {
+                    label: @tr("Field status");
+                    ComboBox {
+                        preferred-height: WorkbenchTheme.control-height;
+                        accessible-label: @tr("Field status");
+                        enabled: root.can-filter;
+                        current-index <=> root.filter-index;
+                        model: [
+                            @tr("All fields") + " · " + root.review.total,
+                            @tr("Single value") + " · " + root.review.single,
+                            @tr("To review") + " · " + (root.review.total - root.review.single),
+                            @tr("No data") + " · " + root.review.missing,
+                            @tr("Ambiguous") + " · " + root.review.ambiguous,
+                            @tr("Invalid value") + " · " + root.review.invalid,
+                            @tr("Unsupported") + " · " + root.review.unsupported,
+                            @tr("Unavailable") + " · " + root.review.unavailable
+                        ];
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: WorkbenchTheme.space-2;
+                search := WorkbenchLineEdit {
+                    preferred-height: WorkbenchTheme.control-height;
+                    label: @tr("Search all catalogue sections");
+                    // Placeholder width contributes to the native edit's minimum width.
+                    placeholder-text: @tr("Search");
+                    enabled: root.can-filter;
+                    text <=> root.query;
+                }
+                Button {
+                    preferred-height: WorkbenchTheme.control-height;
+                    text: @tr("Clear");
+                    accessible-label: @tr("Clear catalogue search");
+                    enabled: root.can-filter && root.query != "";
+                    clicked => { root.query = ""; search.focus(); }
+                }
+                save-button := Button {
+                    text: @tr("Save JSON…");
+                    accessible-label: @tr("Save vehicle profile");
+                    enabled: root.can-filter && !root.export-busy && root.match-count > 0 && !root.synthetic;
+                    preferred-height: WorkbenchTheme.control-height;
+                    clicked => { root.profile-command(ProfileCommand.review); }
+                }
+            }
+            HorizontalLayout {
+                spacing: WorkbenchTheme.space-2;
+                WorkbenchCheckBox {
+                    text: @tr("Show original catalogue values");
+                    checked <=> root.original;
+                    enabled: root.can-filter;
+                    accessible-label: self.text;
+                }
+                if root.inline-count : Text {
+                    text: root.count-text;
+                    color: WorkbenchTheme.accent;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    font-weight: 600;
+                    accessible-role: text;
+                    accessible-label: root.summary;
+                    accessible-live-region: polite;
+                }
+            }
+            if root.results.length == 0 : HorizontalLayout {
+                spacing: WorkbenchTheme.space-2;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.summary;
+                    color: WorkbenchTheme.warning;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                    accessible-live-region: polite;
+                }
+                Button {
+                    text: @tr("All fields");
+                    accessible-label: @tr("All fields") + " · " + @tr("All sections");
+                    preferred-height: WorkbenchTheme.control-height;
+                    enabled: root.can-filter;
+                    clicked => { root.show-all-fields(); }
+                }
+            }
+            if !root.inline-count && root.results.length > 0 : Text {
+                text: root.summary;
+                font-weight: 600;
+                color: WorkbenchTheme.accent;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+                accessible-live-region: polite;
+            }
+            VerticalLayout {
+                spacing: WorkbenchTheme.space-0;
+                for row[i] in root.results : VerticalLayout {
+                    if root.grouped && (i == 0 || root.results[i - 1].section != row.section) : Text {
+                        text: root.sections[row.section];
                         accessible-role: text;
                         accessible-label: self.text;
+                        color: WorkbenchTheme.accent;
+                        font-weight: 700;
+                        wrap: word-wrap;
                     }
-                    Text {
-                        text: root.value-text(row);
-                        wrap: char-wrap;
-                        color: WorkbenchTheme.foreground;
-                        accessible-role: text;
-                        accessible-label: root.field-name(row.attribute) + " · " + self.text;
+                    Rectangle {
+                        background: Math.mod(i, 2) == 0 ? WorkbenchTheme.panel : WorkbenchTheme.surface;
+                        HorizontalLayout {
+                            padding: WorkbenchTheme.space-1;
+                            spacing: WorkbenchTheme.space-2;
+                            Rectangle {
+                                width: 3px;
+                                background: row.problem == CatalogueProblem.none ? transparent
+                                    : row.problem == CatalogueProblem.invalid || row.problem == CatalogueProblem.unavailable
+                                        ? WorkbenchTheme.error : WorkbenchTheme.warning;
+                            }
+                            Text {
+                                text: root.field-name(row.attribute);
+                                width: 43%;
+                                wrap: word-wrap;
+                                font-weight: 600;
+                                color: WorkbenchTheme.foreground;
+                                accessible-role: none;
+                            }
+                            Text {
+                                text: root.value-text(row);
+                                wrap: char-wrap;
+                                color: row.problem == CatalogueProblem.none ? WorkbenchTheme.foreground
+                                    : row.problem == CatalogueProblem.invalid || row.problem == CatalogueProblem.unavailable
+                                        ? WorkbenchTheme.error : WorkbenchTheme.warning;
+                                accessible-role: text;
+                                accessible-label: root.field-name(row.attribute) + " · " + self.text;
+                            }
+                        }
                     }
                 }
             }

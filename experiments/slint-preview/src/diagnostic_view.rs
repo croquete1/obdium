@@ -69,6 +69,19 @@ pub(crate) fn can_source(id: CanId) -> EcuSource {
 
 pub(crate) const LEGACY_PREFIX: &str = "Legacy ";
 
+/// Keep exact totals in groups of three without splitting them at a line break.
+pub(crate) fn grouped_count(value: u64) -> String {
+    let digits = value.to_string();
+    let mut grouped = String::with_capacity(digits.len() + (digits.len() - 1) / 3 * 2);
+    for (index, digit) in digits.chars().enumerate() {
+        if index != 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push('\u{a0}');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
 pub(crate) fn source_text(source: EcuSource) -> String {
     match source {
         EcuSource::Can11(id) => format!("CAN {id:03X}"),
@@ -193,10 +206,11 @@ pub(crate) enum DtcDisplayKind {
     NoReply,
 }
 
-pub(crate) struct DtcDisplayRow {
+pub(crate) struct DtcDisplayRow<'a> {
     pub source: String,
-    pub codes: String,
+    pub codes: Vec<&'a str>,
     pub omitted: usize,
+    pub continuation: bool,
     pub kind: DtcDisplayKind,
 }
 
@@ -208,13 +222,14 @@ pub(crate) fn dtc_service_index(service: DtcService) -> i32 {
     }
 }
 
-pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
+pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow<'_>> {
     let mut rows = Vec::new();
     if read.replies.is_empty() {
         rows.push(DtcDisplayRow {
             source: String::new(),
-            codes: String::new(),
+            codes: Vec::new(),
             omitted: 0,
+            continuation: false,
             kind: DtcDisplayKind::NoValidatedReplies,
         });
     }
@@ -223,33 +238,32 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         if reply.codes.is_empty() {
             rows.push(DtcDisplayRow {
                 source: source_text(source),
-                codes: String::new(),
+                codes: Vec::new(),
                 omitted: 0,
+                continuation: false,
                 kind: DtcDisplayKind::ZeroCodes,
             });
             continue;
         }
         const CODES_PER_ROW: usize = 4;
         let mut remaining = reply.codes.len();
-        for group in reply.codes.chunks(CODES_PER_ROW) {
+        for (index, group) in reply.codes.chunks(CODES_PER_ROW).enumerate() {
             remaining -= group.len();
             rows.push(DtcDisplayRow {
                 source: source_text(source),
-                codes: group
-                    .iter()
-                    .map(|code| code.code.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                codes: group.iter().map(|code| code.code.as_str()).collect(),
                 // The localized suffix counts codes continued on subsequent rows of this ECU.
                 omitted: remaining,
+                continuation: index > 0,
                 kind: DtcDisplayKind::Codes,
             });
         }
     }
     rows.extend(read.missing_sources.iter().map(|&source| DtcDisplayRow {
         source: source_text(source),
-        codes: String::new(),
+        codes: Vec::new(),
         omitted: 0,
+        continuation: false,
         kind: DtcDisplayKind::NoReply,
     }));
     rows
@@ -268,11 +282,13 @@ fn format_dtc_read(read: &DtcRead) -> String {
                 lines.push(format!("{}: Zero codes reported", row.source));
             }
             DtcDisplayKind::Codes if row.omitted == 0 => {
-                lines.push(format!("{}: {}", row.source, row.codes));
+                lines.push(format!("{}: {}", row.source, row.codes.join(", ")));
             }
             DtcDisplayKind::Codes => lines.push(format!(
                 "{}: {} (+{} more)",
-                row.source, row.codes, row.omitted
+                row.source,
+                row.codes.join(", "),
+                row.omitted
             )),
             DtcDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
         }
@@ -2458,10 +2474,13 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].kind, DtcDisplayKind::Codes);
         assert_eq!(rows[0].source, "CAN 7E8");
-        assert_eq!(rows[0].codes, "P143C, P0001, P0002, P0003");
+        assert_eq!(rows[0].codes.join(", "), "P143C, P0001, P0002, P0003");
         assert_eq!(rows[0].omitted, 1);
+        assert!(!rows[0].continuation);
+        assert!(rows[1].continuation);
+        assert!(!rows[2].continuation);
         assert_eq!(rows[1].source, "CAN 7E8");
-        assert_eq!(rows[1].codes, "P0004");
+        assert_eq!(rows[1].codes.join(", "), "P0004");
         assert_eq!(rows[1].omitted, 0);
         assert_eq!(rows[2].kind, DtcDisplayKind::NoReply);
         assert_eq!(rows[2].source, "CAN 7E9");

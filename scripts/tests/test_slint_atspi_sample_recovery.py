@@ -6,6 +6,7 @@ stand-in so the recovery bound runs in the House Rules job.
 
 from __future__ import annotations
 
+from enum import IntFlag
 import importlib.util
 import sys
 import time
@@ -24,12 +25,17 @@ class _GLibError(Exception):
         self.message = message
 
 
+class _Cache(IntFlag):
+    CHILDREN = 2
+    DEFAULT = 127
+
+
 def _load_smoke_module() -> types.ModuleType:
     gi = types.ModuleType("gi")
     gi.require_version = lambda *_args: None
     repository = types.ModuleType("gi.repository")
     repository.GLib = types.SimpleNamespace(Error=_GLibError)
-    repository.Atspi = types.SimpleNamespace()
+    repository.Atspi = types.SimpleNamespace(Cache=_Cache)
     gi.repository = repository
     saved = {name: sys.modules.get(name) for name in ("gi", "gi.repository")}
     sys.modules["gi"] = gi
@@ -68,6 +74,9 @@ class _Node:
         if self.gone:
             raise _GLibError(*GONE)
         return self.name
+
+    def set_cache_mask(self, mask):
+        self.cache_mask = mask
 
     def clear_cache(self):
         pass

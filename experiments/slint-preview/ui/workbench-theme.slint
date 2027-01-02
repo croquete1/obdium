@@ -1,6 +1,6 @@
 // OBDium workbench presentation tokens. Native widgets keep their Slint style.
 // Unknown schemes fall back to the native palette rather than guessing contrast.
-import { Palette, VerticalBox } from "std-widgets.slint";
+import { LineEdit, Palette, VerticalBox } from "std-widgets.slint";
 
 export global WorkbenchTheme {
     private property <bool> known-scheme: Palette.color-scheme != ColorScheme.unknown;
@@ -24,12 +24,19 @@ export global WorkbenchTheme {
     out property <length> connection-width: 310px;
     out property <length> compact-connection-width: 270px;
     out property <length> compact-breakpoint: 1200px;
+    out property <length> section-title-size: 17px;
+    out property <int> section-title-weight: 600;
     out property <brush> header: #173B46;
     out property <brush> header-text: #F1F8FA;
     out property <brush> header-secondary: #D1E6EB;
     out property <brush> surface: known-scheme ? (dark ? #1B2227 : #F5F7F8) : Palette.background;
     out property <brush> panel: known-scheme ? (dark ? #242E34 : #E7EEF0) : Palette.alternate-background;
-    out property <brush> border: known-scheme ? (dark ? #71818A : #CAD6DB) : Palette.border;
+    out property <brush> border: known-scheme ? (dark ? #71818A : #6F828B) : Palette.border;
+    out property <brush> inactive-ink: known-scheme ? (dark ? #B5C5CE : #495D68) : Palette.foreground;
+    out property <brush> inactive-fill: known-scheme ? (dark ? #26343C : #E1E9ED) : Palette.background;
+    // Interactive edges touch the field, its hover fill and the surrounding surface.
+    out property <brush> section-fill: known-scheme ? (dark ? #21464F : #CAE7EC) : Palette.alternate-background;
+    out property <brush> control-border: known-scheme ? (dark ? #829AA4 : #637C87) : Palette.foreground;
     out property <brush> accent: known-scheme ? (dark ? #79CAD2 : #166675) : Palette.foreground;
     out property <brush> foreground: known-scheme ? (dark ? #E5EDF0 : #25323A) : Palette.foreground;
     out property <brush> observed: known-scheme ? (dark ? #8DD4AB : #24613D) : Palette.foreground;
@@ -38,6 +45,23 @@ export global WorkbenchTheme {
     out property <brush> plot: known-scheme ? (dark ? #161D21 : #FFFFFF) : Palette.background;
     // Data guides need stronger contrast than decorative panel separators.
     out property <brush> chart-grid: known-scheme ? (dark ? #61747D : #82939B) : Palette.foreground;
+}
+
+// Shared non-interactive mark. Never add a focus stop to a disabled field.
+export component UnavailableMark inherits Rectangle {
+    width: 12px;
+    height: 12px;
+    border-radius: 6px;
+    border-width: 1.5px;
+    border-color: WorkbenchTheme.inactive-ink;
+    accessible-role: none;
+    Rectangle {
+        x: 3px;
+        y: 5px;
+        width: 6px;
+        height: 2px;
+        background: WorkbenchTheme.inactive-ink;
+    }
 }
 
 export component WorkbenchHeading inherits Text {
@@ -55,10 +79,14 @@ export component WorkbenchColumn inherits VerticalBox {
 
 // Result content keeps its original observation/source/age conditions.
 export component WorkbenchResultCard inherits Rectangle {
+    in property <bool> compact-rows;
+    // Give trends a single opaque surface. The data frame inside the
+    // card already separates the axes from the surrounding controls.
+    in property <bool> trend-card;
     background: WorkbenchTheme.panel;
-    border-color: WorkbenchTheme.border;
-    border-width: WorkbenchTheme.border-width;
-    border-radius: WorkbenchTheme.radius-md;
+    border-color: WorkbenchTheme.control-border;
+    border-width: root.trend-card ? 0px : WorkbenchTheme.border-width;
+    border-radius: root.trend-card ? 0px : WorkbenchTheme.radius-md;
     vertical-stretch: 0;
     min-height: content-layout.min-height;
     preferred-height: content-layout.preferred-height;
@@ -67,22 +95,257 @@ export component WorkbenchResultCard inherits Rectangle {
     content-layout := VerticalLayout {
         alignment: start;
         padding: WorkbenchTheme.space-3;
-        spacing: WorkbenchTheme.space-2;
+        padding-top: root.compact-rows ? WorkbenchTheme.space-2 : WorkbenchTheme.space-3;
+        padding-bottom: self.padding-top;
+        spacing: root.compact-rows ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
         @children
     }
 }
 
+// Keep severity visible without relying on colour or a platform icon font.
+component SeverityMark inherits Rectangle {
+    in property <bool> error;
+    width: 16px;
+    height: 16px;
+    accessible-role: none;
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.error ? "M5 0 H11 L16 5 V11 L11 16 H5 L0 11 V5 Z"
+            : "M8 0 L16 15 H0 Z";
+        fill: root.error ? WorkbenchTheme.error : WorkbenchTheme.warning;
+    }
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.error ? "M5 5 L11 11 M11 5 L5 11" : "M8 5 V10 M8 11 V13";
+        stroke: WorkbenchTheme.plot;
+        stroke-width: 2px;
+    }
+}
+
+// Keep each ECU response together, including wrapped identifiers and units.
+export component ResponseRow inherits Rectangle {
+    in property <string> text;
+    in property <string> annotation;
+    in property <bool> caution;
+    in property <bool> compact;
+    in property <bool> invalid;
+    private property <brush> ink: root.invalid ? WorkbenchTheme.error : WorkbenchTheme.warning;
+    background: WorkbenchTheme.plot;
+    border-radius: WorkbenchTheme.radius-sm;
+    vertical-stretch: 0;
+    min-height: body.min-height;
+    preferred-height: body.preferred-height;
+    if root.caution : Rectangle {
+        width: WorkbenchTheme.space-1;
+        height: parent.height - 2 * WorkbenchTheme.space-1;
+        x: 0px;
+        y: WorkbenchTheme.space-1;
+        background: root.ink;
+        border-radius: WorkbenchTheme.radius-sm;
+        accessible-role: none;
+    }
+    body := HorizontalLayout {
+        padding: WorkbenchTheme.space-2;
+        padding-top: root.compact ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
+        padding-bottom: self.padding-top;
+        spacing: WorkbenchTheme.space-2;
+        if root.caution : SeverityMark { error: root.invalid; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: WorkbenchTheme.space-1;
+            if root.annotation != "" : Rectangle {
+                height: badge.preferred-height + 2 * WorkbenchTheme.space-1;
+                background: WorkbenchTheme.section-fill;
+                border-radius: WorkbenchTheme.radius-sm;
+                badge := Text {
+                    x: WorkbenchTheme.space-2;
+                    width: parent.width - 2 * self.x;
+                    text: root.annotation;
+                    color: WorkbenchTheme.foreground;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: self.text;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.text;
+                color: root.caution ? root.ink : WorkbenchTheme.foreground;
+                font-size: WorkbenchTheme.body-font-size;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+                accessible-label: self.text;
+            }
+        }
+    }
+}
+
+export component OfflineFeedback inherits VerticalLayout {
+    in property <string> message;
+    in property <bool> failed;
+    in property <bool> warning;
+    vertical-stretch: 0;
+    if root.failed || root.warning : ResponseRow {
+        text: root.message;
+        compact: true;
+        caution: true;
+        invalid: root.failed;
+        accessible-role: groupbox;
+        accessible-label: root.message;
+        accessible-live-region: polite;
+    }
+    if !root.failed && !root.warning : Text {
+        text: root.message;
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
+}
+
+export component SectionTitle inherits Text {
+    font-size: WorkbenchTheme.section-title-size;
+    font-weight: WorkbenchTheme.section-title-weight;
+    color: WorkbenchTheme.foreground;
+    wrap: word-wrap;
+}
+
+// Give actions a stable name while their prompts, results and enabled
+// states change. Expose the heading once through its containing group.
+export component WorkbenchActionCard inherits WorkbenchResultCard {
+    in property <string> heading;
+    in property <string> detail;
+    in property <string> detail-label: root.detail;
+    accessible-role: groupbox;
+    accessible-label: root.heading;
+    // Set the role on the Text itself. Inheriting a Text component
+    // also exposes its implicit text label as an unknown AT-SPI node.
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        Text {
+            text: root.heading;
+            accessible-role: none;
+            font-size: WorkbenchTheme.section-title-size;
+            font-weight: WorkbenchTheme.section-title-weight;
+            color: WorkbenchTheme.foreground;
+            wrap: word-wrap;
+        }
+        if root.detail != "" : Text {
+            text: root.detail;
+            color: WorkbenchTheme.foreground;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-live-region: polite;
+            accessible-label: root.detail-label;
+        }
+    }
+    @children
+}
+
 // Keep alert severity separate from its localized, explicit message.
-export component WorkbenchAlert inherits Text {
+export component WorkbenchAlert inherits HorizontalLayout {
     in property <bool> error: false;
-    color: root.error ? WorkbenchTheme.error : WorkbenchTheme.warning;
-    font-weight: 600;
-    wrap: char-wrap;
+    in property <string> text;
+    in property <TextWrap> wrap: word-wrap;
+    spacing: WorkbenchTheme.space-2;
+    vertical-stretch: 0;
+    accessible-role: AccessibleRole.text;
+    private property <string> message: root.text == "" ? ""
+        : root.error ? @tr("Error · {}", root.text) : @tr("Warning · {}", root.text);
+    accessible-label: root.message;
+    if root.text != "" : SeverityMark { error: root.error; }
+    Text {
+        text: root.message;
+        horizontal-stretch: 1;
+        color: WorkbenchTheme.foreground;
+        font-weight: 600;
+        wrap: root.wrap;
+        accessible-role: none;
+    }
 }
 
 export component WorkbenchEmptyState inherits Text {
     color: WorkbenchTheme.foreground;
     wrap: word-wrap;
+}
+
+// Preserve native editing, validation, accessibility and focus transfer.
+// The translucent system edge alone blends into both workbench surfaces.
+export component WorkbenchLineEdit inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <string> placeholder-text;
+    in-out property <string> text <=> editor.text;
+    callback edited(string);
+    callback accepted(string);
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    min-width: editor.min-width;
+    min-height: editor.min-height;
+    forward-focus: editor;
+    editor := LineEdit {
+        width: root.width;
+        height: root.height;
+        enabled: root.enabled;
+        placeholder-text: root.placeholder-text;
+        accessible-label: root.label;
+        edited(value) => { root.edited(value); }
+        accepted(value) => { root.accepted(value); }
+    }
+    // Leave composition, selection and the caret with the native editor.
+    // At rest use explicit theme colours instead of a translucent hint.
+    if root.enabled && !editor.has-focus && root.text == "" && root.placeholder-text != "" : Rectangle {
+        background: WorkbenchTheme.plot;
+        border-radius: WorkbenchTheme.radius-sm;
+        accessible-role: none;
+        Text {
+            x: WorkbenchTheme.space-3;
+            width: max(0px, parent.width - 2 * WorkbenchTheme.space-3);
+            text: root.placeholder-text;
+            color: WorkbenchTheme.inactive-ink;
+            font-size: WorkbenchTheme.body-font-size;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+    if root.enabled : Rectangle {
+        border-width: editor.has-focus ? 2px : WorkbenchTheme.border-width;
+        border-color: editor.has-focus ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+        border-radius: WorkbenchTheme.radius-sm;
+        accessible-role: none;
+    }
+    // Keep the native editor as the only accessible field and source of truth.
+    if !root.enabled : Rectangle {
+        background: WorkbenchTheme.inactive-fill;
+        border-width: WorkbenchTheme.border-width;
+        border-radius: WorkbenchTheme.radius-sm;
+        border-color: WorkbenchTheme.control-border;
+        HorizontalLayout {
+            padding-left: WorkbenchTheme.space-3;
+            padding-right: WorkbenchTheme.space-3;
+            spacing: WorkbenchTheme.space-2;
+            Text {
+                text: root.text == "" ? root.placeholder-text : root.text;
+                color: WorkbenchTheme.inactive-ink;
+                font-size: WorkbenchTheme.body-font-size;
+                overflow: elide;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            UnavailableMark { cross-axis-self-alignment: center; }
+        }
+    }
 }
 
 export component WorkbenchFieldLabel inherits Text {
@@ -92,20 +355,122 @@ export component WorkbenchFieldLabel inherits Text {
 }
 
 // Layout wrappers keep child controls and bindings owned by the caller.
-export component WorkbenchNavigation inherits HorizontalLayout {
-    in property <bool> selected: false;
-    in property <image> icon;
+export component WorkbenchNavigation inherits FocusScope {
     preferred-height: WorkbenchTheme.navigation-height;
-    spacing: WorkbenchTheme.space-2;
-    Rectangle { width: 3px; background: root.selected ? WorkbenchTheme.accent : transparent; }
-    Image {
-        width: 20px;
-        height: 20px;
-        source: root.icon;
-        colorize: WorkbenchTheme.foreground;
+    in property <bool> section;
+    in property <bool> selected;
+    in property <image> icon;
+    in property <string> text;
+    in property <int> destination;
+    in property <int> last-destination: 7;
+    callback move-focus(int);
+    callback clicked();
+    accessible-role: button;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    key-pressed(event) => {
+        if !root.enabled || event.modifiers.alt || event.modifiers.control || event.modifiers.meta {
+            return reject;
+        }
+        if !event.modifiers.shift && (root.section
+            ? event.text == Key.LeftArrow || event.text == Key.RightArrow
+            : event.text == Key.UpArrow || event.text == Key.DownArrow) {
+            root.move-focus(root.destination + (event.text == Key.UpArrow || event.text == Key.LeftArrow ? -1 : 1));
+            return accept;
+        }
+        if !event.modifiers.shift && (event.text == Key.Home || event.text == Key.End) {
+            root.move-focus(event.text == Key.Home ? 1 : root.last-destination);
+            return accept;
+        }
+        if event.text == " " || event.text == Key.Return {
+            if !event.repeat { root.clicked(); }
+            return accept;
+        }
+        return reject;
+    }
+    private property <brush> ink: root.selected
+        ? WorkbenchTheme.plot : WorkbenchTheme.foreground;
+    Rectangle {
+        background: root.selected ? (root.section ? WorkbenchTheme.foreground : WorkbenchTheme.accent)
+            : hit.has-hover ? WorkbenchTheme.plot : WorkbenchTheme.panel;
+        border-width: root.has-focus ? 2px : WorkbenchTheme.border-width;
+        border-color: root.has-focus ? WorkbenchTheme.foreground
+            : hit.has-hover ? WorkbenchTheme.accent
+            : root.section ? WorkbenchTheme.control-border : transparent;
+        border-radius: WorkbenchTheme.radius-md;
+        // Separate keyboard focus from the selected fill.
+        if root.has-focus : Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-width: 2px;
+            border-color: WorkbenchTheme.plot;
+            border-radius: WorkbenchTheme.radius-md - 2px;
+        }
+        if !root.section : Rectangle {
+            x: 6px;
+            y: 8px;
+            width: 3px;
+            height: parent.height - 16px;
+            background: root.selected ? root.ink : transparent;
+        }
+        // The chevron previews the keyboard destination. The solid rail stays on the active page.
+        if root.has-focus && !root.selected && !root.section : Path {
+            x: 5px;
+            y: (parent.height - self.height) / 2;
+            width: 9px;
+            height: 14px;
+            viewbox-width: 9;
+            viewbox-height: 14;
+            commands: "M1 1 L7 7 L1 13";
+            stroke: WorkbenchTheme.foreground;
+            stroke-width: 2px;
+            accessible-role: none;
+        }
+        if !root.section : Image {
+            x: WorkbenchTheme.space-4;
+            y: (parent.height - self.height) / 2;
+            width: 20px;
+            height: 20px;
+            source: root.icon;
+            colorize: root.ink;
+            accessible-role: none;
+        }
+        Text {
+            x: root.section ? WorkbenchTheme.space-2 : 46px;
+            horizontal-alignment: root.section ? center : left;
+            width: parent.width - self.x - WorkbenchTheme.space-2;
+            text: root.text;
+            color: root.ink;
+            font-size: WorkbenchTheme.body-font-size;
+            font-weight: root.selected ? 700 : 500;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        hit := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// Measure translated text at the selected weight to avoid shifting adjacent
+// targets when keyboard focus or the current scroll section changes.
+export component SectionButton inherits WorkbenchNavigation {
+    section: true;
+    preferred-height: WorkbenchTheme.toolbar-height;
+    preferred-width: measure.preferred-width + 2 * WorkbenchTheme.space-3;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    measure := Text {
+        visible: false;
+        text: root.text;
+        font-size: WorkbenchTheme.body-font-size;
+        font-weight: 700;
         accessible-role: none;
     }
-    @children
 }
 
 export component WorkbenchToolbar inherits HorizontalLayout {
@@ -176,9 +541,10 @@ export component WorkbenchChart inherits Rectangle {
     width: 100%;
     height: min(root.compact ? 176px : 220px, max(144px, self.width * 0.4));
     background: WorkbenchTheme.plot;
-    border-color: WorkbenchTheme.chart-grid;
+    // The frame touches both the plot and its surrounding panel. Keep
+    // clipping rectangular so the software renderer can use a simple scissor.
+    border-color: WorkbenchTheme.control-border;
     border-width: WorkbenchTheme.border-width;
-    border-radius: WorkbenchTheme.radius-sm;
     clip: true;
     top-label := Text {
         text: root.tick-top;
@@ -224,7 +590,7 @@ export component WorkbenchChart inherits Rectangle {
         clip: true;
         commands: "M 0 25 L 100 25 M 0 50 L 100 50 M 0 75 L 100 75";
         stroke: WorkbenchTheme.chart-grid;
-        stroke-width: WorkbenchTheme.border-width;
+        stroke-width: 1px;
         fill: transparent;
     }
     Path {

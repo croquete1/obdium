@@ -2,7 +2,7 @@
 
 [Português (Portugal)](README.pt-PT.md) · [#416](https://github.com/croquete1/obdium/issues/416) · [ADR-001](../../docs/decisions/ADR-001-slint-migration.md)
 
-On Linux on 26 December 2026, with vPIC already installed, median time to open Settings was 164 ms for Slint and 1,177 ms for Tauri. These results apply to this virtual environment with a private X11 display, no network and no adapters. The [Windows comparison](#windows) used a different runner. The [live-chart probe](#live-chart-probes-partial) now checks the same trace and 60-position retention in both implementations. Equivalent visible latency and native Tauri hosting remain open.
+On Linux on 26 December 2026, with vPIC already installed, median time to open Settings was 164 ms for Slint and 1,177 ms for Tauri. These results apply to this virtual environment with a private X11 display, no network and no adapters. The [Windows comparison](#windows) used a different runner. The [live-chart probe](#live-chart-probes-partial) now checks the same trace and 60-position retention in both implementations. The native Tauri probe checks WebView2 delivery and drawing. Equivalent visible latency remains open.
 
 ## Linux results
 
@@ -36,7 +36,7 @@ The following identify the source tree, executable SHA-256 digests and local tes
 - Docker `sha256:0cf1f0df0b8c91fb3874ba07bc2f6bcae2ead0619f3c53d07dce0fb44e65b492`
 - Ubuntu 24.04 x86-64 · Rust 1.100.0 · Python 3.12.3 · WebKitGTK 2.52.6 · AT-SPI 2.52.0 · Xvfb 21.1.12 · 1920 × 1200
 
-Use release builds from the same reviewed tree and a dedicated target directory. Prepopulate the dependency cache. Tauri needs the bundled frontend assets. Keep the four resources from `backend/data` under `target/release/data`. A different layout can stop Tauri from finding the database. The test rejects that result.
+Use release builds from the same reviewed tree and a dedicated target directory. Prepopulate the dependency cache. Tauri needs the bundled frontend assets. Keep the four resources from `backend/data` under `target/release/data`. Mount the complete Cargo release directory including its hidden `.cargo-lock`. Without it Tauri looks for installed system resources. An existing database can hide the problem. The probe rejects this layout before launch.
 
 ~~~sh
 export CARGO_TARGET_DIR="$PWD/target"
@@ -99,7 +99,7 @@ SHA-256 digests of the binaries measured at [babfde80](https://github.com/croque
 
 ## Live chart probes (partial)
 
-Issue [#462](https://github.com/croquete1/obdium/issues/462) remains open while equivalent visible latency and native Tauri hosting are unproven.
+Issue [#462](https://github.com/croquete1/obdium/issues/462) remains open pending comparable presentation latency measurements. The native WebView2 probe covers event delivery and rendering.
 
 Both probes use [the same nine-row synthetic trace](fixtures/live-chart-parity.csv): seven RPM observations, one valid zero and two no-data gaps from one ECU. Each performs one warmup cycle and five measured cycles (45 updates). The browser verifies exact displayed values, time labels and gaps. Slint verifies exact history values, timestamps and gaps, then checks the native UI model, plot commands and axis ticks against the same trace. The native chart now displays the measured elapsed span between the oldest and newest observed sample in each ECU series; plot positions still represent read order, and no timestamp is invented for gaps. It does not display a time label per sample. A separate [61-row capacity trace](fixtures/live-chart-capacity.csv) includes a valid zero and verifies that each path retains exactly the latest 60 values and labels after the oldest row is dropped.
 
@@ -116,8 +116,52 @@ These values are separate observations, not a head-to-head performance compariso
 
 Reproducibility identifiers: release Slint executable SHA-256 `42e49df81c0dbb89068ae1437ec809dc230e176597fa7c6935e67ea851699bba`; nine-row trace `4666769e089dbab59fe5cb5c88b46c485d658c756f224566b3d0a74b69ca45c8`; 61-row capacity trace `d5b2ffd8a84a0a7d82f31dcdd19578f4dbd2d2c1a2e2f0845b7ca6f8010cbc39`; production frontend `features.js` `2bef3334b2e315cb832a11764010dfdcdfad3775ac7130a7c3798ed0a796e413`; browser harness `live-chart-browser.mjs` `ebff36cdf75443e528c9816de9cdb2fdda08cbcfa5dc777285df2591772396ca`.
 
+The table above predates the per-frame checks. After each timed update the browser checks canvas visibility, gap flags, pixel coordinates and stroke coverage at every observation, including isolated zeros. Each measured cycle must reproduce the same nine distinct sampled images. The separate capacity check also verifies the retained points. These checks cover Canvas2D, excluding compositor latency and native IPC.
+
+### Native WebView2 chart
+
+On Windows with Python 3.12+, Rust and the locked Cargo cache, run
+`python -B scripts/benchmarks/native_chart.py` from the repository root.
+Set `TEMP` and `CARGO_TARGET_DIR` to a disposable build area. The probe
+copies tracked application files, stages a separate Tauri example and
+embeds both CSV traces. It uses a dedicated app identifier and a fresh
+WebView profile per launch. The window size and minimum are overridden
+only in this disposable copy. No debug port, serial device or production
+diagnostic command is involved.
+
+The production graph listener receives 115 synthetic events per launch
+via native Rust IPC. One warmup cycle and five measured cycles are
+followed by 61 additional events to verify retention. The real timer
+callback is driven explicitly with the fixture timestamps. Four launches
+at each scale must report 960 × 540 CSS pixels at 100% and 150%.
+`chartUpdateMs` measures synchronous Chart.js work. `nextFramePairMs`
+starts immediately before the sample tick and ends after two animation
+callbacks. Neither proves presentation by the OS compositor. Do not rank
+these values against a full Slint software window snapshot.
+
 ### Reproduce the local probes
 
 Start the loopback-only browser harness with `node scripts/benchmarks/serve-live-chart-browser.mjs`, then open `http://127.0.0.1:4173/?benchmark=1` in Edge or Chrome. It injects a test-only Tauri stub and logs one `OBDIUM_CHART_BENCHMARK` JSON result after five measured cycles, followed by the separate capacity check. It sends no adapter commands and does not connect to a vehicle.
 
 Run the Slint release probe with `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark`. It opens the native preview, renders the same trace, verifies the visible pixel output changes, prints one JSON result and exits. Snapshot time covers the full window and remains distinct from display presentation.
+
+### Compare the two native windows on Windows (#462)
+
+Use a clean combined checkout including #530 (native Tauri host), #531
+(Slint visible trace), main and the data compatibility work from #490.
+Run `python -B scripts/benchmarks/window_frames.py` from an x64 Visual Studio
+2022 developer prompt on an interactive Windows desktop. Use Python 3.11+,
+Windows SDK with C++/WinRT, WebView2, Git, Rust and cached locked Cargo
+dependencies. Allow several GiB of temporary space for two offline release
+builds. Leave both windows visible and untouched. No adapter is needed.
+
+The last line is JSON with the revision, operating system, binary hashes,
+individual milliseconds and retention checks. At each scale the launch
+order is ST TS TS ST (S = Slint, T = Tauri). Each launch has one warm-up
+and five measured cycles of nine updates. Compare equal scales separately.
+Time runs from releasing a synthetic sample to the first observed frame
+of the final contiguous sequence with matching chart pixels. Windows
+Graphics Capture observes only the identified child window. No images are
+saved. This includes scheduling and instrumentation, can miss intermediate
+frames and does not measure panel scanout. Never substitute it for the
+installer checks, throughput tests or physical validation.

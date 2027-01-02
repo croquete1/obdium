@@ -2,7 +2,7 @@
 
 [English](README.md) · [#416](https://github.com/croquete1/obdium/issues/416) · [ADR-001](../../docs/decisions/ADR-001-slint-migration.md)
 
-Em Linux, a 26 de dezembro de 2026, com a base vPIC já instalada, a mediana até abrir as Definições foi de 164 ms no Slint e 1 177 ms no Tauri. Os resultados dizem respeito a este ambiente virtual, com um ecrã X11 privado, sem rede nem adaptadores. O [ensaio em Windows](#windows) foi realizado num executor diferente. A [prova parcial do gráfico](#medições-parciais-dos-gráficos-em-direto) verifica agora a mesma sequência e a retenção de 60 posições nas duas interfaces. A latência visível equivalente e o anfitrião Tauri nativo continuam em aberto.
+Em Linux, a 26 de dezembro de 2026, com a base vPIC já instalada, a mediana até abrir as Definições foi de 164 ms no Slint e 1 177 ms no Tauri. Os resultados dizem respeito a este ambiente virtual, com um ecrã X11 privado, sem rede nem adaptadores. O [ensaio em Windows](#windows) foi realizado num executor diferente. A [prova parcial do gráfico](#medições-parciais-dos-gráficos-em-direto) verifica agora a mesma sequência e a retenção de 60 posições nas duas interfaces. O ensaio Tauri nativo verifica a entrega e o desenho no WebView2. Falta comparar a latência visível.
 
 ## Resultados em Linux
 
@@ -36,7 +36,7 @@ Identidades da árvore, dos executáveis e da imagem local de teste. Os resumos 
 - Docker `sha256:0cf1f0df0b8c91fb3874ba07bc2f6bcae2ead0619f3c53d07dce0fb44e65b492`
 - Ubuntu 24.04 x86-64 · Rust 1.100.0 · Python 3.12.3 · WebKitGTK 2.52.6 · AT-SPI 2.52.0 · Xvfb 21.1.12 · 1920 × 1200
 
-Usar duas compilações de produção da mesma árvore revista e uma pasta de compilação dedicada. A cache de dependências deve estar pronta. O Tauri precisa dos recursos da interface integrados. Manter a estrutura `target/release/data` com os quatro recursos de `backend/data`. Outra localização pode impedir o Tauri de encontrar a base. O ensaio recusa esse resultado.
+Usar duas compilações de produção da mesma árvore revista e uma pasta de compilação dedicada. A cache de dependências deve estar pronta. O Tauri precisa dos recursos da interface integrados. Manter a estrutura `target/release/data` com os quatro recursos de `backend/data`. Montar a pasta de compilação completa, incluindo o ficheiro oculto `.cargo-lock`. Sem esse ficheiro, o Tauri procura os recursos instalados no sistema. Uma base já preparada pode ocultar o problema. O ensaio rejeita essa configuração antes do arranque.
 
 ~~~sh
 export CARGO_TARGET_DIR="$PWD/target"
@@ -99,7 +99,7 @@ Resumos SHA-256 dos executáveis medidos em [babfde80](https://github.com/croque
 
 ## Medições parciais dos gráficos em direto
 
-A issue [#462](https://github.com/croquete1/obdium/issues/462) continua aberta; a latência visível equivalente e o anfitrião Tauri nativo ainda não foram demonstrados.
+A issue [#462](https://github.com/croquete1/obdium/issues/462) continua aberta. O ensaio Tauri nativo cobre a entrega e o desenho no WebView2. Falta comparar a latência visível equivalente.
 
 As duas provas usam [a mesma sequência sintética de nove linhas](fixtures/live-chart-parity.csv): sete observações RPM, um zero válido e duas lacunas sem dados, de uma ECU. Cada uma faz um ciclo de aquecimento e cinco ciclos medidos (45 atualizações). O navegador verifica os valores, as etiquetas de tempo e as lacunas apresentados. O Slint verifica os valores, os instantes e as lacunas exatos no histórico e compara o modelo nativo, os comandos do gráfico e as etiquetas do eixo com a mesma sequência. O gráfico nativo apresenta agora o intervalo decorrido medido entre a amostra observada mais antiga e a mais recente de cada ECU; os pontos mantêm a ordem de leitura e não se atribui um instante às lacunas. Continua sem etiquetas de tempo por amostra. Uma [sequência separada de 61 linhas](fixtures/live-chart-capacity.csv) inclui um zero válido e confirma que ambos retêm exatamente os 60 valores e etiquetas mais recentes depois de descartarem a linha mais antiga.
 
@@ -116,8 +116,53 @@ Estes valores são medições separadas, não uma comparação direta de desempe
 
 Identificadores de reprodução: SHA-256 do executável Slint de distribuição `42e49df81c0dbb89068ae1437ec809dc230e176597fa7c6935e67ea851699bba`; sequência de nove linhas `4666769e089dbab59fe5cb5c88b46c485d658c756f224566b3d0a74b69ca45c8`; sequência de capacidade com 61 linhas `d5b2ffd8a84a0a7d82f31dcdd19578f4dbd2d2c1a2e2f0845b7ca6f8010cbc39`; frontend `features.js` `2bef3334b2e315cb832a11764010dfdcdfad3775ac7130a7c3798ed0a796e413`; harness do navegador `live-chart-browser.mjs` `ebff36cdf75443e528c9816de9cdb2fdda08cbcfa5dc777285df2591772396ca`.
 
+A tabela anterior precede a verificação de cada imagem. Após cada atualização cronometrada, o navegador verifica a visibilidade do gráfico, as lacunas, as coordenadas e os píxeis de cada leitura, incluindo zeros isolados. Cada ciclo medido tem de reproduzir as mesmas nove imagens distintas por amostragem. O ensaio de capacidade também verifica os pontos retidos. Estas provas cobrem o Canvas2D e excluem a latência do compositor e o IPC nativo.
+
+### Gráfico nativo em WebView2
+
+Em Windows com Python 3.12+, Rust e a cache Cargo correspondente ao
+ficheiro de dependências, executar
+`python -B scripts/benchmarks/native_chart.py` na raiz do repositório.
+Apontar `TEMP` e `CARGO_TARGET_DIR` para uma área de compilação temporária.
+O ensaio copia os ficheiros da aplicação sob controlo de versões e
+incorpora ambas as sequências CSV num exemplo Tauri separado. Usa um
+identificador próprio e um perfil WebView novo por arranque. As dimensões
+e o mínimo da janela só mudam na cópia temporária. Não usa portas de
+depuração, dispositivos série ou comandos de diagnóstico.
+
+O gráfico de produção recebe 115 eventos sintéticos por arranque pelo
+IPC nativo de Rust. A um ciclo de aquecimento e cinco ciclos medidos
+seguem-se 61 eventos para verificar a retenção. O ensaio invoca a função
+do temporizador com os instantes da sequência. Os quatro arranques por
+escala exigem 960 × 540 píxeis CSS a 100% e 150%. A métrica
+`chartUpdateMs` mede o trabalho síncrono do Chart.js. A medição
+`nextFramePairMs` começa antes da atualização e termina após duas chamadas
+de animação. Nenhuma confirma a apresentação pelo compositor do sistema.
+Não comparar diretamente com a captura da janela inteira do Slint.
+
 ### Repetir as medições locais
 
 Iniciar o ensaio do navegador, limitado ao endereço local, com `node scripts/benchmarks/serve-live-chart-browser.mjs` e abrir `http://127.0.0.1:4173/?benchmark=1` no Edge ou Chrome. A página injeta um stub Tauri exclusivo do ensaio e regista uma linha JSON `OBDIUM_CHART_BENCHMARK` após cinco ciclos medidos, seguida da verificação de capacidade separada. Não envia comandos ao adaptador nem liga a um veículo.
 
 Executar a prova Slint de distribuição com `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark`. A janela nativa abre, desenha a mesma sequência, confirma que os píxeis apresentados mudam, escreve um resultado JSON e termina. O tempo de `take_snapshot()` cobre a janela inteira e não representa a apresentação pelo ecrã.
+
+### Comparar as duas janelas nativas em Windows (#462)
+
+Usar uma árvore limpa que reúna a #530 (Tauri nativo), a #531 (traçado
+visível em Slint), a main e a compatibilidade de dados da #490.
+Executar `python -B scripts/benchmarks/window_frames.py` numa consola de
+programador x64 do Visual Studio 2022 com sessão interativa. É preciso
+Python 3.11+, Windows SDK com C++/WinRT, WebView2, Git, Rust, dependências
+Cargo em cache e vários GiB temporários para duas compilações release
+offline. Manter as janelas visíveis e imóveis. Dispensa adaptador.
+
+A última linha contém JSON com revisão, sistema, hashes dos binários,
+milissegundos individuais e retenção. Em cada escala a ordem é ST TS TS ST
+(S = Slint, T = Tauri). Cada arranque aquece durante um ciclo e mede cinco
+ciclos de nove atualizações. Comparar cada escala separadamente.
+Mede-se desde a libertação da amostra sintética até ao primeiro fotograma
+observado da última série contínua com os mesmos píxeis do gráfico.
+O Windows Graphics Capture observa apenas a janela identificada do processo
+filho. Nenhuma imagem é guardada. A medição inclui escalonamento e
+instrumentação, pode perder fotogramas intermédios e não mede a resposta
+do painel. Instalação, débito e validação física continuam separados.

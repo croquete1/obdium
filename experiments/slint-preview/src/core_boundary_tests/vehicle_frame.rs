@@ -215,6 +215,127 @@ fn each_frame_keeps_its_request_and_query_time_across_settings_and_navigation() 
     );
     assert!(text(&ui, 4).contains("DTC guardado P0456"));
     assert!(text(&ui, 5).contains("Velocidade do veículo: 0 km/h"));
+    let sources = ui.get_native_frame_sources();
+    assert_eq!(sources.labels.row_count(), 3);
+    assert_eq!(sources.labels.row_data(2).unwrap(), "CAN 7E9");
+    slint::platform::update_timers_and_animations();
+    ui.set_native_source_index(2);
+    slint::platform::update_timers_and_animations();
+    let selected = ui.get_visible_native_frames();
+    assert_eq!(selected.row_count(), 3);
+    assert!(selected.iter().all(|r| r.sample.source == "CAN 7E9"));
+    assert_eq!(
+        ui.invoke_native_frame_row_text(selected.row_data(2).unwrap()),
+        text(&ui, 5)
+    );
+    assert!(!ui.invoke_native_frame_warning(selected.row_data(2).unwrap()));
+
+    let mut unassigned = RecordedFrame {
+        no_data: true,
+        ..Default::default()
+    };
+    let mut pending = rows.row_data(1).unwrap().sample;
+    pending.response = FrameResponse::Pending;
+    unassigned.entry = "3".into();
+    ui.set_recorded_frames(ModelRc::new(VecModel::from(vec![
+        pending,
+        rows.row_data(5).unwrap().sample,
+        unassigned,
+    ])));
+    // Finish the model replacement before simulating user input.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_flagged_recorded().row_count(), 2);
+    ui.set_review_recorded(true);
+    let flagged = ui.get_visible_recorded_frames();
+    assert_eq!(flagged.row_count(), 2);
+    assert_eq!(
+        flagged.row_data(0).unwrap().response,
+        FrameResponse::Pending
+    );
+    assert!(flagged.row_data(1).unwrap().no_data);
+    assert_eq!(ui.get_flagged_native().row_count(), 0);
+    slint::platform::update_timers_and_animations();
+    let counts = ui.invoke_recorded_categories(ui.get_flagged_recorded());
+    assert_eq!(
+        (counts.pending, counts.absent, counts.negative, counts.other),
+        (1, 1, 0, 0)
+    );
+    ui.set_recorded_category(2);
+    assert_eq!(ui.get_visible_recorded_frames().row_count(), 1);
+    assert_eq!(
+        ui.get_visible_recorded_frames()
+            .row_data(0)
+            .unwrap()
+            .response,
+        FrameResponse::Pending
+    );
+    ui.set_recorded_category(1);
+    assert_eq!(ui.get_visible_recorded_frames().row_count(), 0);
+    ui.set_recorded_category(3);
+    assert!(
+        ui.get_visible_recorded_frames()
+            .row_data(0)
+            .unwrap()
+            .no_data
+    );
+    ui.set_recorded_source_index(1);
+    slint::platform::update_timers_and_animations();
+    assert!(!ui.get_review_recorded());
+    assert_eq!(ui.get_recorded_category(), 0);
+    let recorded = ui.get_visible_recorded_frames();
+    assert_eq!(recorded.row_count(), 2);
+    assert_eq!(
+        recorded.row_data(0).unwrap().response,
+        FrameResponse::Pending
+    );
+    assert!(recorded.row_data(1).unwrap().no_data);
+    assert_eq!(ui.get_visible_native_frames().row_count(), 3);
+    ui.set_recorded_source_index(99);
+    assert_eq!(ui.get_visible_recorded_frames().row_count(), 3);
+    ui.set_recorded_frames(ModelRc::default());
+    ui.set_native_source_index(0);
+    assert_eq!(ui.get_visible_native_frames().row_count(), 6);
+
+    let mut negative = rows.row_data(1).unwrap();
+    negative.kind = crate::NativeFrameKind::Negative;
+    negative.sample.response = FrameResponse::Negative;
+    let mut pending = negative.clone();
+    pending.sample.response = FrameResponse::Pending;
+    let mut unsupported = negative.clone();
+    unsupported.kind = crate::NativeFrameKind::Unsupported;
+    unsupported.sample.response = FrameResponse::Positive;
+    ui.set_native_frame_rows(ModelRc::new(VecModel::from(vec![
+        negative,
+        pending,
+        unsupported,
+    ])));
+    slint::platform::update_timers_and_animations();
+    let counts = ui.invoke_native_categories(ui.get_flagged_native());
+    assert_eq!(
+        (counts.negative, counts.pending, counts.absent, counts.other),
+        (1, 1, 0, 1)
+    );
+    ui.set_native_category(2);
+    assert_eq!(ui.get_visible_native_frames().row_count(), 1);
+    assert_eq!(
+        ui.get_visible_native_frames()
+            .row_data(0)
+            .unwrap()
+            .sample
+            .response,
+        FrameResponse::Pending
+    );
+    ui.set_native_category(4);
+    assert_eq!(
+        ui.get_visible_native_frames().row_data(0).unwrap().kind,
+        crate::NativeFrameKind::Unsupported
+    );
+    ui.set_native_frame_rows(rows.clone());
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_native_category(), 0);
+    assert_eq!(ui.get_native_source_index(), 0);
+    assert_eq!(ui.get_visible_native_frames().row_count(), 6);
+
     assert_eq!(
         ui.get_native_frame_age_description().as_str(),
         "Consulta iniciada há 1 segundo"

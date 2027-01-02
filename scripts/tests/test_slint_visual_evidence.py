@@ -16,7 +16,15 @@ SPEC.loader.exec_module(CAPTURE)
 class SlintVisualEvidenceTests(unittest.TestCase):
     def test_matrix_has_every_page_language_theme_and_size(self):
         cases = list(CAPTURE.cases())
-        self.assertEqual(len(cases), 197)
+        standard = {
+            "default", "chart", "recorded-chart", "frame", "imported",
+            "capture-consent", "capture-active", "capture-unsaved", "catalogue", "catalogue-install",
+        }
+        baseline = [case for case in cases if case[-1] in standard]
+        self.assertEqual(len(baseline), 197)
+        for fixture in standard:
+            expected = 89 if fixture == "default" else 12
+            self.assertEqual(sum(case[-1] == fixture for case in baseline), expected, fixture)
         self.assertIn((1024, 768), CAPTURE.SIZES)
         self.assertEqual(len(set(cases)), len(cases))
         for page in range(1, 8):
@@ -35,6 +43,25 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         })
         self.assertEqual({(case[1], case[2]) for case in charts}, {(1, "en"), (1, "pt_PT"), (2, "en"), (2, "pt_PT")})
         self.assertTrue(all(case[0] == 1 for case in charts))
+        self.assertEqual(len(cases), 269)
+        self.assertEqual({case for case in cases if case[-1] not in standard}, {
+            (7, appearance, language, *size, "open", 1.0, "console-response")
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+        } | {
+            (6, appearance, language, *size, "open", 1.0, fixture)
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+            for fixture in ("preference-import", "preference-restore")
+        } | {
+            (3, appearance, language, *size, "open", 1.0, fixture)
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+            for fixture in ("catalogue-save", "catalogue-tauri", "catalogue-empty")
+        })
         imports = {case for case in cases if case[-1] == "imported"}
         self.assertEqual(imports, {
             (6, appearance, language, *size, "open", 1.0, "imported")
@@ -78,7 +105,7 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for appearance in (1, 2)
             for language in ("en", "pt_PT")
             for size in CAPTURE.SIZES
-            for fixture in ("catalogue", "catalogue-install")
+            for fixture in ("catalogue", "catalogue-install", "catalogue-empty", "catalogue-save", "catalogue-tauri")
         })
 
     def test_render_report_must_confirm_actual_size_and_scale(self):

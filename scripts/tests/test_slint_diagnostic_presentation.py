@@ -49,7 +49,13 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
     def test_chart_warnings_are_conditional_and_explicit(self):
         self.assertRegex(self.ui, r"if root\.live-chart-capacity-reached : WorkbenchAlert \{\s*text: root\.live-chart-capacity-warning;\s*error: false;")
         self.assertRegex(self.ui, r"if root\.live-chart-conversion-failed : WorkbenchAlert \{\s*text: root\.live-chart-conversion-warning;\s*error: true;")
-        self.assertIn("color: root.error ? WorkbenchTheme.error : WorkbenchTheme.warning;", self.theme)
+        self.assertIn("fill: root.error ? WorkbenchTheme.error : WorkbenchTheme.warning;", self.theme)
+        alert = self.theme.split("export component WorkbenchAlert", 1)[1].split("export component", 1)[0]
+        self.assertIn("SeverityMark { error: root.error; }", alert)
+        self.assertIn('root.error ? @tr("Error · {}", root.text) : @tr("Warning · {}", root.text)', alert)
+        self.assertIn("accessible-label: root.message;", alert)
+        self.assertIn("text: root.message;", alert)
+        self.assertIn("color: WorkbenchTheme.foreground;", alert)
 
     def test_vin_no_read_no_data_and_missing_sources_remain_distinct(self):
         self.assertIn("for reply in root.vin-replies: WorkbenchResultCard {", self.ui)
@@ -85,7 +91,8 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertIn('text: root.chart-range(trend);', self.ui)
         self.assertIn('text: root.native-dtc-age-description;', self.ui)
         self.assertIn("root.preferences-backup-available && root.restore-preferences-confirmed", self.ui)
-        self.assertIn('accessible-label: self.text + ". " + @tr("I understand that restoring replaces the current preference snapshot");', self.ui)
+        self.assertIn('private property <string> restore-description: @tr("I understand that restoring replaces the current preference snapshot");', self.ui)
+        self.assertEqual(self.ui.count('accessible-label: self.text + ". " + root.restore-description;'), 2)
 
 
 if __name__ == "__main__":

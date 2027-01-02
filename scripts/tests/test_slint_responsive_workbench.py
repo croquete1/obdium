@@ -20,7 +20,9 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
         self.assertIn("navigation-toggle.focus();", self.source)
         self.assertIn("connection-toggle.focus();", self.source)
         self.assertEqual(self.source.count("enabled: root.workbench-navigation-open;"), 8)
-        self.assertEqual(self.source.count("accessible-checkable: true;"), 7)
+        # Seven destinations and the shared section link expose their state.
+        self.assertEqual(self.source.count("accessible-checkable: true;"), 8)
+        self.assertIn("accessible-checked: root.current(index);", self.source)
         for page in range(1, 8):
             self.assertIn(f"accessible-checked: root.workbench-page == {page};", self.source)
 
@@ -32,7 +34,7 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
         self.assertIn("root.width < WorkbenchTheme.compact-breakpoint", self.source)
 
     def test_shared_scroll_columns_reserve_overlay_space(self):
-        self.assertEqual(self.source.count("WorkbenchColumn {"), 9)
+        self.assertEqual(self.source.count("WorkbenchColumn {"), 10)
         self.assertIn("padding-right: self.padding + 14px;", self.theme)
 
     def test_status_and_safety_actions_have_separate_rows(self):
@@ -49,7 +51,8 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
     def test_restore_warning_visible_and_confirmation_required(self):
         self.assertIn('@tr("Restoring replaces the current preference snapshot.")', self.source)
         self.assertIn('text: @tr("Confirm restore");', self.source)
-        self.assertIn('accessible-label: self.text + ". " + @tr("I understand that restoring replaces the current preference snapshot");', self.source)
+        self.assertIn('private property <string> restore-description: @tr("I understand that restoring replaces the current preference snapshot");', self.source)
+        self.assertEqual(self.source.count('accessible-label: self.text + ". " + root.restore-description;'), 2)
         self.assertIn("checked <=> root.restore-preferences-confirmed;", self.source)
         self.assertIn("root.preferences-backup-available && root.restore-preferences-confirmed", self.source)
 

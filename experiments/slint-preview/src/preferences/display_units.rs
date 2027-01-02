@@ -18,6 +18,17 @@ const LOCK: &str = ".display-units.lock";
 const FORMAT: &str = "obdium-display-units";
 const VERSION: u32 = 2;
 
+// A duplicated file description can outlive a save (for example during
+// process creation). End the lock at the transaction boundary on every exit.
+struct UnitLock(File);
+
+impl Drop for UnitLock {
+    fn drop(&mut self) {
+        // Closing the handle remains the fallback if the OS refuses unlock.
+        let _ = self.0.unlock();
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum LegacyChoice {
@@ -153,6 +164,66 @@ impl DisplayUnits {
         })
     }
 
+    pub(crate) fn transfer(
+        self,
+        imported: Option<super::ExportedPreferences>,
+    ) -> Option<super::ExportedPreferences> {
+        if let Some(profile) = imported {
+            return Some(self.portable(profile));
+        }
+        if self == Self::default() {
+            return None;
+        }
+        // The v1 envelope requires connection fields. Use the legacy
+        // unconfigured protocol and baud sentinels, never an active port.
+        let profile = super::ExportedPreferences {
+            format: super::EXPORT_FORMAT.to_owned(),
+            version: super::EXPORT_VERSION,
+            settings: super::LegacyPreferences {
+                save_dtcs: false,
+                auto_check_codes: false,
+                auto_connect: false,
+                hide_notifications: false,
+                show_partial_vin: true,
+                delete_logs_on_exit: false,
+                connection_config: super::LegacyConnectionConfig {
+                    protocol: 0,
+                    baud_rate: "0".to_owned(),
+                    serial_port: String::new(),
+                },
+                unit_preferences: super::LegacyUnitPreferences {
+                    speed: LegacySpeedUnit::KilometersPerHour,
+                    distance: LegacyDistanceUnit::Kilometers,
+                    temperature: LegacyTemperatureUnit::Celsius,
+                    torque: LegacyTorqueUnit::NewtonMeters,
+                    pressure: LegacyPressureUnit::KiloPascal,
+                    flow_rate: LegacyFlowRateUnit::LitresPerHour,
+                },
+            },
+        };
+        let copy = self.portable(profile);
+        // Do not export a different system of units if core defaults change.
+        (copy.native_unit_preferences() == self.apply(UnitPreferences::default())).then_some(copy)
+    }
+
+    /// Materialize inherited choices only in the transferable copy.
+    pub(crate) fn portable(
+        self,
+        mut profile: super::ExportedPreferences,
+    ) -> super::ExportedPreferences {
+        let settings = &mut profile.settings;
+        settings.connection_config.serial_port.clear();
+        settings.auto_connect = false;
+        let units = &mut settings.unit_preferences;
+        units.speed = self.speed.unwrap_or(units.speed);
+        units.temperature = self.temperature.unwrap_or(units.temperature);
+        units.distance = self.distance.unwrap_or(units.distance);
+        units.torque = self.torque.unwrap_or(units.torque);
+        units.pressure = self.pressure.unwrap_or(units.pressure);
+        units.flow_rate = self.flow_rate.unwrap_or(units.flow_rate);
+        profile
+    }
+
     pub(crate) fn indices(self) -> UnitIndices {
         UnitIndices {
             speed: index_of(SPEED, self.speed),
@@ -218,6 +289,16 @@ impl From<PreferencesError> for SaveError {
 }
 
 impl PreferencesStore {
+    pub(super) fn with_unit_lock<T>(
+        &self,
+        action: impl FnOnce() -> Result<T, PreferencesError>,
+    ) -> Result<T, PreferencesError> {
+        let _lock = self
+            .try_unit_lock()
+            .map_err(|_| PreferencesError::StorageUnavailable)?;
+        action()
+    }
+
     pub(crate) fn load_display_units(&self) -> Result<DisplayUnits, PreferencesError> {
         match fs::symlink_metadata(&self.config_directory) {
             Ok(meta) if meta.is_dir() => {}
@@ -241,7 +322,7 @@ impl PreferencesStore {
     }
 
     // Keep a separate lock across the read/compare/rename sequence: the data inode changes.
-    fn try_unit_lock(&self) -> Result<File, SaveError> {
+    fn try_unit_lock(&self) -> Result<UnitLock, SaveError> {
         ensure_config_directory(&self.config_directory)?;
         let path = self.config_directory.join(LOCK);
         match fs::symlink_metadata(&path) {
@@ -267,7 +348,7 @@ impl PreferencesStore {
             return Err(SaveError::Unavailable);
         }
         lock.try_lock().map_err(|_| SaveError::Unavailable)?;
-        Ok(lock)
+        Ok(UnitLock(lock))
     }
 
     pub(crate) fn save_display_units(
@@ -515,6 +596,8 @@ mod tests {
         let miles = DisplayUnits::from_indices(2, 0).unwrap();
         let fahrenheit = DisplayUnits::from_indices(0, 2).unwrap();
         let lock = first.try_unit_lock().unwrap();
+        #[cfg(target_os = "linux")]
+        let duplicate = lock.0.try_clone().unwrap();
         assert_eq!(
             second.save_display_units(inherit, miles),
             Err(SaveError::Unavailable)
@@ -522,6 +605,8 @@ mod tests {
         assert!(!directory.0.join(FILE).exists());
         drop(lock);
         first.save_display_units(inherit, miles).unwrap();
+        #[cfg(target_os = "linux")]
+        drop(duplicate);
         assert_eq!(
             second.save_display_units(inherit, fahrenheit),
             Err(SaveError::Changed)

@@ -3,9 +3,9 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import sqlite3
-from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
@@ -23,7 +23,17 @@ def inventory(path):
     if not path.is_file():
         raise ValueError("Expected a standalone SQLite file")
     with path.open("rb") as stream:
-        snapshot = stream.read(MAX_DATABASE_BYTES + 1)
+        limit = MAX_DATABASE_BYTES + 1
+        # The descriptor size is an allocation hint, not an acceptance limit.
+        # If the file grew, read the remaining bounded prefix before validation.
+        try:
+            hint = os.fstat(stream.fileno()).st_size
+        except OSError:
+            hint = MAX_DATABASE_BYTES
+        first = min(limit, max(0, hint) + 1)
+        snapshot = stream.read(first)
+        if len(snapshot) == first < limit:
+            snapshot += stream.read(limit - first)
     if not 0 < len(snapshot) <= MAX_DATABASE_BYTES:
         raise ValueError("Unexpected catalogue size")
     # Inspect exactly the bytes we hash. Never attach the original file or its journals.
@@ -39,11 +49,12 @@ def inventory(path):
             "SELECT type FROM pragma_table_list WHERE schema='main' AND name='vehicle_pids'"
         ).fetchall() != [("table",)]:
             raise ValueError("Expected a vehicle_pids table")
-        rows = []
+        count = 0
+        pids, equations, units = {}, {}, {}
         for row in db.execute(
             "SELECT pid, equation, unit FROM main.vehicle_pids LIMIT ?", (MAX_ROWS + 1,)
         ):
-            if len(rows) >= MAX_ROWS:
+            if count >= MAX_ROWS:
                 raise ValueError("Too many catalogue rows")
             for value in row:
                 if (
@@ -53,19 +64,22 @@ def inventory(path):
                     or not value.isprintable()
                 ):
                     raise ValueError("Empty or invalid catalogue field")
-            rows.append(row)
-    if not rows:
+            pid, equation, unit = row
+            count += 1
+            pids[pid] = pids.get(pid, 0) + 1
+            equations[equation] = equations.get(equation, 0) + 1
+            units[unit] = units.get(unit, 0) + 1
+    if not count:
         raise ValueError("Empty catalogue")
-    pids, equations, units = zip(*rows)
     return {
         "purpose": "Syntax and unit inventory only; not formula parity or OEM validation.",
         "sha256": hashlib.sha256(snapshot).hexdigest(),
-        "rows": len(rows),
-        "distinct_pids": len(set(pids)),
-        "distinct_formulas": len(set(equations)),
-        "compact_mode22_rows": sum(bool(MODE22.fullmatch(pid)) for pid in pids),
-        "arithmetic_character_rows": sum(bool(ARITHMETIC.fullmatch(eq)) for eq in equations),
-        "unit_labels": dict(sorted(Counter(units).items())),
+        "rows": count,
+        "distinct_pids": len(pids),
+        "distinct_formulas": len(equations),
+        "compact_mode22_rows": sum(n for pid, n in pids.items() if MODE22.fullmatch(pid)),
+        "arithmetic_character_rows": sum(n for equation, n in equations.items() if ARITHMETIC.fullmatch(equation)),
+        "unit_labels": dict(sorted(units.items())),
     }
 
 

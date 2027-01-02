@@ -9,7 +9,6 @@ import subprocess
 import sys
 import time
 import traceback
-from collections import deque
 from pathlib import Path
 from typing import Collection, Iterator
 
@@ -68,6 +67,7 @@ RECORDING_IMPORT_NAME = "Import request recording…"
 # Offline recordings: replay is local and read-only, never an adapter (#154).
 REQUIRED_RECORDING_PAGE_NAMES = {
     "Offline recording summary",
+    "VIN comparison (0902) requires a complete request recording.",
     "Replay is local and read-only. It does not open an adapter. Each PID "
     "advances independently; no global recording chronology is reconstructed.",
     "No recording imported",
@@ -122,9 +122,22 @@ def children_of(node: object, path: str) -> Iterator[tuple[int, object]]:
         raise DefunctDescendantError(f"AT-SPI get_child_count returned -1 at {path}")
     if count < 0 or count > MAX_TREE_NODES:
         raise RuntimeError(f"AT-SPI child count outside limit: {count}")
+    # The window may insert a sibling while libatspi enumerates by index.
+    # Retain proxies so Python cannot reuse an identity during this traversal.
+    siblings: dict[int, tuple[int, object]] = {}
     for index in range(count):
         try:
             child = node.get_child_at_index(index)
+            if child is not None and path == "application/0":
+                previous = siblings.get(id(child))
+                if previous is not None:
+                    old_index, proxy = previous
+                    if (node.get_child_at_index(old_index) is not proxy
+                            and node.get_child_at_index(index) is proxy):
+                        raise DefunctDescendantError(
+                            f"AT-SPI window child moved from {path}/{old_index} to {path}/{index}"
+                        )
+                siblings[id(child)] = (index, child)
         except GLib.Error as error:
             raise atspi_failure(
                 "get_child_at_index",
@@ -159,7 +172,12 @@ def find_registered_application(desktop: object, process_id: int) -> object | No
         child_count = application.get_child_count()
     except GLib.Error:
         return None
-    return application if child_count >= 1 else None
+    if child_count < 1:
+        return None
+    # Page changes replace descendants while the application stays registered.
+    # Ask the provider for current children even on a rediscovered proxy.
+    application.set_cache_mask(Atspi.Cache(Atspi.Cache.DEFAULT & ~Atspi.Cache.CHILDREN))
+    return application
 
 
 def accessible_registration_status(
@@ -190,18 +208,23 @@ def accessible_registration_status(
 class ControlSnapshot:
     """Read role and state before the traversal loses the descendant's exact path."""
 
-    def __init__(self, target: object, path: str) -> None:
+    def __init__(self, target: object, path: str, *, focus_only: bool = False) -> None:
         self.target = target
-        try:
-            self._role = target.get_role()
-        except GLib.Error as error:
-            raise atspi_failure("get_role", path, error) from error
+        self.tree_path = path
+        self._role = None
         try:
             self._states = target.get_state_set()
         except GLib.Error as error:
             raise atspi_failure("get_state_set", path, error) from error
+        if not focus_only or self._states.contains(Atspi.StateType.FOCUSED):
+            try:
+                self._role = target.get_role()
+            except GLib.Error as error:
+                raise atspi_failure("get_role", path, error) from error
 
     def get_role(self) -> Atspi.Role:
+        if self._role is None:
+            raise RuntimeError("The requested role was not part of this focus observation")
         return self._role
 
     def get_state_set(self) -> Atspi.StateSet:
@@ -212,34 +235,41 @@ def named_nodes(
     application: object,
     *,
     controls: Collection[str] | None = (),
+    focus_target: str | None = None,
 ) -> list[tuple[str, object]]:
     try:
         application.clear_cache()
     except GLib.Error as error:
         raise atspi_failure("clear_cache", "application", error) from error
 
-    # Read each name during traversal, rather than retaining a complete tree
-    # of proxies and querying them in a second pass after layout may change.
-    pending = deque([(application, 0, "application")])
-    named: list[tuple[str, object]] = []
-    while pending:
-        if len(named) + len(pending) > MAX_TREE_NODES:
+    # Resolve each subtree before fetching its siblings. A queued proxy can
+    # already be defunct by the time a changing page has been enumerated.
+    named: list[tuple[int, str, object]] = []
+
+    def visit(node: object, depth: int, path: str) -> None:
+        if len(named) >= MAX_TREE_NODES:
             raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-        node, depth, path = pending.popleft()
         try:
             name = node.get_name() or ""
         except GLib.Error as error:
             raise atspi_failure("get_name", path, error) from error
         # None captures every control (including unlabelled focus targets).
         # An empty collection requests only names and leaves live nodes untouched.
-        value = ControlSnapshot(node, path) if controls is None or name in controls else node
-        named.append((name, value))
+        if focus_target is not None:
+            # One traversal per key. Keep every state including unlabelled
+            # focus stops, and the role of the focused and target nodes.
+            value = ControlSnapshot(node, path, focus_only=name != focus_target)
+        else:
+            value = ControlSnapshot(node, path) if controls is None or name in controls else node
+        named.append((depth, name, value))
         if depth < MAX_TREE_DEPTH:
             for index, child in children_of(node, path):
-                if len(named) + len(pending) >= MAX_TREE_NODES:
-                    raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-                pending.append((child, depth + 1, f"{path}/{index}"))
-    return named
+                visit(child, depth + 1, f"{path}/{index}")
+
+    visit(application, 0, "application")
+    # Keep the original breadth-first order for consumers of the snapshot.
+    named.sort(key=lambda entry: entry[0])
+    return [(name, value) for _, name, value in named]
 
 
 class TransitionSnapshots:
@@ -259,14 +289,14 @@ class TransitionSnapshots:
         self.remaining = recoveries
 
     def read(
-        self, deadline: float, *, controls: Collection[str] | None = (),
+        self, deadline: float, *, controls: Collection[str] | None = (), focus_target: str | None = None,
     ) -> list[tuple[str, object]]:
         # Bounded: at most `recoveries` fresh traversals of the same live
         # process within the same deadline (#184). No actions, scroll or
         # deadline reset; any other failure propagates unchanged.
         while True:
             try:
-                observed = named_nodes(self.application, controls=controls)
+                observed = named_nodes(self.application, controls=controls, focus_target=focus_target)
                 if self.process.poll() is not None:
                     raise RuntimeError("Slint exited during the AT-SPI observation")
                 if time.monotonic() >= deadline:
@@ -300,10 +330,11 @@ def read_names(
     reader: TransitionSnapshots | None,
     *,
     controls: Collection[str] | None = None,
+    focus_target: str | None = None,
 ) -> list[tuple[str, object]]:
     if reader is None:
         return named_nodes(application)
-    return reader.read(deadline, controls=controls)
+    return reader.read(deadline, controls=controls, focus_target=focus_target)
 
 
 def require_combo_labels(
@@ -336,6 +367,12 @@ def _role_for_named_node(node: object, name: str) -> Atspi.Role:
         return node.get_role()
     except GLib.Error as error:
         raise atspi_failure("get_role", f"name {name!r}", error) from error
+
+
+def require_action_panel(named: list[tuple[str, object]], title: str) -> None:
+    nodes = [node for name, node in named if name == title]
+    if len(nodes) != 1 or _role_for_named_node(nodes[0], title) != Atspi.Role.PANEL:
+        raise AssertionError(f"Expected a single named action group for {title!r}")
 
 
 def require_workbench_landmarks(named: list[tuple[str, object]]) -> None:
@@ -851,7 +888,14 @@ def navigate_to_page(
         }
         duplicated = sorted(name for name, nodes in navigation.items() if len(nodes) > 1)
         if duplicated:
-            raise AssertionError(f"AT-SPI exposed duplicate navigation buttons: {duplicated}")
+            # A repeated proxy during a transition and two separate controls
+            # both fail. Preserve the paths without querying a changing tree again.
+            first, second = navigation[duplicated[0]][:2]
+            detail = ""
+            if isinstance(first, ControlSnapshot) and isinstance(second, ControlSnapshot):
+                identity = "same proxy" if first.target is second.target else "distinct proxies"
+                detail = f" ({duplicated[0]}: {first.tree_path}, {second.tree_path}, {identity})"
+            raise AssertionError(f"AT-SPI exposed duplicate navigation buttons: {duplicated}{detail}")
         missing = sorted(name for name, nodes in navigation.items() if not nodes)
         if missing:
             raise AssertionError(f"AT-SPI navigation buttons are missing: {missing}")
@@ -881,28 +925,39 @@ def tab_until_focused(
     deadline: float,
     *,
     reader: TransitionSnapshots,
+    backwards: bool = False,
+    role: Atspi.Role | None = None,
+    initial_focus: set[tuple[str, object]] | None = None,
 ) -> object:
-    """Move keyboard focus with Tab only (never activation) to one button."""
+    """Move focus to a named control without activating it."""
+    if role is None:
+        role = Atspi.Role.PUSH_BUTTON
+    # The settled snapshot from the previous key is the next baseline.
+    # Only keep the names, never a proxy to an old button.
+    before = initial_focus
+    if before is None:
+        before = focused_names(read_names(application, deadline, reader, focus_target=name))
     for _ in range(TAB_TRAVERSAL_LIMIT):
-        before = focused_names(read_names(application, deadline, reader))
-        send_key("Tab")
+        if time.monotonic() >= deadline:
+            break
+        send_key("shift+Tab" if backwards else "Tab")
         settle = min(deadline, time.monotonic() + TAB_FOCUS_SETTLE_SECONDS)
         while True:
-            named = read_names(application, deadline, reader)
+            named = read_names(application, deadline, reader, focus_target=name)
             matches = [
                 node
                 for current, node in named
-                if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
+                if current == name and node.get_role() == role
             ]
             if len(matches) > 1:
-                raise DuplicateButtonError(f"AT-SPI exposed duplicate buttons named {name!r}")
+                raise DuplicateButtonError(f"AT-SPI exposed duplicate controls named {name!r}")
             if matches and matches[0].get_state_set().contains(Atspi.StateType.FOCUSED):
                 return matches[0]
-            if focused_names(named) != before or time.monotonic() >= settle:
+            after = focused_names(named)
+            if after != before or time.monotonic() >= settle:
+                before = after
                 break
             time.sleep(0.03)
-        if time.monotonic() >= deadline:
-            break
     raise TimeoutError(
         f"keyboard focus did not reach {name!r} within {TAB_TRAVERSAL_LIMIT} Tab presses"
     )
@@ -1004,6 +1059,7 @@ def run(executable: Path) -> int:
         if missing_names:
             raise AssertionError(f"AT-SPI tree is missing text names: {sorted(missing_names)}")
         require_workbench_landmarks(named)
+        require_action_panel(named, "Work without an adapter")
         require_absent_names(named, FORBIDDEN_STARTUP_NAMES, "startup")
         require_combo_labels(application, {"Live parameter"})
         require_combo_labels(application, REQUIRED_BOTTOM_COMBO_NAMES)
@@ -1112,6 +1168,7 @@ def run(executable: Path) -> int:
         missing = REQUIRED_RECORDING_PAGE_NAMES - {name for name, _ in named if name}
         if missing:
             raise AssertionError(f"Offline recordings page is missing {sorted(missing)}")
+        require_action_panel(named, "JSON and JSON Lines recordings")
         recording_import = require_single_button(named, RECORDING_IMPORT_NAME, enabled=True)
         require_keyboard_focusable(recording_import, RECORDING_IMPORT_NAME)
         require_single_button(named, "Compare next recorded VIN replies (0902)", enabled=False)
@@ -1206,7 +1263,10 @@ def run(executable: Path) -> int:
         require_single_button(named, READ_SAMPLE_NAME, enabled=False)
         require_keyboard_focusable(start, START_DEMO_NAME)
         stage = "focus synthetic demo button with Tab"
-        tab_until_focused(application, START_DEMO_NAME, interaction_deadline, reader=reader)
+        tab_until_focused(
+            application, START_DEMO_NAME, interaction_deadline, reader=reader,
+            initial_focus=focused_names(named),
+        )
         stage = "activate synthetic demo"
         send_space_key()
         demo_reader = TransitionSnapshots(

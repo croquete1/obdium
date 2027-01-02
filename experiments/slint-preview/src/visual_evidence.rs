@@ -235,7 +235,7 @@ fn verify_live_chart_capacity(ui: &PreviewWindow) -> io::Result<(serde_json::Val
             "Slint capacity snapshot differs from the benchmark window",
         ));
     }
-    if !ui.get_live_chart_visible() {
+    if !ui.get_live_chart_fits() {
         return Err(io::Error::other(
             "Slint capacity chart is outside the visible benchmark viewport",
         ));
@@ -505,6 +505,24 @@ pub(super) fn benchmark() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+// Resolve the target against the rendered, translated layout. Cursor controls
+// and filtered response rows can change the scroll range after show().
+fn position_evidence(ui: &PreviewWindow, fixture: &str) {
+    if fixture == "chart" {
+        ui.invoke_show_live_chart_evidence();
+    } else if fixture == "recorded-chart" {
+        ui.invoke_show_recorded_chart_evidence();
+    } else if fixture == "frame" {
+        ui.invoke_show_frame_evidence();
+    }
+    if ui.get_visual_evidence_catalogue() {
+        ui.invoke_show_catalogue_evidence();
+    }
+    if ui.get_visual_evidence_import() {
+        ui.invoke_show_imported_settings_evidence();
+    }
+}
+
 fn argument(args: &mut impl Iterator<Item = OsString>) -> io::Result<String> {
     args.next()
         .and_then(|value| value.into_string().ok())
@@ -523,27 +541,67 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Imported connection controls require horizontal scrolling",
         ));
     }
+    if ui.get_visual_evidence_catalogue_empty()
+        && (ui.get_catalogue_rows().row_count() != 41
+            || ui.get_catalogue_results().row_count() != 0
+            || !ui.get_catalogue_review().searching)
+    {
+        return Err(io::Error::other("Expected filtered empty catalogue"));
+    }
     if ui.get_visual_evidence_catalogue() && !ui.get_catalogue_panel_fits() {
         return Err(io::Error::other(
-            "Catalogue controls require horizontal scrolling",
+            "Catalogue controls or synthetic results outside the viewport",
         ));
     }
     if ui.get_visual_evidence_capture() && !ui.get_capture_panel_fits() {
-        return Err(io::Error::other(
-            "Session recording requires horizontal scrolling",
-        ));
+        return Err(io::Error::other(format!(
+            "Session recording exceeds the settings viewport (bottom at {} px)",
+            ui.get_capture_bottom()
+        )));
     }
     if ui.get_visual_evidence_frame() && !ui.get_frame_results_fit() {
         return Err(io::Error::other(
             "Frame results outside the expected viewport",
         ));
     }
-    if ui.get_live_trend_count() > 0 && !ui.get_live_chart_visible() {
-        return Err(io::Error::other("Live chart outside the visible viewport"));
+    if ui.get_visual_evidence_import()
+        && (!ui.get_migration_current()
+            || ui.get_migration_top() < -1.
+            || ui.get_migration_overflow() > 1.)
+    {
+        return Err(io::Error::other(format!(
+            "Migration selection or saved units outside the viewport (offset {}, overflow {})",
+            ui.get_migration_misalignment(),
+            ui.get_migration_overflow(),
+        )));
+    }
+    if ui.get_review_active() {
+        ui.invoke_focus_review();
+        if !ui.get_preference_review_fits() {
+            return Err(io::Error::other(format!(
+                "Preference review or confirmation exceeds the viewport (table overflow {} px, notice overflow {} px, reference overflow {} px)",
+                ui.get_review_table_overflow(),
+                ui.get_review_notice_overflow(),
+                ui.get_review_reference_overflow(),
+            )));
+        }
+    }
+    if ui.get_live_trend_count() > 0 && !ui.get_live_chart_fits() {
+        return Err(io::Error::other("Live chart outside the expected viewport"));
     }
     if !ui.get_recorded_history().positions.is_empty() && !ui.get_recorded_chart_fits() {
         return Err(io::Error::other(
             "Recorded chart outside the expected viewport",
+        ));
+    }
+    if !ui.get_navigation_fits() {
+        return Err(io::Error::other(
+            "Navigation does not fit the visible panel",
+        ));
+    }
+    if !ui.get_page_fits() {
+        return Err(io::Error::other(
+            "Page controls require horizontal scrolling",
         ));
     }
     if !ui.window().is_visible() {
@@ -575,6 +633,34 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
         size.height,
         ui.window().scale_factor()
     );
+    Ok(())
+}
+
+// Mirror disconnected startup without opening preferences, ports or a worker.
+fn prepare_workspace(ui: &PreviewWindow) {
+    let sensors = super::diagnostic_view::synthetic_sensor_choices();
+    super::refresh_workspace_choices(ui, &sensors, &[]);
+    super::display_preferences::State::present_preview(ui);
+    ui.set_demo_available(true);
+    ui.set_demo_status_key(super::UiStatus::DemoStopped);
+    ui.set_port_scan_available(true);
+    ui.set_recording_import_available(true);
+}
+
+fn populate_demo(ui: &PreviewWindow) -> io::Result<()> {
+    let mut demo = super::PreviewSession::default();
+    let now = Instant::now();
+    if !demo.start() {
+        return Err(io::Error::other("Synthetic session did not start"));
+    }
+    let ticket = demo
+        .request(now)
+        .ok_or_else(|| io::Error::other("Synthetic sample unavailable"))?;
+    if !demo.complete(ticket, super::session::Observation::Rpm(1726.0), now) {
+        return Err(io::Error::other("Synthetic sample was not accepted"));
+    }
+    ui.set_demo_status_key(super::UiStatus::None);
+    super::render_session(ui, &demo);
     Ok(())
 }
 
@@ -755,15 +841,22 @@ pub(super) fn run(
                 | "chart"
                 | "recorded-chart"
                 | "frame"
+                | "console-response"
                 | "capture-consent"
                 | "capture-active"
                 | "capture-unsaved"
                 | "imported"
+                | "preference-import"
+                | "preference-restore"
                 | "catalogue"
                 | "catalogue-install"
+                | "catalogue-empty"
+                | "catalogue-save"
+                | "catalogue-tauri"
         )
-        || (matches!(fixture.as_str(), "catalogue" | "catalogue-install")
-            && (page != 3 || panels != "open"))
+        || (fixture.starts_with("catalogue") && (page != 3 || panels != "open"))
+        || (fixture.starts_with("preference-") && (page != 6 || panels != "open"))
+        || (fixture == "console-response" && (page != 7 || panels != "open"))
         || (fixture.starts_with("capture-") && (page != 6 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || (fixture == "chart" && page != 1)
@@ -777,21 +870,13 @@ pub(super) fn run(
     super::configure_measurements(&ui);
     super::imported_connection::configure(&ui);
     apply_ui_language(&ui, language)?;
-    super::vehicle_frame::refresh_choices(&ui);
-    ui.set_demo_available(true);
-    ui.set_demo_status_key(super::UiStatus::DemoStopped);
+    prepare_workspace(&ui);
     let open = panels == "open";
     let chart_fixture = matches!(fixture.as_str(), "chart" | "recorded-chart");
     ui.invoke_prepare_visual_evidence(page, appearance, open, open, chart_fixture);
     // Show an explicitly identified synthetic sample only on the demo page.
     if page == 4 {
-        ui.set_demo_status_key(super::UiStatus::None);
-        ui.set_demo_active(true);
-        super::render_demo_reading(
-            &ui,
-            super::SampleDisplay::Observed(super::session::Observation::Rpm(1726.0)),
-            None,
-        );
+        populate_demo(&ui)?;
     }
     if fixture == "chart" {
         populate_chart(&ui)?;
@@ -800,12 +885,35 @@ pub(super) fn run(
     } else if fixture == "frame" {
         populate_frame(&ui)?;
     }
-    if matches!(fixture.as_str(), "catalogue" | "catalogue-install") {
+    if fixture.starts_with("catalogue") {
         ui.set_visual_evidence_catalogue(true);
+        ui.set_visual_evidence_catalogue_empty(fixture == "catalogue-empty");
         super::vin_view::catalogue::synthetic::populate(&ui, fixture == "catalogue-install");
+        if fixture == "catalogue-save" || fixture == "catalogue-tauri" {
+            let count = ui.get_catalogue_match_count();
+            if count != 8 || ui.get_catalogue_rows().row_count() != 41 {
+                return Err(io::Error::other("expected a partial catalogue").into());
+            }
+            ui.set_profile_review(if fixture == "catalogue-save" {
+                super::ProfileReview::WithoutVin
+            } else {
+                super::ProfileReview::Identified
+            });
+        }
+    }
+    if fixture == "console-response" {
+        ui.set_visual_evidence_console(true);
+        ui.set_console_code("010D".into());
+        ui.set_console_reply_code("ATI".into());
+        ui.set_console_adapter_name("Demo".into());
+        ui.set_console_adapter_age("12".into());
+        if !ui.get_console_other_response() || ui.get_console_available() {
+            return Err(io::Error::other("Missing console response distinction").into());
+        }
     }
     if fixture.starts_with("capture-") {
         ui.set_visual_evidence_capture(true);
+        ui.set_port_scan_available(fixture == "capture-unsaved");
         ui.set_native_active(true);
         ui.set_native_status_key(super::UiStatus::NativeConnectedNeedsProbe);
         ui.set_capture_start_available(fixture == "capture-consent");
@@ -825,6 +933,19 @@ pub(super) fn run(
             }
         }
     }
+    if matches!(fixture.as_str(), "preference-import" | "preference-restore") {
+        let candidate = super::imported_connection::synthetic_preferences()?;
+        let overrides = super::preferences::display_units::DisplayUnits::from_indices(1, 1)
+            .ok_or_else(|| io::Error::other("Invalid local display choices"))?;
+        ui.set_preferences_import_available(true);
+        ui.set_preferences_backup_available(true);
+        ui.set_preference_review(super::preference_migration::impact(
+            super::UnitPreferences::default(),
+            &candidate,
+            Some(overrides),
+            fixture == "preference-restore",
+        ));
+    }
     if fixture == "imported" {
         let preferences = super::imported_connection::synthetic_preferences()?;
         ui.set_visual_evidence_import(true);
@@ -839,19 +960,6 @@ pub(super) fn run(
     ui.window()
         .set_size(LogicalSize::new(width as f32, height as f32));
     ui.show()?;
-    if fixture == "chart" {
-        ui.invoke_show_live_chart_evidence();
-    } else if fixture == "recorded-chart" {
-        ui.invoke_show_recorded_chart_evidence();
-    } else if fixture == "frame" {
-        ui.invoke_show_frame_evidence();
-    }
-    if ui.get_visual_evidence_catalogue() {
-        ui.invoke_show_catalogue_evidence();
-    }
-    if ui.get_visual_evidence_import() {
-        ui.invoke_show_imported_settings_evidence();
-    }
     let result = Rc::new(RefCell::new(None));
     let completed = Rc::clone(&result);
     let weak = ui.as_weak();
@@ -860,19 +968,7 @@ pub(super) fn run(
             .upgrade()
             .ok_or_else(|| io::Error::other("visual evidence window was dropped"))
             .and_then(|ui| {
-                if fixture == "chart" {
-                    ui.invoke_show_live_chart_evidence();
-                } else if fixture == "recorded-chart" {
-                    ui.invoke_show_recorded_chart_evidence();
-                } else if fixture == "frame" {
-                    ui.invoke_show_frame_evidence();
-                }
-                if ui.get_visual_evidence_catalogue() {
-                    ui.invoke_show_catalogue_evidence();
-                }
-                if ui.get_visual_evidence_import() {
-                    ui.invoke_show_imported_settings_evidence();
-                }
+                position_evidence(&ui, &fixture);
                 capture(&ui, &path)
             });
         *completed.borrow_mut() = Some(capture_result);
@@ -888,4 +984,326 @@ pub(super) fn run(
         .ok_or_else(|| io::Error::other("visual evidence capture did not complete"))?;
     captured?;
     Ok(())
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn captures_show_the_localized_choices_and_accepted_demo_without_an_adapter() {
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    for (lang, expected) in [
+        (UiLanguage::English, "1726 rpm (synthetic)"),
+        (UiLanguage::PortuguesePortugal, "1726 rpm (simulação)"),
+    ] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        assert!(ui.get_port_scan_available() && ui.get_recording_import_available());
+        assert_eq!(ui.get_live_names().row_count(), 1);
+        assert_eq!(
+            ui.get_live_names().row_data(0).unwrap(),
+            ui.get_live_pid_select_label()
+        );
+        assert_eq!(
+            ui.get_recording_replay_names().row_count(),
+            super::REPLAY_LIVE_PIDS.len() + 1
+        );
+        assert!(ui.get_sensor_names().row_count() > 1);
+        assert_eq!(
+            ui.get_sensor_names().row_data(0).unwrap(),
+            ui.get_demo_sensor_select_label()
+        );
+        assert!(ui.get_unit_editable() && !ui.get_units_dirty());
+        populate_demo(&ui).unwrap();
+        assert!(ui.get_demo_active() && ui.get_sample_available());
+        assert_eq!(ui.get_rpm_text(), expected);
+        assert!(!ui.get_sample_identity().is_empty());
+        assert!(ui.get_demo_live_rows().row_count() >= 2);
+        assert_eq!(ui.get_demo_capability_rows().row_count(), 20);
+        assert!(!ui.get_native_active() && !ui.get_live_read_available());
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn compact_navigation_and_each_workspace_fit_with_both_panels_open() {
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    for lang in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        for page in 1..=7 {
+            ui.invoke_prepare_visual_evidence(page, 1, true, true, false);
+            slint::platform::update_timers_and_animations();
+            ui.window().take_snapshot().unwrap();
+            assert!(
+                ui.get_navigation_fits(),
+                "menu, {lang:?}, page {page}, extra width {} px, extra height {} px",
+                ui.get_navigation_extra_width(),
+                ui.get_navigation_extra_height()
+            );
+            assert!(ui.get_page_fits(), "content, {lang:?}, page {page}");
+            // The offline timeline hides the adapter form until a session
+            // requires it. Exercise both layouts, including the actual form.
+            if page == 5 {
+                ui.set_native_active(true);
+                slint::platform::update_timers_and_animations();
+                ui.window().take_snapshot().unwrap();
+                assert!(ui.get_page_fits(), "connected recordings, {lang:?}");
+            }
+            assert!(
+                ui.get_imported_panel_fits(),
+                "connection, {lang:?}, page {page}"
+            );
+            ui.set_native_active(false);
+        }
+    }
+    ui.hide().unwrap();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn demo_status_tracks_pair_each_half_with_its_own_label() {
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    ui.show().unwrap();
+    for (width, compact) in [(960., true), (1440., false)] {
+        ui.window().set_size(LogicalSize::new(width, 880.));
+        for (theme, valid, missing) in [
+            (1, [0x16, 0x66, 0x75, 0xff], [0x87, 0x55, 0x1d, 0xff]),
+            (2, [0x79, 0xca, 0xd2, 0xff], [0xf2, 0xbf, 0x75, 0xff]),
+        ] {
+            prepare_workspace(&ui);
+            ui.invoke_prepare_visual_evidence(4, theme, true, true, false);
+            populate_demo(&ui).unwrap();
+            slint::platform::update_timers_and_animations();
+            let frame = ui.window().take_snapshot().unwrap();
+            let track = |ink: [u8; 4]| {
+                frame
+                    .as_bytes()
+                    .as_chunks::<4>()
+                    .0
+                    .chunks_exact(frame.width() as usize)
+                    .enumerate()
+                    .find_map(|(y, row)| {
+                        // Exclude the selected tab underline and the demo button.
+                        let edge = if theme == 1 {
+                            [0x63, 0x7c, 0x87, 255]
+                        } else {
+                            [0x82, 0x9a, 0xa4, 255]
+                        };
+                        let x = row[500..]
+                            .windows(65)
+                            .position(|run| run[0] == edge && run[1..].iter().all(|p| *p == ink))?
+                            + 501;
+                        let length = row[x..].iter().take_while(|p| **p == ink).count();
+                        (length < 180).then_some((x, y, length))
+                    })
+                    .unwrap()
+            };
+            let (x, y, w) = track(valid);
+            let (other_x, other_y, other_w) = track(missing);
+            assert!(w.abs_diff(other_w) <= 2, "{width} {theme}: {w} {other_w}");
+            if compact {
+                assert!(x.abs_diff(other_x) <= 2 && other_y > y);
+            } else {
+                assert!(other_x > x + w && other_y.abs_diff(y) <= 2);
+            }
+        }
+    }
+    ui.hide().unwrap();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn compact_demo_exposes_zero_and_no_reply_before_filters() {
+    use slint::Model;
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    for lang in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        ui.invoke_prepare_visual_evidence(4, 1, true, true, false);
+        populate_demo(&ui).unwrap();
+        let readings = ui.get_demo_live_rows();
+        assert_eq!(readings.row_count(), 2);
+        assert!(ui
+            .invoke_live_result_row_text(readings.row_data(0).unwrap())
+            .contains("0 km/h"));
+        assert_ne!(
+            readings.row_data(0).unwrap().kind,
+            readings.row_data(1).unwrap().kind
+        );
+        slint::platform::update_timers_and_animations();
+        let frame = ui.window().take_snapshot().unwrap();
+        // Two separate full-width reading backgrounds. The second one also
+        // has a warning stripe. Ignore the narrow selectors and the sidebar.
+        let mut rows = Vec::new();
+        let mut height = 0;
+        let mut caution = 0;
+        for scan in frame.as_bytes().chunks_exact(frame.width() as usize * 4) {
+            let pixels = &scan.as_chunks::<4>().0[500..];
+            if pixels.iter().filter(|&&p| p == [255; 4]).count() > 225 {
+                height += 1;
+                if pixels
+                    .windows(3)
+                    .any(|p| p == [[0x87, 0x55, 0x1d, 0xff]; 3])
+                {
+                    caution += 1;
+                }
+            } else {
+                if height >= 20 {
+                    rows.push(caution >= 10);
+                }
+                height = 0;
+                caution = 0;
+            }
+        }
+        assert!(
+            rows.windows(2).any(|pair| pair == [false, true]),
+            "{lang:?}, complete reading rows {rows:?}"
+        );
+        assert!(ui.get_page_fits());
+    }
+    ui.hide().unwrap();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn compact_console_exposes_the_first_code_without_scrolling() {
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    for lang in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        ui.invoke_prepare_visual_evidence(7, 1, true, true, false);
+        ui.on_submit_console(|| panic!("opening the console must not send a command"));
+        slint::platform::update_timers_and_animations();
+        let frame = ui.window().take_snapshot().unwrap();
+        // The text and rounded corners interrupt parts of the 64 px code
+        // chip. Require both edges and enough height for the entire target.
+        let chip = [0xca, 0xe7, 0xec, 0xff];
+        let lines: Vec<_> = frame
+            .as_bytes()
+            .chunks_exact(frame.width() as usize * 4)
+            .enumerate()
+            .filter_map(|(y, scan)| {
+                let pixels = &scan.as_chunks::<4>().0[500..];
+                pixels
+                    .split(|p| *p != chip)
+                    .any(|run| (60..=64).contains(&run.len()))
+                    .then_some(y)
+            })
+            .collect();
+        assert!(
+            lines.len() > 4
+                && lines
+                    .iter()
+                    .any(|&line| (22..=28).contains(&(line - lines[0]))),
+            "{lang:?}, chip scan lines {lines:?}"
+        );
+        assert!(ui.get_page_fits());
+    }
+    ui.hide().unwrap();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn short_screen_reveals_the_connection_action_without_touching_an_adapter() {
+    use super::UiStatus;
+    let ui = super::core_boundary_tests::headless_window();
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    let check = |lang, step| {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+        assert!(ui.get_imported_panel_fits(), "{lang:?}, {step}");
+        let overflow = ui.get_connection_action_overflow();
+        assert!(
+            ui.get_connection_action_visible(),
+            "{lang:?}, {step}, {overflow} px overflow"
+        );
+    };
+    for lang in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+        ui.set_probe_available(false);
+        ui.set_native_active(false);
+        ui.set_connection_ready(false);
+        ui.set_selection_status_key(UiStatus::SelectionNone);
+        ui.set_selection_host("".into());
+        ui.set_port_status_key(UiStatus::PortNotScanned);
+        ui.set_port_index(-1);
+        check(lang, "startup");
+        ui.set_port_names(ModelRc::new(VecModel::from(vec!["COM4".into()])));
+        ui.set_port_count(1);
+        ui.set_port_status_key(UiStatus::PortScanComplete);
+        ui.set_selection_available(true);
+        ui.set_port_index(0);
+        ui.set_selection_status_key(UiStatus::SelectionChanged);
+        check(lang, "choose");
+        ui.set_selection_status_key(UiStatus::SelectionValidated);
+        ui.set_selection_protocol(0);
+        ui.set_selection_host("COM4 · 38400 Bd".into());
+        ui.set_connection_ready(true);
+        check(lang, "connect");
+        assert!(ui.get_selection_detail().contains("38400 Bd"));
+        ui.set_native_active(true);
+        ui.set_probe_available(true);
+        ui.set_connection_ready(false);
+        ui.set_selection_available(false);
+        check(lang, "probe");
+    }
+    ui.hide().unwrap();
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn short_screen_keeps_the_whole_historical_result_and_the_complete_trace() {
+    let ui = super::core_boundary_tests::headless_window();
+    super::configure_measurements(&ui);
+    ui.window().set_size(LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    for lang in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(&ui, lang).unwrap();
+        prepare_workspace(&ui);
+        for (page, fixture) in [(2, "frame"), (1, "chart"), (5, "recorded-chart")] {
+            ui.invoke_prepare_visual_evidence(page, 1, false, false, page != 2);
+            if page == 2 {
+                populate_frame(&ui).unwrap();
+                assert_eq!(ui.get_visible_native_frames().row_count(), 6);
+                assert_eq!(ui.get_flagged_native().row_count(), 1);
+            } else if page == 5 {
+                populate_recorded_chart(&ui).unwrap();
+                assert_eq!(ui.get_recorded_history().positions, "8");
+                assert_eq!(ui.get_recorded_history().charts.row_count(), 1);
+            } else {
+                populate_chart(&ui).unwrap();
+                assert_eq!(ui.get_live_trend_count(), 1);
+            }
+            slint::platform::update_timers_and_animations();
+            ui.window().take_snapshot().unwrap();
+            position_evidence(&ui, fixture);
+            ui.window().take_snapshot().unwrap();
+            assert!(ui.get_page_fits(), "{fixture}, {lang:?}");
+            if page == 2 {
+                assert!(ui.get_frame_results_fit(), "historical rows, {lang:?}");
+            } else if page == 5 {
+                assert!(
+                    ui.get_recorded_chart_fits(),
+                    "recorded trace, {lang:?}, {} px overflow",
+                    ui.get_recorded_chart_extra_height()
+                );
+            } else {
+                assert!(ui.get_live_chart_fits(), "live trace, {lang:?}");
+            }
+        }
+    }
+    ui.hide().unwrap();
 }

@@ -33,7 +33,7 @@ fn drive_path(path: &Path) -> bool {
         if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
 }
 
-fn destination(path: &Path, extension: &str) -> Option<PathBuf> {
+pub(super) fn destination(path: &Path, extension: &str) -> Option<PathBuf> {
     if !path.is_absolute()
         || !path.extension()?.eq_ignore_ascii_case(extension)
         || path
@@ -58,7 +58,11 @@ fn destination(path: &Path, extension: &str) -> Option<PathBuf> {
     Some(directory.join(file))
 }
 
-fn publish(path: &Path, bytes: &[u8], current: impl FnMut() -> bool) -> Result<(), ReportStatus> {
+pub(super) fn publish(
+    path: &Path,
+    bytes: &[u8],
+    current: impl FnMut() -> bool,
+) -> Result<(), ReportStatus> {
     publish_file(path, bytes, "json", current)
 }
 
@@ -122,11 +126,22 @@ pub(super) enum Outcome {
 #[derive(Default)]
 pub(super) struct Export {
     pending: Option<Pending>,
+    external_picker: std::rc::Weak<()>,
 }
 
 impl Export {
     pub(super) fn busy(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.external_picker.strong_count() > 0
+    }
+
+    /// Keep a detached monitor picker exclusive with export and window close.
+    pub(super) fn reserve_picker(&mut self) -> Option<Rc<()>> {
+        if self.busy() {
+            return None;
+        }
+        let parent = Rc::new(());
+        self.external_picker = Rc::downgrade(&parent);
+        Some(parent)
     }
 
     pub(super) fn start(
