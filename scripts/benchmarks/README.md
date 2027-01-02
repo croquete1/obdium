@@ -144,3 +144,24 @@ these values against a full Slint software window snapshot.
 Start the loopback-only browser harness with `node scripts/benchmarks/serve-live-chart-browser.mjs`, then open `http://127.0.0.1:4173/?benchmark=1` in Edge or Chrome. It injects a test-only Tauri stub and logs one `OBDIUM_CHART_BENCHMARK` JSON result after five measured cycles, followed by the separate capacity check. It sends no adapter commands and does not connect to a vehicle.
 
 Run the Slint release probe with `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark`. It opens the native preview, renders the same trace, verifies the visible pixel output changes, prints one JSON result and exits. Snapshot time covers the full window and remains distinct from display presentation.
+
+### Compare the two native windows on Windows (#462)
+
+Use a clean combined checkout including #530 (native Tauri host), #531
+(Slint visible trace), main and the data compatibility work from #490.
+Run `python -B scripts/benchmarks/window_frames.py` from an x64 Visual Studio
+2022 developer prompt on an interactive Windows desktop. Use Python 3.11+,
+Windows SDK with C++/WinRT, WebView2, Git, Rust and cached locked Cargo
+dependencies. Allow several GiB of temporary space for two offline release
+builds. Leave both windows visible and untouched. No adapter is needed.
+
+The last line is JSON with the revision, operating system, binary hashes,
+individual milliseconds and retention checks. At each scale the launch
+order is ST TS TS ST (S = Slint, T = Tauri). Each launch has one warm-up
+and five measured cycles of nine updates. Compare equal scales separately.
+Time runs from releasing a synthetic sample to the first observed frame
+of the final contiguous sequence with matching chart pixels. Windows
+Graphics Capture observes only the identified child window. No images are
+saved. This includes scheduling and instrumentation, can miss intermediate
+frames and does not measure panel scanout. Never substitute it for the
+installer checks, throughput tests or physical validation.

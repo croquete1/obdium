@@ -145,3 +145,24 @@ Não comparar diretamente com a captura da janela inteira do Slint.
 Iniciar o ensaio do navegador, limitado ao endereço local, com `node scripts/benchmarks/serve-live-chart-browser.mjs` e abrir `http://127.0.0.1:4173/?benchmark=1` no Edge ou Chrome. A página injeta um stub Tauri exclusivo do ensaio e regista uma linha JSON `OBDIUM_CHART_BENCHMARK` após cinco ciclos medidos, seguida da verificação de capacidade separada. Não envia comandos ao adaptador nem liga a um veículo.
 
 Executar a prova Slint de distribuição com `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark`. A janela nativa abre, desenha a mesma sequência, confirma que os píxeis apresentados mudam, escreve um resultado JSON e termina. O tempo de `take_snapshot()` cobre a janela inteira e não representa a apresentação pelo ecrã.
+
+### Comparar as duas janelas nativas em Windows (#462)
+
+Usar uma árvore limpa que reúna a #530 (Tauri nativo), a #531 (traçado
+visível em Slint), a main e a compatibilidade de dados da #490.
+Executar `python -B scripts/benchmarks/window_frames.py` numa consola de
+programador x64 do Visual Studio 2022 com sessão interativa. É preciso
+Python 3.11+, Windows SDK com C++/WinRT, WebView2, Git, Rust, dependências
+Cargo em cache e vários GiB temporários para duas compilações release
+offline. Manter as janelas visíveis e imóveis. Dispensa adaptador.
+
+A última linha contém JSON com revisão, sistema, hashes dos binários,
+milissegundos individuais e retenção. Em cada escala a ordem é ST TS TS ST
+(S = Slint, T = Tauri). Cada arranque aquece durante um ciclo e mede cinco
+ciclos de nove atualizações. Comparar cada escala separadamente.
+Mede-se desde a libertação da amostra sintética até ao primeiro fotograma
+observado da última série contínua com os mesmos píxeis do gráfico.
+O Windows Graphics Capture observa apenas a janela identificada do processo
+filho. Nenhuma imagem é guardada. A medição inclui escalonamento e
+instrumentação, pode perder fotogramas intermédios e não mede a resposta
+do painel. Instalação, débito e validação física continuam separados.
