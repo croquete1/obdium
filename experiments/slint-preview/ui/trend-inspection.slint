@@ -251,7 +251,15 @@ export component TrendControls inherits FocusScope {
     public function toggle-split() {
         if root.show-bands { root.split = !root.split; root.focus(); }
     }
-    changed show-bands => { if !root.show-bands { root.split = false; root.shares = false; } }
+    changed show-bands => {
+        if !root.show-bands {
+            // Moving onto the anchor or into a gap may collapse the range.
+            // Extending it again must not reopen an abandoned distribution.
+            root.histogram = false;
+            root.split = false;
+            root.shares = false;
+        }
+    }
     out property <bool> show-bands: root.histogram && root.anchor > 0 && root.interval.samples > 1;
     in property <string> highlighted-range;
     out property <int> highlighted;
@@ -358,6 +366,8 @@ export component TrendControls inherits FocusScope {
     accessible-role: slider;
     accessible-label: @tr("Cursor") + " · " + root.source
         + " · " + @tr("Shift+drag or Shift+arrows to select a range")
+        + (root.show-bands ? " · Esc · " + @tr("Trend")
+            : root.highlighted > 0 ? " · Esc · " + @tr("Histogram") : "")
         + (root.zoomed && !root.show-bands ? " · " + @tr("Home or End to inspect the full series") : "")
         + (root.gaps.longest > 0 ? " · " + @tr("G for longest gap, Shift+Page Up or Down for gap groups") : "");
     accessible-enabled: root.enabled;
@@ -409,7 +419,8 @@ export component TrendControls inherits FocusScope {
         if !root.show-bands && (root.zoomed || root.can-zoom) && (event.text == "z" || event.text == "Z") {
             root.toggle-zoom();
         }
-        else if event.text == Key.Escape && root.zoomed && !root.show-bands { root.toggle-zoom(); }
+        else if event.text == Key.Escape && (root.show-bands || root.highlighted > 0) { root.toggle-view(); }
+        else if event.text == Key.Escape && root.zoomed { root.toggle-zoom(); }
         else if (event.text == "a" || event.text == "A") && root.inspecting { root.toggle-anchor(); }
         else if root.can-turn && (event.text == "t" || event.text == "T") { root.visit-turn(event.modifiers.shift); }
         else if (event.text == "h" || event.text == "H") && root.anchor > 0 && root.interval.samples > 1 {
@@ -633,15 +644,29 @@ export component TrendControls inherits FocusScope {
                     }
                 }
                 if !root.split && root.run.first == 0 && root.interval.samples > 1 : Rectangle {
+                    // Reserve separators before scaling. The outer segments
+                    // sit below and above the centre even in monochrome.
+                    private property <int> equal: root.interval.samples - root.interval.below - root.interval.above;
+                    private property <length> gutter: root.interval.below > 0 && root.interval.above > 0 ? min(2px, self.width / 6) : 0px;
+                    private property <length> span: self.width - (self.equal > 0 ? 2 : 1) * self.gutter;
                     height: 4px;
-                    background: WorkbenchTheme.foreground;
-                    Rectangle {
+                    background: WorkbenchTheme.plot;
+                    if root.interval.below > 0 : Rectangle {
                         x: 0px;
-                        width: parent.width * root.interval.below / max(1, root.interval.samples);
+                        y: 1px;
+                        height: 3px;
+                        width: parent.span * root.interval.below / max(1, root.interval.samples);
                         background: WorkbenchTheme.chart-violet;
                     }
-                    Rectangle {
-                        width: parent.width * root.interval.above / max(1, root.interval.samples);
+                    if self.equal > 0 : Rectangle {
+                        x: parent.gutter + parent.span * root.interval.below / max(1, root.interval.samples);
+                        width: parent.span * parent.equal / max(1, root.interval.samples);
+                        background: WorkbenchTheme.foreground;
+                    }
+                    if root.interval.above > 0 : Rectangle {
+                        y: 0px;
+                        height: 3px;
+                        width: parent.span * root.interval.above / max(1, root.interval.samples);
                         x: parent.width - self.width;
                         background: WorkbenchTheme.observed;
                     }

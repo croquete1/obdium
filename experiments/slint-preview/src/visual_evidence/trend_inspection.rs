@@ -352,6 +352,12 @@ fn zoom_live_keeps_absolute_positions_gaps_and_reference_without_polling() {
     assert_eq!(caption(&ui, false), "#3/5 · No sample");
     click_at(&ui, 900., y);
     assert_eq!(ui.get_live_inspection(), 4);
+    press_key(&ui, "h".into());
+    ui.window().take_snapshot().unwrap();
+    press_key(&ui, Key::Escape.into());
+    assert_eq!((ui.get_live_anchor(), ui.get_live_inspection()), (2, 4));
+    // The first Escape leaves the zoom intact.
+    overview_geometry(&ui, 0.48);
     press_key(&ui, Key::Escape.into());
     assert_eq!((ui.get_live_anchor(), ui.get_live_inspection()), (2, 4));
     click_at(&ui, 115., y);
@@ -735,6 +741,23 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
     assert_eq!((full.samples, full.gaps), (6, 2));
     assert!(full.elapsed.is_empty());
     let line = ui.window().take_snapshot().unwrap();
+    // Three readings either side of the mean, none equal. Adjacent
+    // green and violet have almost identical light-theme luminance.
+    assert_eq!((full.below, full.above), (3, 3));
+    let line_stride = line.width() as usize * 4;
+    let violet = [81, 69, 172, 255];
+    let green = [36, 97, 61, 255];
+    let white = [255; 4];
+    let boundary = [violet, white, white, green];
+    assert!(
+        line.as_bytes().chunks_exact(line_stride).any(|row| {
+            row.as_chunks::<4>()
+                .0
+                .windows(4)
+                .any(|pixels| pixels == boundary)
+        }),
+        "mean comparison needs a visible separator"
+    );
     press_key(&ui, "h".into());
     let bars = ui.window().take_snapshot().unwrap();
     assert!(line.as_bytes() != bars.as_bytes());
@@ -780,6 +803,31 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
         (1, 8)
     );
     press_key(&ui, "c".into());
+    assert_eq!(
+        filled(ui.window().take_snapshot().unwrap().as_bytes()),
+        filled(bars.as_bytes())
+    );
+    // Escape closes the distribution before it dismisses the cursor.
+    press_key(&ui, Key::Escape.into());
+    assert_eq!(
+        (ui.get_recorded_anchor(), ui.get_recorded_inspection()),
+        (1, 8)
+    );
+    let line_ink = filled(line.as_bytes());
+    assert_eq!(
+        filled(ui.window().take_snapshot().unwrap().as_bytes()),
+        line_ink
+    );
+    press_key(&ui, "h".into());
+    press_key(&ui, Key::Home.into());
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    press_key(&ui, Key::End.into());
+    assert_eq!(
+        filled(ui.window().take_snapshot().unwrap().as_bytes()),
+        line_ink
+    );
+    press_key(&ui, "h".into());
     assert_eq!(
         filled(ui.window().take_snapshot().unwrap().as_bytes()),
         filled(bars.as_bytes())
@@ -837,7 +885,11 @@ fn recorded_segment_selection_keeps_file_entries_separate_from_elapsed_time() {
     };
     assert!(violet(highlighted.as_bytes()) > violet(line.as_bytes()) + 50);
     assert!(violet(highlighted.as_bytes()) < violet(bars.as_bytes()));
-    press_key(&ui, "h".into());
+    press_key(&ui, Key::Escape.into());
+    assert_eq!(
+        violet(ui.window().take_snapshot().unwrap().as_bytes()),
+        violet(bars.as_bytes())
+    );
     press_key(&ui, "5".into());
     let via_key = ui.window().take_snapshot().unwrap();
     assert_eq!(violet(via_key.as_bytes()), violet(highlighted.as_bytes()));
