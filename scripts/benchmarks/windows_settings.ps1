@@ -1,3 +1,61 @@
+# .NET's MainWindowHandle and UIA's desktop tree can both omit an owned
+# top-level window. Inspect only threads of the process we just launched.
+function Find-ThreadPreview([Diagnostics.Process]$Leader, [ref]$Discovery) {
+    if (!('ObdiumPreviewWindows' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class ObdiumPreviewWindows {
+    private delegate bool Visitor(IntPtr window, IntPtr context);
+    [DllImport("user32.dll")]
+    private static extern bool EnumThreadWindows(uint id, Visitor callback, IntPtr context);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint owner);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr window, StringBuilder title, int size);
+
+    public static IntPtr[] Find(Process process, out int total, out int visible) {
+        int count = 0, shown = 0;
+        var matches = new List<IntPtr>();
+        var title = new StringBuilder(128);
+        uint pid = (uint)process.Id;
+        foreach (ProcessThread thread in process.Threads) {
+            uint id = (uint)thread.Id;
+            EnumThreadWindows(id, delegate(IntPtr window, IntPtr context) {
+                uint owner;
+                if (GetWindowThreadProcessId(window, out owner) != id || owner != pid) return true;
+                count++;
+                if (!IsWindowVisible(window)) return true;
+                shown++;
+                if (GetWindowText(window, title, title.Capacity) > 0 &&
+                    title.ToString() == "OBDium | Slint preview") matches.Add(window);
+                return matches.Count < 2;
+            }, IntPtr.Zero);
+            if (matches.Count > 1) break;
+        }
+        total = count;
+        visible = shown;
+        return matches.ToArray();
+    }
+}
+'@
+    }
+    $Leader.Refresh()
+    if ($Leader.HasExited) { throw 'Application closed before settings' }
+    $total = $shown = 0
+    $matchesFound = [ObdiumPreviewWindows]::Find($Leader, [ref]$total, [ref]$shown)
+    $Discovery.Value = "thread-windows=$total visible=$shown titled=$($matchesFound.Length)"
+    if ($matchesFound.Length -gt 1) { throw 'Ambiguous preview window' }
+    if ($matchesFound.Length -eq 0) { return [IntPtr]::Zero }
+    $window = Get-OwnedPreview $Leader $matchesFound[0]
+    return Select-StartupHandle @($window) $Leader.Id
+}
+
 # Observe one action within the launched window. Never send global input.
 function Find-StartupControl {
     param($Window, [string]$Label, [Windows.Automation.ControlType]$Type)
@@ -84,9 +142,23 @@ function Measure-Settings {
     $alternate = $false
     $discovery = 'no-handle'
     $rescans = 0
+    $nextThreadScan = 1000
     while ($Clock.Elapsed.TotalSeconds -lt $Deadline) {
         $Leader.Refresh()
         if ($Leader.HasExited) { throw 'Application closed before settings' }
+        if ($handle -eq [IntPtr]::Zero -and !$Legacy -and $null -ne $PreviewHandle -and
+            $Clock.Elapsed.TotalMilliseconds -ge $nextThreadScan -and !$Leader.MainWindowTitle) {
+            try {
+                $handle = Find-ThreadPreview $Leader ([ref]$discovery)
+            } catch [Windows.Automation.ElementNotAvailableException] {
+                if (++$rescans -gt 3) { throw 'Unstable settings tree' }
+            }
+            $nextThreadScan = $Clock.Elapsed.TotalMilliseconds + 250
+            if ($handle -ne [IntPtr]::Zero) {
+                $alternate = $true
+                $visible = $Clock.Elapsed.TotalMilliseconds
+            }
+        }
         if ($handle -eq [IntPtr]::Zero) {
             $candidate = $Leader.MainWindowHandle
             if (!(Test-StartupWindow $candidate $Leader.MainWindowTitle $Legacy)) {

@@ -123,4 +123,36 @@ if ($native.processes -ne 1 -or $native.idle_one_core_pct -ne 0) { throw 'Unexpe
 Assert-Rejection { Measure-StartupCounters $first $last 15 $true } 'Unexpected WebView2 process count'
 $last.Working = 0
 Assert-Rejection { Measure-StartupCounters $first $last 15 $false } 'Missing memory counters'
+# A real owned secondary window has no independent MainWindowHandle.
+# Qualify the thread lookup with a hidden decoy and two visible matches.
+Add-Type -AssemblyName System.Windows.Forms
+$leader = [Diagnostics.Process]::GetCurrentProcess()
+$ownerForm = [Windows.Forms.Form]::new()
+$forms = @([Windows.Forms.Form]::new(), [Windows.Forms.Form]::new())
+try {
+    foreach ($form in $forms) {
+        $form.Text = $title
+        $form.ShowInTaskbar = $false
+        $form.Owner = $ownerForm
+        $null = $form.Handle
+    }
+    $diagnostic = ''
+    if ((Find-ThreadPreview $leader ([ref]$diagnostic)) -ne [IntPtr]::Zero) {
+        throw 'Accepted a hidden preview'
+    }
+    $forms[0].Show()
+    [Windows.Forms.Application]::DoEvents()
+    if ((Find-ThreadPreview $leader ([ref]$diagnostic)) -ne $forms[0].Handle) {
+        throw "Failed to discover owned preview ($diagnostic)"
+    }
+    $forms[1].Show()
+    [Windows.Forms.Application]::DoEvents()
+    Assert-Rejection { Find-ThreadPreview $leader ([ref]$diagnostic) } 'Ambiguous preview window'
+} finally {
+    foreach ($form in $forms) { $form.Dispose() }
+    $ownerForm.Dispose()
+    $leader.Dispose()
+}
+
+
 Write-Output 'Windows startup counter tests passed'
