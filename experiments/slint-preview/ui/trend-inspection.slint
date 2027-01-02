@@ -1,0 +1,871 @@
+import { CursorStep } from "chart-area.slint";
+import { Button } from "workbench-button.slint";
+import { ChartGapBand, ChartMarks, WorkbenchChart, WorkbenchTheme } from "workbench-theme.slint";
+
+// The slider represents observed positions, never interpolated measurements.
+// The value stays available to assistive technology even for a missing reading.
+export struct TrendChanges { turns: [int], first: int, last: int, rise-at: int, fall-at: int, rise: string, fall: string }
+export struct GapContext {
+    first: int, last: int, before: int, after: int,
+    previous: int, next: int, longest: int, longest-count: int,
+}
+export struct BandRun { first: int, last: int }
+export struct TrendRange {
+    early-mean: string, late-mean: string, mean-change: string,
+    first-bands: [int], first-gaps: int, split-peak: int,
+    membership: [int], edges: [string], bands: [int], peak: int, cursor-band: int,
+    q1: string, median: string, q3: string,
+    q1-y: float, median-y: float, q3-y: float,
+    elapsed: string, samples: int, gaps: int, low: string, high: string, mean: string,
+    low-at: int, high-at: int, mean-y: float, above: int, below: int,
+}
+
+export struct TrendSlice {
+    marks: ChartMarks, commands: string,
+    tick-top: string, tick-middle: string, tick-bottom: string,
+}
+
+// The slider and all textual references stay in original observation
+// order. Only the plot maps absolute indices into its displayed slice.
+struct TrendPlotState {
+    selection: int, anchor: int, highlighted: int, match: int,
+    first-gap: int, last-gap: int, segment-start: int, segment-end: int,
+    interval: TrendRange, changes: TrendChanges, zoomed: bool, detail: TrendSlice,
+}
+
+// The zoomed plot uses a local scale. This smaller copy retains the
+// original path, empty slots and zeroes, and identifies the fixed window.
+// It shares the keyboard slider with the detail plot.
+component TrendOverview inherits Rectangle {
+    in property <TrendPlotState> state;
+    in property <ChartMarks> marks;
+    in property <string> commands;
+    callback select(int);
+    height: WorkbenchTheme.control-height;
+    background: WorkbenchTheme.plot;
+    border-width: WorkbenchTheme.border-width;
+    border-color: WorkbenchTheme.chart-grid;
+    clip: true;
+    accessible-role: none;
+    private property <length> margin: WorkbenchTheme.space-1;
+    private property <length> span: self.width - 2 * self.margin;
+    private property <length> amplitude: self.height - 2 * self.margin;
+    pure function x-at(slot: int) -> length {
+        return root.margin + root.span * (0.02 + 0.96 * slot / max(1, root.marks.positions - 1));
+    }
+    private property <length> first: self.x-at(root.state.detail.marks.offset);
+    private property <length> last: self.x-at(root.state.detail.marks.offset + root.state.detail.marks.positions - 1);
+
+    Rectangle {
+        x: root.first;
+        y: 1px;
+        width: max(1px, root.last - root.first);
+        height: root.height - 2px;
+        background: WorkbenchTheme.section-fill;
+    }
+    for slot in root.marks.missing : ChartGapBand {
+        width: clamp(root.span / max(1, root.marks.positions), 2px, 8px);
+        height: root.amplitude;
+        x: root.x-at(slot) - self.width / 2;
+        y: root.margin;
+    }
+    Path {
+        x: root.margin;
+        y: root.margin;
+        width: root.span;
+        height: root.amplitude;
+        fit: fill;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        commands: root.commands;
+        stroke: WorkbenchTheme.accent;
+        stroke-width: 2px;
+        fill: transparent;
+    }
+    for point in root.marks.samples : Rectangle {
+        x: root.x-at(point.slot) - self.width / 2;
+        y: root.margin + root.amplitude * point.y / 100 - self.height / 2;
+        width: 4px;
+        height: 4px;
+        background: WorkbenchTheme.accent;
+    }
+    Rectangle {
+        x: root.x-at(root.state.selection - 1) - 1px;
+        y: root.margin;
+        width: 2px;
+        height: root.amplitude;
+        background: WorkbenchTheme.foreground;
+    }
+    Rectangle {
+        x: root.first - 1px;
+        y: 1px;
+        height: 3px;
+        width: max(2px, root.last - root.first + 2px);
+        background: WorkbenchTheme.chart-violet;
+    }
+    TouchArea {
+        mouse-cursor: crosshair;
+        clicked => {
+            let fraction = clamp(((self.mouse-x - root.margin) / max(1px, root.span) - 0.02) / 0.96, 0, 1);
+            root.select(1 + round(fraction * (root.marks.positions - 1)));
+        }
+    }
+}
+
+export component TrendContext inherits HorizontalLayout {
+    in property <TrendPlotState> state;
+    in property <ChartMarks> marks;
+    in property <string> commands;
+    in property <bool> histogram;
+    callback select(int);
+    spacing: WorkbenchTheme.space-2;
+    @children
+    if root.state.zoomed && !root.histogram : TrendOverview {
+        min-width: 144px;
+        preferred-width: 332px;
+        max-width: 332px;
+        horizontal-stretch: 1;
+        state: root.state;
+        marks: root.marks;
+        commands: root.commands;
+        select(position) => { root.select(position); }
+    }
+}
+
+export component TrendPlot inherits WorkbenchChart {
+    in property <string> axis-unit;
+    in property <bool> entry-axis;
+    axis-sample(slot) => {
+        let point = root.marks.readings[slot];
+        return {
+            value: point.value == "" ? "" : root.localize(point.value) + " " + root.axis-unit,
+            reference: point.reference == "" ? "" : root.entry-axis
+                ? @tr("Entry {}", point.reference) : @tr("+{} s", root.localize(point.reference)),
+        };
+    }
+    in property <TrendPlotState> state;
+    in property <ChartMarks> full-marks;
+    in property <string> full-commands;
+    in property <string> full-top;
+    in property <string> full-middle;
+    in property <string> full-bottom;
+    pure callback localize(string) -> string;
+    interactive: root.full-marks.readings.length > 0;
+    marks: root.state.zoomed ? root.state.detail.marks : root.full-marks;
+    commands: root.state.zoomed ? root.state.detail.commands : root.full-commands;
+    tick-top: root.localize(root.state.zoomed ? root.state.detail.tick-top : root.full-top);
+    tick-middle: root.localize(root.state.zoomed ? root.state.detail.tick-middle : root.full-middle);
+    tick-bottom: root.localize(root.state.zoomed ? root.state.detail.tick-bottom : root.full-bottom);
+    selected-position: root.state.selection - root.marks.offset;
+    anchor-position: root.state.anchor - root.marks.offset;
+    selected-label: root.selected-position > 0 && root.selected-position <= root.marks.readings.length
+        ? root.localize(root.marks.readings[root.selected-position - 1].value) : "";
+    latest-visible: root.marks.offset + root.marks.latest-index == root.full-marks.latest-index;
+    highlighted: root.state.highlighted;
+    membership: root.state.interval.membership;
+    match-position: max(0, root.state.match - root.marks.offset);
+    gap-first: root.state.first-gap > 0 ? max(1, root.state.first-gap - root.marks.offset) : 0;
+    gap-last: clamp(root.state.last-gap - root.marks.offset, 0, root.marks.positions);
+    segment-start: root.state.segment-start;
+    segment-end: root.state.segment-end;
+    low-position: max(0, root.state.interval.low-at - root.marks.offset);
+    high-position: max(0, root.state.interval.high-at - root.marks.offset);
+    q1-y: root.state.interval.median != "" ? root.state.interval.q1-y : -1;
+    median-y: root.state.interval.median != "" ? root.state.interval.median-y : -1;
+    q3-y: root.state.interval.median != "" ? root.state.interval.q3-y : -1;
+    mean-y: root.state.interval.samples > 1 ? root.state.interval.mean-y : -1;
+    turns: root.state.changes.turns;
+    rise-at: root.state.changes.rise-at;
+    fall-at: root.state.changes.fall-at;
+}
+
+export component TrendControls inherits FocusScope {
+    in property <TrendSlice> detail;
+    in property <bool> focus-requested;
+    changed focus-requested => {
+        if root.focus-requested && root.inspecting { root.focus(); }
+    }
+    in property <string> unit;
+    out property <string> scale-label: root.show-bands
+        ? root.share-deltas ? @tr("Ranges in {} · Difference in percentage points above or below zero.", root.unit)
+        : @tr("Ranges in {} · Solid bars show the first half and outlines the second when comparing.", root.unit)
+        : root.zoomed ? @tr("Positions #{}–#{} of {} · Local scale ({}) · Z or Esc to restore",
+            root.zoom-first, root.zoom-last, root.count, root.unit)
+        : @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit)
+        + " " + @tr("Range: Shift+drag or Shift+←/→");
+    out property <int> zoom-first;
+    out property <int> zoom-last;
+    out property <bool> zoomed: root.detail.marks.positions > 0 && root.anchor >= root.zoom-first
+        && root.anchor <= root.zoom-last && root.selection >= root.zoom-first && root.selection <= root.zoom-last;
+    private property <bool> can-zoom: root.anchor > 0 && root.interval.samples >= 2
+        && abs(root.anchor - root.selection) + 1 < root.count;
+    out property <TrendPlotState> plot: {
+        selection: root.selection, anchor: root.anchor, highlighted: root.highlighted, match: root.match-position,
+        first-gap: root.gaps.first, last-gap: root.gaps.last, segment-start: root.segment-start,
+        segment-end: root.segment-end, interval: root.interval, changes: root.changes,
+        zoomed: root.zoomed, detail: root.detail,
+    };
+    function restore() {
+        root.zoom-first = 0;
+        root.zoom-last = 0;
+    }
+    function toggle-zoom() {
+        if root.zoomed { root.restore(); }
+        else if root.can-zoom {
+            root.zoom-first = min(root.anchor, root.selection);
+            root.zoom-last = max(root.anchor, root.selection);
+        }
+        root.focus();
+    }
+    private property <int> hidden-tail: root.zoomed ? root.count - root.zoom-last : 0;
+    in property <string> source;
+    in property <string> caption;
+    in property <int> count;
+    in property <int> selection;
+    callback select(int);
+    in property <GapContext> gaps;
+    private property <bool> at-gap: root.gaps.first > 0;
+    private property <bool> bounded-gap: root.gaps.before > 0 && root.gaps.after > 0;
+    function inspect-gap() {
+        if root.bounded-gap { root.inspect-range(root.gaps.before, root.gaps.after); }
+        else { root.jump(max(root.gaps.before, root.gaps.after)); }
+    }
+    in property <int> previous-gap;
+    in property <int> next-gap;
+    private property <bool> has-gaps: root.previous-gap > 0 || root.next-gap > 0;
+    private property <bool> histogram;
+    out property <bool> split;
+    out property <bool> shares;
+    out property <bool> share-deltas;
+    public function toggle-changes() {
+        if root.show-bands && root.shares && root.split {
+            root.share-deltas = !root.share-deltas;
+            root.focus();
+        }
+    }
+    changed shares => { if !root.shares { root.share-deltas = false; } }
+    changed split => { if !root.split { root.share-deltas = false; } }
+    public function toggle-shares() {
+        if root.show-bands { root.shares = !root.shares; root.focus(); }
+    }
+    public function toggle-split() {
+        if root.show-bands { root.split = !root.split; root.focus(); }
+    }
+    changed show-bands => {
+        if !root.show-bands {
+            // Moving onto the anchor or into a gap may collapse the range.
+            // Extending it again must not reopen an abandoned distribution.
+            root.histogram = false;
+            root.split = false;
+            root.shares = false;
+        }
+    }
+    out property <bool> show-bands: root.histogram && root.anchor > 0 && root.interval.samples > 1;
+    in property <string> highlighted-range;
+    out property <int> highlighted;
+    in property <[BandRun]> runs;
+    in property <string> run-reference;
+    private property <int> run-index;
+    private property <int> offset;
+    in property <string> match-caption;
+    out property <int> match-position: root.run.first == 0 ? 0 : min(root.run.last, root.run.first + root.offset);
+    private property <bool> earlier: root.run-index > 0 || root.match-position > root.run.first;
+    private property <bool> later: root.run-index + 1 < root.runs.length || root.match-position < root.run.last;
+    function move-match(direction: int) {
+        if direction == 1 && root.later {
+            if root.match-position < root.run.last { root.offset += 1; }
+            else { root.move-run(1); }
+        } else if direction == -1 && root.earlier {
+            if root.offset > 0 { root.offset -= 1; }
+            else {
+                root.move-run(-1);
+                root.offset = root.run.last - root.run.first;
+            }
+        }
+        root.focus();
+    }
+    out property <BandRun> run: root.run-index < root.runs.length ? root.runs[root.run-index] : {first: 0, last: 0};
+    function move-run(direction: int) {
+        if root.run-index + direction < 0 || root.run-index + direction >= root.runs.length { return; }
+        root.offset = 0;
+        root.run-index += direction;
+        root.focus();
+    }
+    changed anchor => {
+        root.restore();
+        root.highlighted = 0;
+        if root.anchor == 0 { root.histogram = false; }
+    }
+    changed selection => {
+        root.highlighted = 0;
+        if root.selection < root.zoom-first || root.selection > root.zoom-last { root.restore(); }
+    }
+    public function highlight(index: int) {
+        if !root.show-bands || index < 1 || index > root.interval.bands.length || root.interval.bands[index - 1] == 0 { return; }
+        root.offset = 0;
+        root.run-index = 0;
+        root.highlighted = index;
+        root.histogram = false;
+        root.focus();
+    }
+    function toggle-view() {
+        root.highlighted = 0;
+        root.histogram = !root.histogram;
+    }
+    in property <TrendRange> interval;
+    in property <TrendChanges> changes;
+    in property <int> turn-index;
+    private property <int> turn: root.turn-index < root.changes.turns.length
+        && abs(root.changes.turns[root.turn-index]) == root.selection ? root.changes.turns[root.turn-index] : 0;
+    private property <bool> can-turn: root.inspecting && root.anchor == 0 && root.changes.turns.length > 0;
+    function visit-turn(back: bool) {
+        if !root.can-turn { return; }
+        let count = root.changes.turns.length;
+        let next = back ? root.turn-index - 1 : root.turn-index + (root.turn == 0 ? 0 : 1);
+        root.jump(abs(root.changes.turns[next < 0 ? count - 1 : next >= count ? 0 : next]));
+    }
+    in property <string> rise;
+    in property <string> fall;
+    out property <int> segment-start: root.inspecting && root.observed ? root.previous-gap + 1 : 0;
+    out property <int> segment-end: root.segment-start == 0 ? 0 : root.next-gap > 0 ? root.next-gap - 1 : root.count;
+    private property <bool> has-segment: root.segment-end > root.segment-start;
+    function inspect-range(first: int, last: int) {
+        if first < 1 || last <= first || last > root.count || root.anchor > 0 { return; }
+        root.select(first);
+        root.pin(first);
+        root.jump(last);
+    }
+    function inspect-change(end: int) {
+        if end < 2 || end > root.count || root.anchor > 0 { return; }
+        root.inspect-range(end - 1, end);
+    }
+    in property <string> split-summary;
+    in property <string> summary;
+    function jump(position: int) {
+        if position > 0 && position <= root.count { root.select(position); root.focus(); }
+    }
+    in property <int> anchor;
+    in property <bool> observed;
+    in property <string> comparison;
+    in property <string> reference;
+    callback pin(int);
+    function toggle-anchor() {
+        if root.anchor > 0 { root.pin(0); }
+        else if root.inspecting && root.observed { root.pin(root.selection); }
+        root.focus();
+    }
+    private property <bool> inspecting: root.selection > 0 && root.selection <= root.count;
+    private property <int> current: root.inspecting ? root.selection : root.count;
+    out property <bool> available: root.count > 0;
+    enabled: root.available;
+    visible: root.available;
+    min-width: stack.min-width;
+    min-height: self.visible ? stack.min-height : 0px;
+    preferred-height: self.visible ? stack.preferred-height : 0px;
+    vertical-stretch: 0;
+    accessible-role: slider;
+    accessible-label: @tr("Cursor") + " · " + root.source
+        + " · " + @tr("Shift+drag or Shift+arrows to select a range")
+        + (root.show-bands ? " · Esc · " + @tr("Trend")
+            : root.highlighted > 0 ? " · Esc · " + @tr("Histogram") : "")
+        + (root.zoomed && !root.show-bands ? " · " + @tr("Home or End to inspect the full series") : "")
+        + (root.gaps.longest > 0 ? " · " + @tr("G for longest gap, Shift+Page Up or Down for gap groups") : "");
+    accessible-enabled: root.enabled;
+    accessible-orientation: horizontal;
+    accessible-value: root.current;
+    accessible-value-minimum: 1;
+    accessible-value-maximum: root.count;
+    accessible-value-step: 1;
+    accessible-action-increment => { root.step(1); }
+    accessible-action-decrement => { root.step(-1); }
+    accessible-action-set-value(value) => {
+        if value.is-float() && value.to-float() >= 1 && value.to-float() <= root.count {
+            root.select(round(value.to-float()));
+        }
+    }
+
+    public function inspect-series(position: int) {
+        if root.zoomed && !root.show-bands { root.jump(position); }
+    }
+    public function inspect(back: int) {
+        if back < 0 || back >= (root.zoomed ? root.detail.marks.positions : root.count) { return; }
+        root.focus();
+        root.select(root.count - root.hidden-tail - back);
+    }
+    public function start-range(back: int) {
+        if root.anchor == 0 && back >= 0 && back < root.count {
+            root.pin(root.count - back);
+        }
+    }
+    function extend(direction: int) {
+        if root.anchor == 0 {
+            if !root.inspecting || !root.observed || root.current + direction < 1
+                || root.current + direction > root.count { return; }
+            root.pin(root.current);
+        }
+        root.step(direction);
+    }
+    function step(direction: int) {
+        if root.available { root.select(clamp(root.current + direction, 1, root.count)); }
+    }
+    key-pressed(event) => {
+        if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
+        // Repeating movement is useful. A held toggle must not undo the
+        // selection, switch views repeatedly or dismiss the restored cursor.
+        if event.repeat && (event.text == "a" || event.text == "A" || event.text == "z" || event.text == "Z"
+            || event.text == "h" || event.text == "H" || event.text == "d" || event.text == "D"
+            || event.text == "p" || event.text == "P" || event.text == "c" || event.text == "C"
+            || event.text == Key.Escape || event.text == " " || event.text == Key.Return) { return accept; }
+        if !root.show-bands && (root.zoomed || root.can-zoom) && (event.text == "z" || event.text == "Z") {
+            root.toggle-zoom();
+        }
+        else if event.text == Key.Escape && (root.show-bands || root.highlighted > 0) { root.toggle-view(); }
+        else if event.text == Key.Escape && root.zoomed { root.toggle-zoom(); }
+        else if (event.text == "a" || event.text == "A") && root.inspecting { root.toggle-anchor(); }
+        else if root.can-turn && (event.text == "t" || event.text == "T") { root.visit-turn(event.modifiers.shift); }
+        else if (event.text == "h" || event.text == "H") && root.anchor > 0 && root.interval.samples > 1 {
+            root.toggle-view();
+        }
+        else if root.show-bands && root.split && root.shares && (event.text == "d" || event.text == "D") { root.toggle-changes(); }
+        else if root.show-bands && (event.text == "p" || event.text == "P") { root.toggle-shares(); }
+        else if root.show-bands && (event.text == "c" || event.text == "C") { root.toggle-split(); }
+        else if root.show-bands && event.text.is-float() && event.text.to-float() >= 1 && event.text.to-float() <= 5 {
+            root.highlight(round(event.text.to-float()));
+        }
+        else if (event.text == "s" || event.text == "S") && root.inspecting && root.anchor == 0 {
+            if event.modifiers.shift { root.inspect-range(root.changes.first, root.changes.last); }
+            else { root.inspect-range(root.segment-start, root.segment-end); }
+        }
+        else if (event.text == "g" || event.text == "G") && root.gaps.longest > 0 { root.jump(root.gaps.longest); }
+        else if (event.text == "b" || event.text == "B") && root.at-gap && root.anchor == 0 { root.inspect-gap(); }
+        else if event.modifiers.shift && event.text == Key.PageUp && root.inspecting { root.jump(root.gaps.previous); }
+        else if event.modifiers.shift && event.text == Key.PageDown && root.inspecting { root.jump(root.gaps.next); }
+        else if root.runs.length > 0 && event.text == Key.UpArrow && !event.modifiers.shift { root.move-run(-1); }
+        else if root.runs.length > 0 && event.text == Key.DownArrow && !event.modifiers.shift { root.move-run(1); }
+        else if root.match-position > 0 && event.modifiers.shift && event.text == Key.LeftArrow { root.move-match(-1); }
+        else if root.match-position > 0 && event.modifiers.shift && event.text == Key.RightArrow { root.move-match(1); }
+        else if root.inspecting && event.modifiers.shift && event.text == Key.LeftArrow { root.extend(-1); }
+        else if root.inspecting && event.modifiers.shift && event.text == Key.RightArrow { root.extend(1); }
+        else if event.text == Key.LeftArrow { root.step(-1); }
+        else if event.text == Key.RightArrow { root.step(1); }
+        else if event.text == Key.PageUp && root.inspecting && root.has-gaps { root.jump(root.previous-gap); }
+        else if event.text == Key.PageDown && root.inspecting && root.has-gaps { root.jump(root.next-gap); }
+        else if root.inspecting && root.anchor == 0 && event.text == Key.UpArrow && root.changes.rise-at > 0 { root.inspect-change(root.changes.rise-at); }
+        else if root.inspecting && root.anchor == 0 && event.text == Key.DownArrow && root.changes.fall-at > 0 { root.inspect-change(root.changes.fall-at); }
+        else if root.anchor > 0 && event.modifiers.shift && event.text == Key.UpArrow { root.jump(root.interval.high-at); }
+        else if root.anchor > 0 && event.modifiers.shift && event.text == Key.DownArrow { root.jump(root.interval.low-at); }
+        else if event.text == Key.Home { root.select(1); }
+        else if event.text == Key.End { root.select(root.count); }
+        else if event.text == Key.Escape && root.inspecting { root.select(0); }
+        else if event.text == " " || event.text == Key.Return {
+            root.select(root.inspecting ? 0 : root.count);
+        } else { return reject; }
+        return accept;
+    }
+    stack := VerticalLayout {
+        spacing: WorkbenchTheme.space-1;
+        row := HorizontalLayout {
+            spacing: 6px;
+            CursorStep {
+                forward: false;
+                enabled: root.current > 1;
+                accessible-label: @tr("Move cursor back one position") + " · " + root.source;
+                clicked => { root.step(-1); root.focus(); }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 104px;
+                border-radius: 4px;
+                border-color: root.has-focus ? WorkbenchTheme.accent : transparent;
+                border-width: 2px;
+                background: root.inspecting ? WorkbenchTheme.plot : transparent;
+                min-height: max(WorkbenchTheme.control-height, reading.preferred-height + 8px);
+                reading := Text {
+                    x: 6px;
+                    width: parent.width - 12px;
+                    height: parent.height;
+                    text: root.reference == "" ? (root.turn > 0 ? @tr("Local peak") + " · "
+                        : root.turn < 0 ? @tr("Local valley") + " · " : "") + root.caption + (root.at-gap && root.gaps.last > root.gaps.first
+                        ? " · " + @tr("Gap #{}–{}", root.gaps.first, root.gaps.last) : "")
+                        : "A " + root.reference + "   →   " + root.caption + "   ·   " + root.comparison;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    color: root.inspecting ? WorkbenchTheme.accent : WorkbenchTheme.foreground;
+                    font-weight: root.inspecting ? 600 : 400;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: root.source + " · " + self.text;
+                    accessible-live-region: polite;
+                }
+            }
+            CursorStep {
+                forward: true;
+                enabled: root.current < root.count;
+                accessible-label: @tr("Move cursor towards the latest reading") + " · " + root.source;
+                clicked => { root.step(1); root.focus(); }
+            }
+            if root.can-turn : Button {
+                height: WorkbenchTheme.control-height;
+                text: @tr("Turns") + " " + root.changes.turns.length;
+                accessible-label: @tr("Next peak or valley (T), previous (Shift+T)") + " · " + root.source;
+                clicked => { root.visit-turn(false); }
+            }
+            Button {
+                height: WorkbenchTheme.control-height;
+                visible: !root.at-gap || root.anchor > 0;
+                text: root.anchor > 0 ? @tr("Clear A") : @tr("Pin A");
+                accessible-label: (root.anchor > 0 ? @tr("Clear reference") : @tr("Pin reading as reference"))
+                    + " · " + root.source + " (A)";
+                enabled: root.inspecting && (root.anchor > 0 || root.observed);
+                clicked => { root.toggle-anchor(); }
+            }
+            if !root.show-bands && (root.can-zoom || root.zoomed) : Button {
+                height: WorkbenchTheme.control-height;
+                text: root.zoomed ? @tr("Full chart") : @tr("Zoom");
+                accessible-label: (root.zoomed ? @tr("Restore the full chart") : @tr("Zoom to the selected range"))
+                    + " · " + root.source + " (Z)";
+                clicked => { root.toggle-zoom(); }
+            }
+            if root.at-gap && root.anchor == 0 : Button {
+                height: WorkbenchTheme.control-height;
+                text: root.bounded-gap ? @tr("Compare #{} ↔ #{}", root.gaps.before, root.gaps.after)
+                    : @tr("Reading #{}", max(root.gaps.before, root.gaps.after));
+                accessible-label: self.text + " · " + root.source + " (B)";
+                clicked => { root.inspect-gap(); }
+            }
+            Button {
+                height: WorkbenchTheme.control-height;
+                text: root.inspecting ? @tr("Close cursor") : @tr("Cursor");
+                accessible-label: self.text + " · " + root.source;
+                clicked => { root.select(root.inspecting ? 0 : root.count); root.focus(); }
+            }
+        }
+        if root.inspecting && (root.has-gaps || root.anchor > 0 || root.changes.last > root.changes.first) : HorizontalLayout {
+            spacing: WorkbenchTheme.space-1;
+            if root.has-gaps && root.match-position == 0 : Button {
+                height: WorkbenchTheme.control-height;
+                text: "‹ " + @tr("Gap");
+                accessible-label: @tr("Previous gap") + " · " + root.source + " (PgUp)";
+                enabled: root.previous-gap > 0;
+                clicked => { root.jump(root.previous-gap); }
+            }
+            if root.has-gaps && root.match-position == 0 : Button {
+                height: WorkbenchTheme.control-height;
+                text: @tr("Gap") + " ›";
+                accessible-label: @tr("Next gap") + " · " + root.source + " (PgDn)";
+                enabled: root.next-gap > 0;
+                clicked => { root.jump(root.next-gap); }
+            }
+            if root.match-position > 0 : Button {
+                height: WorkbenchTheme.control-height;
+                text: "‹ " + @tr("Point");
+                accessible-label: @tr("Previous reading in band") + " · " + root.source + " (Shift+←)";
+                enabled: root.earlier;
+                clicked => { root.move-match(-1); }
+            }
+            if root.match-position > 0 : Button {
+                height: WorkbenchTheme.control-height;
+                text: @tr("Point") + " ›";
+                accessible-label: @tr("Next reading in band") + " · " + root.source + " (Shift+→)";
+                enabled: root.later;
+                clicked => { root.move-match(1); }
+            }
+            if root.anchor == 0 && root.has-segment : Button {
+                height: WorkbenchTheme.control-height;
+                text: @tr("Segment") + " #" + root.segment-start + "–" + root.segment-end;
+                accessible-label: @tr("Select uninterrupted readings around the cursor") + " · " + root.source + " (S)";
+                clicked => { root.inspect-range(root.segment-start, root.segment-end); }
+            }
+            if root.anchor == 0 && root.changes.last > root.changes.first
+                && (root.changes.first != root.segment-start || root.changes.last != root.segment-end) : Button {
+                height: WorkbenchTheme.control-height;
+                text: @tr("Full range");
+                accessible-label: @tr("Select first to last reading, including gaps") + " · " + root.source + " (Shift+S)";
+                clicked => { root.inspect-range(root.changes.first, root.changes.last); }
+            }
+            if root.anchor == 0 && root.changes.rise-at > 0 : Button {
+                text: "↑ " + root.rise;
+                accessible-label: @tr("Compare largest rise") + " · " + root.rise + " · " + root.source;
+                height: WorkbenchTheme.control-height;
+                clicked => { root.inspect-change(root.changes.rise-at); }
+            }
+            if root.anchor == 0 && root.changes.fall-at > 0 : Button {
+                text: "↓ " + root.fall;
+                accessible-label: @tr("Compare largest drop") + " · " + root.fall + " · " + root.source;
+                height: WorkbenchTheme.control-height;
+                clicked => { root.inspect-change(root.changes.fall-at); }
+            }
+            if root.anchor > 0 && root.interval.samples > 1 : Button {
+                text: root.show-bands ? @tr("Trend") : root.highlighted-range != ""
+                    ? @tr("Band {} · {}", root.highlighted, root.interval.bands[root.highlighted - 1]) : @tr("Histogram");
+                height: WorkbenchTheme.control-height;
+                accessible-label: self.text + " · " + root.source + " (H)";
+                clicked => { root.toggle-view(); root.focus(); }
+            }
+            if root.runs.length > 1 : Button {
+                text: "↑ " + @tr("Previous run");
+                accessible-label: self.text + " · " + root.source;
+                enabled: root.run-index > 0;
+                height: WorkbenchTheme.control-height;
+                clicked => { root.move-run(-1); }
+            }
+            if root.runs.length <= 1 && root.anchor > 0 && root.interval.samples > 1 : Button {
+                text: "↓ #" + root.interval.low-at;
+                accessible-label: @tr("Go to minimum in selection") + " · " + root.source + " (Shift+↓)";
+                height: WorkbenchTheme.control-height;
+                clicked => { root.jump(root.interval.low-at); }
+            }
+            if root.anchor > 0 : VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 1px;
+                Text {
+                    accessible-live-region: polite;
+                    text: root.split ? root.split-summary : root.run.first > 0 ? @tr("Run {} of {}", root.run-index + 1, root.runs.length)
+                        + " · ○ " + root.highlighted-range + "\n" + root.match-caption
+                        : root.summary + (root.highlighted-range != "" ? "\n○ " + root.highlighted-range
+                        : root.interval.samples > 1 ? (root.interval.median == "" ? " · " : "\n") +
+                        @tr("Below {} · Equal {} · Above {}", root.interval.below,
+                            root.interval.samples - root.interval.above - root.interval.below, root.interval.above) : "");
+                    color: WorkbenchTheme.foreground;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: root.split ? root.source + " · " + self.text : root.run.first > 0 ? root.source + " · " + root.run-reference + " · " + self.text
+                        : @tr("Selected readings compared with their mean") + " · " + self.text;
+                }
+                if root.run.first > 0 : Rectangle {
+                    height: 6px;
+                    background: WorkbenchTheme.plot;
+                    for span[i] in root.runs : Rectangle {
+                        x: parent.width * (span.first - min(root.anchor, root.selection)) / max(1, root.interval.membership.length);
+                        width: parent.width * (span.last - span.first + 1) / max(1, root.interval.membership.length);
+                        height: i == root.run-index ? parent.height : 3px;
+                        background: i == root.run-index ? WorkbenchTheme.foreground : WorkbenchTheme.chart-violet;
+                    }
+                }
+                if !root.split && root.run.first == 0 && root.interval.samples > 1 : Rectangle {
+                    // Reserve separators before scaling. The outer segments
+                    // sit below and above the centre even in monochrome.
+                    private property <int> equal: root.interval.samples - root.interval.below - root.interval.above;
+                    private property <length> gutter: root.interval.below > 0 && root.interval.above > 0 ? min(2px, self.width / 6) : 0px;
+                    private property <length> span: self.width - (self.equal > 0 ? 2 : 1) * self.gutter;
+                    height: 4px;
+                    background: WorkbenchTheme.plot;
+                    if root.interval.below > 0 : Rectangle {
+                        x: 0px;
+                        y: 1px;
+                        height: 3px;
+                        width: parent.span * root.interval.below / max(1, root.interval.samples);
+                        background: WorkbenchTheme.chart-violet;
+                    }
+                    if self.equal > 0 : Rectangle {
+                        x: parent.gutter + parent.span * root.interval.below / max(1, root.interval.samples);
+                        width: parent.span * parent.equal / max(1, root.interval.samples);
+                        background: WorkbenchTheme.foreground;
+                    }
+                    if root.interval.above > 0 : Rectangle {
+                        y: 0px;
+                        height: 3px;
+                        width: parent.span * root.interval.above / max(1, root.interval.samples);
+                        x: parent.width - self.width;
+                        background: WorkbenchTheme.observed;
+                    }
+                }
+            }
+            if root.runs.length > 1 : Button {
+                text: "↓ " + @tr("Next run");
+                accessible-label: self.text + " · " + root.source;
+                enabled: root.run-index + 1 < root.runs.length;
+                height: WorkbenchTheme.control-height;
+                clicked => { root.move-run(1); }
+            }
+            if root.runs.length <= 1 && root.anchor > 0 && root.interval.samples > 1 : Button {
+                text: "↑ #" + root.interval.high-at;
+                accessible-label: @tr("Go to maximum in selection") + " · " + root.source + " (Shift+↑)";
+                height: WorkbenchTheme.control-height;
+                clicked => { root.jump(root.interval.high-at); }
+            }
+        }
+    }
+}
+
+export component IntervalHistogram inherits VerticalLayout {
+    in property <bool> split;
+    callback compare();
+    callback toggle-shares();
+    callback toggle-changes();
+    in property <bool> share-deltas;
+    private property <bool> comparable: root.early-total > 0 && root.late-total > 0;
+    pure function difference-label(value: float) -> string {
+        if !root.comparable { return "—"; }
+        let magnitude = round(abs(value) * 1000) / 10;
+        let sign = value > 0 ? "+" : value < 0 ? "−" : "";
+        return sign + (magnitude == 0 && value != 0 ? "<0.1" : "" + magnitude) + " pp";
+    }
+    in property <bool> shares;
+    private property <int> early-total: ceil(root.interval.membership.length / 2) - root.interval.first-gaps;
+    private property <int> late-total: root.interval.samples - root.early-total;
+    pure function label(n: int, total: int) -> string {
+        if total == 0 { return "—"; }
+        if !root.shares { return "" + n; }
+        let percent = round(100 * n / total);
+        if n > 0 && percent == 0 { return "<1%"; }
+        if n < total && percent == 100 { return ">99%"; }
+        return percent + "%";
+    }
+    pure function scale(n: int, total: int) -> float {
+        let peak = root.split ? root.interval.split-peak : root.interval.peak;
+        return n / max(1, root.shares ? total : peak);
+    }
+    callback highlight(int);
+    in property <TrendRange> interval;
+    pure callback limits(int) -> string;
+    in property <bool> compact;
+    height: root.compact ? 150px : 220px;
+    alignment: center;
+    spacing: WorkbenchTheme.space-1;
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        Text {
+            horizontal-stretch: 1;
+            text: root.share-deltas ? (root.comparable
+                ? @tr("Last − first · ±100 pp · {} / {} readings", root.early-total, root.late-total)
+                : @tr("Comparison needs readings in both halves"))
+                : root.shares ? (root.split
+                ? @tr("0–100% · ■ {} readings · □ {} readings · Gaps {} / {}", root.early-total, root.late-total, root.interval.first-gaps, root.interval.gaps - root.interval.first-gaps)
+                : @tr("0–100% · {} readings · {} gaps excluded", root.interval.samples, root.interval.gaps))
+                : root.split ? @tr("By position · ■ First {} · □ Last {} · Gaps {} / {}",
+                ceil(root.interval.membership.length / 2), floor(root.interval.membership.length / 2),
+                root.interval.first-gaps, root.interval.gaps - root.interval.first-gaps)
+                : (root.interval.bands.length == 1 ? @tr("All readings equal")
+                    : @tr("Count by equal range · minimum to maximum")) + " · " + @tr("Select a bar to locate readings")
+                + (root.interval.cursor-band > 0 ? " · " + @tr("Cursor in band {}", root.interval.cursor-band)
+                    : " · " + @tr("Cursor in gap"));
+            color: WorkbenchTheme.foreground;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            accessible-role: text;
+            accessible-live-region: polite;
+            accessible-label: self.text;
+        }
+        if root.split && root.shares : Button {
+            text: root.share-deltas ? @tr("Pairs") : @tr("Difference");
+            accessible-label: self.text + " (D)";
+            height: WorkbenchTheme.control-height;
+            clicked => { root.toggle-changes(); }
+        }
+        Button {
+            text: root.shares ? @tr("Counts") : @tr("Percentages");
+            accessible-label: self.text + " (P)";
+            height: WorkbenchTheme.control-height;
+            clicked => { root.toggle-shares(); }
+        }
+        Button {
+            text: root.split ? @tr("Totals") : @tr("Compare halves");
+            accessible-label: self.text + " (C)";
+            height: WorkbenchTheme.control-height;
+            clicked => { root.compare(); }
+        }
+    }
+    HorizontalLayout {
+        height: root.compact ? 110px : 168px;
+        spacing: WorkbenchTheme.space-1;
+        for count[i] in root.interval.bands : Rectangle {
+            private property <int> early: root.interval.first-bands[i];
+            private property <int> late: count - self.early;
+            private property <float> change: self.late / max(1, root.late-total)
+                - self.early / max(1, root.early-total);
+            private property <string> caption: root.share-deltas ? root.difference-label(self.change) : root.split
+                ? root.label(self.early, root.early-total) + " / " + root.label(self.late, root.late-total)
+                : root.label(count, root.interval.samples);
+            private property <string> details: (root.split ? " · " + @tr("First half {} · Second half {}", self.early, self.late) : "")
+                + (root.shares ? " · " + self.caption : "");
+            private property <bool> current-band: i + 1 == root.interval.cursor-band;
+            horizontal-stretch: 1;
+            background: WorkbenchTheme.plot;
+            border-color: self.current-band ? WorkbenchTheme.foreground : WorkbenchTheme.border;
+            border-width: self.current-band ? 2px : 1px;
+            private property <string> limits: root.limits(i + 1);
+            if root.share-deltas && root.comparable && self.change != 0 : Rectangle {
+                width: parent.width * 0.62;
+                x: (parent.width - self.width) / 2;
+                height: max(2px, (parent.height - 50px) * abs(parent.change) / 2);
+                y: parent.height / 2 - 1px - (parent.change > 0 ? self.height : 0px);
+                background: parent.change > 0 ? WorkbenchTheme.chart-violet : WorkbenchTheme.observed;
+            }
+            if root.shares : Rectangle {
+                x: 4px;
+                width: parent.width - 8px;
+                y: parent.height - 26px - (parent.height - 50px) / 2;
+                height: 1px;
+                background: root.share-deltas ? WorkbenchTheme.foreground : WorkbenchTheme.chart-grid;
+                accessible-role: none;
+            }
+            if count == 0 : Text {
+                text: "";
+                accessible-role: text;
+                accessible-label: @tr("Band {} · {} readings", i + 1, count) + " · " + parent.limits + parent.details;
+            }
+            if count > 0 : FocusScope {
+                accessible-role: button;
+                accessible-label: @tr("Locate band {} · {} readings", i + 1, count) + " · " + parent.limits + parent.details;
+                accessible-action-default => { root.highlight(i + 1); }
+                key-pressed(event) => {
+                    if event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
+                    if event.text != Key.Return && event.text != " " { return reject; }
+                    root.highlight(i + 1);
+                    return accept;
+                }
+                Rectangle {
+                    border-width: 3px;
+                    border-color: parent.has-focus || hit.has-hover ? WorkbenchTheme.accent : transparent;
+                }
+                hit := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.highlight(i + 1); }
+                }
+            }
+            Text {
+                y: parent.height - 23px;
+                height: 20px;
+                width: parent.width - 6px;
+                x: 3px;
+                text: parent.limits;
+                font-size: 12px;
+                color: WorkbenchTheme.foreground;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                y: 2px;
+                height: 22px;
+                text: (parent.current-band ? "● " : "") + parent.caption;
+                color: WorkbenchTheme.foreground;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if root.split && !root.share-deltas && self.early > 0 : Rectangle {
+                width: parent.width * 0.34;
+                x: parent.width * 0.14;
+                height: max(2px, (parent.height - 50px) * root.scale(parent.early, root.early-total));
+                y: parent.height - 26px - self.height;
+                background: WorkbenchTheme.observed;
+            }
+            if root.split && !root.share-deltas && self.late > 0 : Rectangle {
+                width: parent.width * 0.34;
+                x: parent.width * 0.52;
+                height: max(2px, (parent.height - 50px) * root.scale(parent.late, root.late-total));
+                y: parent.height - 26px - self.height;
+                border-width: 3px;
+                border-color: WorkbenchTheme.chart-violet;
+            }
+            if !root.split && count > 0 : Rectangle {
+                width: parent.width * 0.72;
+                x: (parent.width - self.width) / 2;
+                height: max(2px, (parent.height - 50px) * root.scale(count, root.interval.samples));
+                y: parent.height - 26px - self.height;
+                background: parent.current-band ? WorkbenchTheme.chart-violet : WorkbenchTheme.observed;
+            }
+        }
+    }
+}

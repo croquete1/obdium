@@ -9,14 +9,16 @@ use crate::{
 };
 use obdium::live_history::LiveHistorySample;
 use obdium::scalar::{Scalar, UnitPreferences};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(super) struct Player {
     pub file: Arc<Archive>,
     pub clock: Transport,
+    pub longest: Option<(u64, u64)>,
     pub view: View,
+    pub(super) cards: super::super::cards::Cards<(Lane<Source>, u64)>,
     // Only the differences are meaningful. Never compare this time base to
     // the session or use any file timestamp to refresh a live reading.
     epoch: Instant,
@@ -60,13 +62,50 @@ fn timestamp(ui: &PreviewWindow, ns: u64) -> SharedString {
     format!("{minutes:02}:{seconds}").into()
 }
 
+// Use the full file's ordered, unique observation times, independent of
+// PID selection. A quiet interval is not evidence of an ECU failure.
+fn density(instants: &[u64]) -> Vec<i32> {
+    let Some(&end) = instants.last().filter(|&&t| t > 0) else {
+        return Vec::new();
+    };
+    let count = instants.len().clamp(1, 36);
+    let mut bins = vec![0; count];
+    for &time in instants {
+        let index = u128::from(time) * count as u128 / u128::from(end);
+        bins[(index as usize).min(count - 1)] += 1;
+    }
+    bins
+}
+
+fn longest_interval(instants: &[u64]) -> Option<(u64, u64)> {
+    // Resolve equal durations to the first occurrence.
+    instants
+        .windows(2)
+        .rev()
+        .filter(|w| w[1] > w[0])
+        .max_by_key(|w| w[1] - w[0])
+        .map(|w| (w[0], w[1]))
+}
+
+#[test]
+fn overview_keeps_empty_periods_and_the_exact_last_instant() {
+    assert!(density(&[0]).is_empty());
+    assert_eq!(longest_interval(&[0]), None);
+    assert_eq!(density(&[0, 1, 2, 99, 100]), [3, 0, 0, 0, 2]);
+    assert_eq!(density(&[0, 1, u64::MAX]), [2, 0, 1]);
+    assert_eq!(longest_interval(&[0, 1, 2, 99, 100]), Some((2, 99)));
+    assert_eq!(longest_interval(&[0, 5, 10]), Some((0, 5)));
+}
+
 impl Player {
     pub fn new(file: Archive, now: Instant) -> Option<Self> {
         now.checked_add(Duration::from_nanos(file.end()))?;
         Some(Self {
             clock: Transport::new(file.end()),
+            longest: longest_interval(&file.instants),
             file: Arc::new(file),
             view: View::default(),
+            cards: Default::default(),
             epoch: now,
             frame: None,
             next_age: None,
@@ -107,10 +146,11 @@ impl Player {
         latest: Option<Instant>,
         cutoff: u64,
         units: UnitPreferences,
+        limit: usize,
     ) -> Option<Vec<Option<LiveHistorySample>>> {
         let target = diagnostic_view::preferred_live_unit(track.pid, units);
         let count = track.samples.partition_point(|s| s.age_ns >= cutoff);
-        let window = &track.samples[count.saturating_sub(self.view.limit())..count];
+        let window = &track.samples[count.saturating_sub(limit)..count];
         let mut points = Vec::with_capacity(window.len() * 2);
         for (i, sample) in window.iter().enumerate() {
             let source = Scalar {
@@ -134,12 +174,112 @@ impl Player {
             if sample.gap_after
                 && (i + 1 < window.len()
                     || reported_missing
-                    || self.clock.position() == self.file.end())
+                    || cutoff == self.file.oldest - self.file.end())
             {
                 points.push(None);
             }
         }
         Some(points)
+    }
+
+    pub(super) fn overview_row(
+        &self,
+        ui: &PreviewWindow,
+        track: &Track,
+        units: UnitPreferences,
+    ) -> super::overview::LaneView {
+        let span = Duration::from_nanos(self.file.end());
+        let cutoff = self.file.oldest - self.file.end();
+        let latest = self
+            .file
+            .latest(track, cutoff)
+            .and_then(|at| self.instant(at));
+        let points = self.window(
+            track,
+            latest,
+            cutoff,
+            units,
+            obdium::live_history::MAX_LIVE_HISTORY_SAMPLES_PER_SERIES,
+        );
+        let (mut row, extrema) = plot::whole_trace(points.as_deref(), self.epoch, span, latest);
+        let ordinal = |at: Instant| {
+            let time = at.checked_duration_since(self.epoch)?;
+            let index = self
+                .file
+                .instants
+                .binary_search(&u64::try_from(time.as_nanos()).ok()?)
+                .ok()?;
+            Some((index + 1) as i32)
+        };
+        let [minimum, maximum] = extrema
+            .map(|pair| pair.map(|at| ordinal(at).unwrap_or_default()))
+            .unwrap_or_default();
+        row.title = localized_live_pid_name(ui, track.pid);
+        row.source = label(ui, track.source);
+        row.code = format!("01{:02X}", track.pid.number()).into();
+        super::overview::LaneView {
+            row,
+            minimum,
+            maximum,
+        }
+    }
+
+    pub(super) fn card_action(&mut self, action: crate::CardAction, key: i32, text: SharedString) {
+        let position = self.clock.position();
+        let lanes = self.lanes(self.file.oldest - position);
+        self.cards
+            .command(&mut self.view, action, key, text, |index| {
+                let lane = lanes.get(index)?;
+                lane.at?;
+                Some((lane.clone(), position))
+            });
+    }
+
+    fn present_cards(&mut self, ui: &PreviewWindow, units: UnitPreferences) {
+        let position = self.clock.position();
+        let cutoff = self.file.oldest - position;
+        let lanes = self.lanes(cutoff);
+        let mut cards = std::mem::take(&mut self.cards);
+        let mut next = None;
+        let now = self.instant(cutoff);
+        let page = cards.page(
+            ui,
+            &lanes,
+            |id| label(ui, id),
+            |id, current, frozen| {
+                let (lane, when) = frozen.map_or((current, position), |(lane, when)| (lane, *when));
+                let Some(now) = now else {
+                    let mut draft = plot::CardDraft::default();
+                    draft.card.status = crate::ReadingState::Invalid;
+                    return draft;
+                };
+                let points = self.file.tracks.get(id).and_then(|track| {
+                    self.window(
+                        track,
+                        lane.at,
+                        self.file.oldest - when,
+                        units,
+                        obdium::live_history::MAX_LIVE_HISTORY_SAMPLES_PER_SERIES,
+                    )
+                });
+                if let Some(at) = lane.at {
+                    let elapsed = now.saturating_duration_since(at);
+                    let delay = 1_000_000_000 - u64::from(elapsed.subsec_nanos());
+                    next = Some(next.map_or(delay, |x: u64| x.min(delay)));
+                }
+                plot::prepare_card(
+                    lane,
+                    points,
+                    now,
+                    false,
+                    Some(self.epoch),
+                    frozen.map(|_| ui.get_language_index()),
+                )
+            },
+        );
+        self.cards = cards;
+        self.next_age = next.and_then(|delay| position.checked_add(delay));
+        ui.global::<crate::CardPanel>().set_recorded(page);
     }
 
     fn chart(&mut self, ui: &PreviewWindow, units: UnitPreferences) -> ChartData {
@@ -158,7 +298,7 @@ impl Player {
                     .tracks
                     .iter()
                     .find(|t| t.pid == lane.pid && t.source == lane.source)?;
-                self.window(track, lane.at, cutoff, units)
+                self.window(track, lane.at, cutoff, units, self.view.limit())
             })
             .collect::<Vec<_>>();
         let Some(now) = self.instant(cutoff) else {
@@ -191,7 +331,8 @@ impl Player {
             row.title = localized_live_pid_name(ui, lane.pid);
             row.source = label(ui, lane.source);
         }
-        self.view.update_limit(axis.steps);
+        presentation::retain_percentiles(&mut rows, previous.traces);
+        axis.sync(&mut self.view);
         let sources = std::iter::once(ui.global::<WatchPanel>().get_all_sources())
             .chain(self.file.sources.iter().map(|&id| label(ui, id)))
             .collect();
@@ -201,7 +342,10 @@ impl Player {
             ModelRc::default()
         };
         ChartData {
+            stacked: self.view.stacked(),
             common_ticks: presentation::common_ticks(&rows),
+            pair: axis.pair,
+            time_pin: axis.time_pin,
             layouts,
             traces: ModelRc::new(VecModel::from(rows)),
             legend,
@@ -211,6 +355,7 @@ impl Player {
             cursor_x: axis.cursor_x,
             cursor_positions: axis.positions,
             cursor: self.view.cursor as i32,
+            inspecting: self.view.inspecting(),
             max_cursor: self.view.max_cursor as i32,
             page: self.view.page as i32,
             pages: self.view.pages as i32,
@@ -228,6 +373,20 @@ impl Player {
         }
         let position = self.clock.position();
         let instant = self.file.instants.partition_point(|&v| v <= position);
+        // A held card must never reveal an observation from the future,
+        // even when the user rewinds outside the dashboard or via the map.
+        if self
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.position > position)
+        {
+            self.cards.retain(|(_, at)| *at <= position);
+        }
+        if self.frame.is_none() {
+            let bins = density(&self.file.instants);
+            panel.set_density_peak(bins.iter().copied().max().unwrap_or_default());
+            panel.set_density(ModelRc::new(VecModel::from(bins)));
+        }
         let language = ui.get_language_index();
         let updated = self
             .frame
@@ -236,6 +395,11 @@ impl Player {
         if updated {
             panel.set_kind(self.file.kind());
             panel.set_duration(timestamp(ui, self.file.end()));
+            panel.set_longest_duration(
+                self.longest
+                    .map(|(a, b)| timestamp(ui, b - a))
+                    .unwrap_or_default(),
+            );
             panel.set_total(self.file.instants.len() as i32);
         }
         if force
@@ -246,6 +410,7 @@ impl Player {
                 .is_none_or(|frame| frame.position != position)
         {
             panel.set_elapsed(timestamp(ui, position));
+            panel.set_interval_start(self.longest.is_some_and(|(a, _)| position == a));
             panel.set_first(position == 0);
             panel.set_last(position == self.file.end());
             panel.set_instant(instant as i32);
@@ -262,7 +427,18 @@ impl Player {
                 .is_none_or(|frame| frame.instant != instant)
             || self.next_age.is_some_and(|due| position >= due)
         {
-            panel.set_plot(self.chart(ui, units));
+            if self.cards.active {
+                if panel.get_plot().traces.row_count() > 0 {
+                    panel.set_plot(ChartData::default());
+                }
+                self.present_cards(ui, units);
+            } else {
+                let cards = ui.global::<crate::CardPanel>();
+                if cards.get_recorded().active {
+                    cards.set_recorded(Default::default());
+                }
+                panel.set_plot(self.chart(ui, units));
+            }
             panel.set_mode(self.view.mode);
             panel.set_filter(self.view.filter as i32);
             panel.set_isolated(self.view.isolated as i32);

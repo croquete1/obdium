@@ -1,9 +1,12 @@
-import { Button, Slider, ScrollView } from "std-widgets.slint";
+import { FilePage, FileMarker, RecordingMap } from "recording-map.slint";
+import { Slider } from "std-widgets.slint";
+import { Button } from "workbench-button.slint";
 import { ComboBox } from "choice.slint";
-import { TracePage, ChartData, WatchAction, MonitorSummary } from "live-workbench.slint";
+import { TracePage, ChartViewport, ChartData, WatchAction, MonitorSummary } from "live-workbench.slint";
+import { Dashboard, CardPanel } from "dashboard.slint";
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert } from "workbench-theme.slint";
 
-export enum PlaybackAction { open, example, unload, toggle, pause, previous, next, seek, rate, prepare, cancel, share }
+export enum PlaybackAction { open, example, unload, toggle, pause, previous, next, seek, rate, prepare, cancel, share, interval, map, mark, map-page, map-row, return-to-plot, visit }
 export enum RecordingKind { none, example, simulated, recorded, shared-simulated, shared-recorded }
 export enum FileFeedback { idle, loading, cancelled, invalid, too-large, io, expired }
 
@@ -17,6 +20,10 @@ export global PlaybackPanel {
     in-out property <bool> last;
     in-out property <int> instant;
     in-out property <int> total;
+    in-out property <[int]> density;
+    in-out property <int> density-peak;
+    in-out property <string> longest-duration;
+    in-out property <bool> interval-start;
     in-out property <float> position;
     in-out property <string> elapsed;
     in-out property <string> duration;
@@ -27,11 +34,18 @@ export global PlaybackPanel {
     in-out property <int> filter;
     in-out property <int> isolated;
     in-out property <int> window-index: 2;
+    in-out property <FilePage> file-page;
+    in-out property <FileMarker> file-marker;
+    out property <bool> mapping: PlaybackPanel.file-page.rows.length > 0;
+    callback nearest-file-instant(float) -> int;
     callback request(PlaybackAction, int);
     callback navigate(WatchAction, int);
 
     out property <bool> loaded: PlaybackPanel.kind != RecordingKind.none;
     out property <bool> loading: PlaybackPanel.feedback == FileFeedback.loading;
+    out property <string> state-label: PlaybackPanel.total == 1 ? @tr("Single instant")
+        : PlaybackPanel.playing ? @tr("Playing")
+        : PlaybackPanel.last ? @tr("End of recording") : @tr("Paused");
     out property <string> open-title: @tr("Open a monitor JSON file");
     out property <string> save-title: @tr("Save a separate copy");
     out property <string> origin:
@@ -41,7 +55,9 @@ export global PlaybackPanel {
         : PlaybackPanel.kind == RecordingKind.shared-simulated ? @tr("Shared copy · Simulation · Unverified")
         : PlaybackPanel.kind == RecordingKind.shared-recorded ? @tr("Shared copy · Diagnostic session · Unverified")
         : @tr("Offline · Read-only");
-    out property <string> message:
+    out property <string> message: PlaybackPanel.loaded && !PlaybackPanel.loading && PlaybackPanel.feedback != FileFeedback.idle
+        ? PlaybackPanel.reason + " " + @tr("The previous timeline is still open.") : PlaybackPanel.reason;
+    private property <string> reason:
         PlaybackPanel.feedback == FileFeedback.loading ? @tr("Choose a local JSON file within five minutes.")
         : PlaybackPanel.feedback == FileFeedback.cancelled ? @tr("No file selected.")
         : PlaybackPanel.feedback == FileFeedback.too-large ? @tr("The file exceeds the 8 MiB limit.")
@@ -66,17 +82,147 @@ component PlaybackButton inherits Button {
     horizontal-stretch: 0;
 }
 
-component Controls inherits VerticalLayout {
+component OpenMonitorButton inherits PlaybackButton {
+    horizontal-stretch: 1;
+    text: @tr("Open monitor JSON…");
+    primary: true;
+}
+
+export component PlaybackEntry inherits WorkbenchResultCard {
+    private property <bool> stacked: root.available-width < 650px;
+    private property <bool> can-open: root.available && !root.exporting;
+    function open-file() {
+        root.open(false);
+        PlaybackPanel.request(PlaybackAction.open, 0);
+    }
+    in property <length> available-width;
+    in property <bool> available;
+    in property <bool> exporting;
+    callback open(bool);
+    forward-focus: timeline;
+    Caption {
+        text: PlaybackPanel.loaded
+            ? PlaybackPanel.origin + " · " + PlaybackPanel.state-label
+                + " · " + @tr("Instant {} of {}", PlaybackPanel.instant, PlaybackPanel.total)
+                + " · " + PlaybackPanel.elapsed + " / " + PlaybackPanel.duration
+            : @tr("Monitor exports (JSON, up to 8 MiB) compare parameters over time. For request recordings, use the PID reader below.");
+    }
+    if !PlaybackPanel.loaded && root.stacked : OpenMonitorButton {
+        enabled: root.can-open;
+        clicked => { root.open-file(); }
+    }
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        if !PlaybackPanel.loaded && !root.stacked : OpenMonitorButton {
+            enabled: root.can-open;
+            clicked => { root.open-file(); }
+        }
+        if PlaybackPanel.loaded : PlaybackButton {
+            horizontal-stretch: 1;
+            text: @tr("File map");
+            enabled: root.available && !root.exporting && !PlaybackPanel.loading && !PlaybackPanel.preparing;
+            clicked => {
+                root.open(false);
+                PlaybackPanel.request(PlaybackAction.map, 0);
+            }
+        }
+        timeline := PlaybackButton {
+            horizontal-stretch: 1;
+            text: PlaybackPanel.loaded ? @tr("Return to timeline") : @tr("Monitor timeline…");
+            primary: PlaybackPanel.loaded;
+            enabled: root.available;
+            clicked => { root.open(false); }
+        }
+        if !PlaybackPanel.loaded : PlaybackButton {
+            horizontal-stretch: 1;
+            text: @tr("Try an example");
+            enabled: root.available && !root.exporting;
+            clicked => { root.open(true); }
+        }
+    }
+}
+
+component FileOverview inherits HorizontalLayout {
+    in property <bool> enabled;
+    height: WorkbenchTheme.control-height;
+    spacing: WorkbenchTheme.space-2;
+    Caption {
+        text: @tr("Instants per interval") + " · 0–" + PlaybackPanel.density-peak;
+        vertical-alignment: center;
+        accessible-label: self.text;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        background: WorkbenchTheme.plot;
+        border-width: 1px;
+        border-color: WorkbenchTheme.chart-grid;
+        accessible-role: text;
+        accessible-label: @tr("{} equal time intervals · Maximum {} instants", PlaybackPanel.density.length, PlaybackPanel.density-peak);
+        for count[i] in PlaybackPanel.density : Rectangle {
+            private property <length> step: (parent.width - 4px) / max(1, PlaybackPanel.density.length);
+            width: max(1px, self.step - 2px);
+            x: 3px + i * self.step;
+            y: parent.height - self.height - 4px;
+            height: count == 0 ? 0px : max(2px, (parent.height - 9px) * count / max(1, PlaybackPanel.density-peak));
+            background: WorkbenchTheme.accent;
+        }
+        Rectangle {
+            // The outside stroke contrasts with filled bins and the inner
+            // line stays visible over an empty stretch of the file.
+            x: (parent.width - self.width) * clamp(PlaybackPanel.position / 10000, 0, 1);
+            width: 5px;
+            background: WorkbenchTheme.plot;
+            Rectangle { width: 3px; background: WorkbenchTheme.foreground; }
+            Rectangle {
+                height: 5px;
+                width: 5px;
+                y: 0px;
+                background: WorkbenchTheme.warning;
+            }
+        }
+    }
+    PlaybackButton {
+        text: (PlaybackPanel.interval-start ? "→ " : "← ") + @tr("Longest interval") + " · " + PlaybackPanel.longest-duration;
+        accessible-label: (PlaybackPanel.interval-start ? @tr("End of longest interval") : @tr("Start of longest interval"))
+            + " · " + PlaybackPanel.longest-duration;
+        enabled: root.enabled;
+        clicked => { PlaybackPanel.request(PlaybackAction.interval, 0); }
+    }
+}
+
+component TransportState inherits Caption {
+    text: PlaybackPanel.state-label;
+    color: WorkbenchTheme.accent;
+    font-weight: 600;
+    horizontal-alignment: right;
+}
+
+component RecordingPosition inherits VerticalLayout {
+    // At short heights a second line here can push the last statistics
+    // under the viewport. Keep the same slider and the spoken index.
+    out property <bool> brief: root.compact && !root.stacked && !root.overview && root.width >= 440px;
+    private property <string> instant-label: @tr("Instant {} of {}", PlaybackPanel.instant, PlaybackPanel.total);
+    in property <bool> overview;
+    if root.overview && PlaybackPanel.density.length > 1 : FileOverview { enabled: root.enabled; }
+    in property <bool> stacked;
     in property <bool> compact;
     in property <bool> enabled;
-    private property <string> state-label: PlaybackPanel.total == 1 ? @tr("Single instant")
-        : PlaybackPanel.playing ? @tr("Playing")
-        : PlaybackPanel.last ? @tr("End of recording") : @tr("Paused");
-    spacing: 4px;
-    HorizontalLayout {
-        spacing: 10px;
+    private property <string> clock: PlaybackPanel.elapsed + " / " + PlaybackPanel.duration;
+    spacing: 2px;
+    if root.stacked : HorizontalLayout {
+        spacing: 6px;
         Caption {
-            text: PlaybackPanel.elapsed + " / " + PlaybackPanel.duration;
+            text: root.clock;
+            font-weight: 600;
+            font-size: 15px;
+            horizontal-stretch: 1;
+        }
+        TransportState { }
+    }
+    HorizontalLayout {
+        spacing: root.brief ? 6px : 10px;
+        if !root.stacked : Caption {
+            text: root.clock;
             font-weight: 600;
             font-size: 15px;
         }
@@ -91,79 +237,130 @@ component Controls inherits VerticalLayout {
             accessible-label: @tr("Playback position");
             changed(value) => { PlaybackPanel.request(PlaybackAction.seek, round(value)); }
         }
+        if root.brief : TransportState { }
         VerticalLayout {
-            min-width: 128px;
+            min-width: root.brief ? 44px : 128px;
             alignment: center;
-            if root.compact : Caption {
-                text: root.state-label;
-                color: WorkbenchTheme.accent;
-                font-weight: 600;
-                horizontal-alignment: right;
-            }
+            if root.compact && !root.stacked && !root.brief : TransportState { }
             Caption {
-                text: @tr("Instant {} of {}", PlaybackPanel.instant, PlaybackPanel.total);
+                text: root.brief ? PlaybackPanel.instant + " / " + PlaybackPanel.total : root.instant-label;
+                accessible-label: root.instant-label;
                 horizontal-alignment: right;
             }
-        }
-    }
-    HorizontalLayout {
-        spacing: 6px;
-        if !root.compact : Caption {
-            text: root.state-label;
-            min-width: 96px;
-            font-weight: 600;
-            color: WorkbenchTheme.accent;
-            horizontal-stretch: 1;
-        }
-        PlaybackButton {
-            text: @tr("Start");
-            enabled: root.enabled && !PlaybackPanel.first;
-            clicked => { PlaybackPanel.request(PlaybackAction.seek, 0); }
-        }
-        PlaybackButton {
-            text: @tr("Previous");
-            accessible-label: @tr("Previous instant");
-            enabled: root.enabled && !PlaybackPanel.first;
-            clicked => { PlaybackPanel.request(PlaybackAction.previous, 0); }
-        }
-        PlaybackButton {
-            text: PlaybackPanel.playing ? @tr("Pause")
-                : PlaybackPanel.last && PlaybackPanel.total > 1 ? @tr("Replay") : @tr("Play");
-            enabled: root.enabled && PlaybackPanel.total > 1;
-            min-width: root.compact ? 88px : 124px;
-            horizontal-stretch: root.compact ? 1 : 0;
-            primary: true;
-            clicked => { PlaybackPanel.request(PlaybackAction.toggle, 0); }
-        }
-        PlaybackButton {
-            text: @tr("Next");
-            accessible-label: @tr("Next instant");
-            enabled: root.enabled && !PlaybackPanel.last;
-            clicked => { PlaybackPanel.request(PlaybackAction.next, 0); }
-        }
-        PlaybackButton {
-            text: @tr("End");
-            enabled: root.enabled && !PlaybackPanel.last;
-            clicked => { PlaybackPanel.request(PlaybackAction.seek, 10000); }
-        }
-        if !root.compact : Caption {
-            text: @tr("Speed");
-            horizontal-stretch: 1;
-            horizontal-alignment: right;
-        }
-        ComboBox {
-            preferred-height: WorkbenchTheme.control-height;
-            width: 92px;
-            model: [@tr("0.25×"), @tr("0.5×"), "1×", "2×", "4×", "8×"];
-            current-index <=> PlaybackPanel.speed;
-            accessible-label: @tr("Playback speed");
-            enabled: root.enabled && PlaybackPanel.total > 1;
-            selected(value) => { PlaybackPanel.request(PlaybackAction.rate, self.current-index); }
         }
     }
 }
 
-export component TimedPlayback inherits VerticalLayout {
+component Controls inherits HorizontalLayout {
+    in property <bool> compact;
+    in property <bool> short-steps;
+    in property <bool> enabled;
+    // Opening a recording removes the focused launcher. Keep keyboard
+    // navigation in the transport without starting playback.
+    init => {
+        if play-button.enabled { play-button.focus(); }
+    }
+    spacing: root.short-steps ? 4px : 6px;
+    if !root.compact : Caption {
+        text: PlaybackPanel.state-label;
+        min-width: 96px;
+        font-weight: 600;
+        color: WorkbenchTheme.accent;
+        horizontal-stretch: 1;
+    }
+    PlaybackButton {
+        min-width: 66px;
+        text: @tr("Start");
+        accessible-label: @tr("Start");
+        enabled: root.enabled && !PlaybackPanel.first;
+        clicked => { PlaybackPanel.request(PlaybackAction.seek, 0); }
+    }
+    PlaybackButton {
+        min-width: root.short-steps ? 44px : 72px;
+        text: root.short-steps ? "‹" : @tr("Previous");
+        accessible-label: @tr("Previous instant");
+        enabled: root.enabled && !PlaybackPanel.first;
+        clicked => { PlaybackPanel.request(PlaybackAction.previous, 0); }
+    }
+    play-button := PlaybackButton {
+        text: PlaybackPanel.playing ? @tr("Pause")
+            : PlaybackPanel.last && PlaybackPanel.total > 1 ? @tr("Replay") : @tr("Play");
+        enabled: root.enabled && PlaybackPanel.total > 1;
+        min-width: root.compact ? 88px : 124px;
+        horizontal-stretch: root.compact ? 1 : 0;
+        primary: true;
+        clicked => { PlaybackPanel.request(PlaybackAction.toggle, 0); }
+    }
+    PlaybackButton {
+        min-width: root.short-steps ? 44px : 72px;
+        text: root.short-steps ? "›" : @tr("Next");
+        accessible-label: @tr("Next instant");
+        enabled: root.enabled && !PlaybackPanel.last;
+        clicked => { PlaybackPanel.request(PlaybackAction.next, 0); }
+    }
+    PlaybackButton {
+        min-width: 66px;
+        text: @tr("End");
+        accessible-label: @tr("End");
+        enabled: root.enabled && !PlaybackPanel.last;
+        clicked => { PlaybackPanel.request(PlaybackAction.seek, 10000); }
+    }
+    if !root.compact : Caption {
+        text: @tr("Speed");
+        horizontal-stretch: 1;
+        horizontal-alignment: right;
+    }
+    ComboBox {
+        preferred-height: WorkbenchTheme.control-height;
+        width: 92px;
+        model: [@tr("0.25×"), @tr("0.5×"), "1×", "2×", "4×", "8×"];
+        current-index <=> PlaybackPanel.speed;
+        accessible-label: @tr("Playback speed");
+        enabled: root.enabled && PlaybackPanel.total > 1;
+        selected(value) => { PlaybackPanel.request(PlaybackAction.rate, self.current-index); }
+    }
+}
+
+// Keep the slider mounted as the available height changes. Switching
+// between two conditional controls would drop keyboard focus on resize.
+component PlaybackColumns inherits Rectangle {
+    in property <bool> overview;
+    in property <length> transport-width;
+    in property <length> transport-x;
+    in property <bool> side-clock;
+    in property <bool> busy;
+    out property <length> position-inset: clock.visible ? clock.height + (clock.brief ? 2px : 4px) : 0px;
+
+    vertical-stretch: 1;
+    min-height: columns.min-height;
+    min-width: max(columns.min-width, clock.visible ? clock.x + clock.min-width : 0px);
+    clock := RecordingPosition {
+        x: root.side-clock ? 0px : root.transport-x;
+        y: 0px;
+        width: root.side-clock ? WorkbenchTheme.compact-connection-width : root.transport-width;
+        height: self.preferred-height;
+        visible: PlaybackPanel.loaded && !PlaybackPanel.preparing;
+        enabled: self.visible && !root.busy;
+        compact: root.transport-width < 740px;
+        stacked: root.side-clock;
+        overview: root.overview;
+    }
+    columns := HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        @children
+    }
+}
+
+component RecordingOrigin inherits WorkbenchAlert {
+    text: PlaybackPanel.origin;
+    wrap: word-wrap;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+component PlaybackPlot inherits VerticalLayout {
+    in property <bool> wide-chart;
+    callback measured(length);
     in property <bool> exporting;
     in property <string> saved-message;
     in property <bool> header-origin;
@@ -172,21 +369,52 @@ export component TimedPlayback inherits VerticalLayout {
     // Width alone does not leave space for the second row or a legend
     // below the plot. Preserve the side list on short, wide windows.
     private property <bool> two-column-layout: root.width >= 900px && root.height >= 700px;
-    private property <bool> show-summary: PlaybackPanel.loaded && !PlaybackPanel.preparing
+    private property <bool> show-summary: PlaybackPanel.loaded && !PlaybackPanel.preparing && !CardPanel.recorded.active
         && root.width >= 738px
-        && (PlaybackPanel.mode == 1 ? root.width < 1024px || root.height < 728px
+        && (PlaybackPanel.mode == 1 ? PlaybackPanel.plot.pair.applicable || root.width < 1024px || root.height < 728px
             : PlaybackPanel.plot.traces.length > 1 && !root.two-column-layout);
     private property <bool> tight: root.compact || root.height < 450px;
+    // When the adapter toolbar is visible in a short window, put the
+    // file position above the readings and the transport above the plot.
+    private property <bool> side-clock: root.show-summary && root.tight && PlaybackPanel.mode == 0
+        && root.transport-width < 740px && !root.wide-chart;
+    // The adapter form can also occupy the side column. Keep all
+    // controls and the plot at their normal sizes. Use less space
+    // between rows to fit the first card below the session toolbar.
+    private property <bool> compact-panels: PlaybackPanel.loaded && !PlaybackPanel.preparing
+        && PlaybackPanel.mode == 0 && PlaybackPanel.isolated == 0
+        && root.height < 450px && !root.wide-chart;
+    private property <length> row-gap: root.compact-panels ? 2px : root.tight ? WorkbenchTheme.space-1 : 6px;
     callback back();
     forward-focus: back-button;
     init => { back-button.focus(); }
-    spacing: root.tight ? 4px : 6px;
-    padding: root.tight ? 6px : 12px;
+    spacing: root.row-gap;
+    private property <length> inset: root.compact-panels ? WorkbenchTheme.space-1 : root.tight ? 6px : WorkbenchTheme.space-3;
+    // The transport can be narrower than the toolbar when the readings
+    // sit next to the graph. Use the actual width left by both panels.
+    private property <length> transport-x: root.show-summary
+        ? WorkbenchTheme.compact-connection-width + WorkbenchTheme.space-2 : 0px;
+    private property <length> transport-width: root.width - 2 * root.inset - root.transport-x;
+    padding: root.inset;
+    public function focus-map() { map-button.focus(); }
     HorizontalLayout {
-        spacing: 8px;
-        WorkbenchHeading { text: @tr("Timeline"); horizontal-stretch: 1; }
+        spacing: root.compact ? 4px : 8px;
+        WorkbenchHeading {
+            text: @tr("Timeline");
+            font-size: root.compact ? 17px : 20px;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        map-button := PlaybackButton {
+            visible: PlaybackPanel.loaded && !PlaybackPanel.preparing;
+            text: @tr("Map");
+            accessible-label: @tr("File map");
+            enabled: !root.busy;
+            clicked => { PlaybackPanel.request(PlaybackAction.map, 0); }
+        }
         if PlaybackPanel.loaded && !PlaybackPanel.preparing && !root.compact : PlaybackButton {
-            text: @tr("Open monitor JSON…");
+            text: root.width < 845px ? @tr("Open JSON…") : @tr("Open monitor JSON…");
+            accessible-label: @tr("Open monitor JSON…");
             enabled: !root.busy;
             clicked => { PlaybackPanel.request(PlaybackAction.open, 0); }
         }
@@ -196,48 +424,64 @@ export component TimedPlayback inherits VerticalLayout {
             clicked => { PlaybackPanel.request(PlaybackAction.prepare, 0); }
         }
         if PlaybackPanel.loaded && !PlaybackPanel.preparing : PlaybackButton {
-            text: PlaybackPanel.kind == RecordingKind.example ? @tr("Close example") : @tr("Close file");
+            private property <string> close-title: PlaybackPanel.kind == RecordingKind.example ? @tr("Close example") : @tr("Close file");
+            text: root.compact ? @tr("Close") : self.close-title;
+            accessible-label: self.close-title;
             enabled: !root.busy;
-            clicked => { PlaybackPanel.request(PlaybackAction.unload, 0); }
+            clicked => {
+                PlaybackPanel.request(PlaybackAction.unload, 0);
+                if !PlaybackPanel.loaded { back-button.focus(); }
+            }
         }
         back-button := PlaybackButton {
-            text: @tr("Recordings");
+            private property <bool> other-reader: !PlaybackPanel.loaded && PlaybackPanel.feedback == FileFeedback.invalid;
+            text: self.other-reader ? @tr("Request recordings")
+                : root.compact ? @tr("Back") : @tr("Recordings");
+            accessible-label: root.compact && !self.other-reader ? @tr("Back to recordings") : self.text;
             enabled: !root.busy;
             clicked => { root.back(); }
         }
     }
-    if !root.header-origin : WorkbenchAlert {
-        text: PlaybackPanel.origin;
-        wrap: word-wrap;
-        accessible-role: text;
-        accessible-label: self.text;
-    }
+    if !root.header-origin : RecordingOrigin {}
     if PlaybackPanel.message != "" || root.saved-message != "" : Caption {
         text: PlaybackPanel.message != "" ? PlaybackPanel.message : root.saved-message;
         accessible-live-region: polite;
     }
-    HorizontalLayout {
-        vertical-stretch: 1;
-        spacing: 8px;
-        // Keep the entire height available for the source list, including
-        // when the adapter toolbar and recording controls are both visible.
-        if root.show-summary : MonitorSummary {
+    area := PlaybackColumns {
+        overview: root.height >= 585px && root.transport-width >= 700px && !root.side-clock;
+        transport-x: root.transport-x;
+        transport-width: root.transport-width;
+        side-clock: root.side-clock;
+        busy: root.busy;
+        if root.show-summary : VerticalLayout {
             width: WorkbenchTheme.compact-connection-width;
-            compact: true;
-            timed: true;
-            traces: PlaybackPanel.plot.traces;
-            mode: PlaybackPanel.mode;
-            cursor-time: PlaybackPanel.plot.cursor-time;
-            cursor: PlaybackPanel.plot.cursor;
-            isolated: PlaybackPanel.isolated;
+            padding-top: root.side-clock ? area.position-inset : 0px;
+            MonitorSummary {
+                vertical-stretch: 1;
+                actions-available: !root.busy;
+                control(action, value) => { PlaybackPanel.navigate(action, value); }
+                compact: true;
+                timed: true;
+                data: PlaybackPanel.plot;
+                mode: PlaybackPanel.mode;
+                isolated: PlaybackPanel.isolated;
+            }
         }
         VerticalLayout {
-            spacing: root.tight ? 4px : 6px;
+            padding-top: root.side-clock ? 0px : area.position-inset;
+            spacing: root.row-gap;
             if PlaybackPanel.loaded && !PlaybackPanel.preparing : Controls {
-                compact: root.compact || (root.show-summary && root.width < 1024px);
+                compact: root.transport-width < 740px;
+                // Preserve the two end labels and the central play target
+                // when the summary takes a column beside the chart.
+                short-steps: root.transport-width < 500px;
                 enabled: !root.busy;
             }
-            charts-scroll := ScrollView {
+            charts-scroll := ChartViewport {
+                detail: CardPanel.recorded.active ? -1 : PlaybackPanel.mode != 1 ? PlaybackPanel.isolated : 0;
+                toolbar-overflow: max(0px, root.min-width - root.width);
+                wide-chart: root.wide-chart;
+                measured(overflow) => { root.measured(overflow); }
                 vertical-stretch: 1;
                 WorkbenchColumn {
                     spacing: 8px;
@@ -293,11 +537,22 @@ export component TimedPlayback inherits VerticalLayout {
                             Rectangle { horizontal-stretch: 1; }
                         }
                     }
-                    if PlaybackPanel.loaded && !PlaybackPanel.preparing : TracePage {
+                    if PlaybackPanel.loaded && !PlaybackPanel.preparing && CardPanel.recorded.active : Dashboard {
+                        enabled: !root.busy;
+                        timed: true;
+                        viewport-width: charts-scroll.visible-width - parent.padding - parent.padding-right;
+                        viewport-height: charts-scroll.visible-height;
+                        reset-scroll => { charts-scroll.content-y = 0px; }
+                    }
+                    if PlaybackPanel.loaded && !PlaybackPanel.preparing && !CardPanel.recorded.active : TracePage {
+                        narrow: root.transport-width < 500px;
+                        compact-panels: root.compact-panels;
                         data: PlaybackPanel.plot;
+                        wide-chart: root.wide-chart;
                         timed: true;
                         moving: PlaybackPanel.playing;
                         has-summary: root.show-summary;
+                        viewport-width: charts-scroll.visible-width - parent.padding - parent.padding-right;
                         viewport-height: charts-scroll.visible-height;
                         short-window: root.height < 630px;
                         filter <=> PlaybackPanel.filter;
@@ -313,6 +568,60 @@ export component TimedPlayback inherits VerticalLayout {
                     }
                 }
             }
+        }
+    }
+}
+
+// The transport stays mounted to retain the user's viewport, but must
+// never consume part of the map's height or participate in its tab order.
+export component TimedPlayback inherits Rectangle {
+    in property <bool> wide-chart;
+    in property <bool> exporting;
+    in property <string> saved-message;
+    in property <bool> header-origin;
+    callback measured(length);
+    callback back();
+    forward-focus: chart;
+    private property <length> chart-overflow;
+    private property <length> map-overflow;
+    private property <length> overflow: PlaybackPanel.mapping ? root.map-overflow : root.chart-overflow;
+    changed overflow => { root.measured(root.overflow); }
+    init => { root.measured(root.overflow); }
+    chart := PlaybackPlot {
+        visible: !PlaybackPanel.mapping;
+        width: root.width;
+        height: root.height;
+        wide-chart: root.wide-chart;
+        exporting: root.exporting;
+        saved-message: root.saved-message;
+        header-origin: root.header-origin;
+        measured(value) => { root.chart-overflow = value; }
+        back => { root.back(); }
+    }
+    if PlaybackPanel.mapping : VerticalLayout {
+        width: root.width;
+        height: root.height;
+        padding: root.height < 450px ? WorkbenchTheme.space-1 : WorkbenchTheme.space-3;
+        spacing: WorkbenchTheme.space-1;
+        if !root.header-origin : RecordingOrigin {}
+        RecordingMap {
+            width: parent.width - 2 * parent.padding;
+            data: PlaybackPanel.file-page;
+            marker: PlaybackPanel.file-marker;
+            clock: PlaybackPanel.elapsed;
+            locate(x) => { return PlaybackPanel.nearest-file-instant(x); }
+            select(value) => { PlaybackPanel.request(PlaybackAction.mark, value); }
+            change-page(value) => { PlaybackPanel.request(PlaybackAction.map-page, value); }
+            choose-row(value) => { PlaybackPanel.request(PlaybackAction.map-row, value); }
+            close => {
+                PlaybackPanel.request(PlaybackAction.return-to-plot, 0);
+                chart.focus-map();
+            }
+            visit => {
+                PlaybackPanel.request(PlaybackAction.visit, 0);
+                chart.focus-map();
+            }
+            measured(value) => { root.map-overflow = value; }
         }
     }
 }

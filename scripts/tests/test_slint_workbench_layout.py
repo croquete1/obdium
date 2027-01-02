@@ -56,6 +56,13 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
             r'Button \{\s*preferred-height: WorkbenchTheme.control-height;\s*text: @tr\("Read custom PID once"\);\s*primary: true;\s*enabled: \(root.workbench-page == 2\) && root.custom-pid-read-available;',
         )
 
+    def test_main_viewport_reuses_window_surface_and_clips_overflow(self):
+        body = self.source.split('accessible-id: "workbench-main";', 1)[0]
+        self.assertIn("background: WorkbenchTheme.surface;", body)
+        viewport = body.rsplit("Rectangle {", 1)[1]
+        self.assertNotIn("background:", viewport)
+        self.assertIn("clip: true;", viewport)
+
     def test_window_body_expands_not_chrome(self):
         self.assertIn("default-font-size: WorkbenchTheme.body-font-size;", self.source)
         self.assertIn("body-font-size: 13px;", self.theme)

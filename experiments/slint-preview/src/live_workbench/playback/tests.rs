@@ -1,3 +1,5 @@
+mod dashboard;
+mod file_map;
 mod inspection;
 
 use super::super::presentation;
@@ -106,6 +108,26 @@ impl Fixture {
         self.step(self.seconds.load(Ordering::SeqCst));
         assert!(!self.controller.export.borrow().busy());
     }
+}
+
+#[test]
+fn overview_visits_observation_times_and_clears_on_unload() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    assert_eq!(panel.get_density().iter().sum::<i32>(), 29);
+    assert_eq!(panel.get_longest_duration(), "00:02.000");
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    panel.invoke_request(PlaybackAction::Interval, 0);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_instant(), 2);
+    assert_eq!(panel.get_elapsed(), "00:02.000");
+    panel.invoke_request(PlaybackAction::Interval, 0);
+    assert_eq!(panel.get_instant(), 1);
+    assert_eq!(panel.get_elapsed(), "00:00.000");
+    panel.invoke_request(PlaybackAction::Unload, 0);
+    assert_eq!(panel.get_density().row_count(), 0);
+    assert!(panel.get_longest_duration().is_empty());
 }
 
 #[test]
@@ -416,6 +438,9 @@ fn actual_import_keeps_missing_waiting_and_zero_distinct_across_units_and_failed
     fs::write(&bad, b"{}").unwrap();
     f.file(PlaybackAction::Open, Some(bad.clone()));
     assert_eq!(panel.get_feedback(), FileFeedback::Invalid);
+    assert!(panel
+        .get_message()
+        .contains("The previous timeline is still open."));
     assert_eq!(panel.get_instant(), 2);
     assert_eq!(row(0).value, "100");
     fs::File::create(&bad)
@@ -424,6 +449,9 @@ fn actual_import_keeps_missing_waiting_and_zero_distinct_across_units_and_failed
         .unwrap();
     f.file(PlaybackAction::Open, Some(bad));
     assert_eq!(panel.get_feedback(), FileFeedback::TooLarge);
+    assert!(panel
+        .get_message()
+        .contains("The previous timeline is still open."));
     f.file(PlaybackAction::Open, Some(dir.0.join("absent.json")));
     assert_eq!(panel.get_feedback(), FileFeedback::Io);
     f.file(PlaybackAction::Open, None);
@@ -817,4 +845,586 @@ fn comparing_the_same_parameter_in_a_recording_keeps_the_file_clock_and_original
         .iter()
         .all(|t| t.source == "CAN 7E8"));
     assert_eq!(f.ui.global::<WatchPanel>().get_traces().row_count(), 0);
+}
+
+#[test]
+fn switching_panel_shapes_in_playback_preserves_the_observation_time_and_playhead() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    f.step(14);
+    panel.invoke_navigate(WatchAction::Detail, 3);
+    panel.invoke_navigate(WatchAction::SampleAt, 2);
+    let row = || panel.get_plot().traces.row_data(2).unwrap();
+    for mode in [2, 0] {
+        panel.invoke_navigate(WatchAction::Mode, mode);
+        assert_eq!(panel.get_isolated(), 3);
+        assert_eq!(panel.get_plot().cursor, 2);
+        assert_eq!(row().cursor, "39");
+        assert_eq!(row().cursor_file_time, "10");
+        assert_eq!(panel.get_elapsed(), "00:14.000");
+        assert!(!panel.get_playing());
+    }
+    panel.invoke_navigate(WatchAction::Filter, 2);
+    assert_eq!(panel.get_isolated(), 0);
+    assert_eq!(panel.get_plot().cursor, 0);
+}
+
+#[test]
+fn paired_difference_in_a_recording_uses_the_cursor_and_never_the_playhead_as_a_substitute() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    panel.invoke_navigate(WatchAction::CompareSources, 13);
+    assert!(!panel.get_plot().pair.applicable);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    let pair = panel.get_plot().pair;
+    assert!(pair.applicable);
+    assert_eq!(pair.difference, "2");
+    assert_eq!(pair.unit, "km/h");
+    assert_eq!(
+        (pair.points.row_count(), pair.matched, pair.equal),
+        (22, 21, 4)
+    );
+    assert_eq!((pair.earlier, pair.later), (16, 0));
+    assert_eq!((pair.peak, pair.positive), (20, 17));
+    panel.invoke_navigate(WatchAction::CursorAt, pair.peak);
+    assert_eq!(panel.get_plot().cursor_time, "4");
+    assert_eq!(panel.get_plot().pair.difference, "2");
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    panel.invoke_navigate(WatchAction::CursorAt, pair.earlier);
+    let at_gap = panel.get_plot().pair;
+    assert_eq!((at_gap.run_first, at_gap.run_last), (0, 0));
+    assert!(at_gap.previous_run > 16);
+    assert_eq!(at_gap.next_run, 15);
+    assert!(at_gap.run_seconds.is_empty());
+    assert!(!at_gap.mean.is_empty());
+    assert_eq!(at_gap.mean, pair.mean);
+    assert_eq!(at_gap.mean_absolute, pair.mean_absolute);
+    assert_eq!(at_gap.mean, at_gap.mean_absolute);
+    assert_eq!(panel.get_plot().cursor_time, "12");
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    assert!(panel.get_plot().pair.difference.is_empty());
+    assert!(panel.get_plot().pair.applicable);
+    panel.invoke_navigate(WatchAction::Cursor, 0);
+    assert!(!panel.get_plot().pair.applicable);
+}
+
+#[test]
+fn recordings_offer_a_paused_example_and_resume_it_without_replacing_the_file() {
+    use crate::test_window::click_at;
+    use slint::platform::WindowEvent;
+
+    let f = Fixture::new();
+    let ui = &f.ui;
+    ui.set_timeline_open(false);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let render = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap()
+    };
+    let snapshot = render();
+    let stride = snapshot.width() as usize * 4;
+    // The local example is on the right of the first recordings card.
+    let top = snapshot
+        .as_bytes()
+        .chunks_exact(stride)
+        .enumerate()
+        .find_map(|(y, row)| {
+            (y > 115
+                && row[880 * 4..884 * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| *p == [255; 4]))
+            .then_some(y)
+        })
+        .expect("no offline example on the recordings page");
+    click_at(ui, 880., top as f32 + 13.);
+    render();
+    let panel = ui.global::<PlaybackPanel>();
+    assert!(ui.get_timeline_visible() && ui.get_offline_playback());
+    assert_eq!(panel.get_kind(), RecordingKind::Example);
+    assert!(!panel.get_playing());
+    panel.invoke_request(PlaybackAction::Next, 0);
+    render();
+    assert_eq!(panel.get_instant(), 2);
+    ui.set_timeline_open(false);
+    render();
+    // Returning through the same location must never reload an example.
+    click_at(ui, 880., top as f32 + 13.);
+    render();
+    assert!(ui.get_timeline_visible());
+    assert_eq!(panel.get_instant(), 2);
+    assert!(!panel.get_playing());
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
+}
+
+#[test]
+fn keyboard_follows_the_example_into_playback_without_retraversing_the_sidebar() {
+    use crate::core_boundary_tests::press_key;
+    use slint::platform::{Key, WindowEvent};
+
+    let f = Fixture::new();
+    let ui = &f.ui;
+    let panel = ui.global::<PlaybackPanel>();
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let render = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+    };
+    render();
+    let press = |key| {
+        press_key(ui, key);
+        render();
+    };
+    // From Recordings, skip the file picker and choose the offline example.
+    press(Key::Tab.into());
+    press(Key::Tab.into());
+    press(" ".into());
+    assert_eq!(panel.get_kind(), RecordingKind::Example);
+    assert!(!panel.get_playing());
+    press(" ".into());
+    assert!(panel.get_playing());
+    press(" ".into());
+    assert!(!panel.get_playing());
+    press(Key::Tab.into());
+    press(" ".into());
+    assert_eq!(panel.get_instant(), 2);
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
+}
+
+#[test]
+fn wide_playback_keeps_the_file_cursor_and_exits_for_sharing_or_session_failure() {
+    use crate::core_boundary_tests::press_key;
+    use crate::UiStatus;
+    use slint::platform::{Key, WindowEvent};
+
+    let f = Fixture::new();
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(5, 1, false, false, false);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<PlaybackPanel>();
+    let render = || {
+        slint::platform::update_timers_and_animations();
+        ui.window().take_snapshot().unwrap();
+    };
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    render();
+    assert!(!ui.get_chart_area_available());
+    press_key(ui, Key::F11.into());
+    assert!(!ui.get_wide_chart());
+    panel.invoke_navigate(WatchAction::Mode, 1);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    panel.invoke_navigate(WatchAction::CursorAt, 16);
+    render();
+    assert!(ui.get_chart_area_available());
+    press_key(ui, Key::F11.into());
+    render();
+    assert!(ui.get_wide_chart());
+    assert_eq!(panel.get_plot().cursor_time, "12");
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    assert!(!panel.get_playing());
+    panel.invoke_request(PlaybackAction::Prepare, 0);
+    render();
+    assert!(panel.get_preparing());
+    assert!(!ui.get_wide_chart());
+    assert!(!ui.get_chart_area_available());
+    panel.invoke_request(PlaybackAction::Cancel, 0);
+    render();
+    assert!(ui.get_chart_area_available());
+    assert!(!ui.get_wide_chart());
+    ui.invoke_toggle_chart_area();
+    render();
+    assert!(ui.get_wide_chart());
+    ui.set_native_active(true);
+    ui.set_native_status_key(UiStatus::NativeOperationFailed);
+    ui.set_cancel_available(true);
+    render();
+    assert!(!ui.get_wide_chart());
+    assert!(ui.get_cancel_available());
+    assert!(!ui.get_chart_area_available());
+    assert_eq!(panel.get_plot().cursor_time, "12");
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
+}
+
+#[test]
+fn panel_deviation_selects_an_observation_without_seeking_the_file() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_navigate(WatchAction::Mode, 0);
+    panel.invoke_navigate(WatchAction::Detail, 1);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    f.step(14);
+    let rpm = || panel.get_plot().traces.row_data(0).unwrap();
+    assert_eq!(rpm().deviation_offset, 7);
+    panel.invoke_navigate(WatchAction::DeviationAt, 3);
+    assert!(panel.get_playing());
+    panel.invoke_navigate(WatchAction::DeviationAt, 7);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_elapsed(), "00:14.000");
+    assert_eq!(rpm().cursor_file_time, "0");
+    assert_eq!(rpm().cursor, "810.25");
+}
+
+#[test]
+fn histogram_inspection_freezes_the_rendered_frame_and_only_visits_real_readings() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_navigate(WatchAction::Mode, 2);
+    panel.invoke_navigate(WatchAction::Detail, 1);
+    let rpm = || panel.get_plot().traces.row_data(0).unwrap();
+    // With just one sample, the first interval is also the last.
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    assert!(panel.get_playing());
+    assert_eq!(rpm().bin_targets.iter().collect::<Vec<_>>(), [0]);
+    panel.invoke_navigate(WatchAction::BinAt, 0);
+    assert!(!panel.get_playing());
+    assert_eq!(rpm().cursor_bin, 1);
+    assert_eq!(rpm().cursor, "810.25");
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    assert_eq!(rpm().cursor_bin, 0);
+    f.step(14);
+    panel.invoke_navigate(WatchAction::BinAt, -1);
+    panel.invoke_navigate(WatchAction::BinAt, 7); // Older than the offered first reading.
+    assert!(panel.get_playing());
+    assert_eq!(rpm().bin_targets.row_data(0), Some(6));
+    f.seconds.store(16, Ordering::SeqCst);
+    panel.invoke_navigate(WatchAction::BinAt, 6);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_elapsed(), "00:14.000");
+    assert_eq!(rpm().cursor_file_time, "2");
+    assert_eq!(rpm().cursor, "920.25");
+    panel.invoke_navigate(WatchAction::BinAt, 7);
+    assert_eq!(rpm().cursor_file_time, "0");
+    assert_eq!(rpm().cursor, "810.25");
+    panel.invoke_navigate(WatchAction::BinAt, 0);
+    assert_eq!(rpm().cursor_bin, 6);
+    assert_eq!(rpm().cursor_file_time, "14");
+    let end = rpm().streak_end;
+    let length = rpm().streak_count;
+    assert!(length >= 2);
+    panel.invoke_navigate(WatchAction::HistoryAt, end + length - 1);
+    let first = rpm();
+    assert!(first.cursor_bin > 0);
+    panel.invoke_navigate(WatchAction::HistoryAt, end);
+    assert_eq!(first.cursor_bin, rpm().cursor_bin);
+    assert_ne!(first.cursor_file_time, rpm().cursor_file_time);
+    assert_eq!(panel.get_elapsed(), "00:14.000");
+    panel.invoke_navigate(WatchAction::Cursor, 0);
+    assert_eq!(rpm().cursor_bin, 0);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_elapsed(), "00:14.000");
+}
+
+#[test]
+fn the_reading_list_opens_the_right_recorded_ecu_without_moving_the_playhead() {
+    use crate::core_boundary_tests::click_at;
+    use slint::platform::WindowEvent;
+
+    let f = Fixture::new();
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(5, 1, false, false, false);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 2500);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    for mode in [0, 2, 1] {
+        panel.invoke_navigate(WatchAction::Mode, mode);
+        slint::platform::update_timers_and_animations();
+        let image = ui.window().take_snapshot().unwrap();
+        let width = image.width() as usize;
+        // The third source is the only one with a green numbered key.
+        // Hit the title, not a chart or the separate expand button.
+        let y = image
+            .as_bytes()
+            .chunks_exact(width * 4)
+            .position(|row| row.as_chunks::<4>().0[..width / 5].contains(&[0x24, 0x61, 0x3d, 0xff]))
+            .expect("third reading on the first screen");
+        click_at(ui, 95., (y + 9) as f32);
+        assert_eq!(panel.get_isolated(), 3);
+        assert_eq!(panel.get_plot().cursor, if mode == 1 { 0 } else { 1 });
+        assert_eq!(panel.get_elapsed(), "00:14.000");
+        let third = panel.get_plot().traces.row_data(2).unwrap();
+        assert_eq!(third.source, "CAN 7E9");
+        assert!(third.cursor.is_empty());
+        assert_eq!(third.cursor_bin, 0);
+        assert!(!panel.get_playing());
+        if mode == 1 {
+            panel.invoke_navigate(WatchAction::Isolate, 0);
+        } else {
+            panel.invoke_navigate(WatchAction::Detail, 0);
+        }
+    }
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
+}
+
+#[test]
+fn switching_recorded_lanes_keeps_the_file_position_and_the_missing_reply() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    panel.invoke_navigate(WatchAction::Mode, 1);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    panel.invoke_navigate(WatchAction::CursorAt, 16);
+    for stacked in [true, false] {
+        panel.invoke_navigate(WatchAction::Stack, i32::from(stacked));
+        let data = panel.get_plot();
+        assert_eq!(data.stacked, stacked);
+        assert_eq!(data.cursor_time, "12");
+        assert_eq!(data.traces.row_data(1).unwrap().cursor, "54");
+        let missing = data.traces.row_data(2).unwrap();
+        assert!(missing.cursor.is_empty());
+        assert_eq!(missing.breaks.row_count(), usize::from(stacked));
+        assert_eq!(panel.get_elapsed(), "00:42.000");
+        assert!(!panel.get_playing());
+    }
+    panel.invoke_navigate(WatchAction::Cursor, 0);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    panel.invoke_navigate(WatchAction::Stack, 1);
+    assert!(panel.get_playing());
+    assert!(panel.get_plot().stacked);
+    assert!(!panel.get_plot().inspecting);
+    assert!(f.targets.borrow().is_empty());
+}
+
+#[test]
+fn lane_reference_subtracts_the_recorded_endpoints_without_seeking_or_filling_a_gap() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    let action = |kind, value| panel.invoke_navigate(kind, value);
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    action(WatchAction::Mode, 1);
+    action(WatchAction::Cursor, 1);
+    action(WatchAction::CursorAt, 16);
+    action(WatchAction::PinTime, 1);
+    action(WatchAction::Stack, 1);
+    action(WatchAction::PinTime, -1);
+    action(WatchAction::PinTime, 2);
+    assert!(panel.get_plot().time_pin.time.is_empty());
+    action(WatchAction::PinTime, 1);
+    action(WatchAction::CursorAt, 1);
+    action(WatchAction::PinTime, 1);
+    action(WatchAction::IntervalTable, -1);
+    action(WatchAction::IntervalTable, 2);
+    assert!(!panel.get_plot().time_pin.show_table);
+    action(WatchAction::IntervalTable, 1);
+    let forward = panel.get_plot();
+    super::super::verify_reference(&forward, true).unwrap();
+    assert_eq!(forward.time_pin.time, "12");
+    assert_eq!(forward.cursor_time, "42");
+    assert_eq!(forward.time_pin.span, "30");
+    let speed = forward.traces.row_data(1).unwrap();
+    assert_eq!(speed.pinned, "54");
+    assert_eq!(speed.cursor, "41");
+    assert_eq!(speed.time_delta, "-13");
+    let gap = forward.traces.row_data(2).unwrap();
+    assert_eq!(gap.cursor, "39");
+    assert!(gap.pinned.is_empty() && gap.time_delta.is_empty());
+    action(WatchAction::IntervalRow, 3);
+    let detail = panel.get_plot();
+    super::super::verify_interval_focus(&detail).unwrap();
+    let focused = detail.traces.row_data(2).unwrap();
+    let line = focused.interval_plot;
+    assert_eq!(
+        line.ticks.iter().map(|t| t.to_string()).collect::<Vec<_>>(),
+        ["12", "19.5", "27", "34.5", "42"]
+    );
+    let stop = line.marks.row_data(0).unwrap().band;
+    let watch = f.ui.global::<WatchPanel>();
+    let snap = |x| watch.invoke_nearest_mark(line.marks.clone(), x);
+    assert_eq!(snap(f32::NAN), 0);
+    assert_eq!(snap(2.), 16);
+    assert_eq!(snap(8.399), 16);
+    assert_eq!(snap(8.4), 15);
+    assert_eq!(snap(98.), 1);
+    assert_eq!(stop.left, 2.);
+    assert_eq!(stop.right, 8.4);
+    assert_eq!(line.maximum_x, stop.right);
+    assert_eq!(detail.time_pin.time, forward.time_pin.time);
+    assert_eq!(detail.cursor_time, forward.cursor_time);
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    assert!(!panel.get_playing());
+
+    action(WatchAction::PinTime, 0);
+    action(WatchAction::PinTime, 1);
+    action(WatchAction::CursorAt, 16);
+    let reverse = panel.get_plot();
+    assert!(!reverse.time_pin.show_table);
+    assert_eq!(reverse.time_pin.detail, 0);
+    action(WatchAction::IntervalTable, 1);
+    action(WatchAction::IntervalRow, 3);
+    let flipped = panel.get_plot().traces.row_data(2).unwrap().interval_plot;
+    assert!(flipped.reversed);
+    assert_eq!(line.commands, flipped.commands);
+    assert_eq!(flipped.maximum_x, line.maximum_x);
+    assert_eq!(flipped.minimum_x, line.minimum_x);
+    assert_eq!(flipped.marks.row_data(0).unwrap().band, stop);
+    assert_eq!(
+        flipped.marks.iter().collect::<Vec<_>>(),
+        line.marks.iter().collect::<Vec<_>>()
+    );
+    for (before, after) in forward.traces.iter().zip(reverse.traces.iter()) {
+        assert_eq!(before.selection, after.selection);
+    }
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    assert_eq!(reverse.time_pin.time, "42");
+    assert_eq!(reverse.cursor_time, "12");
+    assert_eq!(reverse.time_pin.span, "30");
+    assert_eq!(reverse.traces.row_data(1).unwrap().time_delta, "13");
+    let gap = reverse.traces.row_data(2).unwrap();
+    assert!(gap.cursor.is_empty() && gap.time_delta.is_empty());
+    assert_eq!(gap.pinned, "39");
+    action(WatchAction::Stack, 0);
+    assert!(panel.get_plot().time_pin.time.is_empty());
+    assert_eq!(panel.get_plot().cursor_time, "12");
+    action(WatchAction::Stack, 1);
+    action(WatchAction::PinTime, 1);
+    assert_eq!(panel.get_plot().time_pin.time, "12");
+    action(WatchAction::IntervalTable, 1);
+    assert!(panel.get_plot().time_pin.show_table);
+    action(WatchAction::IntervalRow, 2);
+    let same = panel.get_plot().traces.row_data(1).unwrap();
+    assert!(same.interval_plot.flat);
+    assert_eq!(same.selection.count, 1);
+    assert_eq!(same.interval_plot.minimum_x, 50.);
+    assert_eq!(same.interval_plot.maximum_x, 50.);
+    assert_eq!(same.interval_plot.ticks.row_count(), 1);
+    assert_eq!(same.selection.minimum_at, "12");
+    assert_eq!(same.selection.maximum_at, "12");
+    action(WatchAction::IntervalRow, 3);
+    let absent = panel.get_plot().traces.row_data(2).unwrap();
+    assert_eq!(absent.selection.count, 0);
+    assert!(absent.interval_plot.commands.is_empty());
+    assert!(absent.selection.minimum_at.is_empty() && absent.selection.maximum_at.is_empty());
+    panel.invoke_request(PlaybackAction::Seek, 1000);
+    assert_eq!(panel.get_plot().time_pin.detail, 0);
+    assert!(!panel.get_plot().time_pin.show_table);
+    let rewound = panel.get_plot();
+    assert!(rewound.cursor_time.is_empty() && rewound.time_pin.time.is_empty());
+    assert!(rewound
+        .traces
+        .iter()
+        .all(|r| r.pinned.is_empty() && r.time_delta.is_empty()));
+    assert!(f.targets.borrow().is_empty());
+}
+
+#[test]
+fn dragging_the_recorded_cursor_keeps_the_playhead_paused() {
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+
+    let f = Fixture::new();
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(5, 1, false, false, false);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    panel.invoke_navigate(WatchAction::Mode, 1);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    let button = PointerEventButton::Left;
+    let position = slint::LogicalPosition::new(620., 380.);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    assert!(matches!(panel.get_plot().cursor_time.as_str(), "20" | "22"));
+    let position = slint::LogicalPosition::new(280., 380.);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    assert_eq!(panel.get_plot().cursor_time, "0");
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    crate::test_window::press_key(ui, Key::End.into());
+    assert_eq!(panel.get_plot().cursor_time, "42");
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    assert!(!panel.get_playing());
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
+}
+
+#[test]
+fn isolated_recording_jumps_to_the_extreme_values_without_seeking() {
+    use crate::core_boundary_tests::click_at;
+    use slint::platform::WindowEvent;
+    let f = Fixture::new();
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(5, 1, false, false, false);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    panel.invoke_navigate(WatchAction::Mode, 1);
+    panel.invoke_navigate(WatchAction::Isolate, 3);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    slint::platform::update_timers_and_animations();
+    ui.window().take_snapshot().unwrap();
+    // Check the exact light separator ink from the active design system.
+    let token = include_str!("../../../ui/workbench-theme.slint")
+        .lines()
+        .find(|line| {
+            line.trim_start()
+                .starts_with("out property <brush> border:")
+        })
+        .and_then(|line| line.rsplit_once('#'))
+        .and_then(|(_, hex)| hex.get(..6))
+        .expect("light border token");
+    let [_, r, g, b] = u32::from_str_radix(token, 16).unwrap().to_be_bytes();
+    // The pair of actions immediately follows the last statistics divider.
+    let image = ui.window().take_snapshot().unwrap();
+    let divider = image
+        .as_bytes()
+        .chunks_exact(image.width() as usize * 4)
+        .enumerate()
+        .take(490)
+        .filter(|(_, row)| {
+            row.as_chunks::<4>().0[..260]
+                .iter()
+                .filter(|&&pixel| pixel == [r, g, b, 255])
+                .count()
+                > 200
+        })
+        .map(|(i, _)| i)
+        .next_back()
+        .expect("statistics separator");
+    for (x, expected) in [(200., "58"), (70., "0")] {
+        click_at(ui, x, divider as f32 + 19.);
+        let trace = panel.get_plot().traces.row_data(2).unwrap();
+        assert_eq!(trace.cursor, expected);
+        assert_eq!(trace.cursor_file_time, panel.get_plot().cursor_time);
+        assert_eq!(panel.get_elapsed(), "00:42.000");
+        assert!(!panel.get_playing());
+    }
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
 }

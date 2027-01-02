@@ -27,6 +27,46 @@ function Assert-Rejection([scriptblock]$Operation, [string]$Reason) {
     throw "Expected rejection for $Reason"
 }
 
+# Exercise both callers without inspecting other processes or sending input.
+# A zero deadline must reach the observation guard, never a binding error.
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$leader = [Diagnostics.Process]::GetCurrentProcess()
+try {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($legacy in @($true, $false)) {
+        $reason = "Settings observation timed out (legacy=$legacy, window=False, invoked=False, discovery=no-handle, interactive=$([Environment]::UserInteractive), session=$($leader.SessionId))"
+        Assert-Rejection { Measure-Settings $leader $clock $legacy 0 } $reason
+        if (!$legacy) {
+            $observed = [IntPtr]::Zero
+            Assert-Rejection { Measure-Settings $leader $clock $false 0 ([ref]$observed) } $reason
+            if ($observed -ne [IntPtr]::Zero) { throw 'Timeout published a handle' }
+        }
+    }
+} finally {
+    $leader.Dispose()
+}
+
+function New-StartupCandidate([int]$Owner, [int]$Number, [string]$Caption, [bool]$Hidden = $false) {
+    [pscustomobject]@{ Current = [pscustomobject]@{
+        ProcessId = $Owner; NativeWindowHandle = $Number; Name = $Caption; IsOffscreen = $Hidden
+    } }
+}
+
+$title = 'OBDium | Slint preview'
+$target = New-StartupCandidate 42 21 $title
+$other = @(
+    New-StartupCandidate 42 11 ''
+    New-StartupCandidate 13 12 $title
+    New-StartupCandidate 42 13 $title $true
+    New-StartupCandidate 42 0 $title
+    New-StartupCandidate 42 15 'OBDium'
+)
+if ((Select-StartupHandle $other 42) -ne [IntPtr]::Zero -or
+    (Select-StartupHandle ($other + $target) 42) -ne [IntPtr]::new(21)) {
+    throw 'Window selection did not bind to the visible preview of the launched process'
+}
+Assert-Rejection { Select-StartupHandle @($target, (New-StartupCandidate 42 22 $title)) 42 } 'Ambiguous preview window'
+
 $origin = [datetime]::new(2026, 12, 1)
 function New-FixtureProcess([int]$Id, [int]$Parent, [int]$Seconds) {
     [pscustomobject]@{ ProcessId = $Id; ParentProcessId = $Parent; CreationDate = $origin.AddSeconds($Seconds) }
@@ -46,6 +86,30 @@ Assert-Rejection { Select-StartupTree $rows 1 ($origin.AddMilliseconds(5)) } 'Mi
 Assert-Rejection { Select-StartupTree ($rows + $rows[1]) 1 $origin } 'Duplicate process identity'
 Assert-Rejection { Select-StartupTree ($rows + (New-FixtureProcess 7 4 3)) 1 $origin } 'Child predates its parent'
 Assert-Rejection { Select-StartupTree @((New-FixtureProcess 1 1 0)) 1 $origin } 'Invalid process tree'
+
+# A living process can keep an exited parent's PID. Only an identity
+# recorded before launch can prove that this branch is unrelated.
+$orphan = New-FixtureProcess 12 4 -8
+$before = @{ 12 = $orphan }
+$augmented = $rows + $orphan + (New-FixtureProcess 13 12 8)
+$selected = Select-StartupTree $augmented 1 $origin $before
+if ($selected.Count -ne 4 -or !$selected.ContainsKey(4) -or $selected.ContainsKey(13)) {
+    throw 'An unrelated subtree entered startup counters'
+}
+foreach ($invalid in @(
+    @{}
+    @{ 12 = (New-FixtureProcess 12 4 -9) }
+    @{ 12 = (New-FixtureProcess 12 8 -8) }
+)) {
+    Assert-Rejection { Select-StartupTree $augmented 1 $origin $invalid } 'Child predates its parent'
+}
+Assert-Rejection {
+    $later = New-FixtureProcess 12 4 1
+    Select-StartupTree ($rows + $later) 1 $origin @{ 12 = $later }
+} 'Child predates its parent'
+$replacement = New-FixtureProcess 12 4 6
+$selected = Select-StartupTree ($rows + $replacement) 1 $origin $before
+if (!$selected.ContainsKey(12)) { throw 'New process with reused PID was lost' }
 
 function New-Snapshot([double]$At, [long]$Ticks) {
     [pscustomobject]@{
@@ -83,4 +147,36 @@ if ($native.processes -ne 1 -or $native.idle_one_core_pct -ne 0) { throw 'Unexpe
 Assert-Rejection { Measure-StartupCounters $first $last 15 $true } 'Unexpected WebView2 process count'
 $last.Working = 0
 Assert-Rejection { Measure-StartupCounters $first $last 15 $false } 'Missing memory counters'
+# A real owned secondary window has no independent MainWindowHandle.
+# Qualify the thread lookup with a hidden decoy and two visible matches.
+Add-Type -AssemblyName System.Windows.Forms
+$leader = [Diagnostics.Process]::GetCurrentProcess()
+$ownerForm = [Windows.Forms.Form]::new()
+$forms = @([Windows.Forms.Form]::new(), [Windows.Forms.Form]::new())
+try {
+    foreach ($form in $forms) {
+        $form.Text = $title
+        $form.ShowInTaskbar = $false
+        $form.Owner = $ownerForm
+        $null = $form.Handle
+    }
+    $diagnostic = ''
+    if ((Find-ThreadPreview $leader ([ref]$diagnostic)) -ne [IntPtr]::Zero) {
+        throw 'Accepted a hidden preview'
+    }
+    $forms[0].Show()
+    [Windows.Forms.Application]::DoEvents()
+    if ((Find-ThreadPreview $leader ([ref]$diagnostic)) -ne $forms[0].Handle) {
+        throw "Failed to discover owned preview ($diagnostic)"
+    }
+    $forms[1].Show()
+    [Windows.Forms.Application]::DoEvents()
+    Assert-Rejection { Find-ThreadPreview $leader ([ref]$diagnostic) } 'Ambiguous preview window'
+} finally {
+    foreach ($form in $forms) { $form.Dispose() }
+    $ownerForm.Dispose()
+    $leader.Dispose()
+}
+
+
 Write-Output 'Windows startup counter tests passed'

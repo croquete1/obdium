@@ -1,12 +1,18 @@
 """Regression tests for the native installation fixtures."""
 from pathlib import Path
+import os
 import struct
+import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import unittest
+from unittest.mock import patch
 
 from scripts.ci import slint_package as package
+from scripts.ci.slint_windows_payload import (
+    msi_layout, startup_sample, verify_cabinet, verify_registration, verify_upgrade, verify_upgrade_tables,
+)
 
 
 def write_pe(path: Path, subsystem: int) -> None:
@@ -21,6 +27,249 @@ def write_pe(path: Path, subsystem: int) -> None:
     path.write_bytes(image)
 
 class PackageTests(unittest.TestCase):
+    def test_packaged_ui_uses_inbox_windows_shell_for_startup_and_transfer(self):
+        from scripts.ci import slint_windows_payload as payload
+
+        windows = Path("Windows")
+        shell = windows / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        with (patch.dict(os.environ, {"SystemRoot": str(windows), "PATH": ""}),
+              patch.object(payload.shutil, "which", return_value=None),
+              patch.dict(sys.modules, {"slint_package": package}),
+              patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+                  [], 0, stdout=b"observed")) as run):
+            for previous, script in ((None, "choices"), (Path("old.exe"), "transfer")):
+                output = payload.exercise_window(self.root, Path("preview.exe"), previous=previous)
+                self.assertEqual(output, "observed")
+                args = run.call_args.args[0]
+                self.assertEqual(Path(args[0]), shell)
+                self.assertEqual(args[4].name, f"slint_windows_{script}.ps1")
+                self.assertEqual(args[7:], [] if previous is None else ["-PreviousExecutable", previous])
+                self.assertTrue(run.call_args.kwargs["check"])
+                self.assertEqual(run.call_args.kwargs["env"]["OBDIUM_TEST_PACKAGED"], "1")
+
+    def test_msi_upgrade_removes_previous_only_inside_transaction(self):
+        actions = dict(FindRelatedProducts=25, InstallInitialize=100, RemoveExistingProducts=110,
+                       InstallFiles=120, InstallFinalize=130)
+        verify_upgrade(actions, None, interrupted=False)
+        interrupted = dict(actions, SimulateUpgradeFailure=115)
+        verify_upgrade(interrupted, "WIX_UPGRADE_DETECTED", interrupted=True)
+        for removal in (99, 100, 120, 131):
+            with self.assertRaises(ValueError):
+                verify_upgrade(dict(actions, RemoveExistingProducts=removal), None, interrupted=False)
+        with self.assertRaises(ValueError):
+            verify_upgrade(interrupted, None, interrupted=False)
+        with self.assertRaises(ValueError):
+            verify_upgrade(interrupted, "1", interrupted=True)
+        with self.assertRaises(ValueError):
+            verify_upgrade(actions, "WIX_UPGRADE_DETECTED", interrupted=True)
+
+    def test_compiled_upgrade_requires_strict_ranges_and_actual_error_action(self):
+        family = "{F5064123-785D-4704-9D87-8E27F96398B6}"
+        older = [family, "", "0.1.0", "", "1", "", "WIX_UPGRADE_DETECTED"]
+        newer = [family, "0.1.0", "", "", "2", "", "WIX_DOWNGRADE_DETECTED"]
+        gate = ["NOT WIX_DOWNGRADE_DETECTED"]
+        abort = [["19", "", "OBDIUM_TEST_UPGRADE_ABORT"]]
+        verify_upgrade_tables("0.1.0", [newer, older], gate, abort, interrupted=True)
+        verify_upgrade_tables("0.1.0", [older, newer], gate, [], interrupted=False)
+        for ranges, conditions, actions in (
+            ([older], gate, abort), ([older, newer], [], abort),
+            ([older, newer], gate, [["51", "", abort[0][2]]]),
+            ([older, newer], gate, []), ([older, newer], gate, abort * 2),
+            ([older, newer[:4] + ["1"] + newer[5:]], gate, abort),
+        ):
+            with self.assertRaises(ValueError):
+                verify_upgrade_tables("0.1.0", ranges, conditions, actions, interrupted=True)
+        with self.assertRaises(ValueError):
+            verify_upgrade_tables("0.1.0", [older, newer], gate, abort, interrupted=False)
+
+    def test_upgrade_abort_requires_an_ordered_action_failure(self):
+        with patch.dict(sys.modules, {"slint_package": package}):
+            from scripts.ci.slint_windows_install import verify_upgrade_abort
+        start = "Action start 12:00:00: SimulateUpgradeFailure.\r\n"
+        marker = "OBDIUM_TEST_UPGRADE_ABORT\r\n"
+        end = "Action ended 12:00:01: SimulateUpgradeFailure. Return value 3.\r\n"
+        log = self.root / "install.log"
+        for encoding in ("ascii", "utf-16-le"):
+            log.write_bytes((start + marker + end).encode(encoding))
+            verify_upgrade_abort(log)
+            for invalid in (marker, start + end, marker + start + end, start + marker,
+                            start + marker + end.replace("3.", "1."),
+                            start + marker + end.replace("SimulateUpgradeFailure", "InstallFiles")):
+                log.write_bytes(invalid.encode(encoding))
+                with self.assertRaises(ValueError):
+                    verify_upgrade_abort(log)
+
+    def test_failed_upgrade_checks_registration_before_accepting_the_abort(self):
+        from scripts.ci import slint_windows_payload as payload
+
+        with patch.dict(sys.modules, {"slint_package": package, "slint_windows_payload": payload}):
+            from scripts.ci import slint_windows_install as installer
+            with tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                destination = work / "MSI installation"
+                destination.mkdir()
+                (destination / "preserve.txt").write_bytes(b"unmanaged")
+                previous = work / "previous" / "preview-0.0.9.msi"
+                interrupted = work / "aborted.msi"
+                products = {previous: "A", interrupted: "B", work / "preview-0.1.0.msi": "C"}
+                events = []
+
+                def fail_upgrade(*args):
+                    events.append("abort")
+                    (work / "install.log").write_bytes(
+                        b"Action start 12:00:00: SimulateUpgradeFailure.\n"
+                        b"OBDIUM_TEST_UPGRADE_ABORT\n"
+                        b"Action ended 12:00:01: SimulateUpgradeFailure. Return value 3.\n"
+                    )
+                    raise subprocess.CalledProcessError(1, "powershell.exe")
+
+                def observe(mapping, active):
+                    self.assertEqual(mapping, products)
+                    events.append(active)
+
+                with (patch.object(payload, "inspect_products", return_value=products),
+                      patch.object(payload, "verify_registration", side_effect=observe),
+                      patch.object(installer, "invoke_msi", side_effect=fail_upgrade)):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        installer.run_msi(work, interrupted, "install")
+                    self.assertEqual(events, [previous, "abort", previous])
+
+    def test_failed_registration_probe_is_not_an_installer_abort(self):
+        old = Path("previous")
+        with patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "powershell.exe")):
+            with self.assertRaisesRegex(ValueError, "registration"):
+                verify_registration({old: "A"}, old)
+
+    def test_msi_rollback_requires_only_previous_registration(self):
+        import json
+
+        old, failed, new = map(Path, ("previous", "interrupted", "current"))
+        products = {old: "A", failed: "B", new: "C"}
+        restored = {"A": 5, "B": -1, "C": -1}
+        with patch.object(subprocess, "run") as run:
+            def observe(states, related):
+                run.return_value.stdout = json.dumps({"states": states, "related": related})
+                verify_registration(products, old)
+
+            observe(restored, ["A"])
+            for states, related in ((dict(restored, A=-1), []), (dict(restored, B=5), ["A"]),
+                                    (restored, ["A", "B"]), (restored, ["C"]), ({"A": 5}, ["A"])):
+                with self.assertRaises(ValueError):
+                    observe(states, related)
+            run.return_value.stdout = json.dumps({"states": dict(restored, A=-1), "related": []})
+            verify_registration(products, None)
+
+    def test_transfer_requires_its_own_completed_observation(self):
+        from scripts.ci import slint_windows_payload as payload
+
+        old = self.root / "old"
+        candidate = self.root / "new"
+        earlier = self.root / "earlier.exe"
+        earlier.write_bytes(b"earlier")
+        old_files = {**self.files, self.binary: package.PackageFile.capture(earlier)}
+        package.stage_payload(old, old_files, self.binary)
+        package.stage_payload(candidate, self.files, self.binary)
+        marker = "Verified packaged unit transfer and return\n"
+
+        def transfer():
+            payload.verify_profile_transfer(self.root, old, candidate, old_files, self.files)
+
+        with (patch.dict(sys.modules, {"slint_package": package}),
+              patch.object(payload, "exercise_window", return_value=marker) as observe):
+            with self.assertRaisesRegex(ValueError, "distinct"):
+                payload.verify_profile_transfer(self.root, old, old, old_files, old_files)
+            observe.assert_not_called()
+            transfer()
+            observe.assert_called_once_with(self.root, candidate / self.binary, previous=old / self.binary)
+            for invalid in ("", "Packaged restart {}\n", marker * 2, "Unverified " + marker):
+                observe.return_value = invalid
+                with self.assertRaisesRegex(ValueError, "transfer"):
+                    transfer()
+            for directory in (old, candidate):
+                licence = directory / "LICENSE"
+                original = licence.read_bytes()
+
+                def alter(*args, **kwargs):
+                    licence.write_bytes(b"changed")
+                    return marker
+
+                observe.side_effect = alter
+                with self.assertRaises(ValueError):
+                    transfer()
+                licence.write_bytes(original)
+
+    def test_reopening_requires_a_separate_observation(self):
+        first = 'Packaged startup {"visible_ms":120,"settings_ms":240}'
+        second = 'Packaged restart {"visible_ms":85,"settings_ms":156}'
+        both = first + "\n" + second
+        self.assertEqual(startup_sample(both), (120, 240))
+        self.assertEqual(startup_sample(both, restart=True), (85, 156))
+        for invalid in (first, second, second + "\n" + first, both + "\n" + second, both.replace("156", "30")):
+            with self.assertRaises(ValueError):
+                startup_sample(invalid, restart=True)
+
+    def test_packaged_startup_requires_one_ordered_observation(self):
+        row = 'Packaged startup {"visible_ms":120.5,"settings_ms":240}'
+        self.assertEqual(startup_sample(row + "\nSuccess"), (120.5, 240))
+        for bad in ("", row + "\n" + row, row.replace("240", "90"), row.replace("240", "NaN"),
+                    row.replace("120.5", "true"), row.replace("240", "12001")):
+            with self.assertRaises(ValueError):
+                startup_sample(bad)
+
+    def test_nsis_checks_files_subdirectories_empty_and_new_destinations(self):
+        with patch.dict(sys.modules, {"slint_package": package}):
+            from scripts.ci import slint_windows_install as installer
+        setup = self.root / "setup.exe"
+        files = self.files
+        visits = []
+
+        def observe(command, **kwargs):
+            if command == [setup, "/S"]:
+                visits.append("missing destination")
+                return subprocess.CompletedProcess(command, 2)
+            destination = Path(command.split(" /D=")[1])
+            exists = destination.exists()
+            occupied = exists and (destination.is_file() or any(destination.iterdir()))
+            visits.append((exists, occupied))
+            if not occupied:
+                destination.mkdir(exist_ok=True)
+                for name, file in files.items():
+                    target = destination / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(file.source.read_bytes())
+            return subprocess.CompletedProcess(command, 2 if occupied else 0)
+
+        with (patch.dict(os.environ, {"LOCALAPPDATA": str(self.root)}),
+              patch.object(installer, "compile_nsis", return_value=setup),
+              patch.object(subprocess, "run", side_effect=observe)):
+            installer.install_nsis(self.root, self.root / "compiler", files)
+        self.assertEqual(visits, ["missing destination"] + [(True, True)] * 3 + [
+            (False, False), (True, True), (True, False), (True, True),
+        ])
+
+    def test_nsis_refusal_checks_original_files_after_exit(self):
+        with patch.dict(sys.modules, {"slint_package": package}):
+            from scripts.ci.slint_windows_install import require_refusal, verify_marker
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            marker = folder / "preserve.txt"
+            marker.write_bytes(b"unmanaged")
+            setup = folder.parent / "setup.exe"
+            with patch.object(subprocess, "run") as run:
+                run.return_value.returncode = 2
+                require_refusal(setup, folder, verify_marker)
+                run.return_value.returncode = 0
+                with self.assertRaises(ValueError):
+                    require_refusal(setup, folder, verify_marker)
+
+                def changed(*args, **kwargs):
+                    marker.write_bytes(b"changed")
+                    return subprocess.CompletedProcess(args, 2)
+
+                run.side_effect = changed
+                with self.assertRaisesRegex(ValueError, "modified user files"):
+                    require_refusal(setup, folder, verify_marker)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -143,6 +392,76 @@ class PackageTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(item.source.read_bytes())
         return baseline, baseline / self.files[self.binary].source.relative_to(self.root)
+
+    def test_cabinet_ids_resolve_to_exact_package_destinations(self):
+        rows = [
+            ["preview.exe", "short.exe|obdium-slint-preview.exe", "INSTALLDIR"],
+            ["data_json", "requests.json", "DataDir"],
+        ]
+        expected = {self.binary, "data/requests.json"}
+        self.assertEqual(msi_layout(rows, expected), {
+            "preview.exe": self.binary, "data_json": "data/requests.json",
+        })
+        for changed in (
+            ["data_json", "requests.json", "INSTALLDIR"],
+            ["data_json", "requests.json", "Other"],
+            ["data_json", "data/requests.json", "INSTALLDIR"],
+            ["preview.exe", "requests.json", "DataDir"],
+            ["../bad", "requests.json", "DataDir"],
+        ):
+            with self.subTest(row=changed), self.assertRaises(ValueError):
+                msi_layout([rows[0], changed], expected)
+        for malformed in (rows[:1], rows + [["extra", "requests.json", "DataDir"]]):
+            with self.assertRaises(ValueError):
+                msi_layout(malformed, expected)
+
+    def test_extracted_cabinet_must_be_flat_and_complete(self):
+        cabinet = self.root / "cabinet"
+        cabinet.mkdir()
+        (cabinet / "file").write_bytes(b"fixture")
+        verify_cabinet(cabinet, {"file"})
+        with self.assertRaises(ValueError):
+            verify_cabinet(cabinet, {"file", "missing"})
+        (cabinet / "extra").mkdir()
+        for keys in ({"file"}, {"file", "extra"}):
+            with self.assertRaises(ValueError):
+                verify_cabinet(cabinet, keys)
+
+    def test_windows_zip_reopens_both_versions_with_one_profile(self):
+        write_pe(self.files[self.binary].source, 2)
+        self.files = package.inventory(self.root, self.binary)
+        baseline, executable = self.make_baseline()
+        with executable.open("ab") as stream:
+            stream.write(b"old")
+        (baseline / "LICENSE").write_bytes(b"old licence")
+        launches = []
+
+        def observe(work, installed, files, profile, *, negative_control):
+            package.verify(installed, files)
+            profile.verify()
+            launches.append((installed, profile, (installed / "LICENSE").read_bytes(),
+                             (installed / self.binary).read_bytes(), negative_control))
+
+        with patch.object(package, "smoke", side_effect=observe):
+            package.check_windows_zip(self.root, self.files, baseline=baseline)
+        paths, profiles, licences, images, controls = zip(*launches)
+        self.assertEqual(len(set(paths)), 4)
+        self.assertTrue(all(profile is profiles[0] for profile in profiles))
+        self.assertEqual(licences, (b"old licence", b"fixture") * 2)
+        self.assertEqual(images, (executable.read_bytes(), self.files[self.binary].source.read_bytes()) * 2)
+        self.assertEqual(controls, (False, True, False, False))
+
+    def test_windows_zip_rejects_console_or_identical_baseline_before_launch(self):
+        write_pe(self.files[self.binary].source, 2)
+        self.files = package.inventory(self.root, self.binary)
+        baseline, executable = self.make_baseline()
+        with patch.object(package, "smoke") as launch:
+            with self.assertRaisesRegex(ValueError, "same executable"):
+                package.check_windows_zip(self.root, self.files, baseline=baseline)
+            write_pe(executable, 3)
+            with self.assertRaisesRegex(ValueError, "GUI subsystem"):
+                package.check_windows_zip(self.root, self.files, baseline=baseline)
+            launch.assert_not_called()
 
     def test_rejects_reusing_the_candidate_even_with_a_distinct_licence(self):
         baseline, executable = self.make_baseline()

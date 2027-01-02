@@ -1,0 +1,34 @@
+import { Button } from "workbench-button.slint";
+import { WorkbenchTheme } from "workbench-theme.slint";
+
+export component ChartAreaButton inherits Button {
+    in property <bool> wide;
+    text: (root.wide ? @tr("Restore view") : @tr("Wide view")) + " · F11";
+    accessible-label: root.wide ? @tr("Restore chart controls") : @tr("Enlarge the chart area");
+    accessible-expandable: true;
+    accessible-expanded: root.wide;
+    preferred-height: WorkbenchTheme.toolbar-height;
+    horizontal-stretch: 0;
+}
+
+// A font's thin minus can lose every fully opaque pixel at small sizes.
+// Keep the two cursor controls identical on the history and timeline.
+export component CursorStep inherits Button {
+    in property <bool> forward;
+    width: WorkbenchTheme.control-height;
+    height: WorkbenchTheme.control-height;
+    Rectangle {
+        width: 12px;
+        height: 2px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: root.ink;
+    }
+    if root.forward : Rectangle {
+        width: 2px;
+        height: 12px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: root.ink;
+    }
+}

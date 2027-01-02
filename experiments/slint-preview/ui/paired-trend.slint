@@ -1,0 +1,633 @@
+import { TimeInspector } from "chart-interaction.slint";
+import { Button } from "workbench-button.slint";
+import { WorkbenchTheme } from "workbench-theme.slint";
+
+export enum PairStatus { missing, unique, ambiguous }
+
+export struct PairPoint {
+    first: PairStatus,
+    second: PairStatus,
+    reversal: bool,
+    paired: bool,
+    equal: bool,
+    level: float,
+}
+
+export struct ChartPair {
+    spread: string,
+    applicable: bool,
+    difference: string,
+    unit: string,
+    points: [PairPoint],
+    matched: int,
+    first-count: int,
+    second-count: int,
+    first-missing: int,
+    second-missing: int,
+    first-issue: int,
+    second-issue: int,
+    mean: string,
+    mean-absolute: string,
+    mean-level: float,
+    absolute-level: float,
+    positive: int,
+    positive-peak: int,
+    negative-peak: int,
+    positive-value: string,
+    negative-value: string,
+    peak: int,
+    peak-value: string,
+    step-start: int,
+    step-value: string,
+    step-seconds: string,
+    run-first: int,
+    run-last: int,
+    run-seconds: string,
+    reversals: int,
+    previous-reversal: int,
+    next-reversal: int,
+    previous-run: int,
+    next-run: int,
+    previous-difference: int,
+    next-difference: int,
+    equal: int,
+    extent: string,
+    earlier: int,
+    later: int,
+}
+
+export component PairMarks inherits Rectangle {
+    in property <ChartPair> pair;
+    in property <[float]> positions;
+    in property <length> amplitude;
+    in property <length> baseline;
+    in property <length> missing-y;
+    in property <bool> show-reversals;
+    for point[i] in (root.positions.length == root.pair.points.length ? root.pair.points : []) : Rectangle {
+        x: parent.width * root.positions[i] / 100;
+        width: 0px;
+        height: parent.height;
+        if point.paired && !point.equal : Rectangle {
+            width: clamp(0.54 * root.width / max(1, root.positions.length), 2px, 12px);
+            height: max(1px, abs(point.level) * root.amplitude);
+            x: -self.width / 2;
+            y: root.baseline - (point.level > 0 ? self.height : 0px);
+            background: point.level > 0 ? WorkbenchTheme.accent : WorkbenchTheme.warning;
+            if root.pair.positive-peak == root.positions.length - i
+                || root.pair.negative-peak == root.positions.length - i : Rectangle {
+                width: 9px;
+                height: 9px;
+                x: (parent.width - self.width) / 2;
+                y: (point.level > 0 ? 0px : parent.height) - self.height / 2;
+                border-width: 2px;
+                border-radius: point.level > 0 ? 1px : 5px;
+                border-color: WorkbenchTheme.foreground;
+                background: WorkbenchTheme.plot;
+            }
+        }
+        if point.equal : Rectangle {
+            x: -3px;
+            y: root.baseline - 3px;
+            width: 7px;
+            height: 7px;
+            border-radius: 4px;
+            border-color: WorkbenchTheme.accent;
+            border-width: 2px;
+            background: WorkbenchTheme.plot;
+        }
+        if point.reversal && root.show-reversals : Text {
+            text: point.level > 0 ? "↑" : "↓";
+            color: WorkbenchTheme.chart-violet;
+            x: -7px;
+            y: root.missing-y;
+            width: 14px;
+            height: 19px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-label: point.level > 0 ? @tr("Difference turned positive") : @tr("Difference turned negative");
+        }
+        if !point.paired : Text {
+            text: "×";
+            x: -7px;
+            y: root.missing-y;
+            width: 14px;
+            height: 19px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: WorkbenchTheme.warning;
+            font-weight: 700;
+            font-size: 16px;
+            accessible-role: none;
+        }
+    }
+}
+
+component Caption inherits Text {
+    color: WorkbenchTheme.foreground;
+    font-size: 13px;
+    wrap: word-wrap;
+    vertical-alignment: center;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+component TimeScale inherits Rectangle {
+    in property <[string]> ticks;
+    pure callback format-time(string) -> string;
+    pure callback fraction(int) -> float;
+    height: 20px;
+    for tick[i] in root.ticks : Text {
+        text: root.format-time(tick);
+        font-size: 12px;
+        color: WorkbenchTheme.foreground;
+        width: min(self.preferred-width, root.width / max(1, root.ticks.length));
+        x: clamp(root.width * root.fraction(i)
+            - self.width / 2, 0px, root.width - self.width);
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// The time positions come from the overlay. A bar is one simultaneous
+// observation, a ring is equality, and a cross has no numeric height.
+export component PairTrend inherits VerticalLayout {
+    in property <ChartPair> pair;
+    in property <string> difference-unit;
+    in property <length> graph-height: 100px;
+    in property <[float]> positions;
+    in property <int> cursor;
+    in property <string> extent;
+    in property <string> peak-label;
+    in property <string> step-label;
+    in property <bool> full-step;
+    private property <bool> show-step: root.expanded && root.pair.step-start > 1
+        && root.pair.step-start <= root.positions.length;
+    in property <bool> expanded;
+    in property <string> positive-label;
+    in property <string> negative-label;
+    in property <string> cursor-time;
+    in property <string> mean-label;
+    in property <string> absolute-label;
+    in property <string> selected-value;
+    in property <string> first-source;
+    in property <string> second-source;
+    private property <bool> show-sources;
+    private property <bool> coverage: root.show-sources || root.pair.matched == 0;
+    private property <bool> valid-index: root.current >= 0 && root.current < root.pair.points.length;
+    pure function describe(status: PairStatus) -> string {
+        return status == PairStatus.unique ? @tr("One reading")
+            : status == PairStatus.missing ? @tr("No sample") : @tr("Multiple readings");
+    }
+    private property <string> at-cursor: root.valid-index
+        ? root.first-source + " · " + root.describe(root.pair.points[root.current].first)
+            + " / " + root.second-source + " · " + root.describe(root.pair.points[root.current].second) : "";
+    private property <int> negative: root.pair.matched - root.pair.equal - root.pair.positive;
+    in property <[string]> ticks;
+    pure callback format-time(string) -> string;
+    private property <bool> labelled: root.expanded && root.graph-height >= 128px;
+    private property <length> axis-top: root.graph-height - (root.labelled ? 22px : 0px);
+    private property <length> plot-height: root.axis-top - (root.show-step && !root.coverage ? 9px : 0px);
+    pure function fraction(i: int) -> float {
+        return root.ticks.length <= 1 ? 0.5 : 0.02 + 0.96 * i / max(1, root.ticks.length - 1);
+    }
+    callback select(int);
+    in property <string> time-label;
+    callback locate(float) -> int;
+    callback close();
+    private property <int> missing: root.pair.points.length - root.pair.matched;
+    private property <int> current: root.positions.length - root.cursor;
+    spacing: root.compact-key ? 1px : WorkbenchTheme.space-1;
+    vertical-stretch: 0;
+    // Keep the unit beside the pair count when the readings pane is narrow.
+    private property <bool> compact-key: root.graph-height <= 100px;
+    HorizontalLayout {
+        spacing: root.compact-key ? WorkbenchTheme.space-1 : WorkbenchTheme.space-2;
+        Caption {
+            font-size: root.compact-key ? 12px : WorkbenchTheme.body-font-size;
+            horizontal-stretch: 1;
+            text: @tr("Pairs {} / {}", root.pair.matched, root.pair.points.length)
+                + (root.difference-unit == "" || root.compact-key ? "" : " · " + root.difference-unit);
+            accessible-label: @tr("Pairs {} / {} · Equal {}", root.pair.matched, root.pair.points.length, root.pair.equal)
+                + " · " + root.difference-unit;
+            font-weight: 600;
+        }
+        Caption {
+            font-size: root.compact-key ? 12px : WorkbenchTheme.body-font-size;
+            text: (root.compact-key ? "↑" : "↑ ") + root.pair.positive;
+            accessible-label: @tr("Positive differences: {}", root.pair.positive);
+            color: WorkbenchTheme.accent;
+            font-weight: 700;
+        }
+        Caption {
+            font-size: root.compact-key ? 12px : WorkbenchTheme.body-font-size;
+            text: (root.compact-key ? "=" : "= ") + root.pair.equal;
+            accessible-label: @tr("Equal readings: {}", root.pair.equal);
+            font-weight: 600;
+        }
+        Caption {
+            font-size: root.compact-key ? 12px : WorkbenchTheme.body-font-size;
+            text: (root.compact-key ? "↓" : "↓ ") + root.negative;
+            accessible-label: @tr("Negative differences: {}", root.negative);
+            color: WorkbenchTheme.warning;
+            font-weight: 700;
+        }
+        if !root.coverage && root.pair.reversals > 0 && root.expanded : HorizontalLayout {
+            spacing: WorkbenchTheme.space-1;
+            Button {
+                height: 26px;
+                width: 32px;
+                text: "‹";
+                accessible-label: @tr("Previous sign change") + " (Shift+R)";
+                enabled: root.pair.previous-reversal > 0;
+                clicked => { root.select(root.pair.previous-reversal); }
+            }
+            Caption {
+                text: @tr("Sign changes · {}", root.pair.reversals);
+                color: WorkbenchTheme.chart-violet;
+                font-weight: 600;
+            }
+            Button {
+                height: 26px;
+                width: 32px;
+                text: "›";
+                accessible-label: @tr("Next sign change") + " (R)";
+                enabled: root.pair.next-reversal > 0;
+                clicked => { root.select(root.pair.next-reversal); }
+            }
+        }
+        if root.pair.matched > 0 : Button {
+            text: root.coverage ? "Δ" : "ECU";
+            height: 26px;
+            width: 58px;
+            accessible-label: root.coverage ? @tr("Show differences") : @tr("Show reading coverage by ECU");
+            clicked => { root.show-sources = !root.show-sources; }
+        }
+    }
+    if root.coverage : Caption {
+        text: @tr("● One   × Missing   ? Multiple");
+        font-size: 12px;
+        horizontal-alignment: center;
+        font-weight: 600;
+    }
+    if root.pair.matched > 0 && !root.coverage : HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
+        Caption {
+            horizontal-stretch: 1;
+            text: "– – " + @tr("Mean Δ {}", root.mean-label);
+            accessible-label: @tr("Mean signed difference {} {}", root.mean-label, root.difference-unit);
+            color: WorkbenchTheme.observed;
+            font-weight: 600;
+        }
+        Caption {
+            horizontal-stretch: 1;
+            horizontal-alignment: right;
+            text: @tr("Mean |Δ| {}", root.absolute-label);
+            accessible-label: @tr("Mean absolute difference {} {}", root.absolute-label, root.difference-unit);
+            font-weight: 600;
+            color: WorkbenchTheme.chart-violet;
+        }
+    }
+    if root.coverage : Rectangle {
+        height: root.graph-height;
+        background: WorkbenchTheme.plot;
+        border-width: 1px;
+        border-color: WorkbenchTheme.chart-grid;
+        border-radius: WorkbenchTheme.radius-sm;
+        for side in 2 : Rectangle {
+            width: parent.width - 4px;
+            height: (root.plot-height - 4px) / 2;
+            y: 2px + side * self.height;
+            Caption {
+                x: 6px;
+                y: 1px;
+                height: 18px;
+                font-size: 12px;
+                font-weight: 600;
+                text: (side == 0 ? root.first-source : root.second-source) + " · "
+                    + (side == 0 ? root.pair.first-count : root.pair.second-count) + " / " + root.pair.points.length
+                    + (!root.valid-index ? "" : " · " + root.describe(side == 0
+                        ? root.pair.points[root.current].first : root.pair.points[root.current].second));
+            }
+        }
+        coverage-plot := Rectangle {
+            width: parent.width - 20px;
+            y: 2px;
+            height: root.plot-height - 4px;
+            Rectangle {
+                height: 1px;
+                y: round(parent.height / 2px) * 1px;
+                background: WorkbenchTheme.chart-grid;
+            }
+            for tick[i] in root.ticks : Rectangle {
+                x: round(parent.width * root.fraction(i) / 1px) * 1px - 1px;
+                width: 3px;
+                height: 5px;
+                y: parent.height - self.height;
+                background: WorkbenchTheme.foreground;
+            }
+            if root.labelled : TimeScale {
+                y: parent.height;
+                ticks: root.ticks;
+                fraction(index) => { return root.fraction(index); }
+                format-time(value) => { return root.format-time(value); }
+            }
+            for side in 2 : Rectangle {
+                height: parent.height / 2;
+                width: parent.width;
+                y: side * self.height;
+                for mark[i] in root.pair.points : Rectangle {
+                    private property <PairStatus> state: side == 0 ? mark.first : mark.second;
+                    x: parent.width * root.positions[i] / 100 - self.width / 2;
+                    y: parent.height / 2 + 9px - self.height / 2;
+                    width: 14px;
+                    height: 18px;
+                    if self.state == PairStatus.unique : Rectangle {
+                        width: clamp(coverage-plot.width / max(1, root.positions.length) * 0.65, 2px, 9px);
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: side == 0 ? WorkbenchTheme.accent : WorkbenchTheme.chart-violet;
+                    }
+                    if self.state != PairStatus.unique : Text {
+                        text: parent.state == PairStatus.missing ? "×" : "?";
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: WorkbenchTheme.warning;
+                        accessible-role: none;
+                    }
+                }
+                if root.valid-index : Rectangle {
+                    width: 14px;
+                    height: 18px;
+                    x: parent.width * root.positions[root.current] / 100 - self.width / 2;
+                    y: parent.height / 2 + 9px - self.height / 2;
+                    border-width: 2px;
+                    border-radius: 3px;
+                    border-color: WorkbenchTheme.foreground;
+                }
+            }
+            TimeInspector {
+                width: parent.width;
+                height: parent.height;
+                span: self.width;
+                count: root.positions.length;
+                back: root.cursor;
+                positive-peak: root.pair.positive-peak;
+                negative-peak: root.pair.negative-peak;
+                previous-reversal: root.pair.previous-reversal;
+                next-reversal: root.pair.next-reversal;
+                previous-run: root.pair.previous-run;
+                next-run: root.pair.next-run;
+                label: root.cursor-time + " · " + root.at-cursor;
+                jump-back: root.pair.earlier;
+                jump-forward: root.pair.later;
+                locate(x) => { return root.locate(x); }
+                select(position) => { root.select(position); }
+                close => { root.close(); }
+            }
+        }
+    }
+    if root.pair.matched > 0 && !root.coverage : Rectangle {
+        height: root.graph-height;
+        border-width: WorkbenchTheme.border-width;
+        border-color: WorkbenchTheme.chart-grid;
+        border-radius: WorkbenchTheme.radius-sm;
+        background: WorkbenchTheme.plot;
+        ruler := VerticalLayout {
+            x: 4px;
+            width: self.preferred-width;
+            y: 1px;
+            height: root.plot-height - 24px;
+            for label[i] in [root.extent, "0", root.extent == "" ? "" : "−" + root.extent] : Text {
+                text: label;
+                color: WorkbenchTheme.foreground;
+                accessible-role: none;
+                font-size: 12px;
+                horizontal-alignment: right;
+                vertical-alignment: i == 0 ? top : i == 1 ? center : bottom;
+            }
+        }
+        field := Rectangle {
+            x: ruler.width + 12px;
+            width: parent.width - self.x - 8px;
+            height: parent.height;
+            private property <length> baseline: (root.plot-height - 22px) / 2;
+            private property <length> amplitude: self.baseline - 9px;
+            if root.pair.run-last > 0 && root.pair.run-first <= root.positions.length : Rectangle {
+                x: field.width * root.positions[root.positions.length - root.pair.run-first] / 100 - 3px;
+                width: field.width * root.positions[root.positions.length - root.pair.run-last] / 100 - self.x + 3px;
+                height: root.plot-height - 24px;
+                Rectangle { background: WorkbenchTheme.accent; opacity: 0.12; }
+                Rectangle { height: 3px; background: WorkbenchTheme.accent; }
+                Rectangle { height: 3px; y: parent.height - self.height; background: WorkbenchTheme.accent; }
+            }
+            // The shaded interval is symmetric about zero, not the signed mean.
+            if root.pair.absolute-level > 0 : Rectangle {
+                height: 2 * field.amplitude * root.pair.absolute-level;
+                y: field.baseline - self.height / 2;
+                background: WorkbenchTheme.chart-violet;
+                opacity: 0.13;
+            }
+            Rectangle {
+                y: field.baseline;
+                height: 1px;
+                background: WorkbenchTheme.foreground;
+            }
+            private property <bool> valid: root.current >= 0 && root.current < root.positions.length;
+            private property <length> cursor-x: self.valid ? field.width * root.positions[root.current] / 100 : 0px;
+            for tick[i] in root.ticks : Rectangle {
+                x: round(parent.width * root.fraction(i) / 1px) * 1px;
+                y: 3px;
+                width: 1px;
+                height: root.plot-height - 27px;
+                // This guide crosses both the run and mean absolute difference fills.
+                if root.expanded : Rectangle { background: WorkbenchTheme.control-border; }
+                Rectangle {
+                    x: -1px;
+                    width: 3px;
+                    height: 5px;
+                    y: 0px;
+                    background: WorkbenchTheme.foreground;
+                }
+            }
+            if root.labelled : TimeScale {
+                y: root.axis-top;
+                ticks: root.ticks;
+                fraction(index) => { return root.fraction(index); }
+                format-time(value) => { return root.format-time(value); }
+            }
+            if field.valid : Rectangle {
+                x: field.cursor-x - 1px;
+                y: 3px;
+                width: 2px;
+                height: root.plot-height - 27px;
+                background: WorkbenchTheme.foreground;
+            }
+            PairMarks {
+                pair: root.pair;
+                positions: root.positions;
+                amplitude: field.amplitude;
+                baseline: field.baseline;
+                missing-y: root.plot-height - 23px;
+                show-reversals: true;
+            }
+            if root.pair.matched > 1 && root.pair.extent != "" : Rectangle {
+                y: field.baseline - field.amplitude * root.pair.mean-level - 1px;
+                height: 2px;
+                private property <int> steps: clamp(floor(self.width / 14px), 1, 96);
+                for i in self.steps : Rectangle {
+                    x: parent.width * i / parent.steps;
+                    width: parent.width * 0.55 / parent.steps;
+                    background: WorkbenchTheme.observed;
+                }
+            }
+            if root.show-step : Rectangle {
+                private property <int> start-index: root.positions.length - root.pair.step-start;
+                x: field.width * root.positions[self.start-index] / 100;
+                y: root.plot-height;
+                width: max(1px, field.width * root.positions[self.start-index + 1] / 100 - self.x);
+                height: 6px;
+                Rectangle { height: 2px; background: WorkbenchTheme.warning; }
+                Rectangle { x: -1px; width: 2px; background: WorkbenchTheme.warning; }
+                Rectangle { x: parent.width - 1px; width: 2px; background: WorkbenchTheme.warning; }
+            }
+            if field.valid && root.missing == 0 && root.pair.reversals == 0 && root.selected-value != "" : Rectangle {
+                height: 19px;
+                width: min(field.width, value.preferred-width + 10px);
+                x: clamp(field.cursor-x - self.width / 2, 0px, field.width - self.width);
+                y: root.plot-height - 21px;
+                border-radius: WorkbenchTheme.radius-sm;
+                background: WorkbenchTheme.foreground;
+                value := Text {
+                    text: root.selected-value;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    color: WorkbenchTheme.plot;
+                    font-size: 12px;
+                    font-weight: 700;
+                    accessible-role: none;
+                }
+            }
+            if field.valid && root.missing > 0 && root.selected-value != "" && !root.pair.points[root.current].reversal : Rectangle {
+                x: field.cursor-x - 4px;
+                y: root.plot-height - 18px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: WorkbenchTheme.foreground;
+            }
+            TimeInspector {
+                positive-peak: root.pair.positive-peak;
+                negative-peak: root.pair.negative-peak;
+                previous-run: root.pair.previous-run;
+                next-run: root.pair.next-run;
+                jump-back: root.pair.previous-difference;
+                jump-forward: root.pair.next-difference;
+                span: field.width;
+                count: root.positions.length;
+                back: root.cursor;
+                label: root.time-label + " · " + @tr("Up or down to move between runs of the same sign")
+                    + (root.pair.reversals > 0 ? " · " + @tr("R next sign change, Shift+R previous") : "");
+                locate(x) => { return root.locate(x); }
+                select(position) => { root.select(position); }
+                close => { root.close(); }
+            }
+        }
+    }
+    if root.coverage : Caption {
+        text: root.cursor-time + " · " + @tr("× Unpaired {}", root.missing);
+        accessible-label: root.cursor-time + " · " + root.at-cursor;
+        accessible-live-region: polite;
+        color: root.selected-value == "" ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+    }
+    if !root.coverage : HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
+        if !root.labelled && root.ticks.length > 0 : Caption { text: root.format-time(root.ticks[0]); }
+        Caption {
+            horizontal-stretch: 1;
+            horizontal-alignment: center;
+            text: (root.expanded ? root.cursor-time + " · Δ " + (root.selected-value == "" ? "×" : root.selected-value) + "   " : "")
+                + @tr("× Unpaired {}", root.missing) + "  ↑↓ " + @tr("Runs")
+                + (root.expanded ? "   Shift+↑↓ " + @tr("Peak") : "");
+            color: root.missing > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        }
+        if !root.labelled && root.ticks.length > 1 : Caption {
+            text: root.format-time(root.ticks[root.ticks.length - 1]);
+            horizontal-alignment: right;
+        }
+    }
+    if root.coverage && root.missing > 0 : HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
+        for side in 2 : Rectangle {
+            private property <int> target: side == 0 ? root.pair.first-issue : root.pair.second-issue;
+            private property <int> absent: side == 0 ? root.pair.first-missing : root.pair.second-missing;
+            private property <int> multiple: root.pair.points.length - self.absent
+                - (side == 0 ? root.pair.first-count : root.pair.second-count);
+            height: WorkbenchTheme.control-height;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            private property <string> counts: (side + 1) + " · × " + self.absent + "  ? " + self.multiple;
+            private property <string> description: (side == 0 ? root.first-source : root.second-source) + " · "
+                + @tr("Missing {} · Multiple {}", self.absent, self.multiple);
+            // Counts remain readable when there is nowhere else to jump.
+            if self.target == 0 : Caption {
+                text: parent.counts;
+                accessible-label: parent.description;
+                horizontal-alignment: center;
+            }
+            if self.target > 0 : Button {
+                width: parent.width;
+                height: parent.height;
+                text: parent.counts + (parent.target > root.cursor ? " ↻" : " ›");
+                accessible-label: parent.description + " · " + (parent.target > root.cursor
+                    ? @tr("Return to first missing or multiple reading")
+                    : @tr("Next missing or multiple reading"));
+                clicked => { root.select(parent.target); }
+            }
+        }
+    }
+    if !root.coverage && (root.missing > 0 || root.pair.peak > 0) : HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
+        if root.missing > 0 : Button {
+            text: @tr("‹ Unpaired");
+            accessible-label: @tr("Earlier instant without a unique pair");
+            height: WorkbenchTheme.control-height;
+            enabled: root.pair.earlier > 0;
+            clicked => { root.select(root.pair.earlier); }
+        }
+        if root.expanded && root.pair.positive-peak > 0 : Button {
+            text: "↑ " + root.positive-label;
+            accessible-label: @tr("Largest positive difference") + " · " + root.positive-label;
+            height: WorkbenchTheme.control-height;
+            clicked => { root.select(root.pair.positive-peak); }
+        }
+        if root.expanded && root.pair.negative-peak > 0 : Button {
+            text: "↓ " + root.negative-label;
+            accessible-label: @tr("Most negative difference") + " · " + root.negative-label;
+            height: WorkbenchTheme.control-height;
+            clicked => { root.select(root.pair.negative-peak); }
+        }
+        if root.show-step : Button {
+            private property <bool> at-start: root.cursor == root.pair.step-start;
+            text: (self.at-start ? "→ " : "← ") + (root.full-step ? @tr("Change") + " " + root.step-label : @tr("Change"));
+            accessible-label: (self.at-start ? @tr("End of largest change in the difference")
+                : @tr("Start of largest change in the difference")) + " · " + root.step-label;
+            height: WorkbenchTheme.control-height;
+            clicked => { root.select(root.pair.step-start - (self.at-start ? 1 : 0)); }
+        }
+        if !root.expanded && root.pair.peak > 0 : Button {
+            text: @tr("Peak");
+            accessible-label: @tr("Largest absolute difference") + " · " + root.peak-label;
+            height: WorkbenchTheme.control-height;
+            clicked => { root.select(root.pair.peak); }
+        }
+        if root.missing > 0 : Button {
+            text: @tr("Unpaired ›");
+            accessible-label: @tr("Later instant without a unique pair");
+            height: WorkbenchTheme.control-height;
+            enabled: root.pair.later > 0;
+            clicked => { root.select(root.pair.later); }
+        }
+    }
+}

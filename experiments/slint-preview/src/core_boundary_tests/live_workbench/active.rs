@@ -250,6 +250,114 @@ fn keyboard_keeps_focus_on_pause_across_the_session_sidebar_change() {
 }
 
 #[test]
+fn dashboard_cancel_revokes_hidden_and_held_readings_before_a_late_completion() {
+    use crate::{CardAction, CardPanel, ReadingState};
+    let f = Fixture::connected();
+    let ui = &f.ui;
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    f.start_speed();
+    let deck = ui.global::<CardPanel>();
+    let watch = ui.global::<WatchPanel>();
+    let select = |action, id| deck.invoke_live_action(action, id, "".into());
+    let card = |index| deck.get_live().rows.row_data(index).unwrap();
+    select(CardAction::Open, 0);
+    assert_eq!(card(0).status, ReadingState::Waiting);
+    select(CardAction::Hold, 1);
+    assert_eq!(deck.get_live().held, 0);
+    f.complete(DiagnosticResult::Live(Ok(
+        diagnostic_view::synthetic_diagnostic_preview(),
+    )));
+    assert_eq!(card(0).status, ReadingState::Observed);
+    assert_eq!(card(0).value, "0");
+    assert_eq!(card(1).status, ReadingState::Missing);
+    assert!(card(1).value.is_empty());
+    select(CardAction::Hold, 1);
+    f.clock.set(f.clock.get() + Duration::from_secs(5));
+    f.render();
+    assert!(watch.get_pending() && ui.get_cancel_available());
+    assert!(card(0).held);
+    assert_eq!(card(0).status, ReadingState::Stale);
+    assert_eq!(card(0).age, "5");
+    assert_eq!(card(0).value, "0");
+    deck.invoke_live_action(CardAction::Search, 0, "7E9".into());
+    assert_eq!(card(0).status, ReadingState::Missing);
+    assert_eq!(deck.get_live().held, 1);
+    let submitted = f.worker.borrow().submitted_requests;
+    assert_eq!(submitted, 4);
+    f.session.borrow_mut().cancel().unwrap();
+    f.render();
+    let empty = || {
+        assert!(!deck.get_live().active);
+        assert!(deck.get_live().query.is_empty());
+        assert_eq!(deck.get_live().held, 0);
+        assert_eq!(deck.get_live().rows.row_count(), 0);
+        assert!(!watch.get_export_available());
+        assert!(!ui.get_show_monitor_summary());
+    };
+    empty();
+    queue_session_result(&f.worker, DiagnosticResult::Probe(Ok(capabilities())));
+    f.worker.borrow_mut().shutdown_complete = true;
+    assert!(f.session.borrow_mut().poll());
+    f.render();
+    select(CardAction::Open, 0);
+    select(CardAction::Chart, 1);
+    empty();
+    assert_eq!(f.worker.borrow().submitted_requests, submitted);
+    assert_eq!(f.worker.borrow().completions.len(), 1);
+    ui.hide().unwrap();
+}
+
+#[test]
+fn dashboard_disconnect_clears_the_native_session_before_the_next_timer_tick() {
+    use crate::{CardAction, CardPanel};
+    let f = Fixture::connected();
+    f.start_speed();
+    f.complete(DiagnosticResult::Live(Ok(
+        diagnostic_view::synthetic_diagnostic_preview(),
+    )));
+    let deck = f.ui.global::<CardPanel>();
+    deck.invoke_live_action(CardAction::Open, 0, "".into());
+    deck.invoke_live_action(CardAction::Hold, 1, "".into());
+    let observe = || {
+        f.controller
+            .session_ending(&f.ui, &f.session.borrow(), f.clock.get())
+    };
+    observe();
+    assert_eq!(deck.get_live().held, 1);
+    f.session.borrow_mut().disconnect().unwrap();
+    let sent = f.worker.borrow().submitted_requests;
+    observe();
+    assert!(!deck.get_live().active);
+    assert_eq!(deck.get_live().rows.row_count(), 0);
+    assert_eq!(f.ui.global::<WatchPanel>().get_traces().row_count(), 0);
+    assert_eq!(f.worker.borrow().submitted_requests, sent);
+}
+
+#[test]
+fn dashboard_session_actions_fit_compact_windows_and_large_counts() {
+    let f = Fixture::connected();
+    let ui = &f.ui;
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    f.start_speed();
+    ui.global::<crate::CardPanel>()
+        .invoke_live_action(crate::CardAction::Open, 0, "".into());
+    let panel = ui.global::<WatchPanel>();
+    for count in ["174", "1234567890"] {
+        panel.set_completed(count.into());
+        slint::platform::update_timers_and_animations();
+        let overflow = ui.get_monitor_actions_overflow();
+        assert!(
+            overflow <= 0.5,
+            "Session toolbar exceeds the available width by {overflow} px at {count} reads"
+        );
+    }
+    assert!(ui.get_cancel_available());
+    ui.hide().unwrap();
+}
+
+#[test]
 fn cancelling_a_pending_monitor_restores_session_status_and_removes_readings() {
     let f = Fixture::connected();
     f.start_speed();

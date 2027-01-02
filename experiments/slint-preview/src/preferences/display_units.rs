@@ -18,6 +18,17 @@ const LOCK: &str = ".display-units.lock";
 const FORMAT: &str = "obdium-display-units";
 const VERSION: u32 = 2;
 
+// A duplicated file description can outlive a save (for example during
+// process creation). End the lock at the transaction boundary on every exit.
+struct UnitLock(File);
+
+impl Drop for UnitLock {
+    fn drop(&mut self) {
+        // Closing the handle remains the fallback if the OS refuses unlock.
+        let _ = self.0.unlock();
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum LegacyChoice {
@@ -241,7 +252,7 @@ impl PreferencesStore {
     }
 
     // Keep a separate lock across the read/compare/rename sequence: the data inode changes.
-    fn try_unit_lock(&self) -> Result<File, SaveError> {
+    fn try_unit_lock(&self) -> Result<UnitLock, SaveError> {
         ensure_config_directory(&self.config_directory)?;
         let path = self.config_directory.join(LOCK);
         match fs::symlink_metadata(&path) {
@@ -267,7 +278,7 @@ impl PreferencesStore {
             return Err(SaveError::Unavailable);
         }
         lock.try_lock().map_err(|_| SaveError::Unavailable)?;
-        Ok(lock)
+        Ok(UnitLock(lock))
     }
 
     pub(crate) fn save_display_units(
@@ -515,6 +526,8 @@ mod tests {
         let miles = DisplayUnits::from_indices(2, 0).unwrap();
         let fahrenheit = DisplayUnits::from_indices(0, 2).unwrap();
         let lock = first.try_unit_lock().unwrap();
+        #[cfg(target_os = "linux")]
+        let duplicate = lock.0.try_clone().unwrap();
         assert_eq!(
             second.save_display_units(inherit, miles),
             Err(SaveError::Unavailable)
@@ -522,6 +535,8 @@ mod tests {
         assert!(!directory.0.join(FILE).exists());
         drop(lock);
         first.save_display_units(inherit, miles).unwrap();
+        #[cfg(target_os = "linux")]
+        drop(duplicate);
         assert_eq!(
             second.save_display_units(inherit, fahrenheit),
             Err(SaveError::Changed)

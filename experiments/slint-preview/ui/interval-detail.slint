@@ -1,0 +1,311 @@
+import { TimeInspector } from "chart-interaction.slint";
+import { Button } from "workbench-button.slint";
+import { Cell, ComparisonLine, IntervalMark, IntervalStats, IntervalPlot } from "interval-summary.slint";
+import { ChartGapBand, WorkbenchTheme } from "workbench-theme.slint";
+
+component IntervalValue inherits Rectangle {
+    in property <string> caption;
+    in property <string> value;
+    in property <string> instant;
+    in property <brush> ink;
+    accessible-role: text;
+    accessible-label: root.caption + " " + root.value
+        + (root.instant == "" ? "" : " · " + @tr("Last occurrence at {} s", root.instant));
+    Cell {
+        height: parent.height * 0.46;
+        y: 0px;
+        text: root.caption + (root.instant == "" ? "" : " · " + root.instant + " s");
+        horizontal-alignment: center;
+        font-size: root.height < 50px ? 12px : 14px;
+    }
+    Cell {
+        height: parent.height * 0.54;
+        y: parent.height - self.height;
+        horizontal-alignment: center;
+        font-size: root.height < 50px ? 15px : 20px;
+        font-weight: 700;
+        text: root.value;
+        color: root.ink;
+    }
+}
+
+// Use the actual endpoints of the selected interval, even if a trace
+// has no observation at either one. The order of A and Cursor depends
+// on the direction of the selection. The time axis always increases.
+export component IntervalDetail inherits Rectangle {
+    in property <int> chosen;
+    in property <int> count;
+    in property <string> identity;
+    in property <string> title;
+    in property <string> reference;
+    in property <string> current;
+    in property <string> unit;
+    callback leave-probe();
+    callback locate(float) -> int;
+    in property <string> difference;
+    in property <bool> invalid;
+    in property <brush> ink;
+    in property <IntervalStats> stats;
+    in property <IntervalPlot> plot;
+    pure callback number(string) -> string;
+    callback inspect(int);
+    private property <bool> tall: self.height >= 256px;
+    private property <bool> narrow: self.width < 630px;
+    private property <length> margin: root.tall ? 10px : 4px;
+    private property <length> col-size: (self.width - 2 * root.margin) / 3;
+    private property <length> value-height: root.tall ? 62px : 38px;
+    private property <length> footer: root.tall ? 32px : 21px;
+    private property <length> values-y: self.height - root.footer - root.value-height - root.margin;
+    private property <bool> observed: !root.invalid && root.stats.count > 0;
+    // Positions count from the most recent mark, just like the outer
+    // inspector. This cursor never changes the playback or either ruler.
+    private property <int> mark-count: root.plot.marks.length;
+    private property <int> back-index: 1;
+    private property <int> rank: root.mark-count - clamp(root.back-index, 1, max(1, root.mark-count));
+    private property <IntervalMark> mark: root.plot.marks[root.rank];
+    private property <bool> probing: probe.has-focus && root.mark-count > 0;
+    private property <string> mark-label: root.mark-count == 0 ? @tr("No sample")
+        : (root.rank + 1) + "/" + root.mark-count + " · " + (root.mark.gap
+            ? @tr("Gap between {} s and {} s", root.number(root.mark.time), root.number(root.mark.until))
+            : root.number(root.mark.time) + " s · " + root.number(root.mark.reading) + " " + root.unit);
+    changed chosen => { root.back-index = 1; }
+    private property <string> samples: root.invalid ? "" : @tr("Samples") + " " + root.stats.count;
+    private property <string> gaps: root.invalid ? "" : @tr("Gaps") + " " + root.stats.gaps;
+    private property <[string]> readings: ["A · " + root.reference, @tr("Cursor") + " · " + root.current, root.difference];
+    accessible-role: groupbox;
+    accessible-label: root.title + " · " + root.identity
+        + (root.invalid ? "" : " · " + root.samples + " · " + root.gaps);
+    back := Button {
+        x: root.margin;
+        y: root.margin;
+        width: 76px;
+        height: 32px;
+        text: @tr("Table");
+        accessible-label: @tr("Back to interval table");
+        clicked => { root.inspect(0); }
+    }
+    Cell {
+        x: back.x + back.width + 3px;
+        y: back.y;
+        height: back.height;
+        width: previous.x - self.x - 3px;
+        horizontal-alignment: center;
+        text: root.identity;
+        font-weight: 700;
+        font-size: root.narrow ? 13px : 15px;
+        color: root.ink;
+    }
+    previous := Button {
+        x: next.x - self.width - 4px;
+        y: back.y;
+        width: root.narrow ? 38px : 99px;
+        height: back.height;
+        text: root.narrow ? "←" : @tr("Previous");
+        accessible-label: @tr("Previous series");
+        enabled: root.chosen > 1;
+        clicked => { root.inspect(root.chosen - 1); }
+    }
+    next := Button {
+        x: parent.width - self.width - root.margin;
+        y: back.y;
+        width: previous.width;
+        height: back.height;
+        text: root.narrow ? "→" : @tr("Next");
+        accessible-label: @tr("Next series");
+        enabled: root.chosen < root.count;
+        clicked => { root.inspect(root.chosen + 1); }
+    }
+    title-cell := Cell {
+        x: root.margin + 3px;
+        y: back.y + back.height;
+        height: root.tall ? 31px : 19px;
+        width: (root.probing ? parent.width - root.margin : samples-cell.x) - self.x - 3px;
+        horizontal-alignment: root.probing ? center : left;
+        text: root.probing ? root.mark-label : root.title;
+        color: !root.probing ? WorkbenchTheme.foreground
+            : root.mark.gap ? WorkbenchTheme.warning : root.ink;
+        font-size: root.tall ? 15px : 13px;
+        font-weight: 600;
+    }
+    samples-cell := Cell {
+        visible: !root.probing;
+        x: gaps-cell.x - self.width - 10px;
+        y: title-cell.y;
+        height: title-cell.height;
+        width: root.invalid ? 0px : 100px;
+        text: root.samples;
+    }
+    gaps-cell := Cell {
+        visible: !root.probing;
+        x: parent.width - self.width - root.margin - 3px;
+        y: title-cell.y;
+        height: title-cell.height;
+        width: root.invalid ? 0px : 82px;
+        text: root.gaps;
+        color: root.stats.gaps > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        font-weight: root.stats.gaps > 0 ? 700 : 400;
+    }
+    graph := Rectangle {
+        private property <length> ticks-height: root.tall ? 22px : 17px;
+        x: root.margin + 3px;
+        y: title-cell.y + title-cell.height + 2px;
+        private property <length> gutter: root.tall && root.observed ? 86px : 0px;
+        width: parent.width - 2 * self.x - self.gutter;
+        height: max(1px, root.values-y - self.y - self.ticks-height - 2px);
+        for item in root.plot.marks : Rectangle {
+            if item.gap : ChartGapBand {
+                x: parent.width * item.band.left / 100;
+                width: parent.width * (item.band.right - item.band.left) / 100;
+            }
+        }
+        // Keep the mean on its measured ordinate. If it is very near
+        // either extreme, its exact label remains in the summary below.
+        for value[i] in graph.gutter > 0px ? [root.stats.maximum, root.stats.mean, root.stats.minimum] : [] : Rectangle {
+            private property <float> position: i == 0 ? 5 : i == 1 ? root.plot.mean-y : 95;
+            visible: root.plot.flat ? i == 1 : i != 1
+                || min(self.position - 5, 95 - self.position) * graph.height / 100 >= 34px;
+            x: graph.width + 2px;
+            height: i == 1 ? 36px : 18px;
+            y: graph.height * self.position / 100 - self.height / 2;
+            width: graph.gutter - 2px;
+            // Keep each line independent. A two-line elided Text can lose
+            // the entire numeric line with the Windows system font.
+            if i == 1 : Cell {
+                y: 0px;
+                height: 18px;
+                text: @tr("Mean");
+                color: root.ink;
+                font-weight: 700;
+            }
+            Cell {
+                y: parent.height - self.height;
+                height: 18px;
+                text: root.number(value);
+                font-weight: i == 1 ? 700 : 500;
+                color: i == 1 ? root.ink : WorkbenchTheme.foreground;
+            }
+        }
+        for tick[i] in root.plot.ticks : Rectangle {
+            private property <int> last: root.plot.ticks.length - 1;
+            private property <bool> endpoint: i == 0 || i == self.last;
+            private property <bool> pin: root.plot.reversed ? i == self.last : i == 0;
+            private property <string> prefix: self.last == 0 ? "A · " + @tr("Cursor")
+                : self.pin ? "A" : @tr("Cursor");
+            x: parent.width * (self.last == 0 ? 0.50 : 0.02 + 0.96 * i / max(1, self.last));
+            width: self.endpoint ? 2px : 1px;
+            background: !self.endpoint ? WorkbenchTheme.border
+                : self.pin ? WorkbenchTheme.chart-violet : WorkbenchTheme.foreground;
+            if self.endpoint || !root.narrow || i * 2 == self.last : Cell {
+                private property <length> span: graph.width / max(1, root.narrow ? min(3, root.plot.ticks.length) : root.plot.ticks.length);
+                width: self.span;
+                height: graph.ticks-height;
+                x: clamp(parent.x - self.span / 2, 0px, graph.width - self.span) - parent.x;
+                y: parent.height;
+                horizontal-alignment: parent.last == 0 ? center : i == 0 ? left : i == parent.last ? right : center;
+                font-size: root.tall ? 13px : 12px;
+                font-weight: parent.endpoint ? 600 : 400;
+                color: parent.pin ? WorkbenchTheme.chart-violet : WorkbenchTheme.foreground;
+                text: (parent.endpoint ? parent.prefix + " " : "") + root.number(tick) + " s";
+            }
+        }
+        if root.observed && !root.plot.flat : Rectangle {
+            y: parent.height * root.plot.mean-y / 100;
+            x: parent.width * 0.02;
+            width: parent.width * 0.96;
+            height: 1px;
+            background: WorkbenchTheme.control-border;
+        }
+        if root.observed : ComparisonLine {
+            commands: root.plot.commands;
+            stroke: root.ink;
+        }
+        for item in root.plot.marks : Rectangle {
+            if !item.gap : Rectangle {
+                width: root.tall ? 6px : 4px;
+                height: self.width;
+                x: graph.width * item.x / 100 - self.width / 2;
+                y: graph.height * item.y / 100 - self.height / 2;
+                border-radius: self.width / 2;
+                border-width: root.tall ? 1.5px : 1px;
+                border-color: root.ink;
+                background: WorkbenchTheme.plot;
+            }
+        }
+        for marker[i] in !root.observed ? [] : root.plot.flat
+            ? [root.plot.maximum-x] : [root.plot.minimum-x, root.plot.maximum-x] : Rectangle {
+            width: root.tall ? 11px : 8px;
+            height: self.width;
+            x: parent.width * marker / 100 - self.width / 2;
+            y: parent.height * (root.plot.flat ? 0.5 : i == 0 ? 0.95 : 0.05) - self.height / 2;
+            background: root.ink;
+            border-color: WorkbenchTheme.plot;
+            border-width: 1px;
+            border-radius: i == 0 ? self.width / 2 : 1px;
+        }
+        if root.probing && root.mark.gap : Rectangle {
+            x: graph.width * root.mark.band.left / 100;
+            width: max(2px, graph.width * (root.mark.band.right - root.mark.band.left) / 100);
+            border-width: 2px;
+            border-color: WorkbenchTheme.warning;
+        }
+        if root.probing && !root.mark.gap : Rectangle {
+            x: graph.width * root.mark.x / 100 - 1px;
+            width: 2px;
+            background: WorkbenchTheme.foreground;
+            Rectangle {
+                width: 13px;
+                height: self.width;
+                border-radius: self.width / 2;
+                border-color: WorkbenchTheme.foreground;
+                border-width: 2px;
+                background: WorkbenchTheme.plot;
+                y: graph.height * root.mark.y / 100 - self.height / 2;
+                Rectangle { width: 5px; height: 5px; border-radius: 3px; background: root.ink; }
+            }
+        }
+        probe := TimeInspector {
+            count: root.mark-count;
+            back: clamp(root.back-index, 1, max(1, root.mark-count));
+            span: parent.width;
+            label: @tr("Inspect interval samples") + " · " + root.identity + " · " + root.mark-label;
+            locate(x) => { return root.locate(x); }
+            select(index) => { root.back-index = index; }
+            close => { root.leave-probe(); }
+        }
+    }
+    Rectangle {
+        x: root.margin;
+        y: root.values-y;
+        height: root.value-height;
+        width: root.col-size * 3;
+        background: WorkbenchTheme.panel;
+        border-radius: WorkbenchTheme.radius-sm;
+        if !root.observed : Cell {
+            accessible-role: text;
+            text: root.invalid ? @tr("Invalid measurement") : @tr("No sample");
+            horizontal-alignment: center;
+            color: root.invalid ? WorkbenchTheme.error : WorkbenchTheme.warning;
+            font-weight: 700;
+        }
+        for value[i] in root.observed ? [root.stats.minimum, root.stats.mean, root.stats.maximum] : [] : IntervalValue {
+            x: root.col-size * i;
+            width: root.col-size;
+            caption: i == 0 ? @tr("Min") : i == 1 ? @tr("Sample mean") : @tr("Max");
+            value: root.number(value);
+            instant: i == 1 ? "" : root.number(i == 0 ? root.stats.minimum-at : root.stats.maximum-at);
+            ink: i == 1 ? root.ink : WorkbenchTheme.foreground;
+        }
+    }
+    for reading[i] in root.readings : Cell {
+        accessible-role: text;
+        x: root.margin + i * root.col-size + 2px;
+        y: root.values-y + root.value-height;
+        width: root.col-size - 4px;
+        height: root.footer;
+        font-size: root.narrow ? 12px : 13px;
+        font-weight: i == 2 ? 700 : 500;
+        text: reading;
+        color: i == 0 ? WorkbenchTheme.chart-violet : WorkbenchTheme.foreground;
+        horizontal-alignment: center;
+    }
+}

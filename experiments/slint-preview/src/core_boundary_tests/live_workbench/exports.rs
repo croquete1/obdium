@@ -186,7 +186,7 @@ fn expanded_panel_and_distribution_export_only_the_requested_ecu() {
             false,
         );
         let info = png::Decoder::new(Cursor::new(&png)).read_info().unwrap();
-        assert_eq!(info.info().height, 714);
+        assert_eq!(info.info().height, 714 + 192);
         panel.invoke_control(WatchAction::Detail, 0, 0);
         assert_eq!(panel.get_isolated(), 0);
         let grid = f.save(
@@ -246,6 +246,12 @@ fn selecting_a_slot_pauses_the_live_plot_without_turning_gaps_into_readings() {
     panel.invoke_control(WatchAction::Cursor, 1, 0);
     assert_eq!(panel.get_state(), WatchState::Paused);
     assert_ne!(third().cursor_bin, 0);
+    panel.invoke_control(WatchAction::Resume, 0, 0);
+    panel.invoke_control(WatchAction::HistoryAt, 30, 0);
+    assert_eq!(panel.get_state(), WatchState::Running);
+    panel.invoke_control(WatchAction::HistoryAt, 3, 0);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(panel.get_cursor(), 3);
     assert_eq!(f.worker.borrow().submitted_requests, 0);
 }
 
@@ -261,7 +267,10 @@ fn portable_chart_is_a_real_png_rendered_by_the_plot_components() {
         assert_ne!(bytes, previous);
         let mut reader = png::Decoder::new(Cursor::new(&bytes)).read_info().unwrap();
         assert_eq!(reader.info().width, 1560);
-        assert_eq!(reader.info().height, if mode == 1 { 738 } else { 714 });
+        assert_eq!(
+            reader.info().height,
+            if mode == 1 { 738 + 632 } else { 714 + 456 }
+        );
         let metadata = &reader.info().uncompressed_latin1_text;
         assert!(metadata
             .iter()
@@ -282,6 +291,48 @@ fn portable_chart_is_a_real_png_rendered_by_the_plot_components() {
             ink > 300,
             "no plotted values for mode {mode} ({ink} accent pixels)"
         );
+        let page_height = if mode == 1 { 738 } else { 714 };
+        let rows = if mode == 1 { 6 } else { 4 };
+        let scan = |y: usize| &pixels[y * 1560 * 4..(y + 1) * 1560 * 4];
+        // The caption must never be painted on top of the new header.
+        for y in page_height + 48..page_height + 88 {
+            assert!(!scan(y)
+                .as_chunks::<4>()
+                .0
+                .contains(&[0x25, 0x32, 0x3a, 0xff]));
+        }
+        let mut saw_gap = false;
+        for row in 0..rows {
+            let y = page_height + 88 + row * 88;
+            // Engine speed rises, then falls. Each bar starts on its
+            // own side of the zero line even in the overlay export.
+            if row == 0 {
+                let up = scan(y + 59).as_chunks::<4>().0;
+                let down = scan(y + 65).as_chunks::<4>().0;
+                assert!(up[255..1524].contains(&[0x16, 0x66, 0x75, 0xff]));
+                assert!(down[255..1524].contains(&[0x87, 0x55, 0x1d, 0xff]));
+            }
+            let underline = scan(y + 33).as_chunks::<4>().0;
+            let marks = scan(y + 20).as_chunks::<4>().0;
+            // The strip ends at 1560 - 24 outer margin - 12 cell padding.
+            // Count real reading centres under the line, independent of raster rounding.
+            let mut selected = Vec::new();
+            for slot in 0..28 {
+                let x = 1098 + (2 * slot + 1) * 426 / 56;
+                if underline[x] == [0x25, 0x32, 0x3a, 0xff] {
+                    assert_eq!(marks[x], [0x16, 0x66, 0x75, 0xff]);
+                    selected.push(slot);
+                }
+            }
+            assert_eq!(selected.len(), 2, "mode {mode} row {row}");
+            assert_eq!(selected[1], selected[0] + 1);
+            let strip = &marks[1100..1524];
+            assert!(strip.contains(&[0x16, 0x66, 0x75, 0xff]));
+            let tall = scan(y + 10).as_chunks::<4>().0;
+            assert!(!tall[1100..1524].contains(&[0x16, 0x66, 0x75, 0xff]));
+            saw_gap |= tall[1100..1524].contains(&[0x87, 0x55, 0x1d, 0xff]);
+        }
+        assert!(saw_gap, "the demo contains a missing response");
         previous = bytes;
         assert_eq!(f.ui.get_language_index(), 1);
     }
@@ -507,5 +558,53 @@ fn offline_summary_releases_the_sidebar_on_every_real_session_or_cleanup_state()
     ui.set_monitor_open(false);
     assert!(!ui.get_offline_monitor());
     assert!(!ui.get_show_monitor_summary());
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+}
+
+#[test]
+fn switching_panel_shapes_keeps_the_expanded_source_and_the_missing_reply() {
+    let f = Fixture::simulated(29);
+    let panel = f.ui.global::<WatchPanel>();
+    let action = |kind, value| panel.invoke_control(kind, value, 0);
+    let third = || panel.get_traces().row_data(2).unwrap();
+
+    action(WatchAction::Detail, 3);
+    action(WatchAction::SampleAt, 22);
+    assert!(third().cursor.is_empty());
+    action(WatchAction::Mode, 2);
+    assert_eq!(panel.get_isolated(), 3);
+    assert_eq!(panel.get_cursor(), 22);
+    assert!(third().cursor.is_empty());
+    assert_eq!(third().cursor_bin, 0);
+    action(WatchAction::Cursor, 1);
+    assert_eq!(third().cursor, "39");
+    assert_ne!(third().cursor_bin, 0);
+    action(WatchAction::Mode, 0);
+    assert_eq!(panel.get_cursor(), 23);
+    assert_eq!(third().cursor, "39");
+    assert!(third().marks.cursor_present);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    action(WatchAction::Next, 0);
+    action(WatchAction::Detail, 1);
+    action(WatchAction::Cursor, 1);
+    let row = || panel.get_traces().row_data(0).unwrap();
+    let before = row();
+    action(WatchAction::Mode, 2);
+    assert_eq!(panel.get_page(), 1);
+    assert_eq!(panel.get_cursor(), 1);
+    assert_eq!(panel.get_isolated(), 1);
+    assert_eq!(row().source, before.source);
+    assert_eq!(row().code, before.code);
+    assert_eq!(row().cursor, before.cursor);
+
+    // Time comparison has a different axis and a different page size.
+    action(WatchAction::Mode, 1);
+    assert_eq!(panel.get_page(), 0);
+    assert_eq!(panel.get_isolated(), 0);
+    assert_eq!(panel.get_cursor(), 0);
+    action(WatchAction::Cursor, 1);
+    assert_ne!(panel.get_cursor(), 0);
+    action(WatchAction::Mode, 2);
+    assert_eq!(panel.get_cursor(), 0);
     assert_eq!(f.worker.borrow().submitted_requests, 0);
 }

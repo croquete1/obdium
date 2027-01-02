@@ -694,8 +694,8 @@ msgstr "Selecione uma medição indicada como suportada para consultar o respeti
 msgid "No successful reads yet. Request the same value again to build a trend."
 msgstr "Ainda não existem leituras bem-sucedidas. Solicite novamente o mesmo valor para criar uma tendência."
 
-msgid "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
-msgstr "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
+msgid "Individual requests, from oldest to newest."
+msgstr "Leituras individuais, da mais antiga à mais recente."
 
 msgid "History capacity reached; some ECU/PID series may be omitted."
 msgstr "Foi atingido o limite do histórico; algumas séries ECU/PID podem ter sido omitidas."
@@ -958,6 +958,300 @@ msgstr "Outra operação interrompeu a monitorização."
 msgid "Cannot start this selection. Check support or select fewer parameters."
 msgstr "Não é possível iniciar com esta seleção. Verifique o suporte ou selecione menos parâmetros."
 
+msgid "From"
+msgstr "De"
+
+msgid "To"
+msgstr "Até"
+
+msgid "Minimum"
+msgstr "Mínimo"
+
+msgid "Mean {} · Above {} · Equal {} · Below {}"
+msgstr "Média {} · Acima {} · Iguais {} · Abaixo {}"
+
+msgid "Largest Δ"
+msgstr "Maior Δ"
+
+msgid "Go to largest deviation from mean"
+msgstr "Ir para o maior desvio face à média"
+
+msgid "Longest run above mean"
+msgstr "Maior sequência acima da média"
+
+msgid "Longest run below mean"
+msgstr "Maior sequência abaixo da média"
+
+msgid "Click or drag · ← → readings · PgUp / PgDn gaps · Esc close"
+msgstr "Clique ou arraste · ← → leituras · PgUp / PgDn falhas · Esc fechar"
+
+msgid "Readings for {} from {}"
+msgstr "Leituras de {} da ECU {}"
+
+msgid "Go to minimum in selection"
+msgstr "Ir para o mínimo da seleção"
+
+msgid "Go to maximum in selection"
+msgstr "Ir para o máximo da seleção"
+
+msgid "Below {} · Equal {} · Above {}"
+msgstr "Abaixo {} · Igual {} · Acima {}"
+
+msgid "Selected readings compared with their mean"
+msgstr "Leituras selecionadas em relação à média"
+
+msgid "Mean Δ {}"
+msgstr "Média Δ {}"
+
+msgid "Mean |Δ| {}"
+msgstr "Média |Δ| {}"
+
+msgid "Mean signed difference {} {}"
+msgstr "Diferença média com sinal {} {}"
+
+msgid "Mean absolute difference {} {}"
+msgstr "Diferença absoluta média {} {}"
+
+msgid "Counts"
+msgstr "Contagens"
+
+msgid "Cumulative %"
+msgstr "% acumulada"
+
+msgid "Show interval counts"
+msgstr "Mostrar contagens por intervalo"
+
+msgid "Show cumulative percentages"
+msgstr "Mostrar percentagens acumuladas"
+
+msgid "Cumulative {} of {}"
+msgstr "Acumulado de {} em {}"
+
+msgid "Segment"
+msgstr "Segmento"
+
+msgid "Select uninterrupted readings around the cursor"
+msgstr "Selecionar leituras consecutivas junto ao cursor"
+
+msgid "Full range"
+msgstr "Série completa"
+
+msgid "Select first to last reading, including gaps"
+msgstr "Selecionar da primeira à última leitura, incluindo lacunas"
+
+msgid "Runs"
+msgstr "Séries"
+
+msgid "Up or down to move between runs of the same sign"
+msgstr "Seta acima ou abaixo para percorrer séries de diferenças do mesmo sinal"
+
+msgid "{} consecutive pairs"
+msgstr "{} pares consecutivos"
+
+msgid "Selection · Median {} · Middle 50% from {} to {}"
+msgstr "Seleção · Mediana {} · 50% centrais de {} a {}"
+
+msgid "G for longest gap, Shift+Page Up or Down for gap groups"
+msgstr "G para a maior lacuna, Shift+Page Up ou Down para grupos de lacunas"
+
+msgid "Gap #{}–{}"
+msgstr "Lacuna #{}–{}"
+
+msgid "Compare #{} ↔ #{}"
+msgstr "Comparar #{} ↔ #{}"
+
+msgid "Reading #{}"
+msgstr "Leitura #{}"
+
+msgid "Dashed line · Mean {} {}"
+msgstr "Linha tracejada · Média {} {}"
+
+msgid "Elapsed time"
+msgstr "Tempo decorrido"
+
+msgid "Time in file"
+msgstr "Tempo no ficheiro"
+
+msgid "Mean"
+msgstr "Média"
+
+msgid "Maximum"
+msgstr "Máximo"
+
+msgid "Gaps"
+msgstr "Lacunas"
+
+msgid "Span"
+msgstr "Duração"
+
+msgid "Target interval"
+msgstr "Intervalo previsto"
+
+msgid "Last read duration"
+msgstr "Tempo da última leitura"
+
+msgid "Difference at cursor"
+msgstr "Diferença no cursor"
+
+msgid "{} minus {}"
+msgstr "{} menos {}"
+
+msgid "No unique pair at this instant"
+msgstr "Sem par único neste instante"
+
+msgid "Select a point on the chart"
+msgstr "Selecione um ponto no gráfico"
+
+msgid "Entry {}"
+msgstr "Registo {}"
+
+msgid "+{} s"
+msgstr "+{} s"
+
+msgid "Restore view"
+msgstr "Repor vista"
+
+msgid "Wide view"
+msgstr "Vista ampla"
+
+msgid "Restore chart controls"
+msgstr "Repor controlos do gráfico"
+
+msgid "Enlarge the chart area"
+msgstr "Ampliar área do gráfico"
+
+msgid "Open JSON…"
+msgstr "Abrir JSON…"
+
+msgid "Monitor"
+msgstr "Monitor"
+
+msgid "Last · {} s ago"
+msgstr "Última há {} s"
+
+msgid "Resume"
+msgstr "Retomar"
+
+msgid "Stop"
+msgstr "Parar"
+
+msgid "Back"
+msgstr "Voltar"
+
+msgid "Back to recordings"
+msgstr "Voltar às gravações"
+
+msgid "Multiple readings"
+msgstr "Várias leituras"
+
+msgid "One reading"
+msgstr "Uma leitura"
+
+msgid "Show differences"
+msgstr "Mostrar diferenças"
+
+msgid "Show reading coverage by ECU"
+msgstr "Mostrar disponibilidade das leituras por ECU"
+
+msgid "● One   × Missing   ? Multiple"
+msgstr "● Única   × Em falta   ? Várias"
+
+msgid "Pairs {} / {}"
+msgstr "Pares {} / {}"
+
+msgid "Positive differences: {}"
+msgstr "Diferenças positivas: {}"
+
+msgid "Negative differences: {}"
+msgstr "Diferenças negativas: {}"
+
+msgid "Equal readings: {}"
+msgstr "Leituras iguais: {}"
+
+msgid "Peak"
+msgstr "Pico"
+
+msgid "Largest positive difference"
+msgstr "Maior diferença positiva"
+
+msgid "Change"
+msgstr "Variação"
+
+msgid "Start of largest change in the difference"
+msgstr "Início da maior variação da diferença"
+
+msgid "End of largest change in the difference"
+msgstr "Fim da maior variação da diferença"
+
+msgid "Most negative difference"
+msgstr "Diferença mais negativa"
+
+msgid "Largest absolute difference"
+msgstr "Maior diferença absoluta"
+
+msgid "Pairs {} / {} · Equal {}"
+msgstr "Pares {} / {} · Iguais {}"
+
+msgid "× Unpaired {}"
+msgstr "× Sem par {}"
+
+msgid "‹ Unpaired"
+msgstr "‹ Sem par"
+
+msgid "Unpaired ›"
+msgstr "Sem par ›"
+
+msgid "Earlier instant without a unique pair"
+msgstr "Instante anterior sem um par único"
+
+msgid "Later instant without a unique pair"
+msgstr "Instante seguinte sem um par único"
+
+msgid "Traces"
+msgstr "Séries"
+
+msgid "Differences"
+msgstr "Diferenças"
+
+msgid "Show both traces"
+msgstr "Mostrar as duas séries"
+
+msgid "Show differences over time"
+msgstr "Mostrar diferenças ao longo do tempo"
+
+msgid "Open chart for {} from {}"
+msgstr "Abrir gráfico de {} da ECU {}"
+
+msgid "Histogram for {} from {}"
+msgstr "Histograma de {} da ECU {}"
+
+msgid "Select a bar again to step back."
+msgstr "Volte a selecionar a barra para recuar."
+
+msgid "Bars · ← → and Space"
+msgstr "Barras · ← → e Espaço"
+
+msgid "Latest · {} · {}"
+msgstr "Última · {} · {}"
+
+msgid "Selected reading · {}"
+msgstr "Leitura selecionada · {}"
+
+msgid "Cursor · {} s ago"
+msgstr "Cursor · há {} s"
+
+msgid "Outside this window"
+msgstr "Fora desta janela"
+
+msgid "Cursor · #{} of {}"
+msgstr "Cursor · n.º {} de {}"
+
+msgid "Rows ↑ ↓. Select again to go back."
+msgstr "Linhas ↑ ↓. Repita para recuar."
+
+msgid "Interval table for {} from {}"
+msgstr "Intervalos de {} · {}"
+
 msgid "Chart layout"
 msgstr "Vista dos gráficos"
 
@@ -994,8 +1288,8 @@ msgstr "Termine primeiro a análise, a exportação ou a monitorização persona
 msgid "Histograms"
 msgstr "Histogramas"
 
-msgid "Last read took {} ms"
-msgstr "A última leitura demorou {} ms"
+msgid "Latency {}"
+msgstr "Latência {}"
 
 msgid "Last reading"
 msgstr "Última leitura"
@@ -1063,8 +1357,8 @@ msgstr "Cursor · 1 posição atrás"
 msgid "Cursor · {} positions back"
 msgstr "Cursor · {} posições atrás"
 
-msgid "Each bar includes the lower limit. Only the last includes the upper limit. Brackets mark the cursor count."
-msgstr "Cada barra inclui o limite inferior. Só a última inclui o superior. Os parênteses retos identificam a barra do cursor."
+msgid "Includes lower bounds and the final upper bound. [n] marks the cursor."
+msgstr "Inclui os limites inferiores e o último superior. [n] indica o cursor."
 
 msgid "Elapsed time · Same PID and unit share a scale. Select a trace to inspect overlaps."
 msgstr "Tempo decorrido · Escala por PID e unidade. Selecione uma série para ver as sobreposições."
@@ -1156,6 +1450,21 @@ msgstr "Pausa"
 msgid "Play"
 msgstr "Reproduzir"
 
+msgid "Instants per interval"
+msgstr "Instantes por intervalo"
+
+msgid "{} equal time intervals · Maximum {} instants"
+msgstr "{} intervalos iguais · Máximo de {} instantes"
+
+msgid "Longest interval"
+msgstr "Maior intervalo"
+
+msgid "End of longest interval"
+msgstr "Fim do maior intervalo"
+
+msgid "Start of longest interval"
+msgstr "Início do maior intervalo"
+
 msgid "Playback position"
 msgstr "Posição de reprodução"
 
@@ -1243,11 +1552,251 @@ msgstr "Instante único"
 msgid "Time from start of file · Same PID and unit share a scale. Select a trace to inspect overlaps."
 msgstr "Desde o início do ficheiro · Escala por PID e unidade. Selecione uma série para ver as sobreposições."
 
+msgid "Gap · {} s between readings"
+msgstr "Lacuna · {} s entre leituras"
+
+msgid "Largest Δ · {} s"
+msgstr "Maior Δ · {} s"
+
+msgid "Select a reading"
+msgstr "Selecione uma leitura"
+
+msgid "Largest rise"
+msgstr "Maior subida"
+
+msgid "Largest fall"
+msgstr "Maior descida"
+
+msgid "No rise"
+msgstr "Sem subida"
+
+msgid "No fall"
+msgstr "Sem descida"
+
+msgid "Go to end"
+msgstr "Ir para o fim"
+
+msgid "Go to start"
+msgstr "Ir para o início"
+
+msgid "All readings equal"
+msgstr "Todas as leituras iguais"
+
+msgid "Count by equal range · minimum to maximum"
+msgstr "Leituras por faixa de igual amplitude · mínimo a máximo"
+
+msgid "Cursor in band {}"
+msgstr "Cursor na faixa {}"
+
+msgid "Cursor in gap"
+msgstr "Cursor numa lacuna"
+
+msgid "Band {} · {} readings"
+msgstr "Faixa {} · {} leituras"
+
+msgid "Trend"
+msgstr "Tendência"
+
+msgid "Sign changes · {}"
+msgstr "Inversões · {}"
+
+msgid "Difference turned positive"
+msgstr "A diferença passou a positiva"
+
+msgid "Difference turned negative"
+msgstr "A diferença passou a negativa"
+
+msgid "Next sign change"
+msgstr "Próxima inversão"
+
+msgid "Previous sign change"
+msgstr "Inversão anterior"
+
+msgid "R next sign change, Shift+R previous"
+msgstr "R para a próxima inversão, Shift+R para a anterior"
+
+msgid "Band {} · {}"
+msgstr "Faixa {} · {}"
+
+msgid "Select a bar to locate readings"
+msgstr "Selecione uma barra para localizar leituras"
+
+msgid "Locate band {} · {} readings"
+msgstr "Localizar faixa {} · {} leituras"
+
+msgid "Show changes"
+msgstr "Ver variações"
+
+msgid "Show values"
+msgstr "Ver valores"
+
+msgid "No adjacent pair"
+msgstr "Sem par consecutivo"
+
+msgid "Start of largest change"
+msgstr "Início da maior variação"
+
+msgid "End of largest change"
+msgstr "Fim da maior variação"
+
+msgid "Missing {} · Multiple {}"
+msgstr "Em falta {} · Várias {}"
+
+msgid "Return to first missing or multiple reading"
+msgstr "Voltar à primeira leitura em falta ou múltipla"
+
+msgid "Next missing or multiple reading"
+msgstr "Próxima leitura em falta ou múltipla"
+
+msgid "Previous run"
+msgstr "Série anterior"
+
+msgid "Next run"
+msgstr "Série seguinte"
+
+msgid "Run {} of {}"
+msgstr "Sequência {} de {}"
+
+msgid "Point"
+msgstr "Ponto"
+
+msgid "Previous reading in band"
+msgstr "Leitura anterior da faixa"
+
+msgid "Next reading in band"
+msgstr "Leitura seguinte da faixa"
+
+msgid "By position · ■ First {} · □ Last {} · Gaps {} / {}"
+msgstr "Por posição · ■ Primeiras {} · □ Últimas {} · Lacunas {} / {}"
+
+msgid "Compare halves"
+msgstr "Comparar metades"
+
+msgid "Totals"
+msgstr "Totais"
+
+msgid "First half {} · Second half {}"
+msgstr "Primeira metade {} · Segunda metade {}"
+
+msgid "Mean · ■ {} → □ {}"
+msgstr "Média · ■ {} → □ {}"
+
+msgid "Percentages"
+msgstr "Percentagens"
+
+msgid "0–100% · ■ {} readings · □ {} readings · Gaps {} / {}"
+msgstr "0–100% · ■ {} leituras · □ {} leituras · Lacunas {} / {}"
+
+msgid "0–100% · {} readings · {} gaps excluded"
+msgstr "0–100% · {} leituras · {} lacunas excluídas"
+
+msgid "Ranges in {} · Solid bars show the first half and outlines the second when comparing."
+msgstr "Intervalos em {} · Na comparação, as barras preenchidas indicam a primeira metade e os contornos a segunda."
+
+msgid "Pairs"
+msgstr "Pares"
+
+msgid "Difference"
+msgstr "Diferença"
+
+msgid "Ranges in {} · Difference in percentage points above or below zero."
+msgstr "Intervalos em {} · Diferença em pontos percentuais acima ou abaixo de zero."
+
+msgid "Last − first · ±100 pp · {} / {} readings"
+msgstr "Segunda − primeira · ±100 pp · {} / {} leituras"
+
+msgid "Comparison needs readings in both halves"
+msgstr "São necessárias leituras nas duas metades"
+
+msgid "Local peak"
+msgstr "Máximo local"
+
+msgid "Local valley"
+msgstr "Mínimo local"
+
+msgid "Turns"
+msgstr "Extremos"
+
+msgid "Next peak or valley (T), previous (Shift+T)"
+msgstr "Extremo seguinte (T), anterior (Shift+T)"
+
+msgid "Shift+drag or Shift+arrows to select a range"
+msgstr "Selecionar intervalo com Shift + arrasto ou Shift + setas"
+
+msgid "Range: Shift+drag or Shift+←/→"
+msgstr "Shift+arrasto ou Shift+←/→"
+
+msgid "At least {} {} · {} of {}"
+msgstr "Pelo menos {} {} · {} de {}"
+
+msgid "From minimum"
+msgstr "Desde o mínimo"
+
+msgid "From maximum"
+msgstr "Desde o máximo"
+
+msgid "Accumulate from minimum"
+msgstr "Acumular desde o mínimo"
+
+msgid "Accumulate from maximum"
+msgstr "Acumular desde o máximo"
+
+msgid "At or above lower edge"
+msgstr "Igual ou superior ao limite inferior"
+
+msgid "In this bin: {} · Cumulative: {} of {}"
+msgstr "Neste intervalo: {} · Acumulado: {} de {}"
+
+msgid "Select a bar to inspect its threshold"
+msgstr "Selecione uma barra para consultar o limite"
+
+msgid "Below: {} · In bin: {} · Above: {}"
+msgstr "Abaixo: {} · No intervalo: {} · Acima: {}"
+
+msgid "Select a bar to compare intervals"
+msgstr "Selecione uma barra para comparar intervalos"
+
+msgid "Rises"
+msgstr "Subidas"
+
+msgid "Falls"
+msgstr "Descidas"
+
+msgid "Unchanged"
+msgstr "Sem variação"
+
+msgid "Unpaired"
+msgstr "Sem par"
+
+msgid "Lanes"
+msgstr "Faixas"
+
+msgid "Separate traces on the same time axis"
+msgstr "Separar as séries no mesmo eixo temporal"
+
+msgid "Full series"
+msgstr "Série completa"
+
+msgid "Home or End to inspect the full series"
+msgstr "Home ou End para consultar a série completa"
+
+msgid "Full chart"
+msgstr "Gráfico completo"
+
+msgid "Zoom"
+msgstr "Ampliar"
+
+msgid "Zoom to the selected range"
+msgstr "Ampliar o intervalo selecionado"
+
+msgid "Restore the full chart"
+msgstr "Repor o gráfico completo"
+
+msgid "Positions #{}–#{} of {} · Local scale ({}) · Z or Esc to restore"
+msgstr "Posições #{}–#{} de {} · Escala local ({}) · Z ou Esc para repor"
+
 msgid "Monitor exports · JSON"
 msgstr "Exportações do monitor · JSON"
-
-msgid "Review all recorded parameters together, compare ECUs or try an example."
-msgstr "Reveja os parâmetros em conjunto, compare as ECU ou explore um exemplo."
 
 msgid "Adapter · Capabilities observed"
 msgstr "Adaptador · Capacidades observadas"
@@ -1351,6 +1900,42 @@ msgstr "Recuar o cursor uma posição"
 msgid "Move cursor towards the latest reading"
 msgstr "Avançar o cursor para a leitura mais recente"
 
+msgid "{} s ago"
+msgstr "há {} s"
+
+msgid "Expand"
+msgstr "Ampliar"
+
+msgid "Grid"
+msgstr "Grelha"
+
+msgid "Return to the chart grid"
+msgstr "Voltar à grelha de gráficos"
+
+msgid "Expand {} from {}"
+msgstr "Ampliar {} de {}"
+
+msgid "Interval in {}"
+msgstr "Intervalo em {}"
+
+msgid "Samples"
+msgstr "Amostras"
+
+msgid "Share"
+msgstr "Proporção"
+
+msgid "Cursor readings"
+msgstr "Leituras no cursor"
+
+msgid "{} to {} inclusive"
+msgstr "{} a {} inclusive"
+
+msgid "{} to under {}"
+msgstr "{} a menos de {}"
+
+msgid "{} by ECU"
+msgstr "{} por ECU"
+
 msgid "New selection"
 msgstr "Nova seleção"
 
@@ -1362,6 +1947,249 @@ msgstr "Sem amostra"
 
 msgid "Observed"
 msgstr "Observado"
+
+msgid "Cancel and disconnect"
+msgstr "Cancelar e desligar"
+
+msgid "Cards"
+msgstr "Cartões"
+
+msgid "History"
+msgstr "Histórico"
+
+msgid "Samples {} · Gaps {}"
+msgstr "Amostras {} · Lacunas {}"
+
+msgid "Held"
+msgstr "Fixo"
+
+msgid "No samples to plot"
+msgstr "Ainda sem amostras"
+
+msgid "Mean {}"
+msgstr "Média {}"
+
+msgid "Release"
+msgstr "Libertar"
+
+msgid "Hold"
+msgstr "Fixar"
+
+msgid "Priority"
+msgstr "Prioridade"
+
+msgid "Chart"
+msgstr "Gráfico"
+
+msgid "Open current chart"
+msgstr "Abrir gráfico atual"
+
+msgid "Back to charts"
+msgstr "Voltar aos gráficos"
+
+msgid "Adjacent readings · ↑ Rise · ↓ Fall · Shading = missing pair · Diamond = largest change · ↕ Shared scale for matching PID and unit"
+msgstr "Leituras consecutivas · ↑ Subida · ↓ Descida · Sombra = par em falta · Losango = maior variação · ↕ Escala comum por PID e unidade"
+
+msgid "Drag a held line or use ← →. Shift + ↑ ↓ goes to the maximum or minimum. Esc returns to the latest position. Live times start at the first displayed reading."
+msgstr "Arraste sobre a linha fixada ou use ← →. Shift + ↑ ↓ vai ao máximo ou mínimo. Esc volta à posição mais recente. Em tempo real, o tempo começa na primeira leitura visível."
+
+msgid "File time"
+msgstr "Tempo no ficheiro"
+
+msgid "↕ Same PID and unit on this page: shared value scale. Each card keeps its own time range and mean."
+msgstr "↕ Mesmo PID e unidade nesta página: escala de valores comum. Cada cartão mantém o seu intervalo de tempo e a sua média."
+
+msgid "Shared scale"
+msgstr "Escala comum"
+
+msgid "Inspect held readings"
+msgstr "Inspecionar leituras fixadas"
+
+msgid "Hold a card to inspect changes. Drag or use ← →. Shift + ↑ ↓ selects the largest rise or fall. Esc returns to the largest change."
+msgstr "Fixe um cartão para inspecionar as variações. Arraste ou use ← →. Shift + ↑ ↓ seleciona a maior subida ou descida. Esc volta à maior variação."
+
+msgid "Inspect changes"
+msgstr "Inspecionar variações"
+
+msgid "Changes in read order"
+msgstr "Variações por ordem de leitura"
+
+msgid "Search cards"
+msgstr "Pesquisar cartões"
+
+msgid "Search all cards by parameter, PID or ECU"
+msgstr "Pesquisar todos os cartões por parâmetro, PID ou ECU"
+
+msgid "Parameter, PID or ECU"
+msgstr "Parâmetro, PID ou ECU"
+
+msgid "Reset search"
+msgstr "Limpar pesquisa"
+
+msgid "Clear card search"
+msgstr "Limpar pesquisa nos cartões"
+
+msgid "{} of {} cards"
+msgstr "{} de {} cartões"
+
+msgid "Priority only"
+msgstr "Só prioritários"
+
+msgid "Show only priority cards"
+msgstr "Mostrar apenas os cartões prioritários"
+
+msgid "Release all"
+msgstr "Libertar todos"
+
+msgid "Release all held cards"
+msgstr "Libertar todos os cartões fixos"
+
+msgid "Previous cards"
+msgstr "Cartões anteriores"
+
+msgid "Next cards"
+msgstr "Cartões seguintes"
+
+msgid "Search text is too long. Enter a shorter name or code."
+msgstr "Pesquisa demasiado longa. Introduza um nome ou código mais curto."
+
+msgid "Too many sources to show cards. Return to charts."
+msgstr "Há demasiadas origens para mostrar em cartões. Volte aos gráficos."
+
+msgid "No matching cards. Clear the search or turn off the priority filter."
+msgstr "Sem cartões correspondentes. Limpe a pesquisa ou desative o filtro de prioridade."
+
+msgid "Hold keeps one card at its file time. Rewinding past it releases the card. Charts follow playback."
+msgstr "Fixar mantém a leitura nesse instante do ficheiro. Se recuar para antes desse instante, o cartão é libertado. Os gráficos acompanham a reprodução."
+
+msgid "Hold keeps one reading on screen. Acquisition and chart history continue while the monitor runs."
+msgstr "Fixar mantém uma leitura no ecrã. Enquanto o monitor estiver ativo, a recolha de dados e o histórico dos gráficos continuam."
+
+msgid "Visible readings"
+msgstr "Leituras visíveis"
+
+msgid "Attempt {} of {}"
+msgstr "Tentativa {} de {}"
+
+msgid "Negative response {}"
+msgstr "Resposta negativa {}"
+
+msgid "Adapter · NO DATA"
+msgstr "Adaptador · NO DATA"
+
+msgid "Read failed"
+msgstr "Falha na leitura"
+
+msgid "Conversion unavailable"
+msgstr "Conversão indisponível"
+
+msgid "No ECU"
+msgstr "Sem ECU"
+
+msgid "Comparison ECU"
+msgstr "ECU de comparação"
+
+msgid "Primary ECU"
+msgstr "ECU principal"
+
+msgid "{} readings · {} gaps"
+msgstr "{} leituras · {} lacunas"
+
+msgid "No numeric readings"
+msgstr "Sem leituras numéricas"
+
+msgid "Inspect custom PID history"
+msgstr "Inspecionar histórico do PID personalizado"
+
+msgid "Example data"
+msgstr "Dados de exemplo"
+
+msgid "Reading"
+msgstr "A ler"
+
+msgid "Finishing request"
+msgstr "A concluir pedido"
+
+msgid "Unverified formula"
+msgstr "Fórmula não verificada"
+
+msgid "Last attempt {} s ago"
+msgstr "Última tentativa há {} s"
+
+msgid "Selection expired · Oldest retained"
+msgstr "Seleção expirada · Mais antiga"
+
+msgid "Following"
+msgstr "A acompanhar"
+
+msgid "Back to custom PID definitions"
+msgstr "Voltar às definições de PID personalizados"
+
+msgid "Tracked parameter"
+msgstr "Parâmetro monitorizado"
+
+msgid "One ECU"
+msgstr "Uma ECU"
+
+msgid "Show only the primary ECU"
+msgstr "Mostrar apenas a ECU principal"
+
+msgid "Compare two ECUs"
+msgstr "Comparar duas ECU"
+
+msgid "Follow the latest attempt"
+msgstr "Acompanhar a tentativa mais recente"
+
+msgid "← → Attempts · Page Up / Page Down: gaps"
+msgstr "← → Tentativas · Page Up / Page Down para lacunas"
+
+msgid "← → Inspect · Home / End: limits · Page Up / Page Down: gaps · Esc: back"
+msgstr "← → Inspecionar · Home / End para limites · Page Up / Page Down para lacunas · Esc para voltar"
+
+msgid "Custom PID charts"
+msgstr "Gráficos de PID personalizados"
+
+msgid "Custom PID definitions"
+msgstr "Definições de PID personalizados"
+
+msgid "Explore custom PID charts · Example"
+msgstr "Explorar gráficos de PID personalizados · Exemplo"
+
+msgid "Back to diagnostics"
+msgstr "Voltar ao diagnóstico"
+
+msgid "Inspect history by ECU"
+msgstr "Inspecionar histórico por ECU"
+
+msgid "Inspect {} by ECU"
+msgstr "Inspecionar {} por ECU"
+
+msgid "No paired readings"
+msgstr "Sem leituras emparelhadas"
+
+msgid "Primary ECU minus comparison ECU"
+msgstr "ECU principal menos ECU de comparação"
+
+msgid "Largest difference"
+msgstr "Maior diferença"
+
+msgid "Arrows step through matching readings. Select a count for the latest."
+msgstr "Setas percorrem leituras da faixa. O total abre a mais recente."
+
+msgid "Previous complete reading"
+msgstr "Leitura completa anterior"
+
+msgid "Next complete reading"
+msgstr "Leitura completa seguinte"
+
+msgid "Change from A"
+msgstr "Variação desde A"
+
+msgid "Reference expired"
+msgstr "Referência expirada"
+
+msgid "Statistics"
+msgstr "Estatísticas"
 
 msgid "Panels"
 msgstr "Painéis"
@@ -1381,6 +2209,24 @@ msgstr "Consultar parâmetros suportados"
 msgid "Protocol, ECU or support changed. Probe again before starting."
 msgstr "O protocolo, a ECU ou o suporte mudou. Consulte novamente os parâmetros antes de iniciar."
 
+msgid "# · Read order per ECU"
+msgstr "# · Ordem de leitura por ECU"
+
+msgid "Cursor position"
+msgstr "Posição do cursor"
+
+msgid "Last valid reading"
+msgstr "Última leitura válida"
+
+msgid "Gap · No measurement"
+msgstr "Lacuna · sem medição"
+
+msgid "Last"
+msgstr "Última"
+
+msgid "Gap"
+msgstr "Lacuna"
+
 msgid "Read order · Latest valid samples per ECU. Missing replies break the line."
 msgstr "Ordem de leitura · Últimas amostras válidas por ECU. A falta de resposta interrompe a linha."
 
@@ -1393,8 +2239,8 @@ msgstr "Retomar monitorização"
 msgid "SIMULATED · Offline samples only"
 msgstr "SIMULAÇÃO · Apenas amostras locais"
 
-msgid "Samples {} · Gaps {} · Span {} s"
-msgstr "Amostras {} · Lacunas {} · Duração {} s"
+msgid "Samples {} · Gaps {} · Span {}"
+msgstr "Amostras {} · Lacunas {} · Duração {}"
 
 msgid "Select all"
 msgstr "Selecionar tudo"
@@ -1438,6 +2284,72 @@ msgstr "A aguardar"
 msgid "All traces"
 msgstr "Todas as séries"
 
+msgid "Start · {} in a row"
+msgstr "Início · {} seguidas"
+
+msgid "End · {} in a row"
+msgstr "Fim · {} seguidas"
+
+msgid "First of {} consecutive readings in the same interval"
+msgstr "Primeira de {} leituras seguidas no mesmo intervalo"
+
+msgid "Last of {} consecutive readings in the same interval"
+msgstr "Última de {} leituras seguidas no mesmo intervalo"
+
+msgid "Histogram"
+msgstr "Histograma"
+
+msgid "{} intervals"
+msgstr "{} intervalos"
+
+msgid "{} gaps"
+msgstr "{} lacunas"
+
+msgid "No reading · #{}"
+msgstr "Sem leitura · #{}"
+
+msgid "No reading · #{}–{}"
+msgstr "Sem leitura · #{}–{}"
+
+msgid "{} interruptions · {} gap markers"
+msgstr "Interrupções: {} · Marcadores: {}"
+
+msgid "Find gap · {}"
+msgstr "Ver lacuna · {}"
+
+msgid "Gap · {} slots"
+msgstr "Lacuna · {} pos."
+
+msgid "Go to missing readings"
+msgstr "Ir para leituras em falta"
+
+msgid "Reading order"
+msgstr "Ordem de leitura"
+
+msgid "Requires 4 valid readings"
+msgstr "Requer 4 leituras válidas"
+
+msgid "Change · scale per row"
+msgstr "Variação · escala por linha"
+
+msgid "No consecutive readings"
+msgstr "Sem leituras consecutivas"
+
+msgid "Consecutive readings · Above: rise · Below: fall · Dot: unchanged · Cross: missing pair"
+msgstr "Leituras consecutivas · Acima: subida · Abaixo: descida · Ponto: sem alteração · Cruz: par incompleto"
+
+msgid "Read order · Tall marks: gaps · Underline: largest Δ"
+msgstr "Ordem · Barras altas: lacunas · Sublinhado: maior Δ"
+
+msgid "Read order · Tall marks indicate gaps"
+msgstr "Ordem de leitura · Marcas altas indicam lacunas"
+
+msgid "Observed percentiles"
+msgstr "Percentis observados"
+
+msgid "Go to observed percentile {}"
+msgstr "Ir para o percentil observado {}"
+
 msgid "Interval width {}"
 msgstr "Amplitude do intervalo {}"
 
@@ -1455,6 +2367,198 @@ msgstr "Não foi indicado nenhum parâmetro suportado pelo monitor."
 
 msgid "Selected"
 msgstr "Selecionada"
+
+msgid "Drag the cursor or use ← →. Home and End go to the first and last readings."
+msgstr "Arraste o cursor ou use ← →. Home e End levam à primeira e à última leitura."
+
+msgid "Clear A"
+msgstr "Limpar A"
+
+msgid "Previous gap"
+msgstr "Lacuna anterior"
+
+msgid "Next gap"
+msgstr "Lacuna seguinte"
+
+msgid "Compare largest rise"
+msgstr "Comparar maior subida"
+
+msgid "Compare largest drop"
+msgstr "Comparar maior descida"
+
+msgid "A ↔ cursor · Samples {} · Gaps {}"
+msgstr "A ↔ cursor · Amostras {} · Lacunas {}"
+
+msgid "Min"
+msgstr "Mín."
+
+msgid "Max"
+msgstr "Máx."
+
+msgid "Marked gaps"
+msgstr "Lacunas assinaladas"
+
+msgid "Min {} · Mean {} · Max {} {}"
+msgstr "Mín. {} · Média {} · Máx. {} {}"
+
+msgid "Sensor · Unit · Minimum · Mean · Maximum · Samples · Marked gaps"
+msgstr "Sensor · Unidade · Mínimo · Média · Máximo · Amostras · Lacunas assinaladas"
+
+msgid "ECU · PID · Unit"
+msgstr "ECU · PID · Unidade"
+
+msgid "ECU · PID · Sensor · Unit"
+msgstr "ECU · PID · Sensor · Unidade"
+
+msgid "Range · Mean"
+msgstr "Intervalo · Média"
+
+msgid "Interval from A at {} s to cursor at {} s, including both endpoints"
+msgstr "Intervalo entre A aos {} s e o cursor aos {} s, incluindo os dois extremos"
+
+msgid "Interval"
+msgstr "Intervalo"
+
+msgid "Open · ECU · PID"
+msgstr "Abrir · ECU · PID"
+
+msgid "ECU · PID"
+msgstr "ECU · PID"
+
+msgid "Unit"
+msgstr "Un."
+
+msgid "Back to plot"
+msgstr "Voltar ao gráfico"
+
+msgid "Before a gap"
+msgstr "Antes de uma lacuna"
+
+msgid "Before next gap"
+msgstr "Antes da próxima lacuna"
+
+msgid "Before previous gap"
+msgstr "Antes da lacuna anterior"
+
+msgid "Entire file · One scale per series · The marker does not move playback."
+msgstr "Ficheiro completo · Uma escala por série · O marcador não altera a reprodução."
+
+msgid "File map"
+msgstr "Mapa do ficheiro"
+
+msgid "Go to instant"
+msgstr "Ir para o instante"
+
+msgid "Inspect the entire recording"
+msgstr "Explorar toda a gravação"
+
+msgid "Next page"
+msgstr "Página seguinte"
+
+msgid "Previous page"
+msgstr "Página anterior"
+
+msgid "Map"
+msgstr "Mapa"
+
+msgid "Monitor exports (JSON, up to 8 MiB) compare parameters over time. For request recordings, use the PID reader below."
+msgstr "Compare parâmetros ao longo do tempo com ficheiros do monitor (JSON até 8 MiB). Para gravações de pedidos, use o leitor por PID abaixo."
+
+msgid "Request recordings"
+msgstr "Gravações de pedidos"
+
+msgid "The previous timeline is still open."
+msgstr "A cronologia anterior continua aberta."
+
+msgid "Close"
+msgstr "Fechar"
+
+msgid "Open · ECU · PID · Unit"
+msgstr "Abrir · ECU · PID · Unid."
+
+msgid "Inspect interval for {} from {}"
+msgstr "Inspecionar intervalo de {} em {}"
+
+msgid "Table"
+msgstr "Tabela"
+
+msgid "Back to interval table"
+msgstr "Voltar à tabela do intervalo"
+
+msgid "Previous series"
+msgstr "Série anterior"
+
+msgid "Next series"
+msgstr "Série seguinte"
+
+msgid "Sample mean"
+msgstr "Média das amostras"
+
+msgid "Last occurrence at {} s"
+msgstr "Última ocorrência aos {} s"
+
+msgid "Gap between {} s and {} s"
+msgstr "Lacuna entre {} s e {} s"
+
+msgid "Inspect interval samples"
+msgstr "Consultar amostras do intervalo"
+
+msgid "Show lanes"
+msgstr "Ver faixas"
+
+msgid "Show interval statistics"
+msgstr "Ver estatísticas do intervalo"
+
+msgid "N = samples. Gaps count marked interruptions."
+msgstr "N = amostras. Lacunas = interrupções assinaladas."
+
+msgid "Pin A"
+msgstr "Fixar A"
+
+msgid "Pin cursor time as reference A"
+msgstr "Fixar o instante do cursor como referência A"
+
+msgid "Clear time reference"
+msgstr "Limpar referência temporal"
+
+msgid "No pair"
+msgstr "Sem par"
+
+msgid "pp"
+msgstr "p.p."
+
+msgid "Clear reference"
+msgstr "Limpar referência"
+
+msgid "Pin reading as reference"
+msgstr "Fixar leitura como referência"
+
+msgid "Go to min"
+msgstr "Ir ao mín."
+
+msgid "Go to max"
+msgstr "Ir ao máx."
+
+msgid "Go to minimum"
+msgstr "Ir ao mínimo"
+
+msgid "Go to maximum"
+msgstr "Ir ao máximo"
+
+msgid "{} · Sample {} of {}"
+msgstr "{} · Amostra {} de {}"
+
+msgid "Newest first in this interval"
+msgstr "Da mais recente para a mais antiga neste intervalo"
+
+msgid "Ticks mark observed values. The circle marks the cursor."
+msgstr "Os traços indicam valores observados. O círculo indica o cursor."
+
+msgid "Show all traces"
+msgstr "Mostrar todas as curvas"
+
+msgid "Show only {} from {}"
+msgstr "Mostrar apenas {} de {}"
 
 msgid "Show a single trace"
 msgstr "Mostrar uma única série"
@@ -4162,42 +5266,3 @@ msgstr "Gravação interrompida · Ctrl+6"
 
 msgid "Recording limit reached · Ctrl+6"
 msgstr "Limite de gravação atingido · Ctrl+6"
-
-msgid "{} s ago"
-msgstr "há {} s"
-
-msgid "Expand"
-msgstr "Ampliar"
-
-msgid "Grid"
-msgstr "Grelha"
-
-msgid "Return to the chart grid"
-msgstr "Voltar à grelha de gráficos"
-
-msgid "Expand {} from {}"
-msgstr "Ampliar {} de {}"
-
-msgid "Interval in {}"
-msgstr "Intervalo em {}"
-
-msgid "Samples"
-msgstr "Amostras"
-
-msgid "Share"
-msgstr "Proporção"
-
-msgid "Select a position or use − and + to inspect it."
-msgstr "Selecione uma posição ou utilize − e + para a inspecionar."
-
-msgid "Cursor readings"
-msgstr "Leituras no cursor"
-
-msgid "{} to {} inclusive"
-msgstr "{} a {} inclusive"
-
-msgid "{} to under {}"
-msgstr "{} a menos de {}"
-
-msgid "{} by ECU"
-msgstr "{} por ECU"

@@ -117,6 +117,21 @@ def _healthy_tree() -> _Node:
 
 
 class ChildCountClassifierTests(unittest.TestCase):
+    def test_reads_each_child_before_a_sibling_can_invalidate_it(self):
+        first = _Node("panel", [_Node("reading")])
+
+        class ReplacingWindow(_Node):
+            def get_child_at_index(self, index):
+                if index == 1:
+                    first.count = -1
+                return super().get_child_at_index(index)
+
+        window = ReplacingWindow("window", [first, _Node("toolbar")])
+        observed = smoke.named_nodes(_Node("app", [window]))
+        self.assertEqual([name for name, _ in observed],
+                         ["app", "window", "panel", "toolbar", "reading"])
+
+
     def test_minus_one_under_the_window_is_a_defunct_descendant(self):
         with self.assertRaises(smoke.DefunctDescendantError):
             list(smoke.children_of(_Node(count=-1), "application/0/3"))
@@ -630,10 +645,34 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
         reader = smoke.TransitionSnapshots(
             workbench.application, _Desktop([]), _Process(), recoveries=0,
         )
-        smoke.tab_until_focused(
-            workbench.application, "Start synthetic demo", time.monotonic() + 2, reader=reader,
-        )
+        with patch.object(smoke, "read_names", wraps=smoke.read_names) as reads:
+            smoke.tab_until_focused(
+                workbench.application, "Start synthetic demo", time.monotonic() + 2, reader=reader,
+            )
         self.assertEqual(workbench.keys, ["Tab", "Tab"])
+        # One initial snapshot and one per settled key, even for large charts.
+        self.assertEqual(reads.call_count, 3)
+
+    def test_tab_preserves_the_focus_role_without_querying_unrelated_labels(self):
+        target = "Inspect samples"
+        workbench = self._use(_FakeWorkbench(["Other", target]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        other = workbench.buttons["Other"]
+        quiet = workbench.heading
+        with (
+            patch.object(quiet, "get_state_set", wraps=quiet.get_state_set) as state,
+            patch.object(quiet, "get_role", wraps=quiet.get_role) as unrelated,
+            patch.object(other, "get_role", wraps=other.get_role) as focused,
+        ):
+            control = smoke.tab_until_focused(
+                workbench.application, target, time.monotonic() + 2, reader=reader,
+            )
+        self.assertEqual(workbench.keys, ["Tab", "Tab"])
+        self.assertEqual(state.call_count, 3)
+        self.assertEqual(control.get_role(), smoke.Atspi.Role.PUSH_BUTTON)
+        self.assertTrue(control.get_state_set().contains(smoke.Atspi.StateType.FOCUSED))
+        focused.assert_called_once_with()
+        unrelated.assert_not_called()
 
     def test_tab_traversal_is_bounded(self):
         workbench = self._use(_FakeWorkbench(["List serial ports", "Connect selected adapter"]))
@@ -646,6 +685,118 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
                 reader=reader,
             )
         self.assertEqual(workbench.keys, ["Tab"] * smoke.TAB_TRAVERSAL_LIMIT)
+
+    def test_timeline_focus_requires_the_expected_accessible_role(self):
+        for role in (smoke.Atspi.Role.COMBO_BOX, smoke.Atspi.Role.TOGGLE_BUTTON):
+            with self.subTest(role=role):
+                target = "Chart layout" if role == smoke.Atspi.Role.COMBO_BOX else "Pin cursor time as reference A"
+                workbench = self._use(_FakeWorkbench(["Other", target]))
+                workbench.buttons["Other"].name = target
+                workbench.buttons[target].role = role
+                reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+                control = smoke.tab_until_focused(
+                    workbench.application, target, time.monotonic() + 2, reader=reader, role=role,
+                )
+                self.assertEqual(control.get_role(), role)
+                self.assertEqual(workbench.keys, ["Tab", "Tab"])
+
+    def test_intermediate_events_never_replace_target_validation(self):
+        target = "Inspect readings"
+        workbench = self._use(_FakeWorkbench(["Other", "Page", target]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        listener = unittest.mock.Mock()
+        bus = types.SimpleNamespace(default=lambda: types.SimpleNamespace(pending=lambda: False))
+        original = workbench.send_key
+
+        def tab(key):
+            original(key)
+            node = workbench.buttons[workbench.focus_order[workbench.focus_index]]
+            node.get_process_id = lambda: _Process.pid
+            node.clear_cache_single = lambda: None
+            reader.focus_changes.observe(types.SimpleNamespace(source=node, detail1=True))
+
+        with (
+            patch.object(smoke.Atspi, "EventListener", types.SimpleNamespace(new=lambda callback: listener), create=True),
+            patch.object(smoke.GLib, "MainContext", bus, create=True),
+            patch.object(smoke, "send_key", side_effect=tab),
+            patch.object(reader, "read", wraps=reader.read) as reads,
+            smoke.FocusChanges(reader),
+        ):
+            result = smoke.tab_until_focused(
+                workbench.application, target, time.monotonic() + 2, reader=reader,
+            )
+            self.assertTrue(result.get_state_set().contains(smoke.Atspi.StateType.FOCUSED))
+            self.assertEqual(workbench.keys, ["Tab", "Tab", "Tab"])
+            self.assertEqual(reads.call_count, 2)  # initial tree and actual destination
+            source = workbench.buttons[target]
+            reader.focus_changes.source = source
+            self.assertIsNone(reader.focus_changes.intermediate(target, time.monotonic() + 1))
+            reader.focus_changes.source = source
+            source.get_process_id = lambda: _Process.pid + 1
+            self.assertIsNone(reader.focus_changes.intermediate("Other", time.monotonic() + 1))
+            source.get_process_id = lambda: _Process.pid
+            reader.focus_changes.source = source
+            source.states.discard("focused")
+            self.assertIsNone(reader.focus_changes.intermediate("Other", time.monotonic() + 1))
+        self.assertIsNone(reader.focus_changes)
+        listener.deregister.assert_called_once_with(smoke.FocusChanges.event_type)
+
+    def test_workspace_co_observation_removes_duplicate_reads_but_rechecks_before_space(self):
+        target = "Inspect vehicle speed"
+        indicator = "Instant 2 of 29"
+        workbench = self._use(_FakeWorkbench([target, indicator]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        with (
+            patch.object(reader, "read", wraps=reader.read) as reads,
+            patch.object(smoke, "focus_window") as focus,
+            patch.object(smoke, "send_space_key") as activate,
+        ):
+            smoke.activate_workspace_button("id", reader, time.monotonic() + 2, target, visible=(indicator,))
+            self.assertEqual(reads.call_count, 3)  # labels and baseline, new focus, independent check
+            self.assertEqual(workbench.keys, ["Tab"])
+            focus.assert_called_once_with("id")
+            activate.assert_called_once_with()
+
+    def test_workspace_never_combines_labels_from_separate_frames(self):
+        workbench = self._use(_FakeWorkbench(["Inspect", "Pause"]))
+        reader = smoke.TransitionSnapshots(workbench.application, _Desktop([]), _Process(), recoveries=0)
+        with (
+            patch.object(reader, "read", side_effect=[
+                [("Inspect", workbench.buttons["Inspect"])],
+                [("Pause", workbench.buttons["Pause"])],
+                TimeoutError("no coherent frame"),
+            ]),
+            patch.object(smoke.time, "sleep"),
+            patch.object(smoke, "send_space_key") as activate,
+        ):
+            with self.assertRaisesRegex(TimeoutError, "no coherent frame"):
+                smoke.activate_workspace_button("id", reader, time.monotonic() + 2, "Inspect", visible=("Pause",))
+            self.assertEqual(workbench.keys, [])
+            activate.assert_not_called()
+
+    def test_workspace_activation_rechecks_focus_after_tab(self):
+        target = "Try an example"
+        workbench = self._use(_FakeWorkbench([target, "Open monitor JSON…"]))
+        reader = smoke.TransitionSnapshots(
+            workbench.application, _Desktop([]), _Process(), recoveries=0,
+        )
+        traverse = smoke.tab_until_focused
+
+        def focus_then_move(*args, **kwargs):
+            button = traverse(*args, **kwargs)
+            workbench.send_key("Tab")
+            return button
+
+        with (
+            patch.object(smoke, "tab_until_focused", side_effect=focus_then_move),
+            patch.object(smoke, "focus_window") as focus,
+            patch.object(smoke, "send_space_key") as activate,
+        ):
+            with self.assertRaisesRegex(AssertionError, "focus left"):
+                smoke.activate_workspace_button("id", reader, time.monotonic() + 2, target)
+            activate.assert_not_called()
+            focus.assert_not_called()
+        self.assertEqual(workbench.keys, ["Tab", "Tab"])
 
 
 class WorkbenchSafetyAssertionTests(unittest.TestCase):

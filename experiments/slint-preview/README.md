@@ -4,6 +4,182 @@ This preview uses the shared Rust diagnostic core in `backend/core`. Tauri remai
 
 Select a serial adapter and connect explicitly, or use the synthetic demo. A capability probe enables individual live PID, readiness, VIN and confirmed or pending DTC reads across nine protocol selections. Classic CAN also supports permanent DTCs, freeze frame 00 and explicit custom Mode 01 and Mode 22 reads. Mode 01 definitions require a completed same-session PID inventory and are sent only when an ECU reported support for that PID. Mode 22 definitions use the current classic-CAN probe. The opt-in temporary monitor holds up to 32 definitions and sends one request at a time, at least one second apart, until stopped or disconnected; an in-flight request may finish after Stop. Definitions are held in memory only. The reported PID support does not verify user-supplied meaning, source or scaling. Results retain ECU identity and observation age. Live trends keep a bounded history across probes on the same connection. Changing the connection, disconnecting or encountering a session failure clears that history.
 
+In custom PID history, select two ECUs and choose **Difference**. Each bar
+shows the first ECU reading minus the second for the same request, in the
+original unit. A mark on the centre line means equal readings. Shaded
+columns indicate incomplete pairs. **Largest difference** selects the most
+recent pair with the largest absolute difference. Its counter shows valid
+pairs out of retained requests. Choose **Traces** to compare raw readings.
+
+Choose **Statistics** to inspect all retained requests. The tall ticks mark
+missing or non-numeric results in request order. Each row has its own count.
+The mean gives equal weight to each valid reading. The difference row uses
+only complete pairs, so its mean can differ from subtracting the two ECU
+means. Select a minimum or maximum to inspect the most recent matching
+request on the chart.
+
+In **Statistics**, select an ECU or **Δ** under **Histograms**. The five
+rows divide the chart scale into equal intervals from lowest to highest.
+The last includes the upper endpoint. A constant scale uses one row.
+Labels show the lowest and highest values actually observed within each
+interval. Bar length represents the share of valid readings or complete
+pairs. Select the count to inspect the latest matching request. Empty
+intervals have no jump target. **Statistics** returns to the table.
+
+In **Statistics**, choose **Gaps** to inspect the selected gap or the most
+recent one. Each strip has one slot per request. Tall marks identify missing
+or non-numeric results. Select a slot to see both ECU responses at that
+request. The chart below uses elapsed time. The outer arrows step between
+gaps and the inner arrows find complete readings before or after a gap.
+With two ECUs, a complete request needs numeric responses from both.
+Choose **Chart** and **Latest** to resume following the newest request.
+
+In the custom PID chart, select **Pin A** and move the cursor or follow
+**Latest**. The shaded interval links A to the current request. Each ECU
+shows its value at A and its change since A in the original unit. Time
+and value differences use current minus A, including when inspecting an
+earlier reading. Missing endpoints yield no comparison for that ECU.
+When A leaves the retained history, use **Clear A** before pinning another
+request. The chart never moves A to a different request automatically.
+
+After pinning A, move to a different request and choose **Zoom**.
+Both endpoints are included, even if A is the later request. The plot,
+statistics, histogram and gap navigation use this interval. **Full chart**
+keeps the cursor on the same request. **Latest** resumes live tracking.
+If either endpoint leaves history the chart restores the retained range.
+
+During recording, separate meters show exchange count and space including
+conversion. A text warning identifies each budget at 90% or more. The
+recording state is authoritative for whether acquisition has stopped.
+
+In custom PID **Statistics**, switch to **P25–75** to compare the middle
+half of each series on its chart scale. Each marker uses the nearest
+rank among at least four valid observations in the visible interval.
+Select a percentile to inspect the newest request with that value.
+Differences require both ECUs to have replied to the same request.
+
+In the vehicle catalogue, **Clear** removes the search text. When no
+results match, **All fields** clears both the query and the status filter,
+selects all sections and returns focus to search. This leaves the entered
+VIN and the original-value preference unchanged.
+
+In a custom PID histogram, the bar shows the share of valid readings.
+Ticks underneath mark request order, with gaps retaining their slots.
+Use the arrows on a band to step through matching requests without
+leaving the histogram. Select its count to open the latest match on the
+chart. For differences, only requests with both ECU values qualify.
+
+The read-only console identifies the last response independently of
+the draft. **Fill in** copies a known response code to the editor.
+It does not send anything. **Run one read** remains a separate action.
+
+Select **Changes in read order** (Δ in compact windows) in **Cards** to
+compare neighbouring readings. Visible cards with matching PID and unit share the largest
+absolute change across their paired readings. A diamond marks each
+card’s own largest nonzero change, using the latest tie. The centre mark means
+no change. Shading indicates that at least one observation was missing.
+The signed axis shows the range across matching cards. **Peak** is the
+signed change of greatest magnitude on that card. Hold a card and select
+a bar to read the two observation times, relative to the first visible
+observation in Live or to the file origin in playback. Missing pairs
+have no invented time range. The bars show differences in the displayed
+unit. Elapsed time can vary.
+
+For live or recorded freeze frames, select **Show only replies to review**
+to filter multiple warnings by type. When several replies all need review, the
+category selector appears directly. Selecting another ECU resets the
+category and preserves unattributed evidence.
+
+In **Changes in read order**, hold a card to inspect its largest absolute
+change. The newest pair wins ties. Drag across the bars or use Left and
+Right to see each pair, the signed difference and elapsed time. Home and
+End reach the first and last positions. Shift+Up and Shift+Down jump to
+the largest rise and fall. Escape returns to the largest change. Both
+positions next to a missing reading remain unpaired. Moving the cursor
+leaves acquisition and playback untouched.
+
+Under vehicle identification, select **Show alerts and general results
+only** to group ECU alerts by category. The category counts exclude
+general results, which remain visible even when no ECU alert matches.
+
+In a monitor PNG, the underline identifies the two consecutive readings
+with the largest absolute change for each PID and ECU. The table shows
+the signed change and the time between those readings. Gaps break pairs.
+A dash means no valid pair was available.
+
+In **Settings**, after importing a profile, save or discard any pending
+unit changes and select **Save portable profile…**. Choose a new JSON
+file outside the settings folder. The copy keeps the six saved units,
+omits the serial port selection and disables automatic connection.
+Review it through the preferences importer on the other installation.
+
+On a section bar, use Left and Right to preview a destination. Home
+and End focus the first and last sections. Enter or Space opens the
+focused section. The filled button and underline mark the active section
+even while the keyboard focus moves elsewhere.
+
+Read each change chart in the PNG from left to right. Bars above and below
+the line show increases and decreases between adjacent readings. Each row
+uses its own largest absolute change as its scale. A dot means no change.
+A cross marks an interval without two valid readings. These are differences,
+not rates per second.
+
+Hold a card in the live or recorded dashboard. In the line view, drag
+or press Left and Right to inspect readings and gaps. Shift+Up and
+Shift+Down jump to the highest and lowest readings. Escape returns
+to the latest position. Times refer to the first visible live sample or
+the recording origin. This cursor does not move playback or pause polling.
+
+Manual and reported-code lookups share a local catalogue result.
+The English description is separate from the source and technical note.
+Warnings distinguish absent entries and codes requiring vehicle context
+from catalogue failures.
+
+Line cards label their own range. A constant trace has a single value
+guide. The unheld time axis starts at the first displayed live observation
+or at the actual offset in a recording. The dashed line shows the mean.
+
+The temporary custom PID monitor counts each definition once.
+The attention filter keeps all replies for each incomplete or
+failed definition. It does not change the polling list or start a read.
+
+Cards marked ↕ share a value scale with other visible cards for the
+same PID and unit. Time ranges, means and keyboard jumps to extrema
+remain specific to each source. Filtering or changing pages recalculates
+the shared scale from the visible series.
+
+With no imported profile, save at least one local unit choice before
+selecting **Save portable profile…** in Settings. The legacy-compatible
+copy carries the six effective units, requests VIN masking and leaves
+automatic actions disabled and the connection unconfigured. Review
+the file on the destination installation before applying it.
+
+In the monitor sidebar, tall marks locate gaps in read order for each
+series. One mark can represent several missed requests. A valid zero
+remains a reading. The strip uses positions in each series, so marks on
+different rows do not imply simultaneous events.
+
+The recorded response summary follows the selected ECU and retains
+unattributed replies. Category and byte filters only change the list
+below it. This keeps pending and negative replies visible in the totals
+even when the filtered list is empty.
+
+The PNG export keeps the plotted time axis and adds a table below the
+legend. Each row identifies the trace, PID, ECU and display unit. Minimum,
+mean and maximum refer to the displayed sample window. The optional
+pinned interval has its own table. Short marks show measurements in read
+order, tall marks show gaps. The strip does not represent elapsed time.
+PNG width stays at 1560 pixels. Height grows with the number of traces.
+
+The VIN, DTC, readiness, support and reading summaries place a separate
+bar under each count. Each bar uses the total of that group. An empty
+track represents a count of zero. Unknown and unsupported results retain
+their separate labels.
+
+In searchable lists, **Ctrl+Home** and **Ctrl+End** preview the first and
+last matching choices. **Clear** restores the list, **Enter** applies the
+preview and **Esc** leaves the original selection unchanged.
+
 The preview does not automatically connect to a vehicle, retry diagnostic commands or write to an ECU. Users can save preferences and reports, opt into remembering capabilities and install the local vPIC database on demand. Packaging tests use isolated preview builds. Do not distribute them.
 
 Candidate Slint 1.19.1 runtime and compiler, Winit + software renderer, GPL-3.0-only option. Rust 1.100.0 in repository CI. The dependency tree still needs independent licence and security review. The standalone and integrated Cargo.lock files were generated by CI and committed byte-for-byte after artifact integrity checks. Active native CI targets Windows and Linux; macOS is deferred by repository policy. Historical three-OS runs below document past evidence only. The Linux bootstrap is not proof of Windows support or actual window launch. Existing Tauri CI remains in place until staged acceptance permits cutover.
@@ -177,6 +353,18 @@ nanoseconds. Missing replies and breaks stay distinct from numeric zero.
 Review timestamps and driving patterns before sharing. See the
 [export guide](../../docs/progress/2026-12-28-slint-monitor-export.en.md)
 or the [guia em PT-PT](../../docs/progress/2026-12-28-slint-monitor-export.pt-PT.md).
+
+### Inspect a custom parameter
+
+Open Diagnostics with Ctrl+2. With no adapter connected, choose **Explore custom PID charts · Example**. The two example sensors stay separate from the tracked definitions. The example sends no diagnostic requests.
+
+For an existing temporary monitor, choose **Inspect history by ECU** under a definition. The last 60 attempts are kept in memory per definition. A circle and a square identify two sources on the same scale. The primary source determines the minimum and maximum buttons. Use Left and Right for individual attempts, Page Up and Page Down for gaps, and **Latest** to follow incoming readings. Changing the cursor does not pause acquisition. Disconnecting discards this history.
+
+### Review cards and recordings
+
+Choose **Cards** in the layout selector to filter by parameter or ECU. Holding a card freezes its display while polling continues. In playback, a backwards seek releases held values that would otherwise come from the future.
+
+In **File map**, inspect the entire file independently of playback. Use the arrow keys to inspect an instant, then select a series to find its minimum or maximum. Only an explicit jump changes the playback position.
 
 ### Play a monitor file offline
 

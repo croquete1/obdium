@@ -1,0 +1,962 @@
+import { Button } from "workbench-button.slint";
+import { ComboBox } from "choice.slint";
+import { WorkbenchTheme, ChartGapBand } from "workbench-theme.slint";
+import { Cell, ObservationGap, ComparisonLine } from "interval-summary.slint";
+import { TimeInspector } from "chart-interaction.slint";
+import { WatchPanel } from "live-workbench.slint";
+
+export enum CustomTrendAction { open, definition, ecu, compare, second, inspect, follow, back, example, reference, zoom }
+export enum CustomReadingKind { outside, value, negative, missing, adapter-no-data, no-ecu-reply, invalid, failed }
+export struct CustomPoint {
+    kind: CustomReadingKind, time: string, value: string, code: string,
+    equivalent: string, equivalent-unit: string, x: float, y: float, band: ObservationGap,
+}
+export struct CustomBucket { attempts: [int], low: string, high: string, count: int, back: int }
+export struct CustomQuartile { value: string, back: int, position: float }
+export struct CustomLine {
+    quartiles: [CustomQuartile],
+    buckets: [CustomBucket],
+    source: string, valid: int, commands: string, points: [CustomPoint],
+    minimum: string, maximum: string, mean: string, minimum-back: int, maximum-back: int,
+}
+export struct CustomCurve {
+    definitions: [string], definition-index: int,
+    sources: [string], source-index: int, alternatives: [string], second-index: int,
+    identifier: string, unit: string, primary: CustomLine, peer: CustomLine,
+    difference: CustomLine, limit: string, peak: int,
+    positions: [float], start: string, end: string, ticks: [string], low: string, high: string,
+}
+export struct CustomCursor {
+    back: int, following: bool, expired: bool, previous-gap: int, next-gap: int,
+    zoomed: bool, zoom-expired: bool, retained: int,
+    reference-back: int, reference-expired: bool, elapsed: string, primary-change: string, peer-change: string,
+    previous-reading: int, next-reading: int, gaps: int, gap-number: int, last-gap: int,
+}
+
+export global CustomTrendPanel {
+    in-out property <bool> active;
+    in-out property <bool> show-delta;
+    in-out property <bool> statistics;
+    in-out property <bool> reviewing;
+    public function inspect-gaps() {
+        if self.cursor.last-gap <= 0 { return; }
+        self.statistics = false;
+        self.reviewing = true;
+        if self.cursor.gap-number == 0 || self.cursor.expired {
+            self.control(CustomTrendAction.inspect, self.cursor.last-gap, "");
+        } else {
+            self.control(CustomTrendAction.inspect, self.cursor.back, "");
+        }
+    }
+    in-out property <int> distribution;
+    public function open-histogram(side: int) {
+        if !self.statistics || side < 0 || side > 2 || (side != 0 && !self.paired) { return; }
+        self.show-delta = side == 2;
+        self.distribution = side + 1;
+    }
+    changed statistics => { if !self.statistics { self.distribution = 0; } else { self.reviewing = false; } }
+    changed active => { if !self.active { self.quartiles = false; self.reviewing = false; self.show-delta = false; self.statistics = false; } }
+    in-out property <bool> quartiles;
+    in-out property <bool> example;
+    in-out property <bool> reading;
+    in-out property <string> age;
+    in-out property <CustomCurve> curve;
+    in-out property <CustomCursor> cursor;
+    out property <int> count: self.curve.positions.length;
+    out property <int> index: self.count - self.cursor.back;
+    out property <bool> paired: self.curve.second-index >= 0 && self.curve.peer.source != "";
+    out property <string> position: @tr("Attempt {} of {}", self.index + 1, self.count);
+    pure callback band-neighbor([int], int, bool) -> int;
+    callback control(CustomTrendAction, int, string);
+
+    public pure function describe(point: CustomPoint, unit: string) -> string {
+        if point.kind == CustomReadingKind.value {
+            return WatchPanel.number(point.value) + " " + unit;
+        }
+        if point.kind == CustomReadingKind.negative { return @tr("Negative response {}","0x" + point.code); }
+        if point.kind == CustomReadingKind.adapter-no-data { return @tr("Adapter · NO DATA"); }
+        if point.kind == CustomReadingKind.no-ecu-reply { return @tr("No ECU replied"); }
+        if point.kind == CustomReadingKind.missing { return @tr("No reply"); }
+        if point.kind == CustomReadingKind.invalid { return @tr("Invalid measurement"); }
+        if point.kind == CustomReadingKind.failed { return @tr("Read failed"); }
+        return @tr("Not requested");
+    }
+}
+
+component TrendButton inherits Button {
+    preferred-height: WorkbenchTheme.control-height;
+}
+
+component SourceValue inherits HorizontalLayout {
+    in property <CustomLine> series;
+    in property <bool> peer;
+    in property <string> unit;
+    in property <bool> compact;
+    private property <brush> ink: root.peer ? WorkbenchTheme.chart-violet : WorkbenchTheme.accent;
+    private property <CustomPoint> point: root.series.points[CustomTrendPanel.index];
+    private property <string> reading: CustomTrendPanel.describe(root.point, root.unit);
+    private property <string> equivalent: root.point.equivalent-unit == "" ? ""
+        : root.point.equivalent == "" ? @tr("Conversion unavailable")
+        : "≈ " + WatchPanel.number(root.point.equivalent) + " " + root.point.equivalent-unit;
+    spacing: WorkbenchTheme.space-2;
+    height: WorkbenchTheme.control-height;
+    Rectangle {
+        width: 14px;
+        Rectangle {
+            width: 12px;
+            height: 12px;
+            border-radius: root.peer ? 1px : 6px;
+            background: root.ink;
+        }
+    }
+    ComboBox {
+        width: root.compact ? 142px : 166px;
+        enabled: self.model.length > 1;
+        model: root.peer ? CustomTrendPanel.curve.alternatives : CustomTrendPanel.curve.sources;
+        placeholder: @tr("No ECU");
+        current-index: root.peer ? CustomTrendPanel.curve.second-index : CustomTrendPanel.curve.source-index;
+        accessible-label: root.peer ? @tr("Comparison ECU") : @tr("Primary ECU");
+        selected(value) => {
+            CustomTrendPanel.control(root.peer ? CustomTrendAction.second : CustomTrendAction.ecu, 0, value);
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        accessible-role: text;
+        accessible-label: root.series.source + " · " + root.reading + " " + root.equivalent;
+        VerticalLayout {
+            spacing: 0px;
+            Cell {
+                text: root.reading;
+                font-size: root.point.kind != CustomReadingKind.value || root.compact ? 14px
+                    : root.equivalent != "" ? 17px : 20px;
+                font-weight: 700;
+                horizontal-alignment: left;
+                color: root.point.kind == CustomReadingKind.value ? root.ink : WorkbenchTheme.warning;
+            }
+            if root.equivalent != "" : Cell {
+                text: root.equivalent;
+                horizontal-alignment: left;
+            }
+        }
+    }
+    if !root.compact : Cell {
+        width: 160px;
+        text: @tr("{} readings · {} gaps", root.series.valid, CustomTrendPanel.count - root.series.valid);
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+}
+
+component TrendTrace inherits Rectangle {
+    in property <CustomLine> series;
+    in property <bool> peer;
+    private property <brush> ink: root.peer ? WorkbenchTheme.chart-violet : WorkbenchTheme.accent;
+    if root.series.commands != "" : ComparisonLine {
+        width: root.width;
+        height: root.height;
+        stroke: root.ink;
+        commands: root.series.commands;
+    }
+    for point[i] in root.series.points : Rectangle {
+        private property <bool> selected: CustomTrendPanel.index == i;
+        visible: point.kind == CustomReadingKind.value;
+        width: self.selected ? 12px : 6px;
+        height: self.width;
+        x: root.width * point.x / 100 - self.width / 2;
+        y: root.height * point.y / 100 - self.height / 2;
+        background: self.selected ? WorkbenchTheme.plot : root.ink;
+        border-width: self.selected ? 3px : 0px;
+        border-color: root.ink;
+        border-radius: root.peer ? 1px : self.width / 2;
+    }
+}
+
+component DifferencePlot inherits Rectangle {
+    in property <CustomLine> series;
+    if root.series.valid > 0 : Rectangle {
+        height: 2px;
+        y: parent.height / 2 - 1px;
+        background: WorkbenchTheme.foreground;
+    }
+    for point[i] in root.series.points : Rectangle {
+        if point.kind != CustomReadingKind.value : ChartGapBand {
+            x: root.width * point.band.left / 100;
+            width: root.width * (point.band.right - point.band.left) / 100;
+        }
+        if point.kind == CustomReadingKind.value : Rectangle {
+            // Fixed width encodes an observation, never a duration.
+            width: min(12px, max(3px, root.width / 80));
+            x: root.width * point.x / 100 - self.width / 2;
+            y: root.height * min(point.y, 50) / 100 - (point.y == 50 ? 3px : 0px);
+            height: point.y == 50 ? 6px : max(2px, root.height * abs(50 - point.y) / 100);
+            background: point.y > 50 ? WorkbenchTheme.chart-violet : WorkbenchTheme.accent;
+            border-radius: 2px;
+            border-width: i == CustomTrendPanel.index ? 2px : 0px;
+            border-color: WorkbenchTheme.foreground;
+        }
+    }
+}
+
+component TrendChart inherits Rectangle {
+    in property <bool> difference;
+    in property <string> delta;
+    in property <string> unit;
+    in property <bool> compact;
+    private property <CustomCurve> curve: CustomTrendPanel.curve;
+    private property <CustomCursor> cursor: CustomTrendPanel.cursor;
+    private property <CustomPoint> active: root.curve.primary.points[CustomTrendPanel.index];
+    private property <length> inset: root.compact ? 52px : 80px;
+    private property <length> span: max(1px, root.width - root.inset - 12px);
+    callback close();
+    forward-focus: slider;
+    border-radius: WorkbenchTheme.radius-md;
+    background: WorkbenchTheme.plot;
+    border-color: WorkbenchTheme.control-border;
+    border-width: 1px;
+    private property <bool> has-values: root.difference ? root.curve.peak > 0 : root.curve.low != "";
+    private property <bool> single-level: root.difference ? root.curve.limit == "0" : root.curve.low == root.curve.high;
+    private property <int> divisions: max(0, root.curve.ticks.length - 1);
+    // Keep ticks at their true time positions. Only thin the labels.
+    private property <bool> sparse: root.divisions == 4 && root.span < 560px;
+    private property <bool> endpoints-only: root.span < 300px || root.divisions < 2;
+    pure function tick-x(index: int) -> length {
+        return root.span * (root.divisions == 0 ? 0.5 : 0.02 + 0.96 * index / max(1, root.divisions));
+    }
+    Rectangle {
+        x: root.inset;
+        y: 12px;
+        width: root.span;
+        height: max(1px, root.height - 44px);
+        for i in 5 : Rectangle {
+            visible: root.has-values && (!root.single-level || i == 2);
+            height: 1px;
+            y: round(parent.height * (0.05 + i * 0.225) / 1px) * 1px;
+            background: WorkbenchTheme.chart-grid;
+            if i == 0 || i == 4 || (i == 2 && (root.difference || root.single-level)) : Rectangle {
+                // Keep the four-pixel gap after the right-aligned value.
+                x: 0px;
+                y: -1px;
+                width: 4px;
+                height: 3px;
+                background: WorkbenchTheme.foreground;
+            }
+        }
+        for tick[i] in root.curve.ticks : Rectangle {
+            width: 1px;
+            x: root.tick-x(i);
+            background: WorkbenchTheme.chart-grid;
+            Rectangle {
+                x: -1px;
+                y: parent.height;
+                width: 3px;
+                height: 4px;
+                background: WorkbenchTheme.foreground;
+            }
+        }
+        if root.cursor.reference-back > 0 && !root.cursor.expired : Rectangle {
+            private property <length> anchor: root.span * root.curve.positions[CustomTrendPanel.count - root.cursor.reference-back] / 100;
+            private property <length> current: root.span * root.active.x / 100;
+            x: min(self.anchor, self.current);
+            width: abs(self.current - self.anchor);
+            background: WorkbenchTheme.accent.transparentize(0.88);
+            Rectangle {
+                x: parent.anchor - parent.x - 1px;
+                width: 2px;
+                background: WorkbenchTheme.accent;
+            }
+        }
+        if root.difference : DifferencePlot { series: root.curve.difference; }
+        if !root.difference : Rectangle {
+        for point[i] in root.curve.primary.points : Rectangle {
+            if point.kind != CustomReadingKind.value
+                || (CustomTrendPanel.paired && root.curve.peer.points[i].kind != CustomReadingKind.value) : ChartGapBand {
+                x: root.span * (point.kind != CustomReadingKind.value ? point.band.left : root.curve.peer.points[i].band.left) / 100;
+                width: root.span * (point.kind != CustomReadingKind.value ? point.band.right : root.curve.peer.points[i].band.right) / 100 - self.x;
+                height: parent.height;
+            }
+        }
+        }
+        Rectangle {
+            width: 2px;
+            x: parent.width * root.active.x / 100 - 1px;
+            background: WorkbenchTheme.foreground;
+        }
+        if !root.difference : TrendTrace { series: root.curve.primary; }
+        if CustomTrendPanel.paired && !root.difference : TrendTrace { series: root.curve.peer; peer: true; }
+        if !root.has-values : Cell {
+            text: root.difference ? @tr("No paired readings") : @tr("No numeric readings");
+            horizontal-alignment: center;
+            color: WorkbenchTheme.warning;
+        }
+    }
+    for i in 2 : Cell {
+        x: 4px;
+        width: root.inset - 8px;
+        height: 18px;
+        visible: root.has-values && (!root.single-level || (!root.difference && i == 0));
+        y: 3px + (root.height - 44px) * (root.single-level ? 0.5 : i == 0 ? 0.05 : 0.95);
+        text: root.difference ? (i == 0 ? "+" : "−") + WatchPanel.number(root.curve.limit)
+            : WatchPanel.number(i == 0 ? root.curve.high : root.curve.low);
+    }
+    for tick[i] in root.curve.ticks : Cell {
+        private property <bool> first: i == 0 && root.divisions > 0;
+        private property <bool> last: i == root.divisions && root.divisions > 0;
+        visible: root.divisions == 0 || self.first || self.last
+            || (!root.endpoints-only && (!root.sparse || i == 2));
+        width: root.span / (root.divisions == 0 ? 1 : root.endpoints-only ? 2
+            : root.sparse || root.divisions == 2 ? 3 : self.first || self.last ? 7 : 5);
+        x: root.inset + (self.first ? 0px : self.last ? root.span - self.width
+            : root.tick-x(i) - self.width / 2);
+        y: root.height - 28px;
+        height: 20px;
+        text: WatchPanel.number(tick) + " s";
+        horizontal-alignment: self.first ? left : self.last ? right : center;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if root.difference && root.has-values : Cell {
+        x: 4px;
+        width: root.inset - 8px;
+        y: (root.height - 44px) / 2 + 3px;
+        height: 18px;
+        text: "0";
+    }
+    slider := TimeInspector {
+        count: CustomTrendPanel.count;
+        back: root.cursor.back;
+        accept-current: true;
+        inset: root.inset;
+        span: root.span;
+        jump-back: root.cursor.previous-gap;
+        jump-forward: root.cursor.next-gap;
+        positive-peak: root.difference ? root.curve.peak : root.curve.primary.maximum-back;
+        negative-peak: root.difference ? 0 : root.curve.primary.minimum-back;
+        label: @tr("Inspect custom PID history") + " · " + CustomTrendPanel.position + " · "
+            + WatchPanel.number(root.active.time) + " s · " + root.curve.primary.source + " · "
+            + CustomTrendPanel.describe(root.active, root.unit)
+            + (!CustomTrendPanel.paired ? "" : " · " + root.curve.peer.source + " · "
+                + CustomTrendPanel.describe(root.curve.peer.points[CustomTrendPanel.index], root.unit)) + (root.difference ? " · " + root.delta : "");
+        locate(x) => { return WatchPanel.nearest-position(root.curve.positions, x); }
+        select(value) => { CustomTrendPanel.control(CustomTrendAction.inspect, value, ""); }
+        close => { root.close(); }
+    }
+}
+
+component ReferenceReadout inherits Rectangle {
+    in property <CustomCursor> cursor;
+    in property <CustomCurve> data;
+    in property <string> unit;
+    private property <int> index: CustomTrendPanel.count - root.cursor.reference-back;
+    height: 48px;
+    background: WorkbenchTheme.panel;
+    border-radius: WorkbenchTheme.radius-sm;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 6px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Cell {
+                text: "A · " + WatchPanel.number(root.data.primary.points[root.index].time) + " s";
+                horizontal-alignment: left;
+                font-weight: 700;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            Cell {
+                text: "Δt " + WatchPanel.number(root.cursor.elapsed) + " s";
+                horizontal-alignment: left;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+        }
+        for series[i] in [root.data.primary, root.data.peer] : VerticalLayout {
+            visible: i == 0 || CustomTrendPanel.paired;
+            horizontal-stretch: 2;
+            Cell {
+                text: series.source + " · " + CustomTrendPanel.describe(series.points[root.index], root.unit);
+                font-weight: 600;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            Cell {
+                private property <string> change: i == 0 ? root.cursor.primary-change : root.cursor.peer-change;
+                text: self.change == "" ? @tr("No pair") : "Δ " + WatchPanel.number(self.change) + " " + root.unit;
+                color: self.change == "" ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                accessible-role: text;
+                accessible-label: series.source + " · " + @tr("Change from A") + " · " + self.text;
+            }
+        }
+    }
+}
+
+component StatisticsRow inherits Rectangle {
+    in property <CustomLine> line;
+    in property <int> side;
+    in property <string> unit;
+    callback inspect(int, bool);
+    visible: root.side == 0 || CustomTrendPanel.paired;
+    min-height: WorkbenchTheme.control-height + 10px;
+    vertical-stretch: 1;
+    background: root.side == 1 ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+    private property <string> name: root.side == 2 ? "Δ" : root.line.source;
+    private property <string> label: root.side == 2 ? @tr("Primary ECU minus comparison ECU") : root.line.source;
+    private property <length> column: (root.width - 16px) / 5;
+    // Each slot is one request, in chronological order. A tall tick marks
+    // an unavailable value or incomplete pair, independent of colour.
+    for sample[k] in root.line.points : Rectangle {
+        visible: !CustomTrendPanel.quartiles;
+        private property <length> slot: root.width / max(1, root.line.points.length);
+        private property <bool> valid: sample.kind == CustomReadingKind.value;
+        x: k * self.slot;
+        y: root.height - self.height - 1px;
+        width: max(1px, self.slot - 1px);
+        height: self.valid ? 3px : 8px;
+        background: self.valid ? WorkbenchTheme.accent : WorkbenchTheme.warning;
+    }
+    if CustomTrendPanel.quartiles && root.line.quartiles.length == 3 : Rectangle {
+        y: root.height - 9px;
+        height: 8px;
+        property <length> span: max(0px, self.width - 4px);
+        Rectangle {
+            x: parent.span * root.line.quartiles[0].position;
+            width: 4px + parent.span * (root.line.quartiles[2].position - root.line.quartiles[0].position);
+            y: 2px;
+            height: 4px;
+            background: WorkbenchTheme.accent;
+        }
+        for mark[i] in root.line.quartiles : Rectangle {
+            x: parent.span * mark.position;
+            width: i == 1 ? 4px : 2px;
+            y: i == 1 ? 0px : 1px;
+            height: i == 1 ? 8px : 6px;
+            background: i == 1 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        }
+    }
+    HorizontalLayout {
+        padding-bottom: 10px;
+        spacing: 4px;
+        TrendButton {
+            width: root.column;
+            text: root.name;
+            enabled: root.line.valid > 0;
+            accessible-label: @tr("Histograms") + " · " + root.label;
+            clicked => { CustomTrendPanel.open-histogram(root.side); }
+        }
+        Cell {
+            width: root.column;
+            text: root.line.valid + "/" + CustomTrendPanel.count;
+            horizontal-alignment: center;
+            accessible-role: text;
+            accessible-label: root.label + " · " + @tr("Readings") + " " + self.text;
+        }
+        if !CustomTrendPanel.quartiles : TrendButton {
+            width: root.column;
+            text: root.line.valid > 0 ? WatchPanel.number(root.line.minimum) : "—";
+            enabled: root.line.minimum-back > 0;
+            accessible-label: root.label + " · " + @tr("Go to minimum") + " · " + self.text + " " + root.unit;
+            clicked => { root.inspect(root.line.minimum-back, root.side == 2); }
+        }
+        if !CustomTrendPanel.quartiles : Cell {
+            width: root.column;
+            text: root.line.valid > 0 ? WatchPanel.number(root.line.mean) : "—";
+            horizontal-alignment: center;
+            accessible-role: text;
+            accessible-label: root.label + " · " + @tr("Mean") + " · " + self.text + " " + root.unit;
+        }
+        if !CustomTrendPanel.quartiles : TrendButton {
+            width: root.column;
+            text: root.line.valid > 0 ? WatchPanel.number(root.line.maximum) : "—";
+            enabled: root.line.maximum-back > 0;
+            accessible-label: root.label + " · " + @tr("Go to maximum") + " · " + self.text + " " + root.unit;
+            clicked => { root.inspect(root.line.maximum-back, root.side == 2); }
+        }
+        if CustomTrendPanel.quartiles && root.line.quartiles.length != 3 : Cell {
+            width: root.column * 3 + 8px;
+            horizontal-alignment: center;
+            text: @tr("Requires 4 valid readings");
+            accessible-role: text;
+            accessible-label: root.label + " · " + self.text;
+        }
+        for q[i] in [25, 50, 75] : TrendButton {
+            visible: self.enabled;
+            width: root.column;
+            enabled: CustomTrendPanel.quartiles && root.line.quartiles.length == 3;
+            text: self.enabled ? WatchPanel.number(root.line.quartiles[i].value) : "—";
+            accessible-label: root.label + " · " + @tr("Go to observed percentile {}", "P" + q + " · " + self.text + " " + root.unit);
+            clicked => { root.inspect(root.line.quartiles[i].back, root.side == 2); }
+        }
+    }
+}
+
+component TrendStatistics inherits Rectangle {
+    in property <CustomCurve> data;
+    in property <string> unit;
+    callback inspect(int, bool);
+    background: WorkbenchTheme.plot;
+    border-color: WorkbenchTheme.control-border;
+    border-width: 1px;
+    border-radius: WorkbenchTheme.radius-sm;
+    VerticalLayout {
+        padding: 5px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 4px;
+            height: 22px;
+            for title in [@tr("Histograms"), @tr("Readings"), CustomTrendPanel.quartiles ? "P25" : @tr("Min"), CustomTrendPanel.quartiles ? "P50" : @tr("Mean"), CustomTrendPanel.quartiles ? "P75" : @tr("Max")] : Cell {
+                text: title;
+                horizontal-alignment: center;
+                width: (root.width - 26px) / 5;
+                font-weight: 700;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+        }
+        for series[index] in [root.data.primary, root.data.peer, root.data.difference] : StatisticsRow {
+            line: series;
+            side: index;
+            unit: root.unit;
+            inspect(back, delta) => { root.inspect(back, delta); }
+        }
+    }
+}
+
+// The inspection strip uses one slot per request, not elapsed time.
+// The chart below retains the original timestamps.
+component AttemptStrip inherits Rectangle {
+    in property <CustomLine> series;
+    in property <bool> peer;
+    callback inspect(int);
+    height: 32px;
+    background: WorkbenchTheme.panel;
+    HorizontalLayout {
+        spacing: 6px;
+        Cell {
+            width: 84px;
+            horizontal-alignment: center;
+            text: root.series.source;
+            font-weight: 600;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        rail := Rectangle {
+            horizontal-stretch: 1;
+            private property <length> slot: self.width / max(1, root.series.points.length);
+            for sample[k] in root.series.points : Rectangle {
+                x: k * rail.slot;
+                width: max(1px, rail.slot - 1px);
+                private property <bool> valid: sample.kind == CustomReadingKind.value;
+                height: self.valid ? 8px : 20px;
+                background: !self.valid ? WorkbenchTheme.warning
+                    : root.peer ? WorkbenchTheme.chart-violet : WorkbenchTheme.accent;
+            }
+            Rectangle {
+                x: CustomTrendPanel.index * rail.slot;
+                width: rail.slot;
+                height: 30px;
+                border-width: 2px;
+                border-color: WorkbenchTheme.foreground;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if rail.slot > 0px {
+                        root.inspect(max(1, min(CustomTrendPanel.count,
+                            CustomTrendPanel.count - floor(self.mouse-x / rail.slot))));
+                    }
+                }
+            }
+        }
+        Cell {
+            width: 58px;
+            horizontal-alignment: center;
+            text: root.series.valid + "/" + CustomTrendPanel.count;
+            accessible-role: text;
+            accessible-label: root.series.source + " · " + @tr("Readings") + " " + self.text;
+        }
+    }
+}
+
+component TrendDistribution inherits Rectangle {
+    in property <CustomLine> series;
+    in property <string> unit;
+    callback inspect(int);
+    background: WorkbenchTheme.plot;
+    border-color: WorkbenchTheme.control-border;
+    border-width: 1px;
+    border-radius: WorkbenchTheme.radius-sm;
+    private property <string> title: CustomTrendPanel.distribution == 3
+        ? "Δ · " + @tr("Primary ECU minus comparison ECU") : root.series.source;
+    VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+        HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 6px;
+            TrendButton {
+                text: @tr("Statistics");
+                clicked => { CustomTrendPanel.distribution = 0; }
+            }
+            Cell {
+                text: root.title + " · " + root.unit;
+                font-weight: 700;
+                horizontal-alignment: left;
+                horizontal-stretch: 1;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+        }
+        if root.series.valid == 0 : Cell {
+            text: @tr("No numeric readings");
+            horizontal-alignment: center;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        for bucket in root.series.buckets : HorizontalLayout {
+            spacing: 4px;
+            min-height: 32px;
+            Cell {
+                width: root.width * 0.29;
+                text: bucket.count == 0 ? "—" : WatchPanel.number(bucket.low)
+                    + (bucket.high == bucket.low ? "" : " … " + WatchPanel.number(bucket.high));
+                font-weight: 600;
+                accessible-role: text;
+                accessible-label: @tr("Observed") + " · " + self.text + " " + root.unit;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 22px;
+                cross-axis-self-alignment: center;
+                background: WorkbenchTheme.panel;
+                private property <length> slot: self.width / max(1, CustomTrendPanel.count);
+                for back in bucket.attempts : Rectangle {
+                    private property <bool> current: !CustomTrendPanel.cursor.expired && CustomTrendPanel.cursor.back == back;
+                    x: (CustomTrendPanel.count - back) * parent.slot;
+                    width: max(1px, parent.slot - 1px);
+                    height: self.current ? 10px : 5px;
+                    y: parent.height - self.height;
+                    background: self.current ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                }
+                border-radius: 1px;
+                if bucket.count > 0 : Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    height: 12px;
+                    width: max(2px, parent.width * bucket.count / max(1, root.series.valid));
+                    background: CustomTrendPanel.distribution == 2 ? WorkbenchTheme.chart-violet : WorkbenchTheme.accent;
+                    border-radius: 1px;
+                }
+            }
+            for earlier in [true, false] : TrendButton {
+                width: WorkbenchTheme.control-height;
+                private property <int> target: CustomTrendPanel.band-neighbor(bucket.attempts, CustomTrendPanel.cursor.back, earlier);
+                enabled: !CustomTrendPanel.cursor.expired && self.target > 0;
+                text: earlier ? "‹" : "›";
+                accessible-label: (earlier ? @tr("Previous reading in band") : @tr("Next reading in band"))
+                    + " · " + root.title + " · " + WatchPanel.number(bucket.low) + " … " + WatchPanel.number(bucket.high) + " " + root.unit;
+                clicked => { CustomTrendPanel.control(CustomTrendAction.inspect, self.target, ""); }
+            }
+            TrendButton {
+                width: 62px;
+                text: bucket.count + "/" + root.series.valid;
+                enabled: bucket.count > 0;
+                accessible-label: root.title + " · " + @tr("Readings") + " " + self.text + " · "
+                    + WatchPanel.number(bucket.low) + " … " + WatchPanel.number(bucket.high) + " " + root.unit
+                    + " · " + @tr("Latest");
+                clicked => { root.inspect(bucket.back); }
+            }
+        }
+    }
+}
+
+export component CustomHistory inherits Rectangle {
+    in property <bool> running;
+    in property <bool> pending;
+    in property <string> unit;
+    callback close();
+    callback stop();
+    private property <bool> compact: root.width < 750px;
+    private property <int> distribution: CustomTrendPanel.statistics
+        && (CustomTrendPanel.paired || CustomTrendPanel.distribution == 1) ? CustomTrendPanel.distribution : 0;
+    private property <bool> show-plot: !CustomTrendPanel.statistics || root.height >= 600px;
+    private property <CustomCurve> data: CustomTrendPanel.curve;
+    private property <CustomCursor> cursor: CustomTrendPanel.cursor;
+    private property <CustomPoint> point: root.data.primary.points[CustomTrendPanel.index];
+    private property <string> timing: WatchPanel.number(root.point.time) + " s";
+    private property <string> source: CustomTrendPanel.example ? @tr("Example data") : root.running
+        ? (CustomTrendPanel.reading ? @tr("Reading") : @tr("Monitoring"))
+        : root.pending ? @tr("Finishing request") : @tr("Stopped");
+    private property <string> description: root.source + " · " + root.data.identifier
+        + " · " + @tr("Unverified formula");
+    private property <string> age: @tr("Last attempt {} s ago", CustomTrendPanel.age);
+    private property <bool> difference: CustomTrendPanel.show-delta && CustomTrendPanel.paired;
+    private property <CustomLine> histogram-line: root.distribution == 1 ? root.data.primary : root.distribution == 2 ? root.data.peer : root.data.difference;
+    private property <CustomPoint> histogram-point: root.histogram-line.points[CustomTrendPanel.index];
+    private property <CustomPoint> pair: root.data.difference.points[CustomTrendPanel.index];
+    private property <string> delta: root.pair.kind == CustomReadingKind.value
+        ? "Δ " + WatchPanel.number(root.pair.value) + " " + root.unit : @tr("No pair");
+    private property <string> motion: root.cursor.zoomed && !root.cursor.zoom-expired ? @tr("Zoom") + " · " + CustomTrendPanel.count + "/" + root.cursor.retained : root.cursor.expired ? @tr("Selection expired · Oldest retained")
+        : root.cursor.following && root.running ? @tr("Following") : @tr("History");
+    forward-focus: chart;
+    background: WorkbenchTheme.surface;
+    init => { chart.focus(); }
+    VerticalLayout {
+        padding: root.compact ? 8px : 16px;
+        spacing: root.compact ? 6px : 10px;
+        HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 8px;
+            TrendButton {
+                text: @tr("Back");
+                accessible-label: @tr("Back to custom PID definitions");
+                clicked => { root.close(); }
+            }
+            ComboBox {
+                model: root.data.definitions;
+                current-index: root.data.definition-index;
+                horizontal-stretch: 1;
+                enabled: self.model.length > 1;
+                accessible-label: @tr("Tracked parameter");
+                selected(name) => { CustomTrendPanel.control(CustomTrendAction.definition, 0, name); }
+            }
+            if CustomTrendPanel.statistics && root.distribution == 0 : TrendButton {
+                text: CustomTrendPanel.quartiles ? @tr("Min") + " / " + @tr("Max") : "P25–75";
+                accessible-label: CustomTrendPanel.quartiles ? @tr("Min") + " / " + @tr("Mean") + " / " + @tr("Max") : @tr("Observed percentiles");
+                clicked => { CustomTrendPanel.quartiles = !CustomTrendPanel.quartiles; }
+            }
+            TrendButton {
+                text: CustomTrendPanel.statistics || CustomTrendPanel.reviewing ? @tr("Chart") : @tr("Statistics");
+                clicked => {
+                    if CustomTrendPanel.reviewing { CustomTrendPanel.reviewing = false; }
+                    else { CustomTrendPanel.statistics = !CustomTrendPanel.statistics; }
+                    if !CustomTrendPanel.statistics { chart.focus(); }
+                }
+            }
+            if root.running && !CustomTrendPanel.example : TrendButton {
+                text: @tr("Stop");
+                accessible-label: root.pending ? @tr("Stop after current request") : @tr("Stop temporary monitoring");
+                clicked => { root.stop(); }
+            }
+        }
+        HorizontalLayout {
+            height: 22px;
+            spacing: 6px;
+            Cell {
+                text: root.description;
+                horizontal-stretch: 1;
+                horizontal-alignment: left;
+                font-weight: 600;
+                color: WorkbenchTheme.warning;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            if !CustomTrendPanel.example : Cell {
+                text: root.age;
+                accessible-role: text;
+                accessible-label: self.text;
+                width: min(self.preferred-width + 2px, root.width * 0.46);
+            }
+        }
+        if root.distribution == 0 || root.show-plot : HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 6px;
+            SourceValue {
+                series: root.data.primary;
+                unit: root.unit;
+                compact: root.compact;
+            }
+            if root.data.sources.length > 1 && root.distribution == 0 : TrendButton {
+                text: CustomTrendPanel.paired ? @tr("One ECU") : @tr("Compare");
+                accessible-label: CustomTrendPanel.paired ? @tr("Show only the primary ECU") : @tr("Compare two ECUs");
+                clicked => { CustomTrendPanel.control(CustomTrendAction.compare, 0, ""); }
+            }
+        }
+        if CustomTrendPanel.paired && root.show-plot : HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 6px;
+            SourceValue {
+                peer: true;
+                series: root.data.peer;
+                unit: root.unit;
+                compact: root.compact;
+            }
+            if root.distribution == 0 : TrendButton {
+                text: root.difference ? @tr("Traces") : @tr("Difference");
+                accessible-label: root.difference ? @tr("Show both traces") : @tr("Primary ECU minus comparison ECU");
+                clicked => { CustomTrendPanel.show-delta = !CustomTrendPanel.show-delta; chart.focus(); }
+            }
+        }
+        if root.distribution > 0 : TrendDistribution {
+            series: root.histogram-line;
+            unit: root.unit;
+            max-height: 236px;
+            vertical-stretch: 1;
+            inspect(back) => {
+                CustomTrendPanel.show-delta = root.distribution == 3;
+                CustomTrendPanel.statistics = false;
+                CustomTrendPanel.control(CustomTrendAction.inspect, back, "");
+                chart.focus();
+            }
+        }
+        if CustomTrendPanel.statistics && root.distribution == 0 : TrendStatistics {
+            data: root.data;
+            unit: root.unit;
+            max-height: root.show-plot ? 208px : 280px;
+            vertical-stretch: 1;
+            inspect(back, delta) => {
+                CustomTrendPanel.show-delta = delta;
+                CustomTrendPanel.statistics = false;
+                CustomTrendPanel.control(CustomTrendAction.inspect, back, "");
+                chart.focus();
+            }
+        }
+        if CustomTrendPanel.reviewing : AttemptStrip {
+            series: root.data.primary;
+            inspect(back) => { CustomTrendPanel.control(CustomTrendAction.inspect, back, ""); chart.focus(); }
+        }
+        if CustomTrendPanel.reviewing && CustomTrendPanel.paired : AttemptStrip {
+            series: root.data.peer;
+            peer: true;
+            inspect(back) => { CustomTrendPanel.control(CustomTrendAction.inspect, back, ""); chart.focus(); }
+        }
+        if !CustomTrendPanel.statistics && !CustomTrendPanel.reviewing
+                && root.cursor.reference-back > 0 && !root.cursor.expired : ReferenceReadout {
+            cursor: root.cursor;
+            data: root.data;
+            unit: root.unit;
+        }
+        chart := TrendChart {
+            visible: root.show-plot;
+            max-height: root.show-plot ? root.height : 0px;
+            difference: root.difference;
+            delta: root.delta;
+            unit: root.unit;
+            compact: root.compact;
+            vertical-stretch: 1;
+            close => { root.close(); }
+        }
+        HorizontalLayout {
+            height: 24px;
+            spacing: 8px;
+            Cell {
+                text: root.cursor.zoom-expired ? @tr("Zoom") + " · " + @tr("Full chart") : root.cursor.reference-expired && !CustomTrendPanel.statistics && !CustomTrendPanel.reviewing
+                    ? @tr("Reference expired") : CustomTrendPanel.reviewing && !root.cursor.expired && root.cursor.gap-number > 0
+                    ? @tr("Gap") + " " + root.cursor.gap-number + "/" + root.cursor.gaps
+                    : root.distribution > 0 ? (root.cursor.expired ? root.motion
+                        : root.histogram-point.kind == CustomReadingKind.value ? WatchPanel.number(root.histogram-point.value) + " " + root.unit : @tr("Gap"))
+                    : CustomTrendPanel.statistics ? WatchPanel.number(root.data.start) + " – "
+                    + WatchPanel.number(root.data.end) + " s"
+                    : root.cursor.expired ? root.motion : root.difference ? root.delta : root.motion;
+                horizontal-alignment: left;
+                font-weight: 600;
+                color: root.cursor.zoom-expired || root.cursor.expired || root.cursor.reference-expired ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                accessible-role: text;
+                accessible-label: self.text;
+                horizontal-stretch: 1;
+            }
+            Cell {
+                text: CustomTrendPanel.statistics && root.distribution == 0 ? root.unit + " · " + @tr("Readings") + " · " + CustomTrendPanel.count
+                    : CustomTrendPanel.position + " · " + root.timing;
+                accessible-role: text;
+                accessible-label: self.text;
+                width: min(self.preferred-width + 2px, root.width * 0.58);
+            }
+        }
+        if CustomTrendPanel.reviewing : HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 4px;
+            for back[i] in [root.cursor.previous-gap, root.cursor.previous-reading,
+                            root.cursor.next-reading, root.cursor.next-gap] : TrendButton {
+                horizontal-stretch: 1;
+                text: (i < 2 ? "‹ " : "") + (i == 0 || i == 3 ? @tr("Gap") : @tr("Readings"))
+                    + (i >= 2 ? " ›" : "");
+                accessible-label: i == 0 ? @tr("Previous gap") : i == 3 ? @tr("Next gap")
+                    : i == 1 ? @tr("Previous complete reading") : @tr("Next complete reading");
+                enabled: back > 0;
+                clicked => { CustomTrendPanel.control(CustomTrendAction.inspect, back, ""); chart.focus(); }
+            }
+        }
+        if !CustomTrendPanel.statistics && !CustomTrendPanel.reviewing : HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 6px;
+            if root.difference : TrendButton {
+                horizontal-stretch: 1;
+                text: @tr("Largest difference") + " · " + root.data.difference.valid + "/" + CustomTrendPanel.count;
+                accessible-label: @tr("Largest absolute difference") + " · " + root.data.primary.source + " − " + root.data.peer.source;
+                enabled: root.data.peak > 0;
+                clicked => { CustomTrendPanel.control(CustomTrendAction.inspect, root.data.peak, ""); chart.focus(); }
+            }
+            for side[i] in [root.data.primary.minimum-back, root.data.primary.maximum-back] : TrendButton {
+                visible: !root.difference;
+                text: (i == 0 ? @tr("Min") : @tr("Max")) + (side == 0 ? "" : " "
+                    + WatchPanel.number(i == 0 ? root.data.primary.minimum : root.data.primary.maximum));
+                accessible-label: (i == 0 ? @tr("Go to minimum") : @tr("Go to maximum")) + " · "
+                    + root.data.primary.source + " · " + self.text + " " + root.unit;
+                enabled: !root.difference && side > 0;
+                horizontal-stretch: 1;
+                clicked => {
+                    CustomTrendPanel.control(CustomTrendAction.inspect, side, "");
+                    chart.focus();
+                }
+            }
+            TrendButton {
+                private property <bool> pinned: root.cursor.reference-back > 0 || root.cursor.reference-expired;
+                text: self.pinned ? @tr("Clear A") : @tr("Pin A");
+                accessible-label: self.pinned ? @tr("Clear reference") : @tr("Pin A");
+                enabled: self.pinned || !root.cursor.expired;
+                clicked => { CustomTrendPanel.control(CustomTrendAction.reference, 0, ""); chart.focus(); }
+            }
+            if root.cursor.zoomed || root.cursor.reference-back > 0 : TrendButton {
+                text: root.cursor.zoomed ? @tr("Full chart") : @tr("Zoom");
+                accessible-label: root.cursor.zoomed ? @tr("Restore the full chart") : @tr("Zoom to the selected range");
+                enabled: root.cursor.zoomed || (!root.cursor.expired && root.cursor.reference-back != root.cursor.back);
+                clicked => { CustomTrendPanel.control(CustomTrendAction.zoom, 0, ""); chart.focus(); }
+            }
+            TrendButton {
+                text: @tr("Latest");
+                accessible-label: @tr("Follow the latest attempt");
+                primary: root.cursor.following;
+                clicked => {
+                    CustomTrendPanel.control(CustomTrendAction.follow, 0, "");
+                    chart.focus();
+                }
+            }
+        }
+        if root.distribution > 0 : Cell {
+            height: 22px;
+            horizontal-alignment: left;
+            text: @tr("Arrows step through matching readings. Select a count for the latest.");
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        if CustomTrendPanel.statistics && root.distribution == 0 : HorizontalLayout {
+            height: WorkbenchTheme.control-height;
+            spacing: 6px;
+            Cell {
+                text: CustomTrendPanel.paired ? "Δ · " + @tr("Primary ECU minus comparison ECU") : "";
+                horizontal-alignment: left;
+                horizontal-stretch: 1;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            if !CustomTrendPanel.quartiles : Rectangle {
+                width: 14px;
+                height: 8px;
+                background: WorkbenchTheme.warning;
+            }
+            TrendButton {
+                text: @tr("Gaps") + " · " + root.cursor.gaps;
+                enabled: root.cursor.gaps > 0;
+                clicked => { CustomTrendPanel.inspect-gaps(); chart.focus(); }
+            }
+        }
+        if root.height > 450px && !CustomTrendPanel.statistics : Cell {
+            height: 22px;
+            horizontal-alignment: left;
+            text: root.compact ? @tr("← → Attempts · Page Up / Page Down: gaps")
+                : @tr("← → Inspect · Home / End: limits · Page Up / Page Down: gaps · Esc: back");
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+    }
+}

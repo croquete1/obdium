@@ -2,8 +2,9 @@
 use super::{
     console, diagnostic_view::LiveChartSeries, DiagnosticSession, LiveTrend, PreviewWindow,
 };
-use slint::{Model, ModelRc, ModelTracker, SharedString, VecModel};
-use std::cell::Cell;
+use obdium::{live_data::LivePid, live_history::LiveHistorySample};
+use slint::{Model, ModelNotify, ModelRc, ModelTracker, SharedString};
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 pub(super) fn tick(
@@ -104,24 +105,31 @@ pub(super) fn refresh(ui: &PreviewWindow, session: &DiagnosticSession, now: Inst
 
 // Retain each displayed series' own timestamp. A failed conversion or a missing
 // ECU may omit a series, so a positional join with the raw history is unsafe.
+struct TrendRow {
+    data: LiveTrend,
+    observed_at: Instant,
+    samples: Vec<Option<LiveHistorySample>>,
+}
+
 struct Trends {
-    rows: VecModel<LiveTrend>,
-    observed_at: Vec<Instant>,
+    pid: Option<LivePid>,
+    rows: RefCell<Vec<TrendRow>>,
+    notify: ModelNotify,
 }
 
 impl Model for Trends {
     type Data = LiveTrend;
 
     fn row_count(&self) -> usize {
-        self.rows.row_count()
+        self.rows.borrow().len()
     }
 
     fn row_data(&self, index: usize) -> Option<LiveTrend> {
-        self.rows.row_data(index)
+        self.rows.borrow().get(index).map(|row| row.data.clone())
     }
 
     fn model_tracker(&self) -> &dyn ModelTracker {
-        self.rows.model_tracker()
+        &self.notify
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -131,52 +139,120 @@ impl Model for Trends {
 
 impl Trends {
     fn refresh(&self, now: Instant) {
-        for (index, &at) in self.observed_at.iter().enumerate() {
-            if let Some(mut row) = self.rows.row_data(index) {
-                let elapsed = now.saturating_duration_since(at).as_secs();
-                let seconds = elapsed.to_string();
-                if row.age_seconds.as_str() != seconds {
-                    row.age_seconds = seconds.into();
-                    row.age_singular = elapsed == 1;
-                    self.rows.set_row_data(index, row);
-                }
+        for index in 0..self.row_count() {
+            let changed = {
+                let mut rows = self.rows.borrow_mut();
+                let row = &mut rows[index];
+                let age = now.saturating_duration_since(row.observed_at).as_secs();
+                row.set_age(age.to_string(), age == 1)
+            };
+            if changed {
+                self.notify.row_changed(index);
             }
+        }
+    }
+
+    fn matches(&self, pid: Option<LivePid>, series: &[LiveChartSeries]) -> bool {
+        let rows = self.rows.borrow();
+        self.pid == pid
+            && rows.len() == series.len()
+            && rows.iter().zip(series).all(|(row, next)| {
+                row.data.source.as_str() == next.source && row.data.unit.as_str() == next.unit
+            })
+    }
+
+    fn update(&self, ui: &PreviewWindow, series: Vec<LiveChartSeries>) {
+        let mut changed = Vec::new();
+        let mut reset = false;
+        // Publish the whole batch before a Slint observer can read any row.
+        for (index, (row, next)) in self.rows.borrow_mut().iter_mut().zip(series).enumerate() {
+            if row.samples != next.samples {
+                *row = TrendRow::new(next);
+                reset = true;
+            } else if !row.set_age(next.age_seconds, next.age_singular) {
+                continue;
+            }
+            changed.push(index);
+        }
+        // A retained model no longer triggers Slint's changed live-trends.
+        // Never let an old cursor refer to a different history slot.
+        if reset {
+            ui.invoke_inspect_live(SharedString::default(), 0);
+        }
+        for index in changed {
+            self.notify.row_changed(index);
         }
     }
 }
 
-pub(super) fn trends(series: Vec<LiveChartSeries>) -> ModelRc<LiveTrend> {
-    let (observed_at, rows): (Vec<_>, Vec<_>) = series
-        .into_iter()
-        .map(|series| {
-            let [tick_top, tick_middle, tick_bottom] = series.ticks;
-            let row = LiveTrend {
-                source: series.source.into(),
-                sample_count: series.sample_count.into(),
-                elapsed_span_value: series.elapsed_span_value.into(),
-                elapsed_span_unit: series.elapsed_span_unit.into(),
-                sample_singular: series.sample_singular,
-                gap_count: series.gap_count.to_string().into(),
-                ends_in_gap: series.ends_in_gap,
-                minimum: series.minimum.into(),
-                maximum: series.maximum.into(),
-                latest: series.latest.into(),
-                unit: series.unit.into(),
-                age_seconds: series.age_seconds.into(),
-                age_singular: series.age_singular,
-                commands: series.commands.into(),
-                marks: crate::chart_markers::marks(&series.heights, 0),
-                tick_top: tick_top.into(),
-                tick_middle: tick_middle.into(),
-                tick_bottom: tick_bottom.into(),
-            };
-            (series.observed_at, row)
-        })
-        .unzip();
-    ModelRc::new(Trends {
-        rows: VecModel::from(rows),
-        observed_at,
-    })
+pub(super) fn set_trends(ui: &PreviewWindow, pid: Option<LivePid>, series: Vec<LiveChartSeries>) {
+    let current = ui.get_live_trends();
+    if let Some(model) = current.as_any().downcast_ref::<Trends>() {
+        if model.matches(pid, &series) {
+            model.update(ui, series);
+            return;
+        }
+    }
+    ui.set_live_trends(ModelRc::new(Trends {
+        pid,
+        rows: RefCell::new(series.into_iter().map(TrendRow::new).collect()),
+        notify: ModelNotify::default(),
+    }));
+}
+
+impl TrendRow {
+    fn set_age(&mut self, seconds: String, singular: bool) -> bool {
+        if self.data.age_seconds.as_str() == seconds {
+            return false;
+        }
+        self.data.age_seconds = seconds.into();
+        self.data.age_singular = singular;
+        true
+    }
+
+    fn new(series: LiveChartSeries) -> Self {
+        let [tick_top, tick_middle, tick_bottom] = series.ticks;
+        let marks = match series.samples.iter().flatten().next() {
+            Some(first) => {
+                use crate::chart_markers::Reference;
+                let data = series.samples.iter().map(|sample| {
+                    let time = sample
+                        .and_then(|s| s.observed_at.checked_duration_since(first.observed_at));
+                    (
+                        sample.map(|s| s.value),
+                        time.map(Reference::Elapsed).unwrap_or(Reference::Unknown),
+                    )
+                });
+                crate::chart_markers::inspectable(&series.heights, data, first.unit)
+            }
+            None => Default::default(),
+        };
+        let row = LiveTrend {
+            source: series.source.into(),
+            sample_count: series.sample_count.into(),
+            elapsed_span_value: series.elapsed_span_value.into(),
+            elapsed_span_unit: series.elapsed_span_unit.into(),
+            sample_singular: series.sample_singular,
+            gap_count: series.gap_count.to_string().into(),
+            ends_in_gap: series.ends_in_gap,
+            minimum: series.minimum.into(),
+            maximum: series.maximum.into(),
+            latest: series.latest.into(),
+            unit: series.unit.into(),
+            age_seconds: series.age_seconds.into(),
+            age_singular: series.age_singular,
+            commands: series.commands.into(),
+            marks,
+            tick_top: tick_top.into(),
+            tick_middle: tick_middle.into(),
+            tick_bottom: tick_bottom.into(),
+        };
+        Self {
+            data: row,
+            observed_at: series.observed_at,
+            samples: series.samples,
+        }
+    }
 }
 
 /// The vehicle report has its own clock. Profile and display changes can

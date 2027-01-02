@@ -228,3 +228,72 @@ fn imported_subsecond_times_and_missing_readings_are_unambiguous_in_portuguese()
         "Cursor aos 0,2500001 s · 100 km/h"
     );
 }
+
+#[test]
+fn the_compact_file_slider_keeps_keyboard_focus_across_the_session_layouts() {
+    use crate::{
+        core_boundary_tests::{click_at, press_key},
+        UiStatus,
+    };
+    use slint::platform::{Key, WindowEvent};
+
+    let f = Fixture::new();
+    let ui = &f.ui;
+    let panel = ui.global::<PlaybackPanel>();
+    ui.set_native_active(true);
+    ui.set_native_status_key(UiStatus::NativeConnectedNeedsProbe);
+    ui.set_disconnect_available(true);
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let resize = |width, height| {
+        let size = slint::LogicalSize::new(width, height);
+        ui.window().set_size(size);
+        ui.window().dispatch_event(WindowEvent::Resized { size });
+        slint::platform::update_timers_and_animations();
+    };
+    resize(960., 540.);
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 7500);
+    slint::platform::update_timers_and_animations();
+
+    // Locate the actual slider by moving only its thumb, leaving the
+    // file at 42 s. Native themes draw the track and thumb differently.
+    let position = panel.get_position();
+    panel.set_position(0.);
+    let start = ui.window().take_snapshot().unwrap();
+    panel.set_position(position);
+    let at = ui.window().take_snapshot().unwrap();
+    let width = at.width() as usize;
+    let changed = start
+        .as_slice()
+        .iter()
+        .zip(at.as_slice())
+        .enumerate()
+        .filter_map(|(i, (a, b))| (a != b).then_some((i % width, i / width)))
+        .collect::<Vec<_>>();
+    let x = changed
+        .iter()
+        .map(|(x, _)| *x)
+        .max()
+        .expect("visible slider");
+    let y = changed[changed.len() / 2].1;
+    assert!(x < width / 2, "position above readings on a short window");
+    assert_eq!(panel.get_elapsed(), "00:42.000");
+    click_at(ui, x as f32 - 6., y as f32);
+    press_key(ui, Key::Home.into());
+    assert!(panel.get_first());
+    resize(1024., 768.);
+    ui.window().take_snapshot().unwrap();
+    press_key(ui, Key::End.into());
+    assert!(panel.get_last(), "slider lost focus on expansion");
+    assert_eq!(panel.get_elapsed(), "00:56.000");
+    resize(960., 540.);
+    ui.window().take_snapshot().unwrap();
+    press_key(ui, Key::Home.into());
+    assert!(panel.get_first(), "slider lost focus on return");
+    assert!(!panel.get_playing());
+    assert!(ui.get_disconnect_available() && !ui.get_cancel_available());
+    assert!(f.targets.borrow().is_empty());
+    ui.hide().unwrap();
+}

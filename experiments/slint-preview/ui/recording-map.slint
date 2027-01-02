@@ -1,0 +1,490 @@
+import { Button } from "workbench-button.slint";
+import { ChartGapBand, WorkbenchTheme } from "workbench-theme.slint";
+import { WatchPanel, WatchTrace } from "live-workbench.slint";
+import { TimeInspector, TraceAction } from "chart-interaction.slint";
+import { ComparisonLine, Cell } from "interval-summary.slint";
+
+export enum FileHitKind { unsampled, sample, gap, missing, waiting, invalid }
+export struct FileHit {
+    kind: FileHitKind,
+    reading: string,
+    y: float,
+    before-gap: bool,
+}
+export struct FilePage {
+    rows: [WatchTrace],
+    ticks: [string],
+    page: int,
+    pages: int,
+    total: int,
+    playhead: float,
+}
+export struct FileMarker {
+    time: string,
+    x: float,
+    instant: int,
+    focused: int,
+    minimum: int,
+    maximum: int,
+    hits: [FileHit],
+    previous-break: int,
+    next-break: int,
+    any-break: bool,
+}
+
+component MapLane inherits Rectangle {
+    in property <WatchTrace> trace;
+    in property <FileHit> hit;
+    in property <brush> ink;
+    in property <length> inset;
+    in property <length> span;
+    in property <float> playhead;
+    in property <float> marker;
+    in property <bool> focused;
+    callback expand();
+    private property <length> pad: min(10px, root.height * 0.18);
+    private property <length> chart-height: root.height - 2 * root.pad;
+    private property <bool> roomy: root.height >= 60px;
+    private property <bool> title-wrap: root.height >= 75px;
+    private property <bool> measured: root.hit.kind == FileHitKind.sample;
+    private property <bool> interrupted: root.hit.kind == FileHitKind.gap || root.hit.kind == FileHitKind.missing;
+    private property <string> identity: root.trace.source + " · " + root.trace.code;
+    private property <string> observation: root.measured ? WatchPanel.number(root.hit.reading) + " " + root.trace.unit
+        : root.interrupted ? (root.hit.kind == FileHitKind.missing ? @tr("No reply") : @tr("Gap"))
+        : root.hit.kind == FileHitKind.invalid ? @tr("Invalid measurement")
+        : root.hit.kind == FileHitKind.waiting ? @tr("Waiting") : @tr("No sample");
+    private property <string> sample-label: root.trace.count == 0 ? @tr("No sample") : @tr("Samples") + " " + root.trace.count + " · " + @tr("Gaps") + " " + root.trace.gaps;
+    private property <string> minimum: WatchPanel.number(root.trace.selection.minimum);
+    private property <string> maximum: WatchPanel.number(root.trace.selection.maximum);
+    private property <string> scale-label: root.trace.count == 0 ? ""
+        : @tr("Min {} · Max {}", root.minimum, root.maximum) + " " + root.trace.unit;
+    accessible-role: groupbox;
+    accessible-label: root.identity + " · " + root.trace.title + " · " + root.observation
+        + (root.hit.before-gap ? " · " + @tr("Before a gap") : "") + " · " + root.sample-label + " · " + root.scale-label;
+    background: WorkbenchTheme.plot;
+    Rectangle { y: 0px; height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
+    Rectangle {
+        x: 6px;
+        width: root.inset - 22px;
+        height: parent.height;
+        if root.roomy : Cell {
+            width: parent.width;
+            height: root.focused ? 68px : root.title-wrap ? 34px : 17px;
+            wrap: root.title-wrap ? word-wrap : no-wrap;
+            y: parent.height / 2 - (root.focused ? 68px : root.title-wrap ? 35px : 26px);
+            vertical-alignment: root.focused ? bottom : center;
+            text: root.trace.title;
+            font-weight: 600;
+            horizontal-alignment: left;
+        }
+        Cell {
+            width: parent.width;
+            height: 17px;
+            y: parent.height / 2 - (root.title-wrap ? 0px : root.roomy ? 9px : 17px);
+            text: root.identity;
+            font-size: 12px;
+            horizontal-alignment: left;
+        }
+        Cell {
+            width: parent.width;
+            height: 19px;
+            y: parent.height / 2 + (root.title-wrap ? 17px : root.roomy ? 8px : 0px);
+            font-size: root.roomy ? 15px : WorkbenchTheme.body-font-size;
+            text: root.observation;
+            font-weight: 700;
+            color: root.measured ? root.ink : root.interrupted ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+            horizontal-alignment: left;
+        }
+    }
+    Cell {
+        x: root.inset - 17px;
+        width: 15px;
+        text: root.focused ? "‹" : "›";
+        font-weight: 700;
+        font-size: 19px;
+        horizontal-alignment: center;
+        color: WorkbenchTheme.accent;
+    }
+    TraceAction {
+        x: 1px;
+        width: root.inset - 2px;
+        action: root.focused ? @tr("Show all traces") : @tr("Expand {} from {}", root.trace.title, root.trace.source)
+            + " · " + root.trace.code + " · " + root.observation;
+        activate => { root.expand(); }
+    }
+    if root.focused && root.trace.count > 0 : Rectangle {
+        x: root.inset;
+        width: root.span;
+        height: root.chart-height;
+        y: root.pad;
+        if !root.trace.interval-plot.flat : Rectangle {
+            height: 1px;
+            y: parent.height * 0.05;
+            background: WorkbenchTheme.chart-grid;
+        }
+        if !root.trace.interval-plot.flat : Rectangle {
+            height: 1px;
+            y: parent.height * 0.95;
+            background: WorkbenchTheme.chart-grid;
+        }
+        for i in ceil(root.span / 10px) : Rectangle {
+            width: min(5px, parent.width - self.x);
+            height: 1px;
+            y: parent.height * root.trace.interval-plot.mean-y / 100;
+            x: i * 10px;
+            background: WorkbenchTheme.foreground;
+        }
+    }
+    for i in 5 : Rectangle {
+        width: 1px;
+        x: root.inset + root.span * (0.02 + i * 0.24);
+        y: root.pad;
+        height: root.chart-height;
+        background: WorkbenchTheme.chart-grid;
+    }
+    for gap in root.trace.breaks : ChartGapBand {
+        x: root.inset + root.span * gap.left / 100;
+        y: root.pad;
+        width: root.span * (gap.right - gap.left) / 100;
+        height: root.chart-height;
+        accessible-role: text;
+        accessible-label: WatchPanel.identify(root.trace, @tr("Gap · {} s between readings", WatchPanel.number(gap.elapsed)));
+    }
+    if root.trace.interval-plot.commands != "" : ComparisonLine {
+        x: root.inset;
+        y: root.pad;
+        width: root.span;
+        height: root.chart-height;
+        commands: root.trace.interval-plot.commands;
+        stroke: root.ink;
+    }
+    for mark in root.trace.interval-plot.marks : Rectangle {
+        visible: !mark.gap;
+        x: root.inset + root.span * mark.x / 100 - 2px;
+        y: root.pad + root.chart-height * mark.y / 100 - 2px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.ink;
+    }
+    if abs(root.marker - root.playhead) * root.span / 100 > 4px : Rectangle {
+        width: 2px;
+        x: root.inset + root.span * root.playhead / 100 - 1px;
+        clip: true;
+        for i in ceil(root.height / 9px) : Rectangle {
+            height: 5px;
+            y: i * 9px;
+            background: WorkbenchTheme.chart-violet;
+        }
+    }
+    Rectangle {
+        width: 2px;
+        x: root.inset + root.span * root.marker / 100 - 1px;
+        background: WorkbenchTheme.foreground;
+        if root.measured : Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: root.pad + root.chart-height * root.hit.y / 100 - self.height / 2;
+            height: 10px;
+            width: 10px;
+            border-radius: root.hit.before-gap ? 1px : 5px;
+            background: root.ink;
+            border-width: 1px;
+            border-color: WorkbenchTheme.plot;
+        }
+    }
+    if root.focused && root.trace.count > 0 : Rectangle {
+        x: root.inset + root.span;
+        width: root.width - self.x;
+        for item[i] in [root.trace.selection.maximum, root.trace.selection.mean, root.trace.selection.minimum] : Cell {
+            visible: !root.trace.interval-plot.flat || i == 1;
+            width: parent.width;
+            height: 36px;
+            private property <length> top: max(1px, root.pad + root.chart-height * 0.05 - self.height / 2);
+            private property <length> bottom: parent.height - self.top - self.height;
+            y: i == 0 ? self.top : i == 2 ? self.bottom
+                : clamp(root.pad + root.chart-height * root.trace.interval-plot.mean-y / 100 - self.height / 2,
+                    self.top + self.height, self.bottom - self.height);
+            text: (i == 0 ? @tr("Maximum") : i == 2 ? @tr("Minimum")
+                    : parent.width < 170px ? @tr("Mean") : @tr("Sample mean"))
+                + "\n" + WatchPanel.number(item) + " " + root.trace.unit;
+            font-weight: 600;
+            color: i == 1 ? root.ink : WorkbenchTheme.foreground;
+            horizontal-alignment: center;
+            accessible-role: text;
+            accessible-label: (i == 0 ? @tr("Maximum") : i == 2 ? @tr("Minimum") : @tr("Sample mean"))
+                + " " + WatchPanel.number(item) + " " + root.trace.unit;
+        }
+    }
+    if !root.focused && root.width - root.inset - root.span > 0px : Rectangle {
+        x: root.inset + root.span;
+        width: root.width - self.x - WorkbenchTheme.space-2;
+        Cell {
+            height: 17px;
+            y: parent.height / 2 - (root.roomy ? 26px : 17px);
+            width: parent.width;
+            horizontal-alignment: center;
+            text: root.sample-label;
+            color: root.trace.gaps > 0 ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+            font-size: 12px;
+            font-weight: root.trace.gaps > 0 ? 700 : 400;
+        }
+        Cell {
+            height: 17px;
+            y: parent.height / 2 - (root.roomy ? 9px : 0px);
+            width: parent.width;
+            horizontal-alignment: center;
+            text: root.trace.count > 0 && parent.width < 220px
+                ? root.minimum + " – " + root.maximum + " " + root.trace.unit
+                : root.scale-label;
+            font-size: 12px;
+            accessible-label: root.scale-label;
+        }
+        if root.roomy && root.hit.before-gap : Cell {
+            height: 17px;
+            y: parent.height / 2 + 8px;
+            width: parent.width;
+            horizontal-alignment: center;
+            text: @tr("Before a gap");
+            font-weight: 600;
+            color: WorkbenchTheme.warning;
+        }
+    }
+}
+
+component MapButton inherits Button {
+    preferred-height: WorkbenchTheme.control-height;
+    accessible-label: self.text;
+    horizontal-stretch: 0;
+}
+
+export component RecordingMap inherits VerticalLayout {
+    in property <FilePage> data;
+    in property <FileMarker> marker;
+    in property <string> clock;
+    callback select(int);
+    callback measured(length);
+    private property <length> overflow: max(0px, self.min-width - self.width, self.min-height - self.height);
+    changed overflow => { root.measured(root.overflow); }
+    callback locate(float) -> int;
+    callback close();
+    callback visit();
+    callback change-page(int);
+    callback choose-row(int);
+    private property <bool> expanded: root.marker.focused > 0;
+    private property <WatchTrace> chosen: root.data.rows[max(0, root.marker.focused - 1)];
+    private property <string> caption: root.expanded ?
+        (root.chosen.count > 0 ? @tr("Samples") + " " + root.chosen.count + " · " + @tr("Gaps") + " " + root.chosen.gaps + " · " : "")
+            + root.chosen.title + " · " + root.chosen.source + " · " + root.chosen.code
+        : @tr("Entire file · One scale per series · The marker does not move playback.");
+    function focus-series(value: int) {
+        root.choose-row(value);
+        cursor.focus();
+    }
+    private property <bool> compact: root.width < 636px;
+    private property <length> inset: root.width >= 720px ? 222px : root.compact ? 142px : 179px;
+    private property <length> summary-width: root.expanded ? clamp(root.width * 0.19, 122px, 192px)
+        : root.width >= 700px ? min(242px, root.width * 0.28) : 0px;
+    private property <length> span: max(1px, root.width - root.inset - root.summary-width);
+    private property <string> time: WatchPanel.number(root.marker.time) + " s";
+    private property <string> position: @tr("Instant {} of {}", root.marker.instant, root.data.total);
+    forward-focus: cursor;
+    init => { root.measured(root.overflow); cursor.focus(); }
+    vertical-stretch: 1;
+    spacing: WorkbenchTheme.space-1;
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        Cell {
+            text: @tr("File map");
+            horizontal-alignment: left;
+            font-weight: 700;
+            font-size: root.compact ? 16px : 19px;
+            color: WorkbenchTheme.accent;
+            horizontal-stretch: 1;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        MapButton {
+            text: @tr("Back to plot");
+            clicked => { root.close(); }
+        }
+        MapButton {
+            primary: true;
+            text: @tr("Go to instant");
+            accessible-label: self.text + " · " + root.time;
+            clicked => { root.visit(); }
+        }
+    }
+    Text {
+        text: root.caption;
+        color: WorkbenchTheme.foreground;
+        font-size: WorkbenchTheme.body-font-size;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-2;
+        Cell {
+            text: @tr("Paused") + " · " + root.clock;
+            color: WorkbenchTheme.chart-violet;
+            font-weight: 600;
+            horizontal-alignment: left;
+            horizontal-stretch: 1;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        Cell {
+            text: root.compact ? root.time : @tr("Cursor") + " · " + root.time;
+            font-weight: 700;
+            font-size: 15px;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        Cell {
+            text: root.compact ? root.marker.instant + " / " + root.data.total : root.position;
+            horizontal-stretch: 1;
+            accessible-role: text;
+            accessible-label: root.position;
+        }
+    }
+    body := Rectangle {
+        vertical-stretch: 1;
+        min-height: root.expanded ? 144px : 36px * root.data.rows.length;
+        clip: true;
+        for row[i] in root.data.rows : MapLane {
+            visible: !root.expanded || root.marker.focused == i + 1;
+            focused: root.marker.focused == i + 1;
+            height: self.focused ? parent.height : parent.height / max(1, root.data.rows.length);
+            y: self.focused ? 0px : self.height * i;
+            expand => { root.focus-series(root.expanded ? 0 : i + 1); }
+            trace: row;
+            hit: root.marker.hits[i];
+            ink: WatchPanel.trace-ink(i + 1);
+            inset: root.inset;
+            span: root.span;
+            playhead: root.data.playhead;
+            marker: root.marker.x;
+        }
+        cursor := TimeInspector {
+            count: root.data.total;
+            back: root.data.total - root.marker.instant + 1;
+            inset: root.inset;
+            span: root.span;
+            select-series: true;
+            table-count: root.data.rows.length;
+            table-row: root.marker.focused;
+            inspect-row(value) => { root.focus-series(value); }
+            jump-back: root.marker.previous-break;
+            jump-forward: root.marker.next-break;
+            label: @tr("Inspect the entire recording") + " · " + root.position + " · " + root.time
+                + (root.expanded ? " · " + root.chosen.source + " · " + root.chosen.code : "");
+            locate(x) => { return root.locate(x); }
+            select(back) => { root.select(root.data.total - back + 1); }
+            close => { root.close(); }
+        }
+    }
+    Rectangle {
+        height: 20px;
+        for tick[i] in root.data.ticks : Cell {
+            visible: i == 0 || i + 1 == root.data.ticks.length
+                || root.span >= 590px
+                || (root.span >= 340px && root.data.ticks.length == 5 && i == 2);
+            width: min(root.span, 192px);
+            x: root.inset + (root.data.ticks.length == 1 ? root.span / 2 - self.width / 2
+                : i == 0 ? 0px : i + 1 == root.data.ticks.length ? root.span - self.width
+                : root.span * (0.02 + 0.96 * i / (root.data.ticks.length - 1)) - self.width / 2);
+            text: WatchPanel.number(tick) + " s";
+            horizontal-alignment: root.data.ticks.length == 1 ? center
+                : i == 0 ? left : i + 1 == root.data.ticks.length ? right : center;
+            font-size: 12px;
+        }
+    }
+    if root.expanded : HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
+        MapButton {
+            text: @tr("Show all traces");
+            clicked => { root.focus-series(0); }
+        }
+        MapButton {
+            text: "‹";
+            accessible-label: @tr("Previous series");
+            enabled: root.marker.focused > 1;
+            clicked => { root.focus-series(root.marker.focused - 1); }
+        }
+        Cell {
+            text: root.marker.focused + " / " + root.data.rows.length;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        MapButton {
+            text: "›";
+            accessible-label: @tr("Next series");
+            enabled: root.marker.focused < root.data.rows.length;
+            clicked => { root.focus-series(root.marker.focused + 1); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        for time[i] in [root.chosen.selection.minimum-at, root.chosen.selection.maximum-at] : MapButton {
+            private property <int> target: i == 0 ? root.marker.minimum : root.marker.maximum;
+            visible: self.target > 0 && (i == 0 || !root.chosen.interval-plot.flat);
+            text: (root.chosen.interval-plot.flat ? @tr("Last reading") : i == 0 ? @tr("Min") : @tr("Max"))
+                + (root.compact || time == "" ? "" : " · " + WatchPanel.number(time) + " s");
+            accessible-label: (root.chosen.interval-plot.flat ? @tr("Last reading")
+                : i == 0 ? @tr("Go to minimum") : @tr("Go to maximum"))
+                + (time == "" ? "" : " · " + WatchPanel.number(time) + " s");
+            enabled: self.target > 0 && self.target != root.marker.instant;
+            clicked => {
+                root.select(self.target);
+                cursor.focus();
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: WorkbenchTheme.space-1;
+        MapButton {
+            text: "←";
+            accessible-label: @tr("Previous instant");
+            enabled: root.marker.instant > 1;
+            clicked => { root.select(root.marker.instant - 1); }
+        }
+        MapButton {
+            text: "→";
+            accessible-label: @tr("Next instant");
+            enabled: root.marker.instant < root.data.total;
+            clicked => { root.select(root.marker.instant + 1); }
+        }
+        if root.marker.any-break : MapButton {
+            text: "← " + (root.compact ? @tr("Gap") : @tr("Previous gap"));
+            accessible-label: @tr("Before previous gap");
+            enabled: root.marker.previous-break > 0;
+            clicked => { root.select(root.data.total - root.marker.previous-break + 1); }
+        }
+        if root.marker.any-break : MapButton {
+            text: (root.compact ? @tr("Gap") : @tr("Next gap")) + " →";
+            accessible-label: @tr("Before next gap");
+            enabled: root.marker.next-break > 0;
+            clicked => { root.select(root.data.total - root.marker.next-break + 1); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.width >= (root.data.pages > 1 ? 940px : 700px) : Cell {
+            text: root.marker.any-break ? @tr("Gaps") + " · PgUp / PgDn" : "Home / End";
+            color: WorkbenchTheme.foreground;
+            font-size: 12px;
+        }
+        if root.data.pages > 1 : HorizontalLayout {
+            spacing: WorkbenchTheme.space-1;
+            MapButton {
+                text: "‹";
+                accessible-label: @tr("Previous page");
+                enabled: root.data.page > 1;
+                clicked => { root.change-page(root.data.page - 1); }
+            }
+            Cell { text: root.data.page + " / " + root.data.pages; accessible-role: text; accessible-label: self.text; }
+            MapButton {
+                text: "›";
+                accessible-label: @tr("Next page");
+                enabled: root.data.page < root.data.pages;
+                clicked => { root.change-page(root.data.page + 1); }
+            }
+        }
+    }
+}

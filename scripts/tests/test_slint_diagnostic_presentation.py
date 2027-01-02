@@ -17,7 +17,14 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
     def test_chart_labels_describe_actual_data_not_axis_bounds(self):
         self.assertIn("text: root.chart-range(trend);", self.ui)
         self.assertIn('@tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit))', self.ui)
-        self.assertIn('@tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit))', self.ui)
+        controls = UI.with_name("trend-inspection.slint").read_text(encoding="utf-8")
+        label = controls.split("out property <string> scale-label:", 1)[1].split(";", 1)[0]
+        self.assertIn('@tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit)', label)
+        self.assertIn("root.zoom-first, root.zoom-last, root.count, root.unit", label)
+        for selector in ("manual-controls", "file-controls"):
+            self.assertIn(f"text: {selector}.scale-label;", self.ui)
+            chart = self.ui.split(f"{selector} := TrendControls {{", 1)[1].split("}", 1)[0]
+            self.assertIn("unit: root.unit-text(trend.unit);", chart)
         self.assertIn("text: root.live-trend-time-text(trend);", self.ui)
         self.assertIn('@tr("Single observed sample; no time axis.")', self.ui)
         self.assertIn("if !trend.sample-singular : HorizontalBox {", self.ui)
@@ -74,7 +81,19 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertIn("root.vin-unsupported-text(source)", result)
 
     def test_synthetic_values_follow_visible_warning_and_active_session(self):
-        self.assertRegex(self.ui, r'if root\.demo-active : WorkbenchAlert \{\s*text: root\.synthetic-preview-heading;\s*\}\s*if root\.demo-active : WorkbenchResultCard \{\s*Text \{\s*text: @tr\("Engine speed"\);')
+        self.assertIn("private property <bool> synthetic-content: root.demo-active ||", self.ui)
+        self.assertRegex(
+            self.ui,
+            r'if root\.local-workspace && root\.synthetic-content : Text \{\s*'
+            r'text: root\.synthetic-preview-heading;\s*accessible-role: text;\s*accessible-label: self\.text;',
+        )
+        self.assertRegex(
+            self.ui,
+            r'if root\.demo-active : WorkbenchAlert \{\s*visible: !root\.local-workspace;[^{}]*'
+            r'text: root\.synthetic-preview-heading;\s*\}\s*'
+            r'if root\.demo-active : WorkbenchResultCard \{\s*LabeledReading \{\s*'
+            r'label: @tr\("Engine speed"\);\s*text: root\.rpm-text;',
+        )
         self.assertIn("if root.demo-active && root.sensor-index >= 0 : WorkbenchResultCard {", self.ui)
         self.assertIn("if root.demo-active && root.dtc-service-index >= 0 : WorkbenchResultCard {", self.ui)
         self.assertEqual(self.ui.count("text: root.rpm-text;"), 1)

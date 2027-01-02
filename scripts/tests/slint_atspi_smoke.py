@@ -9,7 +9,6 @@ import subprocess
 import sys
 import time
 import traceback
-from collections import deque
 from pathlib import Path
 from typing import Collection, Iterator
 
@@ -190,18 +189,23 @@ def accessible_registration_status(
 class ControlSnapshot:
     """Read role and state before the traversal loses the descendant's exact path."""
 
-    def __init__(self, target: object, path: str) -> None:
+    def __init__(self, target: object, path: str, *, focus_only: bool = False) -> None:
         self.target = target
-        try:
-            self._role = target.get_role()
-        except GLib.Error as error:
-            raise atspi_failure("get_role", path, error) from error
+        self.tree_path = path
+        self._role = None
         try:
             self._states = target.get_state_set()
         except GLib.Error as error:
             raise atspi_failure("get_state_set", path, error) from error
+        if not focus_only or self._states.contains(Atspi.StateType.FOCUSED):
+            try:
+                self._role = target.get_role()
+            except GLib.Error as error:
+                raise atspi_failure("get_role", path, error) from error
 
     def get_role(self) -> Atspi.Role:
+        if self._role is None:
+            raise RuntimeError("The requested role was not part of this focus observation")
         return self._role
 
     def get_state_set(self) -> Atspi.StateSet:
@@ -212,34 +216,41 @@ def named_nodes(
     application: object,
     *,
     controls: Collection[str] | None = (),
+    focus_target: str | None = None,
 ) -> list[tuple[str, object]]:
     try:
         application.clear_cache()
     except GLib.Error as error:
         raise atspi_failure("clear_cache", "application", error) from error
 
-    # Read each name during traversal, rather than retaining a complete tree
-    # of proxies and querying them in a second pass after layout may change.
-    pending = deque([(application, 0, "application")])
-    named: list[tuple[str, object]] = []
-    while pending:
-        if len(named) + len(pending) > MAX_TREE_NODES:
+    # Resolve each subtree before fetching its siblings. A queued proxy can
+    # already be defunct by the time a changing page has been enumerated.
+    named: list[tuple[int, str, object]] = []
+
+    def visit(node: object, depth: int, path: str) -> None:
+        if len(named) >= MAX_TREE_NODES:
             raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-        node, depth, path = pending.popleft()
         try:
             name = node.get_name() or ""
         except GLib.Error as error:
             raise atspi_failure("get_name", path, error) from error
         # None captures every control (including unlabelled focus targets).
         # An empty collection requests only names and leaves live nodes untouched.
-        value = ControlSnapshot(node, path) if controls is None or name in controls else node
-        named.append((name, value))
+        if focus_target is not None:
+            # One traversal per key. Keep every state including unlabelled
+            # focus stops, and the role of the focused and target nodes.
+            value = ControlSnapshot(node, path, focus_only=name != focus_target)
+        else:
+            value = ControlSnapshot(node, path) if controls is None or name in controls else node
+        named.append((depth, name, value))
         if depth < MAX_TREE_DEPTH:
             for index, child in children_of(node, path):
-                if len(named) + len(pending) >= MAX_TREE_NODES:
-                    raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-                pending.append((child, depth + 1, f"{path}/{index}"))
-    return named
+                visit(child, depth + 1, f"{path}/{index}")
+
+    visit(application, 0, "application")
+    # Keep the original breadth-first order for consumers of the snapshot.
+    named.sort(key=lambda entry: entry[0])
+    return [(name, value) for _, name, value in named]
 
 
 class TransitionSnapshots:
@@ -257,16 +268,17 @@ class TransitionSnapshots:
         self.desktop = desktop
         self.process = process
         self.remaining = recoveries
+        self.focus_changes: FocusChanges | None = None
 
     def read(
-        self, deadline: float, *, controls: Collection[str] | None = (),
+        self, deadline: float, *, controls: Collection[str] | None = (), focus_target: str | None = None,
     ) -> list[tuple[str, object]]:
         # Bounded: at most `recoveries` fresh traversals of the same live
         # process within the same deadline (#184). No actions, scroll or
         # deadline reset; any other failure propagates unchanged.
         while True:
             try:
-                observed = named_nodes(self.application, controls=controls)
+                observed = named_nodes(self.application, controls=controls, focus_target=focus_target)
                 if self.process.poll() is not None:
                     raise RuntimeError("Slint exited during the AT-SPI observation")
                 if time.monotonic() >= deadline:
@@ -300,10 +312,11 @@ def read_names(
     reader: TransitionSnapshots | None,
     *,
     controls: Collection[str] | None = None,
+    focus_target: str | None = None,
 ) -> list[tuple[str, object]]:
     if reader is None:
         return named_nodes(application)
-    return reader.read(deadline, controls=controls)
+    return reader.read(deadline, controls=controls, focus_target=focus_target)
 
 
 def require_combo_labels(
@@ -875,34 +888,100 @@ def navigate_to_page(
     raise TimeoutError(f"Ctrl+{page} did not select the {expected!r} page ({last_state})")
 
 
+class FocusChanges:
+    """Intermediate focus stops cannot activate anything or prove success."""
+
+    event_type = "object:state-changed:focused"
+
+    def __init__(self, reader: TransitionSnapshots) -> None:
+        self.reader = reader
+        self.source = None
+        self.listener = Atspi.EventListener.new(self.observe)
+
+    def observe(self, event, *unused) -> None:
+        if event.detail1:
+            self.source = event.source
+
+    def __enter__(self) -> None:
+        if self.listener.register_with_app(self.event_type, None, self.reader.application):
+            self.reader.focus_changes = self
+
+    def __exit__(self, *_exc) -> None:
+        if self.reader.focus_changes is self:
+            self.reader.focus_changes = None
+            self.listener.deregister(self.event_type)
+        self.listener = None
+
+    def intermediate(self, target: str, deadline: float) -> set[tuple[str, object]] | None:
+        # Only skip a whole-tree read when the same live application
+        # confirms focus on a different control. Queued or unavailable
+        # events always fall back to a fresh, bounded tree observation.
+        context = GLib.MainContext.default()
+        while context.pending() and time.monotonic() < deadline:
+            context.iteration(False)
+        source = self.source
+        self.source = None
+        if source is None or self.reader.process.poll() is not None or time.monotonic() >= deadline:
+            return None
+        try:
+            if not hasattr(source, "clear_cache_single"):
+                return None
+            source.clear_cache_single()
+            if source.get_process_id() != self.reader.process.pid:
+                return None
+            name = source.get_name() or ""
+            if name != target and source.get_state_set().contains(Atspi.StateType.FOCUSED):
+                return {(name, source.get_role())}
+        except GLib.Error:
+            return None
+        return None
+
+
 def tab_until_focused(
     application: object,
     name: str,
     deadline: float,
     *,
     reader: TransitionSnapshots,
+    backwards: bool = False,
+    role: Atspi.Role | None = None,
+    initial_focus: set[tuple[str, object]] | None = None,
 ) -> object:
-    """Move keyboard focus with Tab only (never activation) to one button."""
+    """Move focus to a named control without activating it."""
+    if role is None:
+        role = Atspi.Role.PUSH_BUTTON
+    # The settled snapshot from the previous key is the next baseline.
+    # Only keep the names, never a proxy to an old button.
+    before = initial_focus
+    if before is None:
+        before = focused_names(read_names(application, deadline, reader, focus_target=name))
     for _ in range(TAB_TRAVERSAL_LIMIT):
-        before = focused_names(read_names(application, deadline, reader))
-        send_key("Tab")
+        if time.monotonic() >= deadline:
+            break
+        send_key("shift+Tab" if backwards else "Tab")
         settle = min(deadline, time.monotonic() + TAB_FOCUS_SETTLE_SECONDS)
+        events = reader.focus_changes
+        if events:
+            intermediate = events.intermediate(name, settle)
+            if intermediate and intermediate != before:
+                before = intermediate
+                continue
         while True:
-            named = read_names(application, deadline, reader)
+            named = read_names(application, deadline, reader, focus_target=name)
             matches = [
                 node
                 for current, node in named
-                if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
+                if current == name and node.get_role() == role
             ]
             if len(matches) > 1:
-                raise DuplicateButtonError(f"AT-SPI exposed duplicate buttons named {name!r}")
+                raise DuplicateButtonError(f"AT-SPI exposed duplicate controls named {name!r}")
             if matches and matches[0].get_state_set().contains(Atspi.StateType.FOCUSED):
                 return matches[0]
-            if focused_names(named) != before or time.monotonic() >= settle:
+            after = focused_names(named)
+            if after != before or time.monotonic() >= settle:
+                before = after
                 break
             time.sleep(0.03)
-        if time.monotonic() >= deadline:
-            break
     raise TimeoutError(
         f"keyboard focus did not reach {name!r} within {TAB_TRAVERSAL_LIMIT} Tab presses"
     )
@@ -932,20 +1011,50 @@ def require_single_button(
     return buttons[0]
 
 
+def workspace_state(
+    reader: TransitionSnapshots, deadline: float, *expected: str, target: str | None = None,
+) -> list[tuple[str, object]]:
+    """One owned snapshot must contain every label and the focus baseline for the next key."""
+    required = set(expected)
+    if target is not None:
+        required.add(target)
+    while time.monotonic() < deadline:
+        entries = read_names(reader.application, deadline, reader, controls=(), focus_target=target)
+        if required.issubset({name for name, _ in entries}):
+            return entries
+        time.sleep(0.03)
+    raise TimeoutError(f"AT-SPI did not present {sorted(required)!r} together")
+
+
+def activate_workspace_button(
+    window_id: str, reader: TransitionSnapshots, deadline: float, name: str, *,
+    backwards: bool = False, visible: tuple[str, ...] = (),
+) -> None:
+    initial = None
+    if visible:
+        named = workspace_state(reader, deadline, *visible, target=name)
+        button = require_single_button(named, name, enabled=True)
+        initial = focused_names(named)
+    else:
+        button = wait_for_button(reader.application, name, deadline, enabled=True, reader=reader)
+    require_keyboard_focusable(button, name)
+    if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
+        tab_until_focused(
+            reader.application, name, deadline, reader=reader, backwards=backwards, initial_focus=initial,
+        )
+    # Re-read the current focus before issuing Space. A stale focus must
+    # never activate a different target, in particular a native picker.
+    button = require_single_button(read_names(reader.application, deadline, reader, controls={name}), name, enabled=True)
+    if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
+        raise AssertionError(f"Keyboard focus left {name!r} before activation")
+    focus_window(window_id)
+    send_space_key()
+
+
 def exercise_timeline(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
     """Keyboard-only navigation on the private X11 display, with no file picker or adapter."""
     def activate(name: str) -> None:
-        button = wait_for_button(reader.application, name, deadline, enabled=True, reader=reader)
-        require_keyboard_focusable(button, name)
-        if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
-            tab_until_focused(reader.application, name, deadline, reader=reader)
-        # Re-read the current focus before issuing Space. A stale focus must
-        # never activate a different target, in particular a native picker.
-        button = require_single_button(read_names(reader.application, deadline, reader), name, enabled=True)
-        if not button.get_state_set().contains(Atspi.StateType.FOCUSED):
-            raise AssertionError(f"Keyboard focus left {name!r} before activation")
-        focus_window(window_id)
-        send_space_key()
+        activate_workspace_button(window_id, reader, deadline, name)
 
     activate("Monitor timeline…")
     activate("Try an example")
@@ -957,6 +1066,153 @@ def exercise_timeline(window_id: str, reader: TransitionSnapshots, deadline: flo
     activate("Next instant")
     wait_for_accessible_name(reader.application, "Instant 2 of 29", deadline, reader=reader)
     require_single_button(read_names(reader.application, deadline, reader), "Previous instant", enabled=True)
+
+
+def exercise_file_map(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
+    """Check both forms of the marker while the transport remains at two seconds."""
+    activate_workspace_button(window_id, reader, deadline, "File map", backwards=True)
+
+    def verify(*names: str) -> None:
+        workspace_state(reader, deadline, "Paused · 00:02.000", *names)
+
+    prefix = "Inspect the entire recording · Instant "
+    first = prefix + "2 of 29 · 2 s"
+    verify(first)
+    focus_window(window_id)
+    send_key("Page_Down")
+    verify("Cursor · 10 s", "Go to instant · 10 s")
+    send_key("Right")
+    speed = "Expand Vehicle speed from CAN 7E9 · 010D · No reply"
+    activate_workspace_button(
+        window_id, reader, deadline, speed, backwards=True, visible=("Paused · 00:02.000", "Cursor · 12 s"),
+    )
+    verify(prefix + "7 of 29 · 12 s · CAN 7E9 · 010D", "Go to maximum · 46 s", "Go to minimum · 34 s")
+    send_key("Escape")
+    verify(speed, "Cursor · 12 s")
+    send_key("Escape")
+    wait_for_accessible_name(reader.application, "Instant 2 of 29", deadline, reader=reader)
+    named = read_names(reader.application, deadline, reader, controls={"File map"})
+    if not require_single_button(named, "File map", enabled=True).get_state_set().contains(Atspi.StateType.FOCUSED):
+        raise AssertionError("Keyboard focus did not return to the file map button")
+
+
+def exercise_cards(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
+    """Hold only the second speed reading and reopen the same ECU's chart."""
+    caption = "Search all cards by parameter, PID or ECU"
+    target = "Vehicle speed · CAN 7E9 · 010D"
+
+    tab_until_focused(reader.application, "Chart layout", deadline, reader=reader, role=Atspi.Role.COMBO_BOX)
+    focus_window(window_id)
+    send_key("End")
+    named = workspace_state(reader, deadline, "Back to charts", "Hold · " + target, "Instant 2 of 29", target=caption)
+    editors = [node for name, node in named if name == caption]
+    if len(editors) != 1 or not editors[0].get_state_set().contains(Atspi.StateType.FOCUSED):
+        raise AssertionError("The dashboard search must receive keyboard focus")
+    for key in ("7", "e", "9"):
+        send_key(key)
+    name = "Hold · " + target
+    filtered = workspace_state(reader, deadline, "1 of 6 cards", target=name)
+    role = Atspi.Role.TOGGLE_BUTTON
+    tab_until_focused(
+        reader.application, name, deadline, reader=reader, role=role, initial_focus=focused_names(filtered),
+    )
+    controls = read_names(reader.application, deadline, reader, controls={name})
+    buttons = [node for label, node in controls if label == name and node.get_role() == role]
+    if len(buttons) != 1:
+        raise AssertionError("Ambiguous hold control")
+    states = buttons[0].get_state_set()
+    if not states.contains(Atspi.StateType.FOCUSED) or not states.contains(Atspi.StateType.ENABLED):
+        raise AssertionError("The hold action is unavailable")
+    focus_window(window_id)
+    send_space_key()
+    activate_workspace_button(
+        window_id, reader, deadline, "Open current chart · " + target,
+        visible=("Release · " + target, target + " · 0 km/h · Held · 2 s", "Instant 2 of 29"),
+    )
+    chart = workspace_state(reader, deadline, "Instant 2 of 29", target="Chart layout")
+    if ("Chart layout", Atspi.Role.COMBO_BOX) not in focused_names(chart):
+        raise AssertionError("Focus did not return to chart layout after opening a card")
+
+
+def exercise_time_pin(window_id: str, reader: TransitionSnapshots, deadline: float) -> None:
+    """Compare two observed times without seeking the synthetic replay."""
+    def verify(*names: str) -> None:
+        workspace_state(reader, deadline, *names)
+
+    def toggle(
+        name: str, *visible: str, pressed: bool = False, backwards: bool = False, retained: bool = False,
+    ) -> None:
+        role = Atspi.Role.TOGGLE_BUTTON
+        # Co-observe readings and focus. No input is sent between this
+        # observation and using it as the starting point for Tab.
+        named = workspace_state(reader, deadline, *visible, target=name)
+        if not retained:
+            tab_until_focused(
+                reader.application, name, deadline, reader=reader, backwards=backwards, role=role,
+                initial_focus=focused_names(named),
+            )
+            # Never activate a control using the snapshot from before Tab.
+            named = read_names(reader.application, deadline, reader, controls={name})
+        buttons = [node for label, node in named if label == name and node.get_role() == role]
+        if len(buttons) != 1:
+            raise AssertionError(f"Expected a single {name!r} toggle")
+        states = buttons[0].get_state_set()
+        if not states.contains(Atspi.StateType.FOCUSED) or not states.contains(Atspi.StateType.ENABLED):
+            raise AssertionError(f"Lost focus or availability of {name!r}")
+        if states.contains(Atspi.StateType.PRESSED) != pressed:
+            raise AssertionError(f"Incorrect pressed state for {name!r}")
+        focus_window(window_id)
+        send_space_key()
+
+    tab_until_focused(reader.application, "Chart layout", deadline, reader=reader, role=Atspi.Role.COMBO_BOX)
+    labelled = read_names(reader.application, deadline, reader, controls={"Chart layout"})
+    combos = [node for label, node in labelled if label == "Chart layout" and node.get_role() == Atspi.Role.COMBO_BOX]
+    if len(combos) != 1 or not combos[0].get_state_set().contains(Atspi.StateType.FOCUSED):
+        raise AssertionError("Focus left the chart selector before choosing Compare")
+    focus_window(window_id)
+    send_key("Down")
+    toggle("Separate traces on the same time axis")
+    activate_workspace_button(window_id, reader, deadline, "Inspect readings")
+    toggle("Pin cursor time as reference A", "Cursor · 2 s", backwards=True)
+    activate_workspace_button(
+        window_id, reader, deadline, "Earlier comparison time", visible=("Clear time reference · A 2 s · Δt 0 s",),
+    )
+    position = ("Cursor · 0 s", "Instant 2 of 29")
+    show = "Show interval statistics · A 2 s · Δt 2 s"
+    hide = "Show lanes · A 2 s · Δt 2 s"
+    clear = "Clear time reference · A 2 s · Δt 2 s"
+    toggle(show, clear, *position)
+    toggle(
+        hide, *position,
+        "Interval from A at 2 s to cursor at 0 s, including both endpoints",
+        "Vehicle speed · CAN 7E8 · 010D · Min 0 · Mean 0 · Max 0 km/h · Samples 2 · Marked gaps 0",
+        "Vehicle speed · CAN 7E9 · 010D · Min 0 · Mean 0 · Max 0 km/h · Samples 2 · Marked gaps 0",
+        pressed=True, retained=True,
+    )
+    toggle(show, clear, *position, retained=True)
+    action = "Inspect interval for Vehicle speed from CAN 7E9"
+    activate_workspace_button(window_id, reader, deadline, action, backwards=True, visible=(hide, *position))
+    # Both samples are genuine zeros. A tied extremum retains the most
+    # recent timestamp, even with the cursor to the left of the pin.
+    verify(
+        hide, clear, *position, "Back to interval table", "Sample mean 0",
+        "Min 0 · Last occurrence at 2 s", "Max 0 · Last occurrence at 2 s",
+        "A · 0 km/h", "Cursor · 0 km/h", "Δ 0 km/h",
+    )
+    probe = "Inspect interval samples · 3 · CAN 7E9 · 010D · km/h · "
+    latest = probe + "2/2 · 2 s · 0 km/h"
+    earliest = probe + "1/2 · 0 s · 0 km/h"
+    tab_until_focused(reader.application, latest, deadline, reader=reader, backwards=True, role=Atspi.Role.SLIDER)
+    send_key("Home")
+    verify(hide, clear, earliest, *position)
+    send_key("Right")
+    verify(hide, clear, latest, *position)
+    send_key("Escape")
+    verify(hide, clear, "Back to interval table", *position)
+    send_key("Escape")
+    toggle(hide, clear, action, *position, pressed=True)
+    toggle(clear, show, *position, pressed=True, backwards=True)
+    verify("Pin cursor time as reference A", *position)
 
 
 def enable_atspi_for_smoke() -> None:
@@ -1148,6 +1404,14 @@ def run(executable: Path) -> int:
 
         stage = "navigate the monitor timeline and step once by keyboard"
         exercise_timeline(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
+        stage = "compare two replay times and clear the reference with the keyboard"
+        with FocusChanges(reader):
+            exercise_time_pin(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
+        stage = "inspect a missing reply on the file map and return to the paused timeline"
+        exercise_file_map(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
+        stage = "hold one card and restore its ECU chart"
+        with FocusChanges(reader):
+            exercise_cards(window_id, reader, time.monotonic() + INTERACTION_TIMEOUT_SECONDS)
         application = reader.application
 
         stage = "verify read-only console access with Ctrl+7"
@@ -1172,6 +1436,17 @@ def run(executable: Path) -> int:
             application, 6, page_deadline, desktop=desktop, process=process,
         )
         application = reader.application
+        stage = "open the connection form on the local Settings page with Shift+Tab and Space"
+        require_absent_names(
+            read_names(application, page_deadline, reader),
+            REQUIRED_BOTTOM_COMBO_NAMES | {"Disconnect adapter", "Cancel operation and close session"},
+            "idle Settings before expanding the form",
+        )
+        activate_workspace_button(window_id, reader, page_deadline, "Show connection panel", backwards=True)
+        application = wait_for_accessible_name(
+            reader.application, "Hide connection panel", page_deadline, reader=reader,
+        )
+        require_combo_labels(application, REQUIRED_BOTTOM_COMBO_NAMES, reader=reader, deadline=page_deadline)
         stage = "verify language selector accessibility"
         language_nodes = wait_for_visible_name(
             application, window_id, "Language", page_deadline, down=True, reader=reader,
@@ -1186,11 +1461,19 @@ def run(executable: Path) -> int:
         stage = "open and dismiss the language selector without changing the selection"
         verify_language_popup(language_combos[0], reader, page_deadline)
         application = reader.application
-        stage = "verify connection combo boxes stay exposed across pages"
+        stage = "verify connection combo boxes stay exposed after dismissing the language popup"
         require_combo_labels(
             application, REQUIRED_BOTTOM_COMBO_NAMES, reader=reader, deadline=page_deadline,
         )
 
+        stage = "collapse the form without changing the selected language or adapter"
+        activate_workspace_button(window_id, reader, page_deadline, "Hide connection panel", backwards=True)
+        application = wait_for_accessible_name(
+            reader.application, "Show connection panel", page_deadline, reader=reader,
+        )
+        require_absent_names(
+            read_names(application, page_deadline, reader), REQUIRED_BOTTOM_COMBO_NAMES, "collapsed Settings",
+        )
         stage = "verify display unit selectors and unchanged settings"
         for label in (
             "Speed unit", "Temperature unit", "Distance unit", "Torque unit",
@@ -1353,7 +1636,7 @@ def run(executable: Path) -> int:
         print(
             "AT-SPI smoke passed: all seven workbench pages via Ctrl+1..7, labelled "
             "controls, disconnected gates, Tab focus, Space/Enter activation, "
-            "two synthetic samples, labelled return to Live "
+            "two synthetic samples, timed replay comparison and reference, labelled return to Live "
             f"({len(named)} accessible nodes)"
         )
         return 0

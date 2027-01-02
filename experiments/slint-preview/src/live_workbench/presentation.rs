@@ -1,4 +1,5 @@
 use super::{plot, Board, Choice, Run, PERIODS};
+use crate::IntervalMark;
 use crate::{
     diagnostic_view, localized_live_pid_name, PreviewWindow, WatchChoice, WatchPanel, WatchState,
 };
@@ -63,19 +64,50 @@ fn selection(ui: &PreviewWindow, choices: &[Choice]) {
 // Snap a pointer to one visible observation time. Keyboard steps can
 // distinguish instants even when their centres occupy the same pixel.
 fn nearest_position(positions: ModelRc<f32>, x: f32) -> i32 {
+    nearest(positions, x, |p| p)
+}
+
+fn nearest_mark(marks: ModelRc<IntervalMark>, x: f32) -> i32 {
+    nearest(marks, x, |mark| {
+        // A pointer inside a known break inspects the break. Do not snap
+        // to an adjacent observation and present it as a valid response.
+        if mark.gap && mark.band.left < x && x < mark.band.right {
+            x
+        } else {
+            mark.x
+        }
+    })
+}
+
+fn nearest<T: Clone + 'static>(items: ModelRc<T>, x: f32, position: impl Fn(T) -> f32) -> i32 {
     if !x.is_finite() {
         return 0;
     }
-    positions
+    items
         .iter()
+        .map(|item| (position(item) - x).abs())
         .enumerate()
-        .min_by(|(_, a), (_, b)| (a - x).abs().total_cmp(&(b - x).abs()))
-        .map_or(0, |(i, _)| (positions.row_count() - i) as i32)
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map_or(0, |(i, _)| (items.row_count() - i) as i32)
 }
 
-pub(super) fn configure_numbers(ui: &PreviewWindow) {
+fn compact_address(source: SharedString) -> SharedString {
+    // Only the extended CAN prefix may be omitted in a narrow ECU
+    // column. Keep all eight address digits and all anonymised aliases.
+    match source.strip_prefix("CAN ") {
+        Some(id) if id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()) => id.into(),
+        _ => source,
+    }
+}
+
+pub(crate) fn configure_numbers(ui: &PreviewWindow) {
+    ui.global::<WatchPanel>()
+        .on_compact_address(compact_address);
     ui.global::<WatchPanel>()
         .on_nearest_position(nearest_position);
+    ui.global::<WatchPanel>().on_nearest_mark(nearest_mark);
+    ui.global::<crate::CardPanel>()
+        .on_nearest_reading(nearest_mark);
     let weak = ui.as_weak();
     ui.global::<WatchPanel>().on_number(move |value| {
         if let Some(ui) = weak.upgrade() {
@@ -97,6 +129,30 @@ pub(super) fn model<T: Clone + PartialEq + 'static>(
     }
 }
 
+// Slint recreates the percentile buttons when their model changes. Keep
+// outstanding accessible actions valid across cursor-only updates, never
+// across a different source, unit, value, position or observation offset.
+pub(super) fn retain_percentiles(
+    rows: &mut [crate::WatchTrace],
+    previous: ModelRc<crate::WatchTrace>,
+) {
+    for (index, row) in rows.iter_mut().enumerate() {
+        if row.percentiles.row_count() == 0 {
+            continue;
+        }
+        let Some(old) = previous.row_data(index) else {
+            continue;
+        };
+        if row.code == old.code
+            && row.source == old.source
+            && row.unit == old.unit
+            && row.percentiles.iter().eq(old.percentiles.iter())
+        {
+            row.percentiles = old.percentiles;
+        }
+    }
+}
+
 pub(super) fn layouts<S: Copy + PartialEq>(
     ui: &PreviewWindow,
     lanes: &[super::Lane<S>],
@@ -115,6 +171,7 @@ pub(super) fn layouts<S: Copy + PartialEq>(
         names.push(panel.invoke_ecu_comparison(code.into()));
         pids.push(i32::from(pid.number()));
     }
+    names.push(ui.global::<crate::CardPanel>().get_layout());
     (
         crate::ChartLayouts {
             names: model(previous.names, names),
@@ -158,6 +215,9 @@ impl Board {
         panel.set_busy(self.access.busy);
         panel.set_synthetic(self.access.demo.is_some());
         panel.set_has_run(self.run.is_some());
+        if !self.cards.active && ui.global::<crate::CardPanel>().get_live().active {
+            ui.global::<crate::CardPanel>().set_live(Default::default());
+        }
         if self.run.is_none() && ui.get_monitor_export_status() == crate::ReportStatus::Saved {
             ui.set_monitor_export_status(crate::ReportStatus::Idle);
         }
@@ -173,10 +233,14 @@ impl Board {
             panel.set_sources(ModelRc::default());
             panel.set_layouts(crate::ChartLayouts::default());
             panel.set_layout_index(0);
+            panel.set_stacked(false);
             panel.set_common_ticks(ModelRc::default());
+            panel.set_pair(Default::default());
+            panel.set_time_pin(Default::default());
             panel.set_legend(ModelRc::default());
             panel.set_isolated(0);
             panel.set_cursor(0);
+            panel.set_inspecting(false);
             panel.set_cursor_time(SharedString::default());
             panel.set_cursor_x(0.0);
             panel.set_cursor_positions(ModelRc::default());
@@ -198,6 +262,13 @@ impl Board {
         };
         panel.set_state(state);
         let (mut lanes, history, completed) = run.data();
+        if self.cards.active {
+            panel.set_completed(completed.to_string().into());
+            panel.set_chart_available(false);
+            panel.set_export_available(false);
+            self.cards.present(&lanes, history, ui, units, now, state);
+            return;
+        }
         let names = std::iter::once(panel.get_all_sources())
             .chain(self.sources.iter().map(|&id| source_text(ui, id)))
             .collect::<Vec<_>>();
@@ -220,8 +291,14 @@ impl Board {
             row.title = localized_live_pid_name(ui, lane.pid);
             row.source = source_text(ui, lane.source);
         }
+        if state != WatchState::Running {
+            retain_percentiles(&mut rows, panel.get_traces());
+        }
+        panel.set_stacked(self.view.stacked());
         panel.set_common_ticks(common_ticks(&rows));
-        self.view.update_limit(span.steps);
+        span.sync(&mut self.view);
+        panel.set_pair(span.pair);
+        panel.set_time_pin(span.time_pin);
         panel.set_max_cursor(self.view.max_cursor as i32);
         if self.view.mode == 1 {
             let names = line_names(ui, &rows);
@@ -253,6 +330,42 @@ impl Board {
         panel.set_filter(self.view.filter as i32);
         panel.set_window_index(self.view.window as i32);
         panel.set_cursor(self.view.cursor as i32);
+        panel.set_inspecting(self.view.inspecting());
         panel.set_traces(ModelRc::new(VecModel::from(rows)));
+    }
+}
+
+#[test]
+fn percentile_controls_follow_the_same_observation_only() {
+    fn trace(source: &str, code: &str, unit: &str, offset: i32) -> crate::WatchTrace {
+        crate::WatchTrace {
+            source: source.into(),
+            code: code.into(),
+            unit: unit.into(),
+            percentiles: ModelRc::new(VecModel::from(vec![crate::Percentile {
+                value: "54".into(),
+                position: 0.5,
+                offset,
+            }])),
+            ..Default::default()
+        }
+    }
+
+    let old = trace("7E8", "010D", "km/h", 2);
+    let previous = ModelRc::new(VecModel::from(vec![old.clone()]));
+    for (mut next, same) in [
+        (trace("7E8", "010D", "km/h", 2), true),
+        (trace("7E9", "010D", "km/h", 2), false),
+        (trace("7E8", "010C", "km/h", 2), false),
+        (trace("7E8", "010D", "mph", 2), false),
+        (trace("7E8", "010D", "km/h", 1), false),
+    ] {
+        let fresh = next.percentiles.clone();
+        assert_ne!(fresh, old.percentiles);
+        retain_percentiles(std::slice::from_mut(&mut next), previous.clone());
+        assert_eq!(
+            next.percentiles,
+            if same { old.percentiles.clone() } else { fresh }
+        );
     }
 }

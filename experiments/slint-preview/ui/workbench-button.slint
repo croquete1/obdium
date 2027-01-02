@@ -1,0 +1,123 @@
+import { WorkbenchTheme, UnavailableMark } from "workbench-theme.slint";
+
+// Keep focus and the accessible action on the same node. A second,
+// nested focus target reports an unknown role on AT-SPI.
+export component Button inherits FocusScope {
+    in property <string> text;
+    in property <bool> primary;
+    callback clicked();
+    min-width: max(32px, label.preferred-width + 20px);
+    min-height: max(32px, label.preferred-height + 8px);
+    preferred-width: self.min-width;
+    preferred-height: self.min-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    key-pressed(event) => {
+        if root.enabled && !event.modifiers.alt && !event.modifiers.control && !event.modifiers.meta
+            && (event.text == Key.Space || event.text == Key.Return) {
+            // A held activation key can outlive a page or a confirmation.
+            if !event.repeat { root.clicked(); }
+            return accept;
+        }
+        return reject;
+    }
+    out property <brush> ink: !root.enabled ? WorkbenchTheme.inactive-ink
+        : root.primary ? WorkbenchTheme.plot : WorkbenchTheme.foreground;
+    Rectangle {
+        background: !root.enabled ? WorkbenchTheme.inactive-fill
+            : root.primary ? WorkbenchTheme.accent
+            : hit.pressed ? WorkbenchTheme.section-fill
+            : hit.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+        border-width: root.has-focus ? 2px : WorkbenchTheme.border-width;
+        border-radius: WorkbenchTheme.radius-sm;
+        border-color: root.has-focus ? WorkbenchTheme.foreground
+            : root.enabled && (root.primary || hit.has-hover) ? WorkbenchTheme.accent : WorkbenchTheme.control-border;
+        // The header stays dark in both schemes. Pair the outer focus
+        // edge with a full-width contrasting inset on every surface.
+        if root.has-focus : Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-width: 2px;
+            border-color: WorkbenchTheme.plot;
+            border-radius: 2px;
+        }
+        if root.enabled && (hit.pressed || (root.primary && hit.has-hover)) : Rectangle {
+            x: 4px;
+            y: parent.height - self.height - 4px;
+            height: hit.pressed ? 2px : 1px;
+            width: parent.width - 8px;
+            background: root.ink;
+        }
+        // Keep single-symbol steppers centred. A second minus icon beside
+        // their own glyph would obscure which direction they move.
+        private property <bool> marked: !root.enabled && root.width >= 64px
+            && root.width >= label.preferred-width + 20px;
+        private property <bool> compact-mark: self.marked && root.width < label.preferred-width + 48px;
+        if self.marked : UnavailableMark {
+            x: parent.compact-mark ? 4px : 7px;
+            y: (parent.height - self.height) / 2;
+        }
+        label := Text {
+            x: parent.compact-mark ? 18px : 4px;
+            width: max(0px, parent.width - (parent.compact-mark ? 20px : 8px));
+            height: parent.height;
+            text: root.text;
+            color: root.ink;
+            font-size: WorkbenchTheme.body-font-size;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        hit := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { if root.enabled { root.focus(); root.clicked(); } }
+        }
+    }
+}
+
+// A read-only counterpart for disabled consent fields. Only the interactive
+// checkbox can edit the value or receive keyboard focus.
+export component UnavailableChoice inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> checked;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checked: root.checked;
+    accessible-checkable: true;
+    accessible-enabled: false;
+    spacing: WorkbenchTheme.space-2;
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        cross-axis-self-alignment: center;
+        background: WorkbenchTheme.inactive-fill;
+        border-color: WorkbenchTheme.control-border;
+        border-width: 1px;
+        border-radius: WorkbenchTheme.radius-sm;
+        if root.checked : Path {
+            width: 18px;
+            height: 18px;
+            viewbox-width: 18;
+            viewbox-height: 18;
+            commands: "M4 9 L8 13 L14 5";
+            stroke: WorkbenchTheme.inactive-ink;
+            stroke-width: 2px;
+            fill: transparent;
+        }
+    }
+    Text {
+        text: root.text;
+        color: WorkbenchTheme.inactive-ink;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+}

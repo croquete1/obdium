@@ -1,0 +1,707 @@
+import { WorkbenchTheme, ChartGapBand, WorkbenchLineEdit } from "workbench-theme.slint";
+import { TimeInspector } from "chart-interaction.slint";
+import { Button } from "workbench-button.slint";
+import { Cell, IntervalMark, ObservationGap, ComparisonLine } from "interval-summary.slint";
+
+export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
+export enum CardAction { open, back, search, priority-only, prioritize, hold, release-all, chart, previous, next }
+export struct CardChange { paired: bool, level: float, interval: string, detail: string }
+export struct DashboardCard {
+    readings: [IntervalMark], high-back: int, low-back: int,
+    peak-back: int, rise-back: int, fall-back: int,
+    changes: [CardChange], rises: int, falls: int, unchanged: int, change-scale: string, peak-delta: string,
+    key: int, title: string, code: string, source: string,
+    status: ReadingState, held: bool, priority: bool,
+    value: string, unit: string, age: string, file-time: string,
+    count: int, gaps: int, span: string,
+    shared-changes: bool, shared-scale: bool, axis-low: string, axis-high: string,
+    axis-start: string, axis-end: string, flat: bool,
+    commands: string, mean-y: float, last-x: float, last-y: float,
+    breaks: [ObservationGap], low: string, high: string, mean: string,
+}
+export struct CardPage {
+    active: bool, unavailable: bool, query: string, invalid: bool, only-priority: bool,
+    total: int, matched: int, page: int, pages: int, held: int, priorities: int,
+    rows: [DashboardCard],
+}
+export global CardPanel {
+    in property <bool> preview-changes;
+    in-out property <CardPage> live;
+    in-out property <CardPage> recorded;
+    out property <string> layout: @tr("Cards");
+    in-out property <bool> restore-live-focus;
+    in-out property <bool> restore-file-focus;
+    pure callback nearest-reading([IntervalMark], float) -> int;
+    callback live-action(CardAction, int, string);
+    callback file-action(CardAction, int, string);
+    public function send(timed: bool, action: CardAction, key: int, text: string) {
+        if action == CardAction.back || action == CardAction.chart {
+            if timed { CardPanel.restore-file-focus = true; }
+            else { CardPanel.restore-live-focus = true; }
+        }
+        if timed { CardPanel.file-action(action, key, text); }
+        else { CardPanel.live-action(action, key, text); }
+    }
+    public pure function identity(item: DashboardCard) -> string {
+        return item.title + " · " + item.source + " · " + item.code;
+    }
+    public pure function quality(item: DashboardCard) -> string {
+        if (item.status == ReadingState.invalid) { return @tr("Invalid measurement"); }
+        if (item.status == ReadingState.missing) { return @tr("No reply"); }
+        if (item.status == ReadingState.waiting) { return @tr("Waiting"); }
+        if (item.status == ReadingState.stale) { return @tr("Stale"); }
+        if (item.status == ReadingState.historical) { return @tr("History"); }
+        return @tr("Observed");
+    }
+    public pure function reading(item: DashboardCard) -> string {
+        return item.value == "" ? CardPanel.quality(item) : item.value + " " + item.unit;
+    }
+    public pure function color-for(key: int) -> brush {
+        return Math.mod(key, 6) == 1 ? WorkbenchTheme.accent
+            : Math.mod(key, 6) == 2 ? WorkbenchTheme.warning
+            : Math.mod(key, 6) == 3 ? WorkbenchTheme.observed
+            : Math.mod(key, 6) == 4 ? WorkbenchTheme.error
+            : Math.mod(key, 6) == 5 ? WorkbenchTheme.chart-violet : WorkbenchTheme.chart-magenta;
+    }
+}
+
+component CardPlot inherits Rectangle {
+    in property <DashboardCard> item;
+    in property <brush> ink;
+    accessible-role: text;
+    accessible-label: @tr("Min {} · Mean {} · Max {}", root.item.low, root.item.mean, root.item.high)
+        + " " + root.item.unit + " · " + @tr("Samples {} · Gaps {}", root.item.count, root.item.gaps)
+        + " · " + root.item.span + " s"
+        + (root.item.shared-scale ? " · " + @tr("Shared scale") + " " + root.item.axis-low + " – " + root.item.axis-high : "");
+    // Geometry uses the same 2–98% time and 5–95% value insets as the projector.
+    for i in (root.item.flat ? 1 : 3) : Rectangle {
+        y: parent.height * (root.item.flat ? 0.5 : 0.05 + i * 0.45);
+        width: parent.width;
+        height: 1px;
+        background: WorkbenchTheme.chart-grid;
+    }
+    for i in (root.item.axis-start == root.item.axis-end ? 1 : 3) : Rectangle {
+        x: parent.width * (root.item.axis-start == root.item.axis-end ? 0.5 : 0.02 + i * 0.48);
+        width: 1px;
+        for dash in floor(parent.height / 7px) : Rectangle {
+            y: 7px * dash;
+            height: 3px;
+            background: WorkbenchTheme.chart-grid;
+        }
+    }
+    for gap in root.item.breaks : ChartGapBand {
+        x: root.width * gap.left / 100;
+        width: root.width * (gap.right - gap.left) / 100;
+        height: root.height;
+    }
+    // A dated absence at the right edge has no following measurement.
+    // Mark only the interval from the last real point to that request.
+    if root.item.status == ReadingState.missing && root.item.last-x < 100 : ChartGapBand {
+        x: root.width * root.item.last-x / 100;
+        width: root.width - self.x;
+        height: root.height;
+    }
+    if !root.item.flat : Rectangle {
+        y: root.height * root.item.mean-y / 100;
+        height: 1px;
+        for i in ceil(root.width / 10px) : Rectangle {
+            x: i * 10px;
+            width: min(5px, parent.width - self.x);
+            background: WorkbenchTheme.foreground;
+        }
+    }
+    ComparisonLine {
+        width: parent.width;
+        height: parent.height;
+        commands: root.item.commands;
+        stroke: root.ink;
+    }
+    Rectangle {
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        border-width: 2px;
+        border-color: root.ink;
+        x: root.width * root.item.last-x / 100 - 4px;
+        y: root.height * root.item.last-y / 100 - 4px;
+        background: root.item.value == "" ? WorkbenchTheme.plot : root.ink;
+    }
+    in property <bool> interactive;
+    in property <int> back;
+    callback pick(int);
+    if root.interactive && root.back > 0 : Rectangle {
+        private property <IntervalMark> mark: root.item.readings[root.item.readings.length - root.back];
+        private property <length> cursor: root.width * self.mark.x / 100;
+        Rectangle {
+            x: parent.cursor - 2px;
+            width: 4px;
+            background: WorkbenchTheme.plot;
+            Rectangle { x: 1px; width: 2px; background: WorkbenchTheme.foreground; }
+        }
+        if !self.mark.gap : Rectangle {
+            x: parent.cursor - 6px;
+            y: parent.height * parent.mark.y / 100 - 6px;
+            width: 12px;
+            height: 12px;
+            border-width: 3px;
+            border-color: WorkbenchTheme.foreground;
+            background: WorkbenchTheme.plot;
+        }
+        TimeInspector {
+            width: parent.width;
+            height: parent.height;
+            span: self.width;
+            count: root.item.readings.length;
+            back: root.back;
+            positive-peak: root.item.high-back;
+            negative-peak: root.item.low-back;
+            label: @tr("Inspect held readings") + " · " + CardPanel.identity(root.item);
+            locate(x) => { return CardPanel.nearest-reading(root.item.readings, x); }
+            select(value) => { root.pick(value); }
+            close => { root.pick(1); }
+        }
+    }
+}
+
+component ChangePlot inherits Rectangle {
+    in property <bool> interactive;
+    in property <int> back;
+    callback pick(int);
+    in property <DashboardCard> item;
+    in property <brush> ink;
+    private property <length> mid: self.height / 2;
+    private property <length> step: self.width / max(1, root.item.changes.length);
+    clip: true;
+    accessible-role: text;
+    accessible-label: @tr("Changes in read order") + " · " + @tr("Rises") + " " + root.item.rises
+        + " · " + @tr("Falls") + " " + root.item.falls + " · " + @tr("Unchanged") + " " + root.item.unchanged
+        + " · " + @tr("Unpaired") + " " + (root.item.changes.length - root.item.rises - root.item.falls - root.item.unchanged)
+        + (root.item.shared-changes ? " · " + @tr("Shared scale") : "")
+        + " · ±" + root.item.change-scale + " " + root.item.unit;
+    for i in 3 : Rectangle {
+        y: i == 1 ? root.mid : i == 0 ? 1px : root.height - 2px;
+        height: 1px;
+        background: i == 1 ? WorkbenchTheme.inactive-ink : WorkbenchTheme.chart-grid;
+    }
+    for bar[i] in root.item.changes : Rectangle {
+        x: i * root.step;
+        width: root.step;
+        if !bar.paired : ChartGapBand { width: parent.width; height: parent.height; }
+        if bar.paired : Rectangle {
+            width: max(1px, min(24px, root.step * 0.75));
+            x: (parent.width - self.width) / 2;
+            height: bar.level == 0 ? 5px : max(2px, abs(bar.level) * (root.mid - 2px));
+            y: bar.level == 0 ? root.mid - 2px : bar.level > 0 ? root.mid - self.height : root.mid + 1px;
+            background: bar.level == 0 ? WorkbenchTheme.foreground
+                : bar.level > 0 ? root.ink : WorkbenchTheme.warning;
+        }
+    }
+    if root.item.peak-back > 0 && root.item.rises + root.item.falls > 0 : Path {
+        width: 7px;
+        height: 7px;
+        x: clamp((root.item.changes.length - root.item.peak-back + 0.5) * root.step - self.width / 2,
+            2px, parent.width - self.width - 2px);
+        y: clamp(root.mid - root.item.changes[root.item.changes.length - root.item.peak-back].level * (root.mid - 2px) - self.height / 2,
+            2px, parent.height - self.height - 2px);
+        commands: "M 3.5 0 L 7 3.5 L 3.5 7 L 0 3.5 Z";
+        fill: WorkbenchTheme.foreground;
+        stroke: WorkbenchTheme.plot;
+        stroke-width: 1px;
+    }
+    // A plot-coloured halo separates the cursor from either sign of
+    // change, even when the bar itself uses the foreground ink.
+    if root.interactive : Rectangle {
+        width: min(parent.width, max(10px, root.step + 4px));
+        x: clamp((root.item.changes.length - root.back + 0.5) * root.step - self.width / 2,
+            0px, parent.width - self.width);
+        border-width: 4px;
+        border-color: WorkbenchTheme.plot;
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-width: 2px;
+            border-color: WorkbenchTheme.foreground;
+        }
+    }
+    if root.interactive : TimeInspector {
+        width: parent.width;
+        height: parent.height;
+        span: self.width;
+        count: root.item.changes.length;
+        back: root.back;
+        positive-peak: root.item.rise-back;
+        negative-peak: root.item.fall-back;
+        label: @tr("Inspect changes") + " · " + CardPanel.identity(root.item);
+        locate(x) => { return clamp(self.count - floor(x * self.count / 100), 1, self.count); }
+        select(value) => { root.pick(value); }
+        close => { root.pick(root.item.peak-back); }
+    }
+}
+
+component ReadingCard inherits Rectangle {
+    in property <bool> changes;
+    private property <int> chosen;
+    private property <int> reading-back: 1;
+    private property <bool> reading-active: !root.changes && root.item.held && root.item.readings.length > 0;
+    private property <int> reading-index: max(0, root.item.readings.length - root.reading-back);
+    private property <IntervalMark> reading: root.item.readings[root.reading-index];
+    changed reading-active => { root.reading-back = 1; }
+    private property <int> series: root.item.key;
+    private property <bool> inspecting: root.changes && root.item.held && root.item.peak-back > 0;
+    changed series => { root.chosen = 0; root.reading-back = 1; }
+    changed inspecting => { root.chosen = 0; }
+    private property <int> back: root.chosen > 0 && root.chosen <= root.item.changes.length
+        ? root.chosen : root.item.peak-back;
+    private property <string> pair-time: root.inspecting ? root.item.changes[root.item.changes.length - root.back].interval : "";
+    private property <string> detail: !root.inspecting ? "" : root.item.changes[root.item.changes.length - root.back].paired
+        ? root.item.changes[root.item.changes.length - root.back].detail : @tr("No adjacent pair");
+    in property <bool> enabled: true;
+    in property <DashboardCard> item;
+    in property <bool> timed;
+    private property <brush> ink: CardPanel.color-for(root.item.key);
+    private property <bool> narrow: root.width < 372px;
+    private property <string> identity: CardPanel.identity(root.item);
+    private property <string> observation-time: root.timed && root.item.file-time != ""
+        ? root.item.file-time + " s" : root.item.age == "" ? "" : @tr("{} s ago", root.item.age);
+    private property <string> quality: root.item.held ? @tr("Held")
+        : root.item.value == "" ? "" : CardPanel.quality(root.item);
+    private property <string> status: root.quality == "" ? root.observation-time
+        : root.quality + (root.observation-time == "" ? "" : " · " + root.observation-time);
+    private property <bool> warn: root.item.held || root.item.status == ReadingState.missing
+        || root.item.status == ReadingState.stale || root.item.status == ReadingState.invalid;
+    accessible-role: groupbox;
+    accessible-label: root.identity + " · " + CardPanel.reading(root.item)
+        + (root.status == "" ? "" : " · " + root.status);
+    border-width: root.item.priority ? 2px : 1px;
+    border-color: root.item.priority ? WorkbenchTheme.accent : WorkbenchTheme.border;
+    border-radius: WorkbenchTheme.radius-md;
+    background: WorkbenchTheme.plot;
+    function run(action: CardAction) { CardPanel.send(root.timed, action, root.item.key, ""); }
+    Cell {
+        x: 10px;
+        y: 6px;
+        width: parent.width - 20px;
+        height: 20px;
+        text: (root.item.priority ? "● " : "") + root.item.title;
+        horizontal-alignment: left;
+        font-size: root.width < 346px ? 13px : 15px;
+        font-weight: 700;
+    }
+    Cell {
+        x: 10px;
+        y: 27px;
+        width: parent.width * 0.54 - 10px;
+        height: 17px;
+        horizontal-alignment: left;
+        text: ((root.changes ? root.item.shared-changes : root.item.shared-scale) ? "↕ " : "") + root.item.source + " · " + root.item.code;
+        color: WorkbenchTheme.inactive-ink;
+        font-size: 12px;
+    }
+    Cell {
+        x: 10px;
+        y: 47px;
+        width: parent.width * 0.54 - 10px;
+        height: 30px;
+        text: CardPanel.reading(root.item);
+        color: root.item.value == "" ? WorkbenchTheme.warning : root.ink;
+        horizontal-alignment: left;
+        font-weight: 700;
+        font-size: root.item.value == "" ? 15px : root.width < 345px ? 20px : 23px;
+    }
+    Cell {
+        x: parent.width * 0.54;
+        y: 50px;
+        width: parent.width - self.x - 10px;
+        height: 24px;
+        text: root.status;
+        color: root.warn ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        font-size: 12px;
+        font-weight: root.warn ? 700 : 500;
+    }
+    if root.changes && root.item.changes.length > 0 : ChangePlot {
+        interactive: root.inspecting && root.enabled;
+        back: root.back;
+        pick(value) => { root.chosen = value; }
+        x: root.axis-width + 10px;
+        y: 81px;
+        width: parent.width - self.x - 10px;
+        height: parent.height - self.y - 72px;
+        item: root.item;
+        ink: WorkbenchTheme.accent;
+    }
+    private property <bool> zero-change: root.item.change-scale == "0";
+    private property <length> axis-width: min(80px, max(44px, root.width * 0.17));
+    if root.changes && root.item.changes.length > 0 : Rectangle {
+        x: 6px;
+        y: 81px;
+        height: parent.height - self.y - 72px;
+        width: root.axis-width;
+        for value[i] in (root.zero-change ? ["0"] : ["+" + root.item.change-scale, "−" + root.item.change-scale]) : Cell {
+            y: root.zero-change ? (parent.height - self.height) / 2 : i == 0 ? 0px : parent.height - self.height;
+            height: 16px;
+            width: parent.width;
+            color: root.zero-change ? WorkbenchTheme.foreground : i == 0 ? WorkbenchTheme.accent : WorkbenchTheme.warning;
+            font-size: 12px;
+            font-weight: 600;
+            text: value;
+        }
+        if !root.zero-change && root.height >= 205px : Cell {
+            y: (parent.height - self.height) / 2;
+            height: 16px;
+            width: parent.width;
+            font-size: 12px;
+            text: "0";
+        }
+    }
+    if !root.changes && root.item.count > 0 : Rectangle {
+        x: 6px;
+        y: 81px;
+        height: parent.height - self.y - 72px;
+        width: root.axis-width;
+        for value[i] in (root.item.flat ? [root.item.axis-low] : [root.item.axis-high, root.item.axis-low]) : Cell {
+            y: root.item.flat ? (parent.height - self.height) / 2
+                : i == 0 ? 0px : parent.height - self.height;
+            height: 16px;
+            width: parent.width;
+            font-size: 12px;
+            font-weight: 600;
+            text: value;
+        }
+    }
+    if !root.changes && root.item.count > 0 : CardPlot {
+        interactive: root.reading-active && root.enabled;
+        back: root.item.readings.length - root.reading-index;
+        pick(value) => { root.reading-back = value; }
+        x: root.axis-width + 10px;
+        y: 81px;
+        width: parent.width - self.x - 10px;
+        height: parent.height - self.y - 72px;
+        item: root.item;
+        ink: root.ink;
+    }
+    if root.item.count == 0 || (root.changes && root.item.changes.length == 0) : Cell {
+        x: 10px;
+        y: 78px;
+        width: parent.width - 20px;
+        height: parent.height - self.y - 56px;
+        text: root.item.count == 0 ? @tr("No samples to plot") : @tr("No adjacent pair");
+        accessible-role: text;
+        accessible-label: self.text;
+        horizontal-alignment: center;
+        color: WorkbenchTheme.inactive-ink;
+    }
+    if !root.changes && !root.reading-active && root.item.count > 0 : HorizontalLayout {
+        x: 10px;
+        y: parent.height - 66px;
+        width: parent.width - 20px;
+        height: 18px;
+        spacing: 5px;
+        Cell {
+            horizontal-alignment: left;
+            font-size: 12px;
+            color: WorkbenchTheme.inactive-ink;
+            text: root.item.unit;
+            width: root.axis-width;
+        }
+        Cell {
+            font-size: 12px;
+            horizontal-alignment: left;
+            text: root.item.axis-start + " s";
+            accessible-role: text;
+            accessible-label: (root.timed ? @tr("File time") : @tr("Elapsed time")) + " · " + self.text;
+        }
+        Cell {
+            font-size: 12px;
+            horizontal-alignment: center;
+            text: @tr("Mean {}", root.item.mean);
+        }
+        if root.item.axis-start != root.item.axis-end : Cell {
+            font-size: 12px;
+            text: root.item.axis-end + " s";
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+    }
+    if root.reading-active || (root.changes && root.item.changes.length > 0) : Cell {
+        x: 10px;
+        y: parent.height - 66px;
+        width: parent.width - 20px;
+        height: 18px;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: root.inspecting || root.reading-active ? polite : off;
+        text: root.reading-active ? (root.reading.gap
+            ? @tr("Gap") + " · " + root.reading.time + " – " + root.reading.until + " s"
+            : root.reading.reading + " " + root.item.unit + " · " + (root.timed ? @tr("File time") + " " : "+") + root.reading.time + " s")
+            : root.inspecting ? "#" + (root.item.changes.length - root.back + 1) + "   " + root.detail
+            : "↑ " + root.item.rises + "    ↓ " + root.item.falls + "    = " + root.item.unchanged
+            + "    ·    " + @tr("Peak") + " Δ " + root.item.peak-delta + " " + root.item.unit;
+        horizontal-alignment: left;
+        font-size: 12px;
+    }
+    Cell {
+        x: parent.width * 0.54;
+        y: 27px;
+        width: parent.width - self.x - 10px;
+        height: 17px;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: root.inspecting ? polite : off;
+        text: root.pair-time != "" ? (root.timed ? @tr("File time") + " " : "+") + root.pair-time + " s"
+            : root.narrow && root.item.count > 0
+            ? root.item.span + " s" + (root.item.gaps > 0 ? " · " + @tr("Gaps {}", root.item.gaps) : "")
+            : root.item.gaps > 0 ? @tr("Samples {} · Gaps {}", root.item.count, root.item.gaps)
+            : @tr("Samples") + " " + root.item.count;
+        color: root.item.gaps > 0 ? WorkbenchTheme.warning : WorkbenchTheme.inactive-ink;
+        font-weight: root.item.gaps > 0 ? 600 : 400;
+        font-size: 12px;
+    }
+    HorizontalLayout {
+        x: 9px;
+        y: parent.height - 42px;
+        width: parent.width - 18px;
+        height: 34px;
+        spacing: 6px;
+        Button {
+            horizontal-stretch: 1;
+            text: root.item.held ? @tr("Release") : @tr("Hold");
+            primary: root.item.held;
+            enabled: root.enabled && (root.item.held || root.item.age != "");
+            accessible-label: (root.item.held ? @tr("Release") : @tr("Hold")) + " · " + root.identity;
+            accessible-checkable: true;
+            accessible-checked: root.item.held;
+            clicked => { root.run(CardAction.hold); }
+        }
+        Button {
+            horizontal-stretch: 1;
+            enabled: root.enabled;
+            text: @tr("Priority");
+            primary: root.item.priority;
+            accessible-label: self.text + " · " + root.identity;
+            accessible-checkable: true;
+            accessible-checked: root.item.priority;
+            clicked => { root.run(CardAction.prioritize); }
+        }
+        Button {
+            horizontal-stretch: 1;
+            enabled: root.enabled;
+            text: @tr("Chart");
+            accessible-label: @tr("Open current chart") + " · " + root.identity;
+            clicked => { root.run(CardAction.chart); }
+        }
+    }
+}
+
+export component Dashboard inherits VerticalLayout {
+    private property <bool> changes: CardPanel.preview-changes;
+    in property <bool> enabled: true;
+    in property <bool> timed;
+    in property <length> viewport-width;
+    in property <length> viewport-height;
+    in property <CardPage> data: root.timed ? CardPanel.recorded : CardPanel.live;
+    private property <bool> compact: root.viewport-width < 650px;
+    private property <bool> short: root.viewport-height < 446px;
+    callback reset-scroll();
+    changed data => {
+        if root.last-page != root.data.page || root.last-filter != root.data.query
+            || root.last-priorities != root.data.priorities || root.last-only != root.data.only-priority {
+            root.reset-scroll();
+        }
+        root.last-page = root.data.page;
+        root.last-filter = root.data.query;
+        root.last-priorities = root.data.priorities;
+        root.last-only = root.data.only-priority;
+    }
+    private property <int> last-page;
+    private property <string> last-filter;
+    private property <int> last-priorities;
+    private property <bool> last-only;
+    function run(action: CardAction) { CardPanel.send(root.timed, action, 0, ""); }
+    init => { search.focus(); }
+    spacing: root.short ? 4px : 6px;
+    HorizontalLayout {
+        spacing: 6px;
+        height: WorkbenchTheme.control-height;
+        Button {
+            enabled: root.enabled;
+            text: root.compact ? "← " + @tr("Back") : "← " + @tr("Back to charts");
+            accessible-label: @tr("Back to charts");
+            clicked => { root.run(CardAction.back); }
+        }
+        Button {
+            text: root.compact ? "Δ" : @tr("Changes in read order");
+            enabled: root.enabled;
+            primary: root.changes;
+            accessible-label: @tr("Changes in read order");
+            accessible-checkable: true;
+            accessible-checked: root.changes;
+            clicked => { root.changes = !root.changes; }
+        }
+        if root.viewport-width >= 900px : Cell {
+            text: @tr("Search cards");
+            font-weight: 600;
+            horizontal-alignment: left;
+            horizontal-stretch: 0;
+        }
+        search := WorkbenchLineEdit {
+            enabled: root.enabled;
+            min-width: 90px;
+            label: @tr("Search all cards by parameter, PID or ECU");
+            placeholder-text: @tr("Parameter, PID or ECU");
+            text: root.data.query;
+            edited(value) => { CardPanel.send(root.timed, CardAction.search, 0, value); }
+        }
+        Button {
+            text: @tr("Reset search");
+            enabled: root.enabled && (root.data.query != "" || root.data.invalid);
+            accessible-label: @tr("Clear card search");
+            clicked => {
+                search.text = "";
+                CardPanel.send(root.timed, CardAction.search, 0, "");
+                search.focus();
+            }
+        }
+    }
+    HorizontalLayout {
+        height: WorkbenchTheme.toolbar-height;
+        spacing: root.compact ? 4px : 8px;
+        Cell {
+            horizontal-stretch: 1;
+            horizontal-alignment: left;
+            text: root.compact ? root.data.matched + " / " + root.data.total
+                : @tr("{} of {} cards", root.data.matched, root.data.total);
+            accessible-role: text;
+            accessible-label: @tr("{} of {} cards", root.data.matched, root.data.total);
+            accessible-live-region: polite;
+            font-weight: 700;
+        }
+        Button {
+            text: (root.data.only-priority ? "● " : "") + (root.compact ? @tr("Priority") : @tr("Priority only")) + " · " + root.data.priorities;
+            enabled: root.enabled && (root.data.priorities > 0 || root.data.only-priority);
+            primary: root.data.only-priority;
+            accessible-label: @tr("Show only priority cards");
+            accessible-checkable: true;
+            accessible-checked: root.data.only-priority;
+            clicked => { root.run(CardAction.priority-only); }
+        }
+        Button {
+            text: @tr("Release all") + " · " + root.data.held;
+            enabled: root.enabled && (root.data.held > 0);
+            accessible-label: @tr("Release all held cards");
+            clicked => { root.run(CardAction.release-all); }
+        }
+        if root.data.pages > 1 : Button {
+            text: "‹";
+            enabled: root.enabled && (root.data.page > 0);
+            accessible-label: @tr("Previous cards");
+            clicked => { root.run(CardAction.previous); }
+        }
+        if root.data.pages > 1 : Cell {
+            min-width: 42px;
+            horizontal-alignment: center;
+            text: (root.data.page + 1) + "/" + root.data.pages;
+            accessible-role: text;
+            accessible-label: @tr("Page {} of {}", root.data.page + 1, root.data.pages);
+        }
+        if root.data.pages > 1 : Button {
+            text: "›";
+            enabled: root.enabled && (root.data.page + 1 < root.data.pages);
+            accessible-label: @tr("Next cards");
+            clicked => { root.run(CardAction.next); }
+        }
+    }
+    if root.changes : Text {
+        text: @tr("Adjacent readings · ↑ Rise · ↓ Fall · Shading = missing pair · Diamond = largest change · ↕ Shared scale for matching PID and unit");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        font-size: 13px;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if root.data.invalid || root.data.unavailable || root.data.matched == 0 : Text {
+        text: root.data.invalid ? @tr("Search text is too long. Enter a shorter name or code.")
+            : root.data.unavailable ? @tr("Too many sources to show cards. Return to charts.")
+            : @tr("No matching cards. Clear the search or turn off the priority filter.");
+        wrap: word-wrap;
+        color: WorkbenchTheme.foreground;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
+    if root.data.rows.length > 0 : Rectangle {
+        private property <int> columns: min(root.data.rows.length, root.viewport-width >= 938px ? 3 : root.viewport-width >= 610px ? 2 : 1);
+        private property <int> lines: ceil(root.data.rows.length / max(1, self.columns));
+        private property <length> gutter: 8px;
+        private property <length> card-height: clamp((root.viewport-height - (root.changes ? 128px : 111px)) / max(1, self.lines) - self.gutter, root.short ? 190px : 208px, 282px);
+        height: self.lines * (self.card-height + self.gutter) - self.gutter;
+        for row[i] in root.data.rows : ReadingCard {
+            changes: root.changes;
+            enabled: root.enabled;
+            item: row;
+            timed: root.timed;
+            width: (parent.width + parent.gutter) / max(1, parent.columns) - parent.gutter;
+            height: parent.card-height;
+            x: Math.mod(i, max(1, parent.columns)) * (self.width + parent.gutter);
+            y: floor(i / max(1, parent.columns)) * (self.height + parent.gutter);
+        }
+    }
+    if root.changes : Text {
+        text: @tr("Hold a card to inspect changes. Drag or use ← →. Shift + ↑ ↓ selects the largest rise or fall. Esc returns to the largest change.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        font-size: 13px;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if !root.changes && root.data.rows.length > 1 : Text {
+        text: @tr("↕ Same PID and unit on this page: shared value scale. Each card keeps its own time range and mean.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        font-size: 12px;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if !root.changes && root.data.held > 0 : Text {
+        text: @tr("Drag a held line or use ← →. Shift + ↑ ↓ goes to the maximum or minimum. Esc returns to the latest position. Live times start at the first displayed reading.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if !root.changes : Text {
+        text: root.timed
+            ? @tr("Hold keeps one card at its file time. Rewinding past it releases the card. Charts follow playback.")
+            : @tr("Hold keeps one reading on screen. Acquisition and chart history continue while the monitor runs.");
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        font-size: 12px;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+}
+
+// Short windows can show only one row of large cards. Keep every reading
+// on this page within reach in the optional side list.
+export component CardIndex inherits VerticalLayout {
+    padding: WorkbenchTheme.space-2;
+    spacing: WorkbenchTheme.space-1;
+    alignment: start;
+    Cell {
+        text: @tr("Visible readings");
+        horizontal-alignment: left;
+        font-weight: 700;
+        min-height: 24px;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    for row in CardPanel.live.rows : Button {
+        text: (row.priority ? "● " : "") + row.code + " · " + row.source + "\n"
+            + CardPanel.reading(row) + (row.held ? " · " + @tr("Held") : "");
+        accessible-label: @tr("Open current chart") + " · " + CardPanel.identity(row) + " · " + CardPanel.reading(row)
+            + (row.held ? " · " + @tr("Held") : "");
+        horizontal-stretch: 1;
+        clicked => { CardPanel.send(false, CardAction.chart, row.key, ""); }
+    }
+}

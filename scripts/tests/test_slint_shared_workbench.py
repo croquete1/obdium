@@ -44,23 +44,45 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
         self.assertIn('accessible-label: root.language-label;', self.ui)
         self.assertIn("baud-choice.current-index, protocol-choice.current-index", self.ui)
 
-    def test_chart_keeps_two_paths_and_places_new_rulers_at_normalized_extrema(self):
+    def test_chart_keeps_one_full_path_and_one_bounded_change_overlay(self):
         chart = self.theme.split("export component WorkbenchChart", 1)[1]
         self.assertEqual(chart.count("Path {"), 2)
-        self.assertEqual(chart.count("viewbox-width: 100;"), 2)
-        self.assertEqual(chart.count("viewbox-height: 100;"), 2)
-        self.assertIn('commands: "M 0 8.18 L 100 8.18 M 0 50 L 100 50 M 0 91.82 L 100 91.82";', chart)
+        self.assertEqual(chart.count("viewbox-width: 1;"), 1)
+        self.assertEqual(chart.count("viewbox-height: 1;"), 1)
+        self.assertIn("[root.rise-at, root.fall-at]", chart)
+        self.assertIn("root.position-x(max(0, end - 2))", chart)
+        self.assertIn('commands: i == 0 ? "M 0 1 L 1 0" : "M 0 0 L 1 1"', chart)
+        self.assertEqual(chart.count("viewbox-width: 100;"), 1)
+        self.assertEqual(chart.count("viewbox-height: 100;"), 1)
+        self.assertEqual(chart.count("for centre in ["), 1)
+        guides = chart.split("for centre in [", 1)[1].split("] : Rectangle", 1)[0]
+        self.assertEqual([item.strip() for item in guides.split(",")], [
+            f"{name}-label.y + {name}-label.height / 2" for name in ("top", "middle", "bottom")
+        ])
         self.assertIn("commands: root.commands;", chart)
-        self.assertIn("commands: trend.commands;", self.ui)
+        detail = UI.with_name("trend-inspection.slint").read_text(encoding="utf-8")
+        self.assertEqual(self.ui.count("full-commands: trend.commands;"), 2)
+        self.assertIn("commands: root.state.zoomed ? root.state.detail.commands : root.full-commands;", detail)
+        self.assertEqual(self.ui.count("localize(value) => { return root.measurement-text(value, root.language-index); }"), 2)
         for label, y in (("top", "0.0818"), ("middle", "0.5"), ("bottom", "0.9182")):
-            self.assertIn(f"tick-{label}: root.measurement-text(trend.tick-{label}, root.language-index);", self.ui)
+            self.assertEqual(self.ui.count(f"full-{label}: trend.tick-{label};"), 2)
+            self.assertIn(
+                f"tick-{label}: root.localize(root.state.zoomed ? root.state.detail.tick-{label} : root.full-{label});",
+                detail,
+            )
             self.assertIn(f"text: root.tick-{label};", chart)
             self.assertIn(f"y: 8px + root.graph-height * {y} - self.height / 2;", chart)
-        self.assertEqual(chart.count("Path {\n        x: root.tick-gutter;"), 2)
+        self.assertEqual(chart.count("Path {\n        x: root.tick-gutter;"), 1)
         self.assertIn("for index in root.marks.missing", chart)
-        self.assertIn("if root.marks.cursor-present", chart)
+        self.assertIn("if root.selected-observed : Rectangle", chart)
+        self.assertIn('root.marks.readings[root.selected-position - 1].value != "" : root.marks.cursor-present;', chart)
+        self.assertIn("root.marks.readings[root.selected-position - 1].y", chart)
+        self.assertIn(": root.marks.cursor-y) / 100", chart)
+        self.assertEqual(self.ui.count(":= TrendControls {"), 2)
         self.assertIn("root.position-x(root.marks.latest-index)", chart)
-        self.assertEqual(self.ui.count("marks: trend.marks;"), 2)
+        self.assertEqual(self.ui.count("full-marks: trend.marks;"), 2)
+        self.assertIn("marks: root.state.zoomed ? root.state.detail.marks : root.full-marks;", detail)
+        self.assertIn("root.marks.offset + root.positions - root.cursor", chart)
         self.assertEqual(chart.count("width: parent.width - root.tick-gutter - 8px;"), 2)
         self.assertIn("text: root.live-trend-summary(trend);", self.ui)
 

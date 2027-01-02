@@ -3,16 +3,26 @@ import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
 import { ChartMarks } from "workbench-theme.slint";
 export { ChartMarks }
-import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
+import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchShortcutScope } from "workbench-theme.slint";
 
-import { LiveWorkbench, MonitorTabs, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, ChartLayouts } from "live-workbench.slint";
-export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, ChartLayouts }
+import { LiveWorkbench, MonitorTabs, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, TimePin, IntervalStats, IntervalMark, ChartLayouts, ChartPair, PairStatus, PairPoint, Percentile, ObservationGap, TraceSymbol } from "live-workbench.slint";
+export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData, TimePin, IntervalStats, IntervalMark, ChartLayouts, ChartPair, PairStatus, PairPoint, Percentile, ObservationGap, TraceSymbol }
 
-import { TimedPlayback, PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback } from "timed-playback.slint";
+import { TimedPlayback, PlaybackEntry, PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback } from "timed-playback.slint";
+export { FilePage, FileMarker, FileHit, FileHitKind } from "recording-map.slint";
+import { CardChange, DashboardCard, CardPanel, CardPage, CardAction, CardIndex } from "dashboard.slint";
+export { CardChange, DashboardCard, CardPanel, CardPage, CardAction }
+import { CustomHistory, CustomTrendPanel, CustomTrendAction } from "custom-history.slint";
+export { CustomTrendPanel, CustomTrendAction }
+export { CustomPoint, CustomReadingKind, CustomLine, CustomCurve, CustomCursor } from "custom-history.slint";
 export { PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback }
 
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
+export { BandRun, TrendRange, TrendChanges, GapContext, TrendSlice } from "trend-inspection.slint";
+import { BandRun, IntervalHistogram, TrendContext, TrendControls, TrendPlot, TrendRange, TrendChanges, GapContext, TrendSlice } from "trend-inspection.slint";
+import { ChartAreaButton } from "chart-area.slint";
+export { AxisSample, ChartReading, SamplePoint } from "workbench-theme.slint";
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
 import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus } from "vehicle-catalogue.slint";
 export { CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus }
@@ -156,6 +166,8 @@ export enum CustomPidMonitorStatus {
 }
 
 struct CustomPidMonitorEntry {
+    key: string,
+    has-history: bool,
     name: string,
     mode: int,
     identifier: string,
@@ -670,6 +682,32 @@ component ReadCodeField inherits VerticalLayout {
     }
 }
 
+// The label and reading must enter and leave the viewport together.
+component LabeledReading inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> text;
+    in property <length> font-size;
+    in property <int> font-weight: 600;
+    in property <brush> color: WorkbenchTheme.foreground;
+    in property <TextWrap> wrap;
+    spacing: 8px;
+    Text {
+        text: root.label;
+        color: WorkbenchTheme.foreground;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.color;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        wrap: root.wrap;
+    }
+}
+
 export component PreviewWindow inherits Window {
     title: @tr("OBDium | Slint preview");
     preferred-width: 1440px;
@@ -963,11 +1001,16 @@ export component PreviewWindow inherits Window {
             ? @tr("{} · Entry {}", root.recording-replay-response-pid, root.recorded-history.first-entry)
             : @tr("{} · Responses shown: {} · Entries {}–{}", root.recording-replay-response-pid,
                 root.recorded-history.positions, root.recorded-history.first-entry, root.recorded-history.last-entry);
+    pure function full-series-label(comparing: bool) -> string {
+        return comparing ? @tr("Full series") + " · " : "";
+    }
     public pure function recorded-trend-heading(trend: RecordedTrend) -> string {
-        return @tr("{} · Measurements: {} · Gaps: {}", trend.source, trend.sample-count, trend.gaps);
+        return root.full-series-label(root.recorded-anchor > 0)
+            + @tr("{} · Measurements: {} · Gaps: {}", trend.source, trend.sample-count, trend.gaps);
     }
     public pure function recorded-trend-summary(trend: RecordedTrend) -> string {
-        return @tr("Minimum {} · Maximum {} · Last measurement {} {} at entry {}",
+        return root.full-series-label(root.recorded-anchor > 0)
+            + @tr("Minimum {} · Maximum {} · Last measurement {} {} at entry {}",
             root.measurement-text(trend.minimum, root.language-index),
             root.measurement-text(trend.maximum, root.language-index),
             root.measurement-text(trend.latest, root.language-index),
@@ -1104,11 +1147,23 @@ export component PreviewWindow inherits Window {
     // Never hide a pending operation, error, session or shutdown for an offline view.
     private property <bool> disconnected-idle: !root.native-active && !root.capture-visible && !root.disconnect-available && !root.cancel-available
         && root.native-status-key == UiStatus.native-disconnected
+        && root.core-status-key == UiStatus.core-disconnected && !root.capture-exit-notice
         && root.cleanup-phase == CleanupPhase.none;
     out property <bool> offline-monitor: root.monitor-visible && root.demo-active && root.disconnected-idle;
     private property <bool> offline-recordings: root.workbench-page == 5 && root.disconnected-idle && !root.demo-active;
     out property <bool> offline-playback: root.timeline-visible && root.offline-recordings;
-    private property <bool> offline-header: root.offline-monitor || root.offline-recordings;
+    // Local tools can start without the adapter form. Live data, the monitor
+    // and the player retain their own choices. Any operational state keeps
+    // the full session toolbar, including cancellation and failure details.
+    out property <bool> local-workspace: root.disconnected-idle
+        && !root.monitor-visible && !root.timeline-visible;
+    private property <bool> local-page: root.local-workspace && root.workbench-page != 1 && !root.offline-recordings;
+    in-out property <bool> local-connection-requested: false;
+    private property <bool> offline-header: root.offline-monitor || root.offline-recordings || root.local-workspace;
+    private property <string> offline-status: root.demo-active
+        ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
+    private property <bool> synthetic-content: root.demo-active || root.visual-evidence-monitor || root.visual-evidence-chart
+        || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture;
     // Keep adapter status, disconnect and capture controls in their own
     // toolbar. Identify the data shown below even during a live session.
     private property <bool> playback-header: root.timeline-visible && !root.demo-active;
@@ -1125,8 +1180,14 @@ export component PreviewWindow inherits Window {
         if (!root.timeline-session) { PlaybackPanel.connection-details = false; }
     }
     public function toggle-connection-panel() {
+        if root.wide-chart && root.trend-area-available {
+            root.toggle-chart-area();
+            if root.workbench-connection-open { return; }
+        }
         if (root.timeline-session) {
             PlaybackPanel.connection-details = !PlaybackPanel.connection-details;
+        } else if (root.local-page) {
+            root.local-connection-requested = !root.local-connection-requested;
         } else {
             root.connection-requested = !root.connection-requested;
         }
@@ -1157,13 +1218,59 @@ export component PreviewWindow inherits Window {
         : root.native-status-key == UiStatus.native-reading ? @tr("Adapter · Waiting for reply…")
         : root.native-status-key == UiStatus.native-probe-complete ? @tr("Adapter · Capabilities observed")
         : @tr("Adapter · Response observed");
-    private property <bool> show-access-note: !root.offline-header && !root.session-monitor && !(root.timeline-visible && root.native-active);
+    out property <bool> show-access-note: root.local-workspace
+        ? !root.demo-active && (root.workbench-connection-open || root.workbench-page == 3)
+        : !root.offline-header && !root.session-monitor && !(root.timeline-visible && root.native-active);
     out property <bool> show-monitor-summary: (root.offline-monitor && WatchPanel.has-run && WatchPanel.synthetic)
         || (root.session-readings && !root.monitor-connection-details);
     out property <bool> offline-selection: root.offline-monitor && WatchPanel.synthetic && !WatchPanel.has-run;
-    out property <bool> workbench-connection-open: root.timeline-session
+    out property <bool> workbench-connection-open: root.wide-chart && root.trend-area-available
+        ? false : root.timeline-session
         ? PlaybackPanel.connection-details
+        : root.local-page ? root.local-connection-requested
         : root.connection-requested && !root.monitor-selecting && !root.offline-recordings;
+    // Wide view is an explicit, reversible presentation choice for one
+    // enlarged trace or overlay. It cannot replace a session/recorder gate.
+    private property <bool> live-area-available: (root.offline-monitor || root.session-readings)
+        && WatchPanel.has-run && WatchPanel.traces.length > 0
+        && !CardPanel.live.active && (WatchPanel.mode == 1 || WatchPanel.isolated > 0);
+    private property <bool> file-area-available: (root.offline-playback || root.timeline-session)
+        && PlaybackPanel.loaded && !PlaybackPanel.preparing && !PlaybackPanel.loading
+        && !CardPanel.recorded.active && (PlaybackPanel.mode == 1 || PlaybackPanel.isolated > 0);
+    // Keep connection intent intact while a selected trend uses both side columns.
+    // Busy sessions, cleanup and file operations must retain their normal controls.
+    private property <bool> trend-area-available: !root.monitor-visible && !root.timeline-visible
+        && !root.cancel-available && root.cleanup-phase == CleanupPhase.none
+        && root.capture-phase == CapturePhase.idle && root.capture-save-status == ReportStatus.idle
+        && ((root.workbench-page == 1 && live-charts.visible && root.live-inspection > 0)
+            || (root.workbench-page == 5 && recorded-charts.visible && root.recorded-inspection > 0));
+    out property <bool> chart-area-available: !root.exporting
+        && (root.live-area-available || root.file-area-available || root.trend-area-available);
+    out property <bool> wide-chart: false;
+    private property <bool> prior-navigation;
+    public function toggle-chart-area() {
+        if root.wide-chart {
+            root.wide-chart = false;
+            root.workbench-navigation-open = root.prior-navigation;
+        } else if root.chart-area-available {
+            // A hidden sidebar cannot receive F11 again. Multiple file
+            // traces share the cursor, so do not focus an arbitrary ECU.
+            if root.trend-area-available && root.workbench-page == 5 && root.recorded-history.charts.length > 1 {
+                navigation-toggle.focus();
+            }
+            root.prior-navigation = root.workbench-navigation-open;
+            root.workbench-navigation-open = false;
+            root.wide-chart = true;
+        }
+    }
+    changed chart-area-available => {
+        if !self.chart-area-available && self.wide-chart { root.toggle-chart-area(); }
+    }
+    out property <length> chart-overflow;
+    out property <length> recording-picker-overflow: recordings-scroll.visible
+        ? max(0px, recordings-scroll.content-width - recordings-scroll.visible-width) : 0px;
+    out property <length> monitor-actions-overflow: root.session-monitor
+        ? max(0px, session-actions.preferred-width - (root.width - 16px)) : 0px;
     out property <bool> monitor-sidebar-fits: !root.session-readings || !root.workbench-connection-open
         || (monitor-selector.y >= -1px && monitor-selector.height >= WorkbenchTheme.control-height
             && monitor-selector.y + monitor-selector.height <= min(readings-frame.y, connection-scroll.y) + 1px);
@@ -1201,6 +1308,98 @@ export component PreviewWindow inherits Window {
     out property <string> live-chart-capacity-warning: root.live-chart-capacity-reached ? @tr("History capacity reached; some ECU/PID series may be omitted.") : "";
     out property <string> live-chart-conversion-warning: root.live-chart-conversion-failed ? @tr("A trend was omitted because its stored unit or converted value was invalid.") : "";
     in property <[LiveTrend]> live-trends;
+    // Recorded ECU rows share the same ordered responses. Individually
+    // requested live traces can have different gaps and separate start times.
+    out property <int> live-inspection;
+    private property <string> live-inspection-source;
+    out property <int> recorded-inspection;
+    out property <int> live-anchor;
+    out property <int> recorded-anchor;
+    changed live-trends => {
+        root.live-inspection = 0;
+        root.live-anchor = 0;
+        root.live-inspection-source = "";
+    }
+    changed recorded-history => { root.recorded-inspection = 0; root.recorded-anchor = 0; }
+    public function inspect-live(source: string, position: int) {
+        if position <= 0 || source != root.live-inspection-source { root.live-anchor = 0; }
+        root.live-inspection-source = source;
+        root.live-inspection = max(0, position);
+    }
+    public function pin-recorded(position: int) {
+        if position == 0 || position == root.recorded-inspection { root.recorded-anchor = position; }
+    }
+    public function inspect-recorded(position: int) {
+        if position <= 0 { root.recorded-anchor = 0; }
+        root.recorded-inspection = max(0, position);
+    }
+    pure callback turn-index([int], int) -> int;
+    pure callback trend-changes(ChartMarks) -> TrendChanges;
+    pure callback band-runs([int], int, int) -> [BandRun];
+    pure callback trend-interval(ChartMarks, int, int) -> TrendRange;
+    pure callback trend-slice(ChartMarks, int, int) -> TrendSlice;
+    pure callback gap-context(ChartMarks, int) -> GapContext;
+    pure callback adjacent-gap(ChartMarks, int, bool) -> int;
+    public pure function distribution-summary(data: TrendRange, unit: string) -> string {
+        if data.median == "" { return ""; }
+        return @tr("Selection · Median {} · Middle 50% from {} to {}",
+            root.measurement-text(data.median, root.language-index),
+            root.measurement-text(data.q1, root.language-index),
+            root.measurement-text(data.q3, root.language-index)) + " " + root.unit-text(unit);
+    }
+    public pure function split-summary(data: TrendRange, unit: string) -> string {
+        let early = data.early-mean == "" ? @tr("No sample") : root.measurement-text(data.early-mean, root.language-index);
+        let late = data.late-mean == "" ? @tr("No sample") : root.measurement-text(data.late-mean, root.language-index);
+        return @tr("Mean · ■ {} → □ {}", early, late) + " " + root.unit-text(unit)
+            + (data.mean-change == "" ? "" : "\nΔ " + root.measurement-text(data.mean-change, root.language-index) + " " + WatchPanel.difference-unit(root.unit-text(unit)));
+    }
+    pure function band-label(data: TrendRange, index: int) -> string {
+        if index < 1 || index >= data.edges.length { return ""; }
+        let low = root.measurement-text(data.edges[index - 1], root.language-index);
+        if data.bands.length == 1 { return low; }
+        return "[" + low + " – " + root.measurement-text(data.edges[index], root.language-index)
+            + (index == data.bands.length ? "]" : ")");
+    }
+    public pure function interval-summary(data: TrendRange, unit: string) -> string {
+        if data.samples + data.gaps == 0 { return ""; }
+        let count = @tr("A ↔ cursor · Samples {} · Gaps {}", data.samples, data.gaps);
+        if data.samples == 0 { return count; }
+        return count + (data.elapsed == "" ? "" : " · Δt " + root.measurement-text(data.elapsed, root.language-index) + " s")
+            + " · " + @tr("Min {} · Mean {} · Max {}",
+            root.measurement-text(data.low, root.language-index) + " (#" + data.low-at + ")",
+            root.measurement-text(data.mean, root.language-index),
+            root.measurement-text(data.high, root.language-index) + " (#" + data.high-at + ")") + " " + root.unit-text(unit);
+    }
+    pure callback trend-difference(ChartMarks, int, int) -> string;
+    public pure function trend-comparison(marks: ChartMarks, anchor: int, position: int, unit: string) -> string {
+        if anchor <= 0 || position <= 0 { return ""; }
+        let delta = root.trend-difference(marks, anchor, position);
+        return "Δ " + (delta == "" ? @tr("No sample")
+            : root.measurement-text(delta, root.language-index) + " " + WatchPanel.difference-unit(root.unit-text(unit)));
+    }
+    public pure function run-reference(marks: ChartMarks, span: BandRun, recorded: bool) -> string {
+        if span.first < 1 || span.last > marks.readings.length { return ""; }
+        let first = marks.readings[span.first - 1].reference;
+        let last = marks.readings[span.last - 1].reference;
+        let suffix = span.first == span.last ? "" : "–";
+        if first == "" || last == "" { return "#" + span.first + (suffix == "" ? "" : suffix + span.last); }
+        if recorded { return @tr("Entry {}", first) + (suffix == "" ? "" : suffix + last); }
+        return @tr("+{} s", root.measurement-text(first, root.language-index)
+            + (suffix == "" ? "" : suffix + root.measurement-text(last, root.language-index)));
+    }
+    public pure function trend-reading(position: int, marks: ChartMarks, unit: string, recorded: bool) -> string {
+        if position < 1 || position > marks.readings.length {
+            return @tr("Select a point on the chart");
+        }
+        let point = marks.readings[position - 1];
+        let reference = point.reference == "" ? "" : " · " + (recorded
+            ? @tr("Entry {}", point.reference)
+            : @tr("+{} s", root.measurement-text(point.reference, root.language-index)));
+        let reading = point.value == "" ? @tr("No sample")
+            : root.measurement-text(point.value, root.language-index) + " " + root.unit-text(unit);
+        return "#" + position + "/" + marks.positions + reference + " · " + reading;
+    }
+
     out property <int> live-trend-count: root.live-trends.length;
     out property <string> live-range-zero: root.live-trends.length > 0 ? chart-range(root.live-trends[0]) : "";
     out property <string> live-trend-zero: root.live-trends.length > 0 ? live-trend-summary(root.live-trends[0]) : "";
@@ -1401,6 +1600,20 @@ export component PreviewWindow inherits Window {
     in property <bool> custom-pid-monitor-running: false;
     in property <bool> custom-pid-monitor-pending: false;
     in property <[CustomPidMonitorEntry]> custom-pid-monitor-entries;
+    in property <string> first-custom-history;
+    out property <bool> custom-chart-visible: root.workbench-page == 2 && CustomTrendPanel.active;
+    out property <length> custom-chart-overflow: root.custom-chart-visible
+        ? max(0px, custom-area.preferred-width - custom-area.width) : 0px;
+    changed workbench-page => {
+        if root.workbench-page != 2 && CustomTrendPanel.active {
+            CustomTrendPanel.control(CustomTrendAction.back, 0, "");
+        }
+    }
+    function show-custom-setup() {
+        diagnostics-scroll.content-y = min(0px, max(diagnostics-scroll.visible-height - diagnostics-scroll.content-height,
+            -custom-setup.y + 8px));
+        custom-setup.focus();
+    }
     out property <int> custom-pid-monitor-count: root.custom-pid-monitor-entries.length;
     in property <CustomPidDisplayStatus> custom-pid-display-status-key: CustomPidDisplayStatus.none;
     out property <string> custom-pid-display-status: custom-pid-display-status-text(root.custom-pid-display-status-key);
@@ -1908,7 +2121,7 @@ export component PreviewWindow inherits Window {
             return @tr("No successful reads yet. Request the same value again to build a trend.");
         }
         if (instruction == LiveChartInstructionKind.trend-available) {
-            return @tr("Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest.");
+            return @tr("Individual requests, from oldest to newest.");
         }
         return "";
     }
@@ -1928,7 +2141,8 @@ export component PreviewWindow inherits Window {
     }
 
     pure function chart-range(trend: LiveTrend) -> string {
-        return @tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit));
+        return root.full-series-label(root.live-anchor > 0 && root.live-inspection-source == trend.source)
+            + @tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit));
     }
 
     public pure function live-gap-text(trend: LiveTrend) -> string {
@@ -1942,9 +2156,11 @@ export component PreviewWindow inherits Window {
 
     pure function live-trend-summary(trend: LiveTrend) -> string {
         if (trend.sample-singular) {
-            return @tr("1 sample; min {}; max {}; latest {} {} ({})", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), root.unit-text(trend.unit), live-trend-age-text(trend));
+            return root.full-series-label(root.live-anchor > 0 && root.live-inspection-source == trend.source)
+            + @tr("1 sample; min {}; max {}; latest {} {} ({})", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), root.unit-text(trend.unit), live-trend-age-text(trend));
         }
-        return @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), root.unit-text(trend.unit), live-trend-age-text(trend));
+        return root.full-series-label(root.live-anchor > 0 && root.live-inspection-source == trend.source)
+            + @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), root.unit-text(trend.unit), live-trend-age-text(trend));
     }
 
     pure function core-status-text(status: UiStatus) -> string {
@@ -2715,15 +2931,25 @@ export component PreviewWindow inherits Window {
     callback select-language(int);
 
     // Workbench navigation is presentation-only; native session gates remain authoritative.
-    private property <int> workbench-page: 1;
+    out property <int> workbench-page: 1;
     private property <bool> connection-requested: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
+    in property <bool> benchmark-live-chart;
+    in property <bool> focus-evidence-cursor;
+    out property <length> live-chart-left: live-charts.absolute-position.x;
+    out property <length> live-chart-top: live-charts.absolute-position.y;
+    out property <length> live-viewport-top: live-scroll.absolute-position.y;
+    out property <length> live-viewport-height: live-scroll.visible-height;
+    out property <length> live-chart-width: live-charts.width;
+    out property <length> live-chart-height: live-charts.height;
+    out property <brush> live-chart-ink: WorkbenchTheme.accent;
+    out property <brush> live-chart-gap: WorkbenchTheme.warning;
     out property <bool> live-chart-fits: live-scroll.content-width <= live-scroll.visible-width
         && live-charts.y + live-scroll.content-y >= -1px
         && live-charts.y + live-scroll.content-y + live-charts.height <= live-scroll.visible-height + 1px;
     public function show-live-chart-evidence() {
-        if root.visual-evidence-chart && root.workbench-page == 1 && !root.live-chart-fits {
+        if root.visual-evidence-chart && root.workbench-page == 1 {
             live-scroll.content-y = min(0px, max(live-scroll.visible-height - live-scroll.content-height, -live-charts.y));
         }
     }
@@ -2738,6 +2964,14 @@ export component PreviewWindow inherits Window {
     }
 
     in property <bool> visual-evidence-monitor;
+    public function leave-monitor() {
+        // Only a static session fixture locks this view while the native
+        // window settles. Demo and connected sessions retain normal Back.
+        if !root.visual-evidence-monitor {
+            root.monitor-open = false;
+            monitor-link.focus();
+        }
+    }
     in property <bool> visual-evidence-capture;
     out property <bool> capture-panel-fits: settings-scroll.content-width <= settings-scroll.visible-width;
     in property <bool> visual-evidence-frame;
@@ -2762,6 +2996,7 @@ export component PreviewWindow inherits Window {
     // Both pointer activation and keyboard navigation use this single page state.
     function select-workbench-page(page: int) {
         if (page >= 1 && page <= 7) {
+            if root.wide-chart { root.toggle-chart-area(); }
             root.workbench-navigation-open = true;
             if page != root.workbench-page {
                 root.restore-preferences-confirmed = false;
@@ -2788,6 +3023,7 @@ export component PreviewWindow inherits Window {
         root.visual-evidence-chart = chart-fixture;
         root.select-workbench-page(page);
         root.connection-requested = connection-open;
+        root.local-connection-requested = connection-open;
         root.workbench-navigation-open = navigation-open;
         if !navigation-open { navigation-toggle.focus(); }
         appearance-choice.current-index = appearance;
@@ -2804,6 +3040,14 @@ export component PreviewWindow inherits Window {
         width: parent.width;
         height: parent.height;
         navigate(page) => { root.select-workbench-page(page); }
+        key-pressed(event) => {
+            if root.chart-area-available && event.text == Key.F11
+                && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta {
+                if !event.repeat { root.toggle-chart-area(); }
+                return accept;
+            }
+            return reject;
+        }
         if !root.offline-header : Rectangle {
             background: WorkbenchTheme.header;
             vertical-stretch: 0;
@@ -2813,19 +3057,18 @@ export component PreviewWindow inherits Window {
                 spacing: 10px;
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
                 if root.session-monitor : Text {
-                    text: @tr("Live monitor");
+                    text: root.width < 1120px && root.chart-area-available ? @tr("Monitor") : @tr("Live monitor");
                     font-size: 18px;
                     font-weight: 600;
                     color: WorkbenchTheme.header-text;
                     vertical-alignment: center;
                     accessible-role: text;
-                    accessible-label: self.text;
+                    accessible-label: @tr("Live monitor");
                 }
                 Text {
                     text: root.session-monitor ? (root.visual-evidence-monitor ? @tr("SIMULATED · Offline samples only") : @tr("Read-only measurements"))
                         : root.playback-header ? PlaybackPanel.origin
-                        : root.demo-active || root.visual-evidence-monitor || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture
-                            ? root.synthetic-preview-heading : @tr("Diagnostic workspace");
+                        : root.synthetic-content ? root.synthetic-preview-heading : @tr("Diagnostic workspace");
                     accessible-role: text;
                     accessible-label: self.text;
                     color: WorkbenchTheme.header-secondary;
@@ -2841,6 +3084,11 @@ export component PreviewWindow inherits Window {
                     color: WorkbenchTheme.header-text;
                     wrap: word-wrap;
                     vertical-alignment: center;
+                }
+                if root.chart-area-available : ChartAreaButton {
+                    wide: root.wide-chart;
+                    clicked => { root.toggle-chart-area(); }
+                    accessible-action-expand => { root.toggle-chart-area(); }
                 }
                 if root.capture-visible : Button {
                     preferred-height: WorkbenchTheme.toolbar-height;
@@ -2870,7 +3118,7 @@ export component PreviewWindow inherits Window {
                         horizontal-stretch: 1;
                     }
                 }
-                WorkbenchToolbar {
+                session-actions := WorkbenchToolbar {
                     if root.session-monitor : Rectangle { width: 4px; background: root.workbench-status-color; }
                     if root.session-readings : Text {
                         text: WatchPanel.notice;
@@ -2882,11 +3130,12 @@ export component PreviewWindow inherits Window {
                         accessible-live-region: polite;
                     }
                     if root.session-monitor : Text {
-                        text: root.session-readings ? @tr("Completed reads {}", WatchPanel.completed)
-                            : @tr("Select parameters and intervals");
+                        text: !root.session-readings ? @tr("Select parameters and intervals")
+                            : root.width < WorkbenchTheme.compact-breakpoint ? @tr("Readings") + " " + WatchPanel.completed
+                            : @tr("Completed reads {}", WatchPanel.completed);
                         horizontal-stretch: 1;
                         accessible-role: text;
-                        accessible-label: self.text;
+                        accessible-label: root.session-readings ? @tr("Completed reads {}", WatchPanel.completed) : self.text;
                         color: WorkbenchTheme.foreground;
                         vertical-alignment: center;
                     }
@@ -2900,12 +3149,29 @@ export component PreviewWindow inherits Window {
                     if root.offline-header : Text {
                         text: root.offline-playback ? PlaybackPanel.origin
                             : root.offline-recordings ? @tr("Offline · Read-only")
-                            : root.synthetic-preview-heading;
+                            : root.local-workspace ? root.offline-status : root.synthetic-preview-heading;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                        accessible-id: "offline-session-status";
+                        accessible-live-region: polite;
+                        color: WorkbenchTheme.header-secondary;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if root.local-workspace && root.synthetic-content : Text {
+                        text: root.synthetic-preview-heading;
                         accessible-role: text;
                         accessible-label: self.text;
                         color: WorkbenchTheme.header-secondary;
+                        wrap: word-wrap;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
+                    }
+                    if root.offline-header && root.chart-area-available : ChartAreaButton {
+                        wide: root.wide-chart;
+                        clicked => { root.toggle-chart-area(); }
+                        accessible-action-expand => { root.toggle-chart-area(); }
                     }
                     navigation-toggle := Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
@@ -2919,7 +3185,12 @@ export component PreviewWindow inherits Window {
                         accessible-action-expand => { self.toggle-panel(); }
                         clicked => { self.toggle-panel(); }
                         function toggle-panel() {
-                            root.workbench-navigation-open = !root.workbench-navigation-open;
+                            if root.wide-chart {
+                                root.toggle-chart-area();
+                                root.workbench-navigation-open = true;
+                            } else {
+                                root.workbench-navigation-open = !root.workbench-navigation-open;
+                            }
                             navigation-toggle.focus();
                         }
                     }
@@ -2964,10 +3235,11 @@ export component PreviewWindow inherits Window {
                     }
                     if !root.offline-header : Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
-                        text: @tr("Cancel operation and close session");
+                        text: root.session-monitor && root.width < WorkbenchTheme.compact-breakpoint
+                            ? @tr("Cancel and disconnect") : @tr("Cancel operation and close session");
                         enabled: root.cancel-available;
                         accessible-role: button;
-                        accessible-label: self.text;
+                        accessible-label: @tr("Cancel operation and close session");
                         clicked => { root.cancel-operation(); }
                     }
                 }
@@ -3009,9 +3281,6 @@ export component PreviewWindow inherits Window {
                         padding: 8px;
                         spacing: 6px;
                         WorkbenchEmptyState { text: @tr("Navigation shortcuts: Ctrl+1 to Ctrl+7"); }
-                        x: 0px;
-                        y: 0px;
-                        width: menu-scroll.visible-width;
                         WorkbenchNavigation {
                             selected: root.workbench-page == 1;
                             nav-live := Button {
@@ -3103,6 +3372,9 @@ export component PreviewWindow inherits Window {
                                 clicked => { root.select-workbench-page(7); }
                             }
                         }
+                        x: 0px;
+                        y: 0px;
+                        width: menu-scroll.visible-width;
                     }
                 }
             }
@@ -3125,7 +3397,12 @@ export component PreviewWindow inherits Window {
                     y: parent.selector-height;
                     width: parent.width;
                     height: parent.height - self.y;
-                    if root.show-monitor-summary : MonitorSummary {
+                    if root.show-monitor-summary && CardPanel.live.active : CardIndex {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    if root.show-monitor-summary && !CardPanel.live.active : MonitorSummary {
+                        control(action, value) => { WatchPanel.control(action, value, 0); }
                         width: parent.width;
                         height: parent.height;
                         compact: root.session-readings && root.height < 640px;
@@ -3149,7 +3426,9 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         if root.demo-active || !root.native-active : Text {
-                            text: root.demo-active ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
+                            visible: !root.local-workspace;
+                            height: self.visible ? self.preferred-height : 0px;
+                            text: root.offline-status;
                             wrap: word-wrap;
                         }
                         if root.core-status != "" : Text {
@@ -3164,7 +3443,11 @@ export component PreviewWindow inherits Window {
                             enabled: (root.workbench-connection-open) && (root.port-scan-available);
                             accessible-role: button;
                             accessible-label: self.text;
-                            clicked => { root.scan-ports(); }
+                            clicked => {
+                                // Keep an explicitly started scan visible on another local page.
+                                root.local-connection-requested = true;
+                                root.scan-ports();
+                            }
                         }
                         Text {
                             text: root.port-status;
@@ -3272,7 +3555,7 @@ export component PreviewWindow inherits Window {
             }
             Rectangle { width: root.workbench-connection-open ? 1px : 0px; background: WorkbenchTheme.border; }
             Rectangle {
-                background: WorkbenchTheme.surface;
+                // The window already paints the same opaque surface.
                 vertical-stretch: 1;
                 horizontal-stretch: 1;
                 clip: true;
@@ -3284,6 +3567,8 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     if root.monitor-visible : LiveWorkbench {
+                        wide-chart: root.wide-chart;
+                        measured(overflow) => { root.chart-overflow = overflow; }
                         export-feedback: root.monitor-export-message;
                         in-demo-header: root.offline-monitor;
                         session-header: root.session-monitor;
@@ -3299,10 +3584,7 @@ export component PreviewWindow inherits Window {
                         probe-available: root.probe-available;
                         toggle-demo => { root.toggle-demo(); }
                         probe => { root.probe-adapter(); }
-                        back => {
-                            root.monitor-open = false;
-                            monitor-link.focus();
-                        }
+                        back => { root.leave-monitor(); }
                     }
                 }
                 live-scroll := ScrollView {
@@ -3422,29 +3704,61 @@ export component PreviewWindow inherits Window {
                             alignment: start;
                             spacing: 8px;
                             for trend in root.live-trends: WorkbenchResultCard {
-                                Text {
-                                    text: root.source-text(trend.source);
-                                    color: WorkbenchTheme.foreground;
-                                    font-weight: 600;
-                                    font-size: 15px;
-                                    wrap: char-wrap;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: root.source-text(trend.source);
+                                        color: WorkbenchTheme.foreground;
+                                        font-weight: 600;
+                                        font-size: 15px;
+                                        wrap: char-wrap;
+                                    }
+                                    Text {
+                                        text: root.chart-range(trend);
+                                        color: WorkbenchTheme.foreground;
+                                        horizontal-alignment: right;
+                                        wrap: word-wrap;
+                                    }
                                 }
-                                Text {
-                                    text: root.chart-range(trend);
-                                    color: WorkbenchTheme.foreground;
-                                    wrap: word-wrap;
-                                }
-                                Text {
-                                    text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
-                                    wrap: word-wrap;
-                                }
-                                WorkbenchChart {
-                                    compact: root.height < 640px;
+                                TrendContext {
+                                    state: manual-controls.plot;
+                                    histogram: manual-controls.show-bands;
                                     commands: trend.commands;
                                     marks: trend.marks;
-                                    tick-top: root.measurement-text(trend.tick-top, root.language-index);
-                                    tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
-                                    tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
+                                    select(position) => { manual-controls.inspect-series(position); }
+                                    Text {
+                                        text: manual-controls.scale-label;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                if manual-controls.show-bands : IntervalHistogram {
+                                    split: manual-controls.split;
+                                    shares: manual-controls.shares;
+                                    share-deltas: manual-controls.share-deltas;
+                                    toggle-changes => { manual-controls.toggle-changes(); }
+                                    toggle-shares => { manual-controls.toggle-shares(); }
+                                    compare => { manual-controls.toggle-split(); }
+                                    highlight(index) => { manual-controls.highlight(index); }
+                                    interval: manual-controls.interval;
+                                    compact: root.height < 640px;
+                                    limits(index) => { return root.band-label(self.interval, index); }
+                                }
+                                if !manual-controls.show-bands : TrendPlot {
+                                    axis-unit: root.unit-text(trend.unit);
+                                    compact: root.height < 640px;
+                                    state: manual-controls.plot;
+                                    full-commands: trend.commands;
+                                    full-marks: trend.marks;
+                                    full-top: trend.tick-top;
+                                    full-middle: trend.tick-middle;
+                                    full-bottom: trend.tick-bottom;
+                                    localize(value) => { return root.measurement-text(value, root.language-index); }
+                                    inspect(back) => { manual-controls.inspect(back); }
+                                    start-range(back) => { manual-controls.start-range(back); }
                                 }
                                 if !trend.sample-singular : HorizontalBox {
                                     padding: 0px;
@@ -3453,6 +3767,39 @@ export component PreviewWindow inherits Window {
                                         text: @tr("Newest");
                                         horizontal-alignment: right;
                                     }
+                                    visible: !manual-controls.zoomed;
+                                    height: self.visible ? self.preferred-height : 0px;
+                                }
+                                manual-controls := TrendControls {
+                                    focus-requested: (root.visual-evidence-chart && root.focus-evidence-cursor)
+                                        || (root.wide-chart && root.trend-area-available && root.workbench-page == 1);
+                                    unit: root.unit-text(trend.unit);
+                                    runs: root.band-runs(self.interval.membership, self.highlighted, min(self.anchor, self.selection));
+                                    highlighted-range: root.band-label(self.interval, self.highlighted);
+                                    anchor: self.selection > 0 ? root.live-anchor : 0;
+                                    reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, false) : "";
+                                    observed: self.selection > 0 && self.selection <= self.count
+                                        && trend.marks.readings[self.selection - 1].value != "";
+                                    gaps: root.gap-context(trend.marks, self.selection);
+                                    previous-gap: root.adjacent-gap(trend.marks, self.selection, false);
+                                    next-gap: root.adjacent-gap(trend.marks, self.selection, true);
+                                    detail: root.trend-slice(trend.marks, self.zoom-first, self.zoom-last);
+                                    interval: root.trend-interval(self.zoomed ? self.detail.marks : trend.marks, self.anchor, self.selection);
+                                    changes: root.trend-changes(trend.marks);
+                                    turn-index: root.turn-index(self.changes.turns, self.selection);
+                                    rise: root.measurement-text(self.changes.rise, root.language-index) + " " + WatchPanel.difference-unit(root.unit-text(trend.unit));
+                                    fall: root.measurement-text(self.changes.fall, root.language-index) + " " + WatchPanel.difference-unit(root.unit-text(trend.unit));
+                                    split-summary: root.split-summary(self.interval, trend.unit);
+                                    summary: root.interval-summary(self.interval, trend.unit);
+                                    comparison: root.trend-comparison(trend.marks, self.anchor, self.selection, trend.unit);
+                                    pin(position) => { root.live-anchor = position; }
+                                    count: trend.marks.readings.length;
+                                    source: root.source-text(trend.source);
+                                    selection: root.live-inspection-source == trend.source ? root.live-inspection : 0;
+                                    caption: root.trend-reading(self.selection, trend.marks, trend.unit, false);
+                                    run-reference: root.run-reference(trend.marks, self.run, false);
+                                    match-caption: root.trend-reading(self.match-position, trend.marks, trend.unit, false);
+                                    select(position) => { root.inspect-live(trend.source, position); }
                                 }
                                 Text {
                                     text: root.live-trend-time-text(trend);
@@ -3466,18 +3813,35 @@ export component PreviewWindow inherits Window {
                                     accessible-role: text;
                                     accessible-label: self.text;
                                 }
-                                Text {
-                                    text: root.live-trend-summary(trend);
-                                    wrap: word-wrap;
-                                    accessible-role: text;
-                                    accessible-label: self.text;
+                                HorizontalLayout {
+                                    spacing: WorkbenchTheme.space-2;
+                                    Text {
+                                        text: root.live-trend-summary(trend);
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                    }
+                                    if manual-controls.interval.median != "" : Text {
+                                        text: root.distribution-summary(manual-controls.interval, trend.unit);
+                                        horizontal-alignment: right;
+                                        color: WorkbenchTheme.chart-violet;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                    }
                                 }
                             }
+                        }
+                        // Let the benchmark align the card with the viewport top.
+                        // Context and gap rows then grow without moving the plot.
+                        if root.visual-evidence-chart && root.benchmark-live-chart : Rectangle {
+                            height: live-scroll.height;
                         }
                     }
                 }
                 diagnostics-scroll := ScrollView {
-                    visible: root.workbench-page == 2;
+                    visible: root.workbench-page == 2 && !root.custom-chart-visible;
                     x: 0px;
                     y: 0px;
                     width: parent.width;
@@ -3486,6 +3850,23 @@ export component PreviewWindow inherits Window {
                         padding: 16px;
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Diagnostics"); }
+                        pid-shortcut := Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: root.first-custom-history != "" ? @tr("Custom PID charts")
+                                : root.native-active ? @tr("Custom PID definitions") : @tr("Explore custom PID charts · Example");
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            enabled: diagnostics-scroll.visible;
+                            clicked => {
+                                if root.first-custom-history != "" {
+                                    CustomTrendPanel.control(CustomTrendAction.open, 0, root.first-custom-history);
+                                } else if root.native-active {
+                                    root.show-custom-setup();
+                                } else {
+                                    CustomTrendPanel.control(CustomTrendAction.example, 0, "");
+                                }
+                            }
+                        }
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         if !root.native-active : Text {
                             text: @tr("Vehicle reads require a connected diagnostic session.");
@@ -3708,6 +4089,21 @@ export component PreviewWindow inherits Window {
                         WorkbenchAlert {
                             text: @tr("A single read is sent only after you press the button. The app does not verify that the source and formula describe this vehicle's data.");
                         }
+                        custom-setup := Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: root.first-custom-history == "" ? @tr("Back to diagnostics") : @tr("Custom PID charts");
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            enabled: diagnostics-scroll.visible;
+                            clicked => {
+                                if root.first-custom-history == "" {
+                                    diagnostics-scroll.content-y = 0px;
+                                    pid-shortcut.focus();
+                                } else {
+                                    CustomTrendPanel.control(CustomTrendAction.open, 0, root.first-custom-history);
+                                }
+                            }
+                        }
                         Text {
                             text: @tr("Definitions and results stay in memory for this session; nothing is saved.");
                             color: WorkbenchTheme.foreground;
@@ -3878,6 +4274,14 @@ export component PreviewWindow inherits Window {
                             if entry.age-present : Text {
                                 text: root.response-age-text(entry.age-present, entry.age-value, entry.age-singular);
                                 wrap: word-wrap;
+                            }
+                            if entry.has-history : Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Inspect history by ECU");
+                                enabled: diagnostics-scroll.visible;
+                                accessible-role: button;
+                                accessible-label: @tr("Inspect {} by ECU", entry.name);
+                                clicked => { CustomTrendPanel.control(CustomTrendAction.open, 0, entry.key); }
                             }
                             Button {
                                 preferred-height: WorkbenchTheme.control-height;
@@ -4181,13 +4585,13 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         if root.demo-active : WorkbenchAlert {
+                            visible: !root.local-workspace;
+                            height: self.visible ? self.preferred-height : 0px;
                             text: root.synthetic-preview-heading;
                         }
                         if root.demo-active : WorkbenchResultCard {
-                            Text {
-                                text: @tr("Engine speed");
-                            }
-                            Text {
+                            LabeledReading {
+                                label: @tr("Engine speed");
                                 text: root.rpm-text;
                                 font-size: 24px;
                                 wrap: word-wrap;
@@ -4274,11 +4678,36 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
+                custom-area := Rectangle {
+                    visible: root.workbench-page == 2;
+                    width: parent.width;
+                    height: parent.height;
+                    if root.custom-chart-visible : CustomHistory {
+                        width: parent.width;
+                        height: parent.height;
+                        running: root.custom-pid-monitor-running;
+                        pending: root.custom-pid-monitor-pending;
+                        unit: root.unit-text(root.flow-unit-text(CustomTrendPanel.curve.unit));
+                        stop => { root.stop-custom-pid-monitor(); }
+                        close => {
+                            let example = CustomTrendPanel.example;
+                            CustomTrendPanel.control(CustomTrendAction.back, 0, "");
+                            if example {
+                                diagnostics-scroll.content-y = 0px;
+                                pid-shortcut.focus();
+                            } else {
+                                root.show-custom-setup();
+                            }
+                        }
+                    }
+                }
                 recordings-page := Rectangle {
                     visible: root.workbench-page == 5;
                     width: parent.width;
                     height: parent.height;
                     if root.timeline-visible : TimedPlayback {
+                        wide-chart: root.wide-chart;
+                        measured(overflow) => { root.chart-overflow = overflow; }
                         width: parent.width;
                         height: parent.height;
                         exporting: root.exporting;
@@ -4305,18 +4734,14 @@ export component PreviewWindow inherits Window {
                             text: @tr("Monitor exports · JSON");
                             font-size: 18px;
                         }
-                        Text {
-                            text: @tr("Review all recorded parameters together, compare ECUs or try an example.");
-                            wrap: word-wrap;
-                        }
-                        timeline-link := Button {
-                            preferred-height: WorkbenchTheme.control-height;
-                            text: PlaybackPanel.loaded ? @tr("Return to timeline") : @tr("Monitor timeline…");
-                            primary: true;
-                            accessible-role: button;
-                            accessible-label: self.text;
-                            enabled: recordings-scroll.visible && !root.recording-replay-pending;
-                            clicked => { root.timeline-open = true; }
+                        timeline-link := PlaybackEntry {
+                            available-width: recordings-page.width;
+                            available: recordings-scroll.visible && !root.recording-replay-pending;
+                            exporting: root.exporting;
+                            open(example) => {
+                                root.timeline-open = true;
+                                if example { PlaybackPanel.request(PlaybackAction.example, 0); }
+                            }
                         }
                         Text {
                             text: @tr("Offline recording summary");
@@ -4488,25 +4913,96 @@ export component PreviewWindow inherits Window {
                                     accessible-role: text;
                                     accessible-label: self.text;
                                 }
-                                Text {
-                                    text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
-                                    wrap: word-wrap;
-                                    accessible-role: text;
-                                    accessible-label: self.text;
-                                }
-                                WorkbenchChart {
-                                    compact: root.height < 640px;
+                                TrendContext {
+                                    state: file-controls.plot;
+                                    histogram: file-controls.show-bands;
                                     commands: trend.commands;
                                     marks: trend.marks;
-                                    tick-top: root.measurement-text(trend.tick-top, root.language-index);
-                                    tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
-                                    tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
+                                    select(position) => { file-controls.inspect-series(position); }
+                                    Text {
+                                        text: file-controls.scale-label;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                    }
                                 }
-                                Text {
-                                    text: root.recorded-trend-summary(trend);
-                                    wrap: word-wrap;
-                                    accessible-role: text;
-                                    accessible-label: self.text;
+                                if file-controls.show-bands : IntervalHistogram {
+                                    split: file-controls.split;
+                                    shares: file-controls.shares;
+                                    share-deltas: file-controls.share-deltas;
+                                    toggle-changes => { file-controls.toggle-changes(); }
+                                    toggle-shares => { file-controls.toggle-shares(); }
+                                    compare => { file-controls.toggle-split(); }
+                                    highlight(index) => { file-controls.highlight(index); }
+                                    interval: file-controls.interval;
+                                    compact: root.height < 640px;
+                                    limits(index) => { return root.band-label(self.interval, index); }
+                                }
+                                if !file-controls.show-bands : TrendPlot {
+                                    axis-unit: root.unit-text(trend.unit);
+                                    entry-axis: true;
+                                    compact: root.height < 640px;
+                                    state: file-controls.plot;
+                                    full-commands: trend.commands;
+                                    full-marks: trend.marks;
+                                    full-top: trend.tick-top;
+                                    full-middle: trend.tick-middle;
+                                    full-bottom: trend.tick-bottom;
+                                    localize(value) => { return root.measurement-text(value, root.language-index); }
+                                    inspect(back) => { file-controls.inspect(back); }
+                                    start-range(back) => { file-controls.start-range(back); }
+                                }
+                                file-controls := TrendControls {
+                                    focus-requested: (root.visual-evidence-chart && root.focus-evidence-cursor)
+                                        || (root.wide-chart && root.trend-area-available && root.workbench-page == 5
+                                            && root.recorded-history.charts.length == 1);
+                                    unit: root.unit-text(trend.unit);
+                                    runs: root.band-runs(self.interval.membership, self.highlighted, min(self.anchor, self.selection));
+                                    highlighted-range: root.band-label(self.interval, self.highlighted);
+                                    anchor: self.selection > 0 ? root.recorded-anchor : 0;
+                                    reference: self.anchor > 0 ? root.trend-reading(self.anchor, trend.marks, trend.unit, true) : "";
+                                    observed: self.selection > 0 && self.selection <= self.count
+                                        && trend.marks.readings[self.selection - 1].value != "";
+                                    gaps: root.gap-context(trend.marks, self.selection);
+                                    previous-gap: root.adjacent-gap(trend.marks, self.selection, false);
+                                    next-gap: root.adjacent-gap(trend.marks, self.selection, true);
+                                    detail: root.trend-slice(trend.marks, self.zoom-first, self.zoom-last);
+                                    interval: root.trend-interval(self.zoomed ? self.detail.marks : trend.marks, self.anchor, self.selection);
+                                    changes: root.trend-changes(trend.marks);
+                                    turn-index: root.turn-index(self.changes.turns, self.selection);
+                                    rise: root.measurement-text(self.changes.rise, root.language-index) + " " + WatchPanel.difference-unit(root.unit-text(trend.unit));
+                                    fall: root.measurement-text(self.changes.fall, root.language-index) + " " + WatchPanel.difference-unit(root.unit-text(trend.unit));
+                                    split-summary: root.split-summary(self.interval, trend.unit);
+                                    summary: root.interval-summary(self.interval, trend.unit);
+                                    comparison: root.trend-comparison(trend.marks, self.anchor, self.selection, trend.unit);
+                                    pin(position) => { root.pin-recorded(position); }
+                                    count: trend.marks.readings.length;
+                                    source: root.source-text(trend.source);
+                                    selection: root.recorded-inspection;
+                                    caption: root.trend-reading(self.selection, trend.marks, trend.unit, true);
+                                    run-reference: root.run-reference(trend.marks, self.run, true);
+                                    match-caption: root.trend-reading(self.match-position, trend.marks, trend.unit, true);
+                                    select(position) => { root.inspect-recorded(position); }
+                                }
+                                HorizontalLayout {
+                                    spacing: WorkbenchTheme.space-2;
+                                    Text {
+                                        text: root.recorded-trend-summary(trend);
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                    }
+                                    if file-controls.interval.median != "" : Text {
+                                        text: root.distribution-summary(file-controls.interval, trend.unit);
+                                        horizontal-alignment: right;
+                                        color: WorkbenchTheme.chart-violet;
+                                        wrap: word-wrap;
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                    }
                                 }
                             }
                         }

@@ -33,11 +33,45 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.ui = UI.read_text(encoding="utf-8")
         self.theme = THEME.read_text(encoding="utf-8")
 
+    def test_pinned_guides_contrast_against_both_chart_backgrounds(self):
+        for fill in ("plot", "panel"):
+            for guide in ("control-border", "border"):
+                for ink, bg in zip(theme_pair(self.theme, guide), theme_pair(self.theme, fill)):
+                    self.assertGreaterEqual(contrast(ink, bg), 3.0, (guide, fill))
+            for key in ("chart-violet", "foreground", "warning"):
+                for ink, bg in zip(theme_pair(self.theme, key), theme_pair(self.theme, fill)):
+                    self.assertGreaterEqual(contrast(ink, bg), 4.5, (key, fill))
+
+    def test_card_cursor_has_a_contrasting_halo_for_every_change_bar(self):
+        dashboard = UI.with_name("dashboard.slint").read_text(encoding="utf-8")
+        cursor = dashboard.split("if root.interactive : Rectangle {", 1)[1].split(
+            "if root.interactive : TimeInspector", 1
+        )[0]
+        halo, stroke = re.findall(r"border-color: WorkbenchTheme\.([a-z-]+);", cursor)
+        for token in ("accent", "warning", "observed", "error", "chart-violet",
+                      "chart-magenta", "foreground", stroke):
+            for bar, edge in zip(theme_pair(self.theme, token), theme_pair(self.theme, halo)):
+                self.assertGreaterEqual(contrast(bar, edge), 3.0, (token, halo))
+        for ink, plot in zip(theme_pair(self.theme, stroke), theme_pair(self.theme, "plot")):
+            self.assertGreaterEqual(contrast(ink, plot), 4.5)
+
     def test_graph_guides_have_three_to_one_contrast(self):
         for grid, background in zip(theme_pair(self.theme, "chart-grid"), theme_pair(self.theme, "plot")):
             self.assertGreaterEqual(contrast(grid, background), 3.0)
-        self.assertIn("stroke: WorkbenchTheme.chart-grid;", self.theme)
-        self.assertIn("stroke-width: 1px;", self.theme)
+        for guide, background in zip(theme_pair(self.theme, "scale-guide"), theme_pair(self.theme, "plot")):
+            self.assertGreaterEqual(contrast(guide, background), 3.0)
+        chart = self.theme.split("export component WorkbenchChart ", 1)[1]
+        border = re.search(r"border-color: WorkbenchTheme\.([a-z-]+);", chart)
+        self.assertIsNotNone(border)
+        for edge, background in zip(theme_pair(self.theme, border[1]), theme_pair(self.theme, "plot")):
+            self.assertGreaterEqual(contrast(edge, background), 3.0)
+        guides = self.theme.split("for centre in [", 1)[1].split("    Path {", 1)[0]
+        for label in ("top-label", "middle-label", "bottom-label"):
+            self.assertIn(f"{label}.y + {label}.height / 2", guides)
+        self.assertIn("y: round(centre / 1px) * 1px;", guides)
+        self.assertIn("height: 1px;", guides)
+        self.assertIn("background: WorkbenchTheme.scale-guide;", guides)
+        self.assertIn("background: WorkbenchTheme.foreground;", guides)
         self.assertIn("commands: trend.commands;", self.ui)
         self.assertIn("stroke-width: 2.4px;", self.theme)
         self.assertIn("stroke: root.ink;", self.theme)
@@ -144,12 +178,20 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("text: root.recorded-trend-summary(trend);", card)
         self.assertIn("commands: trend.commands;", card)
         self.assertIn("compact: root.height < 640px;", card)
-        self.assertEqual(card.count("accessible-role: text;"), 3)
-        self.assertEqual(card.count("accessible-label: self.text;"), 3)
+        self.assertIn("text: root.distribution-summary(file-controls.interval, trend.unit);", card)
+        self.assertEqual(card.count("accessible-role: text;"), 4)
+        self.assertEqual(card.count("accessible-label: self.text;"), 4)
         self.assertNotIn("root.read-live", card)
 
     def test_chart_is_bounded_and_preserves_summary(self):
-        self.assertIn("height: min(root.compact ? 176px : 220px, max(144px, self.width * 0.4));", self.theme)
+        # Compact inspectable trends reserve a second line for gap navigation
+        # and range statistics. Panels retain their original height.
+        self.assertIn(
+            "height: min(root.compact ? (root.marks.readings.length > 0 ? 150px : 176px) : 220px, "
+            "max(144px, self.width * 0.4));",
+            " ".join(self.theme.split()),
+        )
+        self.assertEqual(self.ui.count("summary: root.interval-summary(self.interval, trend.unit);"), 2)
         self.assertIn("in property <bool> compact: false;", self.theme)
         self.assertIn("text: root.live-trend-summary(trend);", self.ui)
         self.assertIn('text: @tr("Oldest");', self.ui)
