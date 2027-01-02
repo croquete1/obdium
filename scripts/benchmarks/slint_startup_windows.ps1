@@ -142,9 +142,13 @@ function Measure-DesktopStartup {
             $null = $start.Environment.Remove($name)
         }
     }
+    # Snapshot before starting the timer. Bind this inventory to just
+    # this launch for UIA ownership and both sides of each counter read.
+    $before = Get-StartupBaseline ([Diagnostics.Process]::GetCurrentProcess().SessionId)
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $leader = [Diagnostics.Process]::Start($start)
     try {
+        $leader.PSObject.Properties.Add([psnoteproperty]::new('StartupBaseline', $before))
         $leader.BeginOutputReadLine()
         $leader.BeginErrorReadLine()
         $settings = Measure-Settings $leader $clock $legacy 12

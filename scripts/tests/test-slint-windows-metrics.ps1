@@ -87,6 +87,30 @@ Assert-Rejection { Select-StartupTree ($rows + $rows[1]) 1 $origin } 'Duplicate 
 Assert-Rejection { Select-StartupTree ($rows + (New-FixtureProcess 7 4 3)) 1 $origin } 'Child predates its parent'
 Assert-Rejection { Select-StartupTree @((New-FixtureProcess 1 1 0)) 1 $origin } 'Invalid process tree'
 
+# A living process can keep an exited parent's PID. Only an identity
+# recorded before launch can prove that this branch is unrelated.
+$orphan = New-FixtureProcess 12 4 -8
+$before = @{ 12 = $orphan }
+$augmented = $rows + $orphan + (New-FixtureProcess 13 12 8)
+$selected = Select-StartupTree $augmented 1 $origin $before
+if ($selected.Count -ne 4 -or !$selected.ContainsKey(4) -or $selected.ContainsKey(13)) {
+    throw 'An unrelated subtree entered startup counters'
+}
+foreach ($invalid in @(
+    @{}
+    @{ 12 = (New-FixtureProcess 12 4 -9) }
+    @{ 12 = (New-FixtureProcess 12 8 -8) }
+)) {
+    Assert-Rejection { Select-StartupTree $augmented 1 $origin $invalid } 'Child predates its parent'
+}
+Assert-Rejection {
+    $later = New-FixtureProcess 12 4 1
+    Select-StartupTree ($rows + $later) 1 $origin @{ 12 = $later }
+} 'Child predates its parent'
+$replacement = New-FixtureProcess 12 4 6
+$selected = Select-StartupTree ($rows + $replacement) 1 $origin $before
+if (!$selected.ContainsKey(12)) { throw 'New process with reused PID was lost' }
+
 function New-Snapshot([double]$At, [long]$Ticks) {
     [pscustomobject]@{
         At = $At

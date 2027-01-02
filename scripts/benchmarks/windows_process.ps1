@@ -1,6 +1,6 @@
 # Windows process identity and counter checks for the external F22.08 probe.
 function Select-StartupTree {
-    param([object[]]$Rows, [int]$Leader, [datetime]$Created)
+    param([object[]]$Rows, [int]$Leader, [datetime]$Created, [hashtable]$BeforeLaunch)
     $children = @{}
     $index = @{}
     foreach ($row in $Rows) {
@@ -24,6 +24,16 @@ function Select-StartupTree {
         $tree[$key] = $index[$key]
         foreach ($child in $children[$key]) {
             if ($index[$child].CreationDate -lt $index[$key].CreationDate) {
+                # Win32_Process retains the original parent PID after exit.
+                # A recycled PID is harmless only for an exact, pre-launch
+                # identity. Keep rejecting inconsistent in-run observations.
+                if ($BeforeLaunch -and $BeforeLaunch.ContainsKey($child) -and
+                    $index[$child].CreationDate -lt $index[$Leader].CreationDate -and
+                    $BeforeLaunch[$child].ProcessId -eq $child -and
+                    $BeforeLaunch[$child].ParentProcessId -eq $key -and
+                    $BeforeLaunch[$child].CreationDate -eq $index[$child].CreationDate) {
+                    continue
+                }
                 throw 'Child predates its parent'
             }
             $queue.Enqueue($child)
@@ -32,11 +42,25 @@ function Select-StartupTree {
     return $tree
 }
 
+function Get-StartupRows([int]$SessionId) {
+    Get-CimInstance -ClassName Win32_Process -Filter "SessionId = $SessionId" -Property ProcessId,ParentProcessId,CreationDate,Name -OperationTimeoutSec 5
+}
+
+function Get-StartupBaseline([int]$SessionId) {
+    $before = @{}
+    foreach ($row in Get-StartupRows $SessionId) {
+        $before.Add([int]$row.ProcessId, $row)
+    }
+    return $before
+}
+
 function Get-StartupTree {
     param([Diagnostics.Process]$Leader)
     if ($Leader.HasExited) { throw 'Application exited early' }
-    $rows = Get-CimInstance -ClassName Win32_Process -Filter "SessionId = $($Leader.SessionId)" -Property ProcessId,ParentProcessId,CreationDate,Name -OperationTimeoutSec 5
-    return Select-StartupTree $rows $Leader.Id $Leader.StartTime
+    $rows = Get-StartupRows $Leader.SessionId
+    $baseline = $Leader.PSObject.Properties['StartupBaseline']
+    $before = if ($baseline) { $baseline.Value }
+    return Select-StartupTree $rows $Leader.Id $Leader.StartTime $before
 }
 
 function Get-StartupCounters {
