@@ -396,6 +396,8 @@ A 25 de dezembro, a [reconciliação de 50 dos 51 PRs](progress/2026-12-25-slint
 
 **IN_PROGRESS** · F22.05–08 · [#462](https://github.com/croquete1/obdium/issues/462) · A [prova parcial do gráfico](progress/2026-12-27-slint-chart-benchmark.pt-PT.md) mede 45 atualizações por interface sobre a mesma sequência sintética e verifica a retenção exata das 60 posições mais recentes. O frontend legado foi alinhado com o limite do histórico nativo. A [continuação PT-PT](progress/2026-12-27-slint-chart-elapsed-span.pt-PT.md) apresenta no Slint o intervalo monotónico entre a amostra observada mais antiga e a mais recente, por ECU. Os pontos continuam em ordem de leitura e as lacunas não recebem instantes inventados. Não se demonstrou latência visível equivalente num anfitrião Tauri/WebView2 empacotado; #462 mantém-se incompleta.
 
+**IN_PROGRESS** · F22.08 · [#462](https://github.com/croquete1/obdium/issues/462) · A [comparação das janelas nativas](progress/2027-01-02-slint-apresentacao.md) na #530 mede 1 440 atualizações em Windows. A variabilidade a 1440×810, a CI Windows da #531 e a revisão independente continuam em aberto.
+
 A prioridade é consolidar F01 e F22 mantendo a aplicação Tauri operacional. F14–F21 não foram adotadas: o [#13](https://github.com/croquete1/obdium/pull/13) foi integrado com a descodificação DBC passiva. O plano F23 foi integrado no [#162](https://github.com/croquete1/obdium/pull/162).
 
 | Âmbito | Critério de passagem |
