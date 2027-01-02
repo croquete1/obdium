@@ -420,6 +420,8 @@ A 25 de dezembro, a [reconciliação de 50 dos 51 PRs](progress/2026-12-25-slint
 
 **IN_PROGRESS** · F22.08 · [#462](https://github.com/croquete1/obdium/issues/462) · A [prova nativa WebView2](progress/2027-01-01-slint-webview.md) verificou leituras, lacunas e capacidade a 100% e 150%. Falta medir a apresentação pelo compositor.
 
+**IN_PROGRESS** · F22.08 · [#462](https://github.com/croquete1/obdium/issues/462) · A [atualização das tendências](progress/2027-01-02-slint-tendencias.md) da #531 preserva a seleção quando os dados coincidem e a precisão do caudal. O p95 melhorou nas duas escalas. A mediana a 960×540 e o executor Windows continuam em aberto.
+
 **IN_PROGRESS** · F22.08 · [#462](https://github.com/croquete1/obdium/issues/462) · A [paridade dos gráficos](progress/2027-01-01-slint-paridade.md) cobre zeros isolados, lacunas, contraste, tempo e revisão de preferências em ecrãs compactos. Falta comparar a latência visível com o Tauri nativo.
 
 **IN_PROGRESS** · F22.08 · [#26](https://github.com/croquete1/obdium/issues/26) · A [validação Windows](progress/2027-01-01-slint-windows.md) cobre a compilação e extração de MSI e NSIS, a sequência transacional e os limites de versão do MSI, vinte arranques com dez perfis isolados, a preservação das unidades entre versões, as escalas de PID, a comparação entre ECU e as lacunas nas escalas de gráficos em direto e gravados. Na [composição Windows de #530 e #531](https://github.com/croquete1/obdium/actions/runs/53148646592) passaram instalação e recusas NSIS, instalação, atualização, reversão e remoção MSI entre versões e arranque comparativo. Faltam CI das PRs e aceitação independente.

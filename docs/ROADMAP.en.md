@@ -445,6 +445,8 @@ On December 25, [reconciliation of 50 of 51 PRs](progress/2026-12-25-slint-integ
 
 **IN_PROGRESS** · F22.08 · [#462](https://github.com/croquete1/obdium/issues/462) · [Native WebView2 probe (PT)](progress/2027-01-01-slint-webview.md) verified readings, gaps and retention at 100% and 150%. Compositor latency remains open.
 
+**IN_PROGRESS** · F22.08 · [#462](https://github.com/croquete1/obdium/issues/462) · The [trend update in #531 (PT)](progress/2027-01-02-slint-tendencias.md) preserves unchanged selections and air flow precision. The p95 improved at both scales. The 960×540 median and the Windows runner remain open.
+
 **IN_PROGRESS** · F22.08 · [#462](https://github.com/croquete1/obdium/issues/462) · [Chart parity (PT)](progress/2027-01-01-slint-paridade.md) covers isolated zeros, gaps, contrast, timing and compact preference review. A native Tauri presentation latency comparison remains open.
 
 **IN_PROGRESS** · F22.08 · [#26](https://github.com/croquete1/obdium/issues/26) · [Windows validation (PT)](progress/2027-01-01-slint-windows.md) covers MSI and NSIS builds, extracted resources, MSI transaction sequencing and version boundaries, twenty launches across ten isolated profiles, saved units across versions, PID scales, ECU comparisons and missing readings on live and recorded chart axes. The [combined Windows run for #530 and #531](https://github.com/croquete1/obdium/actions/runs/53148646592) passed NSIS installation and refusal tests, MSI installation, cross-version upgrade, rollback and removal, and comparative startup. PR CI and independent acceptance remain open.
