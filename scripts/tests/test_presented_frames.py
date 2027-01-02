@@ -54,6 +54,15 @@ class PresentedFrames(unittest.TestCase):
                 with self.subTest(name=name, median=median, p95=p95), self.assertRaises(ValueError):
                     probe.update_cost({name: {"median": median, "p95": p95}}, tauri)
 
+    def test_timeout_identifies_the_exact_handshake_step(self):
+        from unittest.mock import Mock
+
+        events = Mock()
+        events.get.side_effect = queue.Empty
+        with self.assertRaisesRegex(TimeoutError, "READY 1.*1440x810"):
+            probe.marker(events, "READY", 1, 1440, 810)
+        events.get.assert_called_once_with(timeout=10)
+
     def test_only_final_uninterrupted_match_counts(self):
         frames = [(200, 21), (350, 42), (400, 23), (710, 42), (730, 42)]
         self.assertEqual(probe.observe(frames, 100, 21, 42), (42, 0.061))

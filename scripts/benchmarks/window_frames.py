@@ -112,7 +112,10 @@ def read_lines(pipe, events):
 
 
 def marker(events, name, sequence, width, height):
-    line = events.get(timeout=10)
+    try:
+        line = events.get(timeout=10)
+    except queue.Empty as exc:
+        raise TimeoutError(f"Missing {name} {sequence} at {width}x{height}") from exc
     if line is None:
         raise RuntimeError(f"Child exited before {name} {sequence}")
     fields = line.split()
@@ -193,6 +196,9 @@ def run(executable, profile, scale, capture, tauri):
             line = events.get(timeout=15)
             if not line or child.wait(timeout=10) or events.get(timeout=3) is not None:
                 raise RuntimeError("Missing or repeated native report")
+        except (TimeoutError, queue.Empty, subprocess.TimeoutExpired) as exc:
+            detail = str(exc) or "Incomplete final report"
+            raise TimeoutError(f"{executable.name} at {scale}%: {detail}") from exc
         finally:
             if child.poll() is None:
                 child.kill()
