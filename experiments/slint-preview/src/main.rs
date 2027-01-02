@@ -5002,7 +5002,7 @@ fn render_native_session_at(
     });
     ui.set_live_chart_capacity_reached(chart.capacity_reached);
     ui.set_live_chart_conversion_failed(chart.conversion_failed);
-    ui.set_live_trends(native_ages::trends(chart.series));
+    native_ages::set_trends(ui, selected_pid, chart.series);
     if let Some(read) = session.dtc_read() {
         ui.set_native_dtc_result_present(true);
         ui.set_native_dtc_service_index(diagnostic_view::dtc_service_index(read.service));

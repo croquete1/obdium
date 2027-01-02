@@ -211,7 +211,7 @@ fn verify_live_chart_capacity(ui: &PreviewWindow) -> io::Result<serde_json::Valu
             "Slint UI capacity model differs from the retained trace",
         ));
     }
-    ui.set_live_trends(super::native_ages::trends(chart.series));
+    super::native_ages::set_trends(ui, Some(LivePid::EngineSpeed), chart.series);
     let Some(displayed) = ui.get_live_trends().row_data(0) else {
         return Err(io::Error::other("Missing retained Slint UI capacity row"));
     };
@@ -301,7 +301,7 @@ fn measure_live_chart(ui: &PreviewWindow) -> io::Result<serde_json::Value> {
                 now,
                 UnitPreferences::default(),
             );
-            ui.set_live_trends(super::native_ages::trends(chart.series));
+            super::native_ages::set_trends(ui, Some(LivePid::EngineSpeed), chart.series);
             let update_elapsed_ms = update_started.elapsed().as_secs_f64() * 1000.0;
 
             let expected_samples = trace[..=index]
@@ -713,7 +713,7 @@ fn populate_chart(ui: &PreviewWindow) -> io::Result<()> {
         return Err(io::Error::other("Incomplete synthetic live trend"));
     }
     ui.set_live_chart_instruction_key(super::LiveChartInstructionKind::TrendAvailable);
-    ui.set_live_trends(super::native_ages::trends(chart.series));
+    super::native_ages::set_trends(ui, Some(LivePid::EngineSpeed), chart.series);
     Ok(())
 }
 
